@@ -21,7 +21,10 @@ describe('strict attempt', () => {
       const attempt = attemptOn(k.character);
       const verdicts = writeAll(attempt, strokesOf(k.character));
 
-      expect(verdicts.every((v) => v.accepted), k.character).toBe(true);
+      expect(
+        verdicts.every((v) => v.accepted),
+        k.character
+      ).toBe(true);
       expect(attempt.complete, k.character).toBe(true);
       expect(attempt.mistakes, k.character).toBe(0);
       expect(attempt.alternative, k.character).toBeNull();
@@ -109,6 +112,26 @@ describe('strict attempt', () => {
     attempt.submit(mouth[0]!);
 
     expect(attempt.submit(joinStrokes(mouth[1]!, mouth[2]!))).toMatchObject({ accepted: false, mistake: 'merged', strokeIndex: 1 });
+  });
+
+  it('takes a first stroke drawn away from its place, since nothing yet shows where the kanji sits', () => {
+    const shifted = transformed(strokesOf('時'), 1, 9, -8);
+    const attempt = attemptOn('時');
+    writeAll(attempt, shifted);
+
+    expect(attempt.complete).toBe(true);
+    expect(attempt.mistakes).toBe(0);
+  });
+
+  it('refuses a stroke drawn twice as long', () => {
+    const [across, down] = strokesOf('十');
+    const start = down![0]!;
+    const twiceAsLong = down!.map((p) => ({ x: start.x + (p.x - start.x) * 2, y: start.y + (p.y - start.y) * 2 }));
+    const attempt = attemptOn('十');
+    attempt.submit(across!);
+
+    expect(attempt.submit(twiceAsLong).accepted).toBe(false);
+    expect(attempt.submit(down!).accepted).toBe(true);
   });
 
   it('flags a stroke that matches nothing as misplaced', () => {

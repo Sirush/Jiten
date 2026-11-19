@@ -9,10 +9,14 @@ export interface WritingTolerance {
   lengthPenalty: number;
   minLengthRatio: number;
   maxLengthRatio: number;
+  /** ViewBox units of length difference that never count, so a short stroke is not judged on its ratio alone. */
+  lengthSlack: number;
   /** A stroke passes when its total distance is at or under this. */
   maxStrokeDistance: number;
   /** Start-to-end vectors must agree at least this much for the stroke to count as drawn forwards. */
   minDirectionCosine: number;
+  /** How far, in viewBox units, the first stroke of a kanji may sit from its place: nothing yet shows where the kanji is being written. */
+  firstStrokeShift: number;
   /** Ink shorter than this is a tap. */
   tapMaxLength: number;
   /** A reference stroke shorter than this takes a tap even when KanjiVG does not class it as a dot. */
@@ -33,11 +37,13 @@ export const WRITING_TOLERANCE: Record<WritingMode, WritingTolerance> = {
     nearestWeight: 1,
     endpointWeight: 0.5,
     shapeWeight: 20,
-    lengthPenalty: 20,
-    minLengthRatio: 0.4,
-    maxLengthRatio: 2.5,
+    lengthPenalty: 25,
+    minLengthRatio: 0.5,
+    maxLengthRatio: 1.7,
+    lengthSlack: 10,
     maxStrokeDistance: 22,
     minDirectionCosine: 0,
+    firstStrokeShift: 14,
     tapMaxLength: 4,
     dotMaxLength: 12,
     tapMaxDistance: 12,
@@ -49,11 +55,13 @@ export const WRITING_TOLERANCE: Record<WritingMode, WritingTolerance> = {
     nearestWeight: 1,
     endpointWeight: 0.5,
     shapeWeight: 20,
-    lengthPenalty: 20,
-    minLengthRatio: 0.4,
-    maxLengthRatio: 2.5,
+    lengthPenalty: 30,
+    minLengthRatio: 0.5,
+    maxLengthRatio: 1.7,
+    lengthSlack: 10,
     maxStrokeDistance: 28,
     minDirectionCosine: 0,
+    firstStrokeShift: 14,
     tapMaxLength: 4,
     dotMaxLength: 12,
     tapMaxDistance: 16,

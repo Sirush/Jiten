@@ -1,23 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { joinStrokes, reverseStroke, translate, type Stroke } from '../../app/utils/kanjiWriting/geometry';
 import { normaliseDrawing } from '../../app/utils/kanjiWriting/normalise';
-import {
-  acceptsTap,
-  directionCosine,
-  frechetDistance,
-  isTap,
-  shapeDistance,
-  strokeDistance,
-  tapMatches,
-} from '../../app/utils/kanjiWriting/strokeDistance';
+import { acceptsTap, directionCosine, frechetDistance, isTap, shapeDistance, strokeDistance, tapMatches } from '../../app/utils/kanjiWriting/strokeDistance';
 import { WRITING_TOLERANCE } from '../../app/utils/kanjiWriting/tolerance';
 import { fixtureKanji, kanji, strokesOf, transformed } from './fixture';
 
 const strict = WRITING_TOLERANCE.strict;
 const permissive = WRITING_TOLERANCE.permissive;
 
-const total = (drawing: Stroke[], reference: Stroke[]) =>
-  drawing.reduce((sum, stroke, i) => sum + strokeDistance(stroke, reference[i]!, strict).total, 0);
+const total = (drawing: Stroke[], reference: Stroke[]) => drawing.reduce((sum, stroke, i) => sum + strokeDistance(stroke, reference[i]!, strict).total, 0);
 
 describe('strokeDistance', () => {
   it('is zero for a stroke against itself', () => {
@@ -68,11 +59,23 @@ describe('strokeDistance', () => {
     const short = strokeDistance(stub, reference, strict);
     const fine = strokeDistance(most, reference, strict);
     expect(short.lengthRatio).toBeCloseTo(0.25, 6);
-    expect(short.total - (short.nearest + short.endpoints * strict.endpointWeight + short.shape * strict.shapeWeight)).toBeCloseTo(
-      strict.lengthPenalty,
-      6,
-    );
+    expect(short.total - (short.nearest + short.endpoints * strict.endpointWeight + short.shape * strict.shapeWeight)).toBeCloseTo(strict.lengthPenalty, 6);
     expect(fine.total - (fine.nearest + fine.endpoints * strict.endpointWeight + fine.shape * strict.shapeWeight)).toBeCloseTo(0, 6);
+  });
+
+  it('never judges a short stroke on its length ratio alone', () => {
+    const dash: Stroke = [
+      { x: 50, y: 50 },
+      { x: 58, y: 50 },
+    ];
+    const longerDash: Stroke = [
+      { x: 50, y: 50 },
+      { x: 66, y: 50 },
+    ];
+
+    const d = strokeDistance(longerDash, dash, strict);
+    expect(d.lengthRatio).toBeCloseTo(2, 6);
+    expect(d.total - (d.nearest + d.endpoints * strict.endpointWeight + d.shape * strict.shapeWeight)).toBeCloseTo(0, 6);
   });
 
   it('gives permissive mode more room than strict mode', () => {

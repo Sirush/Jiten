@@ -67,8 +67,11 @@ export function strokeDistance(input: Stroke, reference: Stroke, tolerance: Writ
   const shape = shapeDistance(input, reference);
 
   const referenceLength = strokeLength(reference);
-  const lengthRatio = referenceLength === 0 ? 1 : strokeLength(input) / referenceLength;
-  const lengthPenalty = lengthRatio < tolerance.minLengthRatio || lengthRatio > tolerance.maxLengthRatio ? tolerance.lengthPenalty : 0;
+  const inputLength = strokeLength(input);
+  const lengthRatio = referenceLength === 0 ? 1 : inputLength / referenceLength;
+  const wrongLength =
+    Math.abs(inputLength - referenceLength) > tolerance.lengthSlack && (lengthRatio < tolerance.minLengthRatio || lengthRatio > tolerance.maxLengthRatio);
+  const lengthPenalty = wrongLength ? tolerance.lengthPenalty : 0;
 
   return {
     nearest,
