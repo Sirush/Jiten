@@ -1,13 +1,17 @@
 <script setup lang="ts">
   import type { KanjiWritingPrompt } from '~/types';
   import type { Stroke } from '~/utils/kanjiWriting/geometry';
-  import { buildReferences } from '~/utils/kanjiWriting/reference';
+  import { confusableOfAccepted, gradeDrawing, type PermissiveVerdict } from '~/utils/kanjiWriting/permissiveMatcher';
+  import { buildConfusables, buildReferences } from '~/utils/kanjiWriting/reference';
   import {
     chunk,
     countOutcomes,
     kanjiItem,
     parseKanjiList,
+    permissiveErrorKinds,
+    permissiveOutcome,
     pickCharacters,
+    shapeNotes,
     strictOutcome,
     type BoxResult,
     type ItemResult,
@@ -16,12 +20,14 @@
   } from '~/utils/kanjiWriting/session';
   import { localSourceCharacters, MAX_PRACTICE_COUNT } from '~/utils/kanjiWriting/sources';
   import { StrictAttempt, type StrokeVerdict } from '~/utils/kanjiWriting/strictMatcher';
+  import type { WritingMode } from '~/utils/kanjiWriting/tolerance';
 
   const PROMPTS_PER_REQUEST = 40;
 
   useSeoMeta({
     title: 'Kanji Writing Practice',
-    description: 'Write kanji from memory, stroke by stroke, and have the stroke order checked. Pick kanji by JLPT level, school grade, Kanken level, or your own list.',
+    description:
+      'Write kanji from memory and have the shape or the stroke order checked. Pick kanji by JLPT level, school grade, Kanken level, or your own list.',
   });
 
   const route = useRoute();
@@ -42,6 +48,8 @@
   const boxResults = ref<BoxResult[]>([]);
   const resultShown = ref(false);
   const feedback = ref('');
+  const mode = ref<WritingMode>('strict');
+  const freeStrokes = ref<Stroke[]>([]);
 
   const canvas = ref<{ showRejected: (stroke: Stroke) => void } | null>(null);
   const nextButton = ref<{ $el: HTMLElement } | null>(null);
@@ -61,6 +69,9 @@
 
   const drawing = computed(() => {
     void attemptVersion.value;
+    if (mode.value === 'permissive') {
+      return { acceptedPaths: [] as string[], hintPath: null as string | null, strokes: freeStrokes.value.length, ink: [] as Stroke[] };
+    }
     if (!attempt) return { acceptedPaths: [] as string[], hintPath: null as string | null, strokes: 0, ink: [] as Stroke[] };
     const count = attempt.acceptedCount;
     return {
@@ -71,9 +82,12 @@
     };
   });
 
+  const activePrompt = () => (activeCharacter.value ? prompts.value.get(activeCharacter.value) : undefined);
+
   const openBox = () => {
-    const prompt = activeCharacter.value ? prompts.value.get(activeCharacter.value) : undefined;
-    attempt = prompt ? new StrictAttempt(buildReferences(prompt.reference, prompt.variants)) : null;
+    const prompt = activePrompt();
+    attempt = prompt && mode.value === 'strict' ? new StrictAttempt(buildReferences(prompt.reference, prompt.variants)) : null;
+    freeStrokes.value = [];
     feedback.value = '';
     attemptVersion.value++;
   };
@@ -124,6 +138,7 @@
 
       items.value = ready.map((c) => kanjiItem(prompts.value.get(c)!, setup.value.promptKind));
       results.value = [];
+      mode.value = setup.value.mode;
       openItem(0);
       phase.value = 'test';
     } catch {
@@ -157,19 +172,44 @@
     if (route.query.characters) router.replace({ query: {} });
   };
 
-  const finishBox = (revealed: boolean) => {
-    if (!attempt || !activeCharacter.value || !item.value) return;
-
-    boxResults.value.push({
-      character: activeCharacter.value,
-      outcome: strictOutcome(attempt.mistakes, attempt.hintsUsed, revealed),
+  const strictResult = (character: string, revealed: boolean): BoxResult | null => {
+    if (!attempt) return null;
+    const lookAlikes = revealed ? [] : buildConfusables(prompts.value.get(character)?.confusables ?? []);
+    const confusable = revealed ? null : confusableOfAccepted(attempt.ink, attempt.shown, lookAlikes);
+    return {
+      character,
+      mode: 'strict',
+      outcome: strictOutcome(attempt.mistakes, attempt.hintsUsed, revealed, confusable),
       mistakes: attempt.mistakes,
       hintsUsed: attempt.hintsUsed,
-      errorKinds: attempt.errorKinds,
+      errorKinds: confusable ? [...attempt.errorKinds, 'confusable'] : attempt.errorKinds,
       revealed,
       alternative: revealed ? null : attempt.alternative,
+      confusable,
+      shape: null,
       ink: [...attempt.ink],
-    });
+    };
+  };
+
+  const permissiveResult = (character: string, verdict: PermissiveVerdict | null): BoxResult => ({
+    character,
+    mode: 'permissive',
+    outcome: verdict ? permissiveOutcome(verdict) : 'fail',
+    mistakes: 0,
+    hintsUsed: 0,
+    errorKinds: verdict ? permissiveErrorKinds(verdict) : [],
+    revealed: verdict === null,
+    alternative: verdict?.match.reference.name ?? null,
+    confusable: verdict?.confusable ?? null,
+    shape: verdict ? shapeNotes(verdict) : null,
+    ink: [...freeStrokes.value],
+  });
+
+  const finishBox = (revealed: boolean, verdict: PermissiveVerdict | null = null) => {
+    if (!activeCharacter.value || !item.value) return;
+    const written = mode.value === 'strict' ? strictResult(activeCharacter.value, revealed) : permissiveResult(activeCharacter.value, verdict);
+    if (!written) return;
+    boxResults.value.push(written);
 
     if (!revealed && boxIndex.value < item.value.boxes.length - 1) {
       boxIndex.value++;
@@ -178,7 +218,19 @@
     }
 
     for (const box of item.value.boxes.slice(boxResults.value.length)) {
-      boxResults.value.push({ character: box.character, outcome: 'fail', mistakes: 0, hintsUsed: 0, errorKinds: [], revealed: true, alternative: null, ink: [] });
+      boxResults.value.push({
+        character: box.character,
+        mode: mode.value,
+        outcome: 'fail',
+        mistakes: 0,
+        hintsUsed: 0,
+        errorKinds: [],
+        revealed: true,
+        alternative: null,
+        confusable: null,
+        shape: null,
+        ink: [],
+      });
     }
     results.value.push({ item: item.value, boxes: boxResults.value, overridden: false });
     resultShown.value = true;
@@ -201,7 +253,12 @@
   };
 
   const onStroke = (stroke: Stroke) => {
-    if (!attempt || resultShown.value) return;
+    if (resultShown.value) return;
+    if (mode.value === 'permissive') {
+      freeStrokes.value = [...freeStrokes.value, stroke];
+      return;
+    }
+    if (!attempt) return;
     const verdict = attempt.submit(stroke);
     attemptVersion.value++;
 
@@ -216,13 +273,20 @@
   };
 
   const undoStroke = () => {
-    if (!attempt || resultShown.value || !attempt.undo()) return;
+    if (resultShown.value) return;
+    if (mode.value === 'permissive') {
+      freeStrokes.value = freeStrokes.value.slice(0, -1);
+      return;
+    }
+    if (!attempt || !attempt.undo()) return;
     feedback.value = '';
     attemptVersion.value++;
   };
 
   const clearStrokes = () => {
-    if (!attempt || resultShown.value) return;
+    if (resultShown.value) return;
+    freeStrokes.value = [];
+    if (!attempt) return;
     attempt.clear();
     feedback.value = '';
     attemptVersion.value++;
@@ -230,6 +294,13 @@
 
   const showAnswer = () => {
     if (!resultShown.value) finishBox(true);
+  };
+
+  const checkDrawing = () => {
+    const prompt = activePrompt();
+    if (resultShown.value || mode.value !== 'permissive' || !prompt || freeStrokes.value.length === 0) return;
+    const verdict = gradeDrawing(freeStrokes.value, buildReferences(prompt.reference, prompt.variants), buildConfusables(prompt.confusables));
+    finishBox(false, verdict);
   };
 
   const next = () => {
@@ -258,9 +329,10 @@
       clearStrokes();
     } else if (key === 'h') {
       showAnswer();
-    } else if (key === 'enter' && resultShown.value && !target?.closest('button, a')) {
+    } else if (key === 'enter' && !target?.closest('button, a')) {
       event.preventDefault();
-      next();
+      if (resultShown.value) next();
+      else checkDrawing();
     }
   };
 
@@ -274,10 +346,10 @@
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-xl flex-col gap-4 px-4 py-4">
+  <div class="mx-auto flex w-full max-w-xl flex-col gap-3 px-4 py-3 sm:gap-4 sm:py-4">
     <div v-if="phase !== 'test'">
       <h1 class="m-0 text-2xl font-bold">Kanji Writing Practice</h1>
-      <p class="m-0 text-sm text-surface-600 dark:text-surface-300">Write each kanji from memory. Every stroke is checked as it is drawn.</p>
+      <p class="m-0 text-sm text-surface-600 dark:text-surface-300">Write each kanji from memory and have it checked.</p>
     </div>
 
     <Card v-if="phase === 'setup'">
@@ -326,16 +398,18 @@
             :accepted-paths="drawing.acceptedPaths"
             :hint-path="drawing.hintPath"
             :own-ink="showInk ? drawing.ink : []"
+            :free-strokes="freeStrokes"
             :disabled="resultShown"
             @stroke="onStroke"
           />
-          <p class="feedback m-0 text-sm text-surface-700 dark:text-surface-200" role="status">{{ feedback }}</p>
-          <div class="flex flex-wrap gap-2">
-            <Button label="Undo" icon="pi pi-undo" severity="secondary" outlined :disabled="drawing.strokes === 0" @click="undoStroke" />
-            <Button label="Clear" icon="pi pi-eraser" severity="secondary" outlined :disabled="drawing.strokes === 0" @click="clearStrokes" />
+          <Button v-if="mode === 'permissive'" label="Check" icon="pi pi-check" class="w-full" :disabled="drawing.strokes === 0" @click="checkDrawing" />
+          <p v-else class="feedback m-0 text-sm text-surface-700 dark:text-surface-200" role="status">{{ feedback }}</p>
+          <div class="controls flex flex-wrap gap-2">
+            <Button label="Undo" icon="pi pi-undo" severity="secondary" outlined class="compact" :disabled="drawing.strokes === 0" @click="undoStroke" />
+            <Button label="Clear" icon="pi pi-eraser" severity="secondary" outlined class="compact" :disabled="drawing.strokes === 0" @click="clearStrokes" />
             <Button label="Show Answer" icon="pi pi-eye" severity="secondary" outlined class="ml-auto" @click="showAnswer" />
           </div>
-          <div class="flex min-h-11 items-center gap-2">
+          <div v-if="mode === 'strict'" class="flex min-h-11 items-center gap-2">
             <Checkbox v-model="showInk" input-id="practice-show-ink" binary />
             <label for="practice-show-ink" class="cursor-pointer text-sm">Show my strokes under the model</label>
           </div>
@@ -366,5 +440,19 @@
 
   .feedback {
     min-height: 1.25rem;
+  }
+
+  @media (max-width: 420px) {
+    .prompt {
+      min-height: 6.5rem;
+    }
+
+    .controls :deep(.compact) {
+      min-width: 2.75rem;
+    }
+
+    .controls :deep(.compact .p-button-label) {
+      display: none;
+    }
   }
 </style>

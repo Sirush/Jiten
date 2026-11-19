@@ -492,6 +492,7 @@ builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
 builder.Services.AddScoped<ICardBatchService, CardBatchService>();
 builder.Services.AddScoped<IKnownWordAmountService, KnownWordAmountService>();
 builder.Services.AddScoped<IKanjiKnowledgeService, KanjiKnowledgeService>();
+builder.Services.AddScoped<IKanjiConfusableService, KanjiConfusableService>();
 builder.Services.AddScoped<IOnboardingStore, OnboardingStore>();
 builder.Services.AddSingleton<Jiten.Api.Services.WordCheck.IWordCheckPool, Jiten.Api.Services.WordCheck.WordCheckPool>();
 builder.Services.AddSingleton<CheckSessionStore>();

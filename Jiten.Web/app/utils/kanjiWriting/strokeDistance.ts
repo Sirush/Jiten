@@ -63,25 +63,19 @@ export function shapeDistance(input: Stroke, reference: Stroke): number {
 export function strokeDistance(input: Stroke, reference: Stroke, tolerance: WritingTolerance): StrokeDistance {
   const drawn = resample(input);
   const nearest = drawn.reduce((sum, p) => sum + distanceToStroke(p, reference), 0) / drawn.length;
-  const endpoints =
-    (distance(input[0]!, reference[0]!) + distance(input[input.length - 1]!, reference[reference.length - 1]!)) / 2;
+  const endpoints = (distance(input[0]!, reference[0]!) + distance(input[input.length - 1]!, reference[reference.length - 1]!)) / 2;
   const shape = shapeDistance(input, reference);
 
   const referenceLength = strokeLength(reference);
   const lengthRatio = referenceLength === 0 ? 1 : strokeLength(input) / referenceLength;
-  const lengthPenalty =
-    lengthRatio < tolerance.minLengthRatio || lengthRatio > tolerance.maxLengthRatio ? tolerance.lengthPenalty : 0;
+  const lengthPenalty = lengthRatio < tolerance.minLengthRatio || lengthRatio > tolerance.maxLengthRatio ? tolerance.lengthPenalty : 0;
 
   return {
     nearest,
     endpoints,
     shape,
     lengthRatio,
-    total:
-      tolerance.nearestWeight * nearest +
-      tolerance.endpointWeight * endpoints +
-      tolerance.shapeWeight * shape +
-      lengthPenalty,
+    total: tolerance.nearestWeight * nearest + tolerance.endpointWeight * endpoints + tolerance.shapeWeight * shape + lengthPenalty,
   };
 }
 

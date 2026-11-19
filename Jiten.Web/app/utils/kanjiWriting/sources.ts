@@ -1,5 +1,6 @@
 import { kanjiScaleGroups, type KanjiScale } from '~/data/kanjiGroupings';
 import { parseKanjiList, type PracticeOrder, type PromptKind } from './session';
+import type { WritingMode } from './tolerance';
 
 export type PracticeSource = KanjiScale | 'known' | 'custom';
 
@@ -11,6 +12,7 @@ export interface KanjiPracticeSetup {
   count: number;
   order: PracticeOrder;
   promptKind: PromptKind;
+  mode: WritingMode;
   /** Keeps the learner's own ink visible under the model strokes while writing. */
   showInk: boolean;
 }
@@ -26,6 +28,7 @@ export const DEFAULT_KANJI_PRACTICE_SETUP: KanjiPracticeSetup = {
   count: 10,
   order: 'random',
   promptKind: 'word',
+  mode: 'strict',
   showInk: false,
 };
 

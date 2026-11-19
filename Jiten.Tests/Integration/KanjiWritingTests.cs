@@ -24,6 +24,7 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
         await factory.ResetDatabaseAsync();
         using var scope = factory.Services.CreateScope();
         await scope.ServiceProvider.GetRequiredService<UserDbContext>().UserKanjiGrids.ExecuteDeleteAsync();
+        scope.ServiceProvider.GetRequiredService<IKanjiConfusableService>().Invalidate();
         var knowledge = scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>();
         knowledge.InvalidateAnchorWords();
         knowledge.Invalidate(TestUsers.UserA);
@@ -39,12 +40,16 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
         await db.SaveChangesAsync();
     }
 
-    private static Kanji Kanji(string character, string[] meanings, short? grade = null, int? rank = null, int? order = null) =>
+    private static Kanji Kanji(string character, string[] meanings, short? grade = null, int? rank = null, int? order = null,
+                               short strokeCount = 2) =>
         new()
         {
-            Character = character, Meanings = [..meanings], OnReadings = ["オン"], KunReadings = ["くん"], StrokeCount = 2,
+            Character = character, Meanings = [..meanings], OnReadings = ["オン"], KunReadings = ["くん"], StrokeCount = strokeCount,
             Grade = grade, FrequencyRank = rank, ComponentOrder = order
         };
+
+    private static KanjiComponent Part(string kanji, short index, string component) =>
+        new() { KanjiCharacter = kanji, NodeIndex = index, ParentIndex = null, Component = component };
 
     private static KanjiStrokes Strokes(string character) =>
         new() { Character = character, Paths = ["M1,1c2,2,3,3,4,4", "M5,5c2,2,3,3,4,4"], StrokeTypes = ["㇐", "㇑"], NumberPositions = [1, 2, 3, 4] };
@@ -133,6 +138,37 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
         prompts.Should().HaveCount(1);
         prompts[0].GetProperty("exampleWord").ValueKind.Should().Be(JsonValueKind.Null);
         prompts[0].GetProperty("variants").GetArrayLength().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Prompts_ListLookAlikes_CuratedFirstThenByComponentsAndStrokeCount()
+    {
+        await Seed(db =>
+        {
+            db.Kanjis.AddRange(Kanji("未", ["not yet"], rank: 400, strokeCount: 5), Kanji("末", ["end"], rank: 600, strokeCount: 5),
+                               Kanji("味", ["flavour"], rank: 300, strokeCount: 8),
+                               Kanji("大", ["big"], rank: 10, strokeCount: 3), Kanji("犬", ["dog"], rank: 500, strokeCount: 4),
+                               Kanji("太", ["plump"], rank: 450, strokeCount: 4), Kanji("奈", ["Nara"], rank: 900, strokeCount: 8),
+                               Kanji("夭", ["early death"], strokeCount: 4), Kanji("叶", ["grant"], rank: 2000, strokeCount: 5),
+                               Kanji("古", ["old"], rank: 200, strokeCount: 5));
+            db.KanjiStrokes.AddRange(Strokes("未"), Strokes("末"), Strokes("味"), Strokes("大"), Strokes("犬"), Strokes("太"), Strokes("奈"),
+                                     Strokes("夭"), Strokes("叶"), Strokes("古"));
+            db.KanjiComponents.AddRange(Part("味", 0, "口"), Part("味", 1, "未"),
+                                        Part("犬", 0, "大"), Part("犬", 1, "丶"), Part("太", 0, "大"), Part("太", 1, "丶"),
+                                        Part("奈", 0, "大"), Part("奈", 1, "示"), Part("夭", 0, "丿"), Part("夭", 1, "大"),
+                                        Part("叶", 0, "口"), Part("叶", 1, "十"), Part("古", 0, "十"), Part("古", 1, "口"));
+        });
+
+        var prompts = (await Prompts("未大犬古")).ToDictionary(p => p.GetProperty("character").GetString()!);
+        List<string?> LookAlikes(string character) =>
+            prompts[character].GetProperty("confusables").EnumerateArray().Select(c => c.GetProperty("character").GetString()).ToList();
+
+        LookAlikes("未").Should().Equal("末");
+        LookAlikes("大").Should().Equal("太", "犬");
+        LookAlikes("犬").Should().Equal("太", "大");
+        LookAlikes("古").Should().Equal("叶");
+        prompts["未"].GetProperty("confusables")[0].GetProperty("paths").GetArrayLength().Should().Be(2);
+        prompts["未"].GetProperty("confusables")[0].GetProperty("strokeTypes").GetArrayLength().Should().Be(2);
     }
 
     [Fact]

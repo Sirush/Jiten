@@ -34,7 +34,7 @@
       </div>
     </dl>
 
-    <ul class="m-0 flex list-none flex-wrap gap-1.5 p-0" lang="ja">
+    <ul class="m-0 flex list-none flex-wrap gap-1.5 p-0">
       <li
         v-for="tile in tiles"
         :key="tile.key"
@@ -43,8 +43,8 @@
         :title="TILES[tile.outcome].label"
       >
         <i :class="TILES[tile.outcome].icon" class="text-xs" aria-hidden="true" />
-        {{ tile.text }}
-        <span class="sr-only" lang="en">, {{ TILES[tile.outcome].label }}</span>
+        <span lang="ja">{{ tile.text }}</span>
+        <span class="sr-only">, {{ TILES[tile.outcome].label }}</span>
       </li>
     </ul>
 

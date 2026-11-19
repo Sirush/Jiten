@@ -8,7 +8,17 @@ public class KanjiWritingPromptDto
     public List<string> KunReadings { get; set; } = [];
     public KanjiWritingReferenceDto Reference { get; set; } = new();
     public List<KanjiWritingVariantDto> Variants { get; set; } = [];
+
+    /// <summary>Look-alike kanji the drawing is tested against, so that 玉 written without its dot is read as 王.</summary>
+    public List<KanjiWritingConfusableDto> Confusables { get; set; } = [];
     public KanjiWritingWordDto? ExampleWord { get; set; }
+}
+
+public class KanjiWritingConfusableDto
+{
+    public string Character { get; set; } = "";
+    public List<string> Paths { get; set; } = [];
+    public List<string> StrokeTypes { get; set; } = [];
 }
 
 public class KanjiWritingReferenceDto

@@ -1286,6 +1286,12 @@ export interface KanjiWritingVariant {
   strokeTypes: string[];
 }
 
+export interface KanjiWritingConfusable {
+  character: string;
+  paths: string[];
+  strokeTypes: string[];
+}
+
 export interface KanjiWritingPrompt {
   character: string;
   meanings: string[];
@@ -1293,6 +1299,7 @@ export interface KanjiWritingPrompt {
   kunReadings: string[];
   reference: KanjiStrokes & { strokeTypes: string[] };
   variants: KanjiWritingVariant[];
+  confusables: KanjiWritingConfusable[];
   exampleWord: KanjiWritingWord | null;
 }
 

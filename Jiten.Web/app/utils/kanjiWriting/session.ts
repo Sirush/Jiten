@@ -1,6 +1,8 @@
 import type { KanjiWritingPrompt } from '~/types';
 import type { Stroke } from './geometry';
+import type { PermissiveVerdict } from './permissiveMatcher';
 import type { StrokeMistake } from './strictMatcher';
+import type { WritingMode } from './tolerance';
 
 export type WritingOutcome = 'perfect' | 'pass' | 'fail';
 export type PromptKind = 'word' | 'meaning';
@@ -27,15 +29,34 @@ export interface WritingItem {
   boxes: WritingBox[];
 }
 
+export type WritingErrorKind = StrokeMistake | 'missing' | 'extra' | 'split' | 'confusable';
+
+/** What a finished drawing got right and wrong, as stroke indexes of the form it was matched to. */
+export interface ShapeNotes {
+  missing: number[];
+  misplaced: number[];
+  /** Indexes into the learner's own strokes. */
+  extra: number[];
+  joined: number[];
+  split: number[];
+  backwards: number[];
+  outOfOrder: number[];
+}
+
 export interface BoxResult {
   character: string;
+  mode: WritingMode;
   outcome: WritingOutcome;
   mistakes: number;
   hintsUsed: number;
-  errorKinds: StrokeMistake[];
+  errorKinds: WritingErrorKind[];
   revealed: boolean;
   /** KanjiVG variant the strokes followed when it was not the base file. */
   alternative: string | null;
+  /** The look-alike kanji the drawing was read as. */
+  confusable: string | null;
+  /** Set when the finished shape was graded; null for a stroke-by-stroke attempt or a revealed answer. */
+  shape: ShapeNotes | null;
   ink: Stroke[];
 }
 
@@ -75,9 +96,42 @@ export function wordSegments(item: WritingItem): ({ text: string } | { box: numb
   return segments;
 }
 
-export function strictOutcome(mistakes: number, hintsUsed: number, revealed: boolean): WritingOutcome {
-  if (revealed || hintsUsed > 0) return 'fail';
+export function strictOutcome(mistakes: number, hintsUsed: number, revealed: boolean, confusable: string | null = null): WritingOutcome {
+  if (revealed || hintsUsed > 0 || confusable !== null) return 'fail';
   return mistakes > 0 ? 'pass' : 'perfect';
+}
+
+export function shapeNotes(verdict: PermissiveVerdict): ShapeNotes {
+  const { missing, misplaced, extra, joined, split, backwards, outOfOrder } = verdict.match;
+  return { missing, misplaced, extra, joined, split, backwards, outOfOrder };
+}
+
+/** Order, direction and joined or split strokes never fail a finished shape; they only keep it from being perfect. */
+export function permissiveOutcome(verdict: PermissiveVerdict): WritingOutcome {
+  if (!verdict.passed) return 'fail';
+  const { joined, split, backwards, outOfOrder } = verdict.match;
+  return joined.length + split.length + backwards.length + outOfOrder.length > 0 ? 'pass' : 'perfect';
+}
+
+export function permissiveErrorKinds(verdict: PermissiveVerdict): WritingErrorKind[] {
+  const { missing, misplaced, extra, joined, split, backwards, outOfOrder } = verdict.match;
+  const kinds: WritingErrorKind[] = [];
+  if (missing.length > 0) kinds.push('missing');
+  if (misplaced.length > 0) kinds.push('misplaced');
+  if (extra.length > 0) kinds.push('extra');
+  if (joined.length > 0) kinds.push('merged');
+  if (split.length > 0) kinds.push('split');
+  if (backwards.length > 0) kinds.push('backwards');
+  if (outOfOrder.length > 0) kinds.push('wrongOrder');
+  if (verdict.confusable !== null) kinds.push('confusable');
+  return kinds;
+}
+
+/** "3", "3 and 4", "2, 3, and 4": stroke indexes as the numbers shown on the model. */
+export function strokeNumbers(indexes: number[]): string {
+  const numbers = indexes.map((i) => String(i + 1));
+  if (numbers.length <= 2) return numbers.join(' and ');
+  return `${numbers.slice(0, -1).join(', ')}, and ${numbers[numbers.length - 1]}`;
 }
 
 export function worstOutcome(outcomes: WritingOutcome[]): WritingOutcome {

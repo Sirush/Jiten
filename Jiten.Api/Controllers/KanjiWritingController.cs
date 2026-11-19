@@ -22,6 +22,7 @@ namespace Jiten.Api.Controllers;
 public class KanjiWritingController(
     JitenDbContext context,
     IKanjiKnowledgeService kanjiKnowledge,
+    IKanjiConfusableService kanjiConfusables,
     ICurrentUserService currentUserService) : ControllerBase
 {
     public const int MaxPromptCharacters = 40;
@@ -31,7 +32,7 @@ public class KanjiWritingController(
 
     [HttpGet("prompts")]
     [SwaggerOperation(Summary = "Get writing prompts for several kanji",
-                      Description = "Returns, for each character that has KanjiVG data, its meanings and readings, the reference strokes on a 109x109 viewBox, every KanjiVG variant (alternative stroke orders and written forms) and an example word. Characters without stroke data are left out. Stroke data come from KanjiVG (CC BY-SA 3.0).")]
+                      Description = "Returns, for each character that has KanjiVG data, its meanings and readings, the reference strokes on a 109x109 viewBox, every KanjiVG variant (alternative stroke orders and written forms), up to four look-alike kanji with their strokes, and an example word. Characters without stroke data are left out. Stroke data come from KanjiVG (CC BY-SA 3.0).")]
     [ProducesResponseType(typeof(List<KanjiWritingPromptDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ResponseCache(Duration = 3600, VaryByQueryKeys = ["characters"])]
@@ -65,6 +66,7 @@ public class KanjiWritingController(
                                  .ToDictionaryAsync(k => k.Character);
 
         var exampleWords = await LoadExampleWords(found);
+        var confusables = await LoadConfusables(found);
 
         var prompts = found.Select(character =>
         {
@@ -85,6 +87,7 @@ public class KanjiWritingController(
                                   .OrderBy(v => v.Variant, StringComparer.Ordinal)
                                   .Select(v => new KanjiWritingVariantDto { Name = v.Variant, Paths = v.Paths, StrokeTypes = v.StrokeTypes })
                                   .ToList(),
+                       Confusables = confusables.GetValueOrDefault(character) ?? [],
                        ExampleWord = exampleWords.GetValueOrDefault(character)
                    };
         }).ToList();
@@ -137,6 +140,28 @@ public class KanjiWritingController(
                                       .Select(k => k.Character)
                                       .ToListAsync();
         return Results.Ok(characters);
+    }
+
+    private async Task<Dictionary<string, List<KanjiWritingConfusableDto>>> LoadConfusables(List<string> characters)
+    {
+        var lookAlikes = new Dictionary<string, IReadOnlyList<string>>();
+        foreach (var character in characters)
+            lookAlikes[character] = await kanjiConfusables.GetConfusables(character);
+
+        var wanted = lookAlikes.Values.SelectMany(c => c).Distinct().ToList();
+        if (wanted.Count == 0)
+            return [];
+
+        var strokes = await context.KanjiStrokes.AsNoTracking()
+                                   .Where(k => wanted.Contains(k.Character))
+                                   .Select(k => new { k.Character, k.Paths, k.StrokeTypes })
+                                   .ToDictionaryAsync(k => k.Character);
+
+        return lookAlikes.ToDictionary(
+            pair => pair.Key,
+            pair => pair.Value.Where(strokes.ContainsKey)
+                        .Select(c => new KanjiWritingConfusableDto { Character = c, Paths = strokes[c].Paths, StrokeTypes = strokes[c].StrokeTypes })
+                        .ToList());
     }
 
     /// <summary>The anchor word of each kanji, or its most frequent word when it has none.</summary>

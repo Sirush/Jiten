@@ -29,3 +29,12 @@ export function buildReferences(base: ReferenceSource, variants: (ReferenceSourc
 export function variantKind(name: string): 'order' | 'form' {
   return name.replace(FORM_MARKERS, '') === name ? 'order' : 'form';
 }
+
+export interface ConfusableReference {
+  character: string;
+  reference: WritingReference;
+}
+
+export function buildConfusables(confusables: (ReferenceSource & { character: string })[]): ConfusableReference[] {
+  return confusables.filter((c) => c.paths.length > 0).map((c) => ({ character: c.character, reference: toReference(null, c) }));
+}

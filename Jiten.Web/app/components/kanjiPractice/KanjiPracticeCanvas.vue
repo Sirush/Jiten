@@ -8,6 +8,8 @@
     hintPath: string | null;
     /** The learner's ink for the accepted strokes, drawn faintly under them; empty to hide it. */
     ownInk: Stroke[];
+    /** Strokes kept as drawn, for a kanji that is only checked once finished. */
+    freeStrokes: Stroke[];
     disabled: boolean;
   }>();
 
@@ -20,6 +22,8 @@
   const rejected = ref<Stroke | null>(null);
   let activePointer: number | null = null;
   let rejectedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const strokeCount = computed(() => props.acceptedPaths.length + props.freeStrokes.length);
 
   const toPoints = (stroke: Stroke) => stroke.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ');
 
@@ -76,7 +80,7 @@
     class="writing-canvas block w-full aspect-square rounded-lg border border-surface-300 dark:border-surface-600 bg-surface-0 dark:bg-surface-900"
     :class="disabled ? 'cursor-default' : 'cursor-crosshair'"
     role="img"
-    :aria-label="acceptedPaths.length === 1 ? 'Drawing area, 1 stroke written' : `Drawing area, ${acceptedPaths.length} strokes written`"
+    :aria-label="strokeCount === 1 ? 'Drawing area, 1 stroke written' : `Drawing area, ${strokeCount} strokes written`"
     @pointerdown.prevent="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="release($event, true)"
@@ -110,11 +114,23 @@
 
     <g class="text-surface-900 dark:text-surface-0" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
       <path v-for="(d, i) in acceptedPaths" :key="i" :d="d" />
+      <template v-for="(stroke, i) in freeStrokes" :key="`free-${i}`">
+        <polyline v-if="stroke.length > 1" :points="toPoints(stroke)" />
+        <circle v-else-if="stroke.length === 1" :cx="stroke[0]!.x" :cy="stroke[0]!.y" r="1.75" fill="currentColor" stroke="none" />
+      </template>
       <polyline v-if="ink.length > 1" :points="toPoints(ink)" />
       <circle v-else-if="ink.length === 1" :cx="ink[0]!.x" :cy="ink[0]!.y" r="1.75" fill="currentColor" stroke="none" />
     </g>
 
-    <g v-if="rejected" class="rejected text-red-600 dark:text-red-400" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+    <g
+      v-if="rejected"
+      class="rejected text-red-600 dark:text-red-400"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="3.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
       <polyline v-if="rejected.length > 1" :points="toPoints(rejected)" />
       <circle v-else :cx="rejected[0]!.x" :cy="rejected[0]!.y" r="1.75" fill="currentColor" stroke="none" />
     </g>

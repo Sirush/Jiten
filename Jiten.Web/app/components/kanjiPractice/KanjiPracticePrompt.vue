@@ -15,8 +15,7 @@
   }>();
 
   const segments = computed(() => wordSegments(props.item));
-  const boxLabel = (box: number) =>
-    props.answerShown ? props.item.boxes[box]!.character : box === props.activeBox ? 'Kanji to write now' : 'Kanji to write';
+  const boxLabel = (box: number) => (props.answerShown ? props.item.boxes[box]!.character : box === props.activeBox ? 'Kanji to write now' : 'Kanji to write');
 </script>
 
 <template>

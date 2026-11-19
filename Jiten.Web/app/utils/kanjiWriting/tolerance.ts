@@ -18,8 +18,12 @@ export interface WritingTolerance {
   /** A reference stroke shorter than this takes a tap even when KanjiVG does not class it as a dot. */
   dotMaxLength: number;
   tapMaxDistance: number;
-  /** How much better a look-alike must fit than the target before the drawing is read as the look-alike. */
-  confusableMargin: number;
+  /** ViewBox units, summed over the strokes, by which a look-alike must fit better than the target to be read in its place. */
+  confusableMinGap: number;
+  /** Two strokes whose nearest ends are within this many viewBox units can have been written as one. */
+  joinMaxGap: number;
+  /** A stroke only counts as written inside a joined one when the ink runs within this of it, on average. */
+  joinCoverDistance: number;
 }
 
 export type WritingMode = 'strict' | 'permissive';
@@ -37,7 +41,9 @@ export const WRITING_TOLERANCE: Record<WritingMode, WritingTolerance> = {
     tapMaxLength: 4,
     dotMaxLength: 12,
     tapMaxDistance: 12,
-    confusableMargin: 0.15,
+    confusableMinGap: 4,
+    joinMaxGap: 10,
+    joinCoverDistance: 6,
   },
   permissive: {
     nearestWeight: 1,
@@ -51,6 +57,8 @@ export const WRITING_TOLERANCE: Record<WritingMode, WritingTolerance> = {
     tapMaxLength: 4,
     dotMaxLength: 12,
     tapMaxDistance: 16,
-    confusableMargin: 0.15,
+    confusableMinGap: 4,
+    joinMaxGap: 10,
+    joinCoverDistance: 6,
   },
 };

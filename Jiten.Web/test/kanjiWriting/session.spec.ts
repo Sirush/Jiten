@@ -6,8 +6,11 @@ import {
   itemOutcome,
   kanjiItem,
   parseKanjiList,
+  permissiveErrorKinds,
+  permissiveOutcome,
   pickCharacters,
   strictOutcome,
+  strokeNumbers,
   wordSegments,
   worstOutcome,
   type BoxResult,
@@ -15,6 +18,7 @@ import {
   type WritingItem,
   type WritingOutcome,
 } from '../../app/utils/kanjiWriting/session';
+import type { DrawingMatch, PermissiveVerdict } from '../../app/utils/kanjiWriting/permissiveMatcher';
 
 const prompt = (character: string, word: KanjiWritingPrompt['exampleWord']): KanjiWritingPrompt => ({
   character,
@@ -23,17 +27,38 @@ const prompt = (character: string, word: KanjiWritingPrompt['exampleWord']): Kan
   kunReadings: [],
   reference: { paths: [], strokeTypes: [], numberPositions: [] },
   variants: [],
+  confusables: [],
   exampleWord: word,
 });
 
+const verdict = (match: Partial<DrawingMatch>, confusable: string | null = null): PermissiveVerdict => {
+  const full: DrawingMatch = {
+    reference: { name: null, paths: [], strokes: [], strokeTypes: [] },
+    missing: [],
+    misplaced: [],
+    extra: [],
+    joined: [],
+    split: [],
+    backwards: [],
+    outOfOrder: [],
+    distance: 0,
+    totalFit: 0,
+    ...match,
+  };
+  return { match: full, confusable, passed: full.missing.length + full.misplaced.length + full.extra.length === 0 && confusable === null };
+};
+
 const box = (character: string, outcome: WritingOutcome): BoxResult => ({
   character,
+  mode: 'strict',
   outcome,
   mistakes: 0,
   hintsUsed: 0,
   errorKinds: [],
   revealed: false,
   alternative: null,
+  confusable: null,
+  shape: null,
   ink: [],
 });
 
@@ -129,5 +154,45 @@ describe('kanji sources', () => {
   it('splits a list into chunks no longer than the cap', () => {
     expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
     expect(chunk([], 2)).toEqual([]);
+  });
+});
+
+describe('permissive outcome', () => {
+  it('is perfect only when nothing is noted', () => {
+    expect(permissiveOutcome(verdict({}))).toBe('perfect');
+    expect(permissiveOutcome(verdict({ outOfOrder: [2, 3] }))).toBe('pass');
+    expect(permissiveOutcome(verdict({ backwards: [0] }))).toBe('pass');
+    expect(permissiveOutcome(verdict({ joined: [1, 2] }))).toBe('pass');
+    expect(permissiveOutcome(verdict({ split: [1] }))).toBe('pass');
+  });
+
+  it('fails on a missing, extra or misplaced stroke and on a look-alike', () => {
+    expect(permissiveOutcome(verdict({ missing: [4] }))).toBe('fail');
+    expect(permissiveOutcome(verdict({ extra: [5] }))).toBe('fail');
+    expect(permissiveOutcome(verdict({ misplaced: [1] }))).toBe('fail');
+    expect(permissiveOutcome(verdict({}, '\u672b'))).toBe('fail');
+  });
+
+  it('lists every kind of error found', () => {
+    expect(permissiveErrorKinds(verdict({ missing: [4], outOfOrder: [1, 2], joined: [0, 1] }, '\u738b'))).toEqual([
+      'missing',
+      'merged',
+      'wrongOrder',
+      'confusable',
+    ]);
+    expect(permissiveErrorKinds(verdict({}))).toEqual([]);
+  });
+
+  it('fails a strict attempt that adds up to a look-alike', () => {
+    expect(strictOutcome(0, 0, false, '\u672b')).toBe('fail');
+    expect(strictOutcome(0, 0, false, null)).toBe('perfect');
+  });
+});
+
+describe('stroke numbers', () => {
+  it('reads as a list of one-based numbers', () => {
+    expect(strokeNumbers([2])).toBe('3');
+    expect(strokeNumbers([2, 3])).toBe('3 and 4');
+    expect(strokeNumbers([1, 2, 3])).toBe('2, 3, and 4');
   });
 });

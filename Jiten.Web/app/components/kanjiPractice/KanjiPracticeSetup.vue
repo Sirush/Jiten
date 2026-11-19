@@ -1,13 +1,8 @@
 <script setup lang="ts">
   import { useAuthStore } from '~/stores/authStore';
   import type { PracticeOrder, PromptKind } from '~/utils/kanjiWriting/session';
-  import {
-    localSourceCharacters,
-    MAX_PRACTICE_COUNT,
-    PRACTICE_COUNTS,
-    practiceGroupOptions,
-    practiceSourceOptions,
-  } from '~/utils/kanjiWriting/sources';
+  import type { WritingMode } from '~/utils/kanjiWriting/tolerance';
+  import { localSourceCharacters, MAX_PRACTICE_COUNT, PRACTICE_COUNTS, practiceGroupOptions, practiceSourceOptions } from '~/utils/kanjiWriting/sources';
 
   defineProps<{ loading: boolean; error: string | null }>();
   const emit = defineEmits<{ start: [] }>();
@@ -20,6 +15,7 @@
   const count = field('count');
   const order = field('order');
   const promptKind = field('promptKind');
+  const mode = field('mode');
 
   const sourceOptions = computed(() => practiceSourceOptions.filter((o) => !o.signedInOnly || auth.isAuthenticated));
   const groupOptions = computed(() => practiceGroupOptions(setup.value.source));
@@ -27,6 +23,10 @@
   const orderOptions: { label: string; value: PracticeOrder }[] = [
     { label: 'Random', value: 'random' },
     { label: 'List Order', value: 'source' },
+  ];
+  const modeOptions: { label: string; value: WritingMode }[] = [
+    { label: 'Strict', value: 'strict' },
+    { label: 'Permissive', value: 'permissive' },
   ];
   const promptOptions: { label: string; value: PromptKind }[] = [
     { label: 'Word', value: 'word' },
@@ -100,6 +100,25 @@
     </div>
 
     <div class="flex flex-col gap-1.5">
+      <span id="practice-mode-label" class="text-sm font-medium">Mode</span>
+      <SelectButton
+        v-model="mode"
+        :options="modeOptions"
+        option-label="label"
+        option-value="value"
+        :allow-empty="false"
+        aria-labelledby="practice-mode-label"
+      />
+      <p class="mode-note m-0 text-sm text-surface-600 dark:text-surface-300">
+        {{
+          setup.mode === 'permissive'
+            ? 'The finished kanji is checked. Stroke order and direction are only noted.'
+            : 'Every stroke is checked as it is drawn, in the standard order.'
+        }}
+      </p>
+    </div>
+
+    <div class="flex flex-col gap-1.5">
       <span id="practice-prompt-label" class="text-sm font-medium">Prompt</span>
       <SelectButton
         v-model="promptKind"
@@ -110,11 +129,7 @@
         aria-labelledby="practice-prompt-label"
       />
       <p class="m-0 text-sm text-surface-600 dark:text-surface-300">
-        {{
-          setup.promptKind === 'word'
-            ? 'A word with the kanji blanked out, its reading and its meaning.'
-            : 'The meanings and readings of the kanji alone.'
-        }}
+        {{ setup.promptKind === 'word' ? 'A word with the kanji blanked out, its reading and its meaning.' : 'The meanings and readings of the kanji alone.' }}
       </p>
     </div>
 
@@ -129,3 +144,11 @@
     </p>
   </form>
 </template>
+
+<style scoped>
+  @media (max-width: 480px) {
+    .mode-note {
+      min-height: 2.5rem;
+    }
+  }
+</style>
