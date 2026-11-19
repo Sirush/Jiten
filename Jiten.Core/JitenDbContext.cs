@@ -44,6 +44,8 @@ public class JitenDbContext : DbContext
     public DbSet<KanjiReadingWord> KanjiReadingWords { get; set; }
     public DbSet<KanjiComponent> KanjiComponents { get; set; }
     public DbSet<KanjiStrokes> KanjiStrokes { get; set; }
+    public DbSet<KanjiStrokeVariant> KanjiStrokeVariants { get; set; }
+    public DbSet<KanjiAnchorWord> KanjiAnchorWords { get; set; }
     public DbSet<JmDictWordComposition> WordCompositions { get; set; }
     public DbSet<JmDictWordDerivation> WordDerivations { get; set; }
     public DbSet<JmDictWordFormRedundancy> WordFormRedundancies { get; set; }
@@ -826,7 +828,37 @@ public class JitenDbContext : DbContext
             {
                 entity.Property(e => e.Paths).HasColumnType("text[]");
                 entity.Property(e => e.NumberPositions).HasColumnType("real[]");
+                entity.Property(e => e.StrokeTypes).HasColumnType("text[]");
+                entity.Property(e => e.StrokeComponents).HasColumnType("smallint[]");
             }
+        });
+
+        modelBuilder.Entity<KanjiStrokeVariant>(entity =>
+        {
+            entity.ToTable("KanjiStrokeVariants", "jmdict");
+            entity.HasKey(e => new { e.Character, e.Variant });
+            entity.Property(e => e.Character).HasColumnType("text").IsRequired();
+            entity.Property(e => e.Variant).HasColumnType("text").IsRequired();
+
+            if (isNpgsql)
+            {
+                entity.Property(e => e.Paths).HasColumnType("text[]");
+                entity.Property(e => e.StrokeTypes).HasColumnType("text[]");
+            }
+        });
+
+        modelBuilder.Entity<KanjiAnchorWord>(entity =>
+        {
+            entity.ToTable("KanjiAnchorWords", "jmdict");
+            entity.HasKey(e => e.KanjiCharacter);
+            entity.Property(e => e.KanjiCharacter)
+                  .HasColumnType("text")
+                  .ValueGeneratedNever()
+                  .IsRequired();
+            entity.Property(e => e.Notes).HasColumnType("text");
+
+            entity.HasIndex(e => new { e.WordId, e.ReadingIndex })
+                  .HasDatabaseName("IX_KanjiAnchorWords_WordId_ReadingIndex");
         });
 
         modelBuilder.Entity<JmDictWordComposition>(entity =>

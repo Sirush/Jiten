@@ -1,4 +1,4 @@
-﻿using CommandLine;
+using CommandLine;
 
 namespace Jiten.Cli;
 
@@ -163,7 +163,7 @@ public class CliOptions
     public bool PopulateWordKanji { get; set; }
 
     [Option(longName: "import-kanjivg", Required = false,
-            HelpText = "Import kanji stroke order and component trees from a KanjiVG main release zip.")]
+            HelpText = "Import kanji stroke order, stroke variants and component trees from a KanjiVG \"all\" release zip.")]
     public string? ImportKanjiVg { get; set; }
 
     [Option(longName: "compute-kanji-readings", Required = false, HelpText = "Pre-compute kanji reading associations for the kanji grid.")]

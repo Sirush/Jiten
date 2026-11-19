@@ -1694,6 +1694,9 @@ namespace Jiten.Core.Migrations
                     b.Property<string>("Character")
                         .HasColumnType("text");
 
+                    b.Property<int?>("ComponentOrder")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("FrequencyRank")
                         .HasColumnType("integer");
 
@@ -1730,6 +1733,31 @@ namespace Jiten.Core.Migrations
                         .HasDatabaseName("IX_Kanji_StrokeCount");
 
                     b.ToTable("Kanji", "jmdict");
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.JMDict.KanjiAnchorWord", b =>
+                {
+                    b.Property<string>("KanjiCharacter")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text");
+
+                    b.Property<byte>("ReadingIndex")
+                        .HasColumnType("smallint");
+
+                    b.Property<int>("Source")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("WordId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("KanjiCharacter");
+
+                    b.HasIndex("WordId", "ReadingIndex")
+                        .HasDatabaseName("IX_KanjiAnchorWords_WordId_ReadingIndex");
+
+                    b.ToTable("KanjiAnchorWords", "jmdict");
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.JMDict.KanjiComponent", b =>
@@ -1792,6 +1820,27 @@ namespace Jiten.Core.Migrations
                     b.ToTable("KanjiReadingWords", "jmdict");
                 });
 
+            modelBuilder.Entity("Jiten.Core.Data.JMDict.KanjiStrokeVariant", b =>
+                {
+                    b.Property<string>("Character")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Variant")
+                        .HasColumnType("text");
+
+                    b.PrimitiveCollection<List<string>>("Paths")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.PrimitiveCollection<List<string>>("StrokeTypes")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.HasKey("Character", "Variant");
+
+                    b.ToTable("KanjiStrokeVariants", "jmdict");
+                });
+
             modelBuilder.Entity("Jiten.Core.Data.JMDict.KanjiStrokes", b =>
                 {
                     b.Property<string>("Character")
@@ -1802,6 +1851,14 @@ namespace Jiten.Core.Migrations
                         .HasColumnType("real[]");
 
                     b.PrimitiveCollection<List<string>>("Paths")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.PrimitiveCollection<List<short>>("StrokeComponents")
+                        .IsRequired()
+                        .HasColumnType("smallint[]");
+
+                    b.PrimitiveCollection<List<string>>("StrokeTypes")
                         .IsRequired()
                         .HasColumnType("text[]");
 

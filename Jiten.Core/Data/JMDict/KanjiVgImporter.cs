@@ -1,103 +1,159 @@
 using System.Globalization;
 using System.IO.Compression;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Microsoft.EntityFrameworkCore;
 
 namespace Jiten.Core.Data.JMDict;
 
-public static class KanjiVgImporter
+public static partial class KanjiVgImporter
 {
     private static readonly XNamespace Svg = "http://www.w3.org/2000/svg";
     private static readonly XNamespace Kvg = "http://kanjivg.tagaini.net";
 
     public record ParsedKanji(KanjiStrokes Strokes, List<KanjiComponent> Components);
 
+    public record KanjiVgFile(string Character, string? Variant);
+
     public static async Task<bool> Import(IDbContextFactory<JitenDbContext> contextFactory, string zipPath)
     {
         Console.WriteLine("Parsing KanjiVG archive...");
         var parsed = new List<ParsedKanji>();
+        var variants = new List<KanjiStrokeVariant>();
         using (var zip = ZipFile.OpenRead(zipPath))
         {
             foreach (var entry in zip.Entries)
             {
-                var character = CharacterFromFileName(entry.Name);
-                if (character == null)
+                var file = ParseFileName(entry.Name);
+                if (file == null)
                     continue;
 
                 await using var stream = entry.Open();
-                parsed.Add(Parse(character, stream));
+                if (file.Variant == null)
+                    parsed.Add(Parse(file.Character, stream));
+                else
+                    variants.Add(ParseVariant(file.Character, file.Variant, stream));
             }
         }
 
         var strokes = parsed.Select(p => p.Strokes).ToList();
         var components = parsed.SelectMany(p => p.Components).ToList();
-        Console.WriteLine($"Parsed {strokes.Count} kanji with {components.Count} component nodes.");
+        Console.WriteLine($"Parsed {strokes.Count} kanji with {components.Count} component nodes and {variants.Count} variants.");
+
+        if (variants.Count == 0)
+            Console.WriteLine("WARNING: no variant files in this archive. The KanjiVG \"main\" release leaves them out; import the \"all\" release.");
+
+        var unknownSuffixes = variants.Select(v => v.Variant).Distinct().Where(v => !IsKnownVariantSuffix(v)).Order().ToList();
+        if (unknownSuffixes.Count > 0)
+            Console.WriteLine($"WARNING: variant suffixes not seen before: {string.Join(", ", unknownSuffixes)}");
 
         await using var context = await contextFactory.CreateDbContextAsync();
 
         await context.Database.ExecuteSqlRawAsync("TRUNCATE TABLE jmdict.\"KanjiStrokes\"");
         await context.Database.ExecuteSqlRawAsync("TRUNCATE TABLE jmdict.\"KanjiComponents\"");
+        await context.Database.ExecuteSqlRawAsync("TRUNCATE TABLE jmdict.\"KanjiStrokeVariants\"");
 
-        const int batchSize = 1000;
-        for (int i = 0; i < strokes.Count; i += batchSize)
-        {
-            context.KanjiStrokes.AddRange(strokes.Skip(i).Take(batchSize));
-            await context.SaveChangesAsync();
-            context.ChangeTracker.Clear();
-        }
-
-        for (int i = 0; i < components.Count; i += batchSize)
-        {
-            context.KanjiComponents.AddRange(components.Skip(i).Take(batchSize));
-            await context.SaveChangesAsync();
-            context.ChangeTracker.Clear();
-        }
+        await InsertInBatches(context, strokes);
+        await InsertInBatches(context, components);
+        await InsertInBatches(context, variants);
 
         Console.WriteLine("KanjiVG import complete.");
         return true;
     }
 
-    public static string? CharacterFromFileName(string fileName)
+    private static async Task InsertInBatches<T>(JitenDbContext context, List<T> rows) where T : class
     {
-        var stem = Path.GetFileNameWithoutExtension(fileName);
-        if (stem.Length != 5 || !int.TryParse(stem, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var codePoint))
+        const int batchSize = 1000;
+        for (int i = 0; i < rows.Count; i += batchSize)
+        {
+            context.Set<T>().AddRange(rows.Skip(i).Take(batchSize));
+            await context.SaveChangesAsync();
+            context.ChangeTracker.Clear();
+        }
+    }
+
+    public static KanjiVgFile? ParseFileName(string fileName)
+    {
+        var match = FileStem().Match(Path.GetFileNameWithoutExtension(fileName));
+        if (!match.Success)
             return null;
 
-        return IsIdeograph(codePoint) ? char.ConvertFromUtf32(codePoint) : null;
+        var codePoint = int.Parse(match.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        if (!IsIdeograph(codePoint))
+            return null;
+
+        return new KanjiVgFile(char.ConvertFromUtf32(codePoint), match.Groups[2].Success ? match.Groups[2].Value : null);
     }
+
+    public static bool IsKnownVariantSuffix(string suffix) => KnownVariantSuffix().IsMatch(suffix);
+
+    [GeneratedRegex(@"^([0-9a-fA-F]{5})(?:-([A-Za-z0-9]+))?$")]
+    private static partial Regex FileStem();
+
+    /// <summary>KanjiVG suffixes chain several markers, e.g. KaishoVt6HzFstRiLe.</summary>
+    [GeneratedRegex(@"^(?:Kaisho|Hyougai|Jinmei|Insatsu|NoDot|RiLe|LeRi|(?:Hz|Vt|Md|Mid|Dg|Le|Ten)(?:Fst|Lst|\d+))+$")]
+    private static partial Regex KnownVariantSuffix();
 
     public static ParsedKanji Parse(string character, Stream svg)
     {
-        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Parse, XmlResolver = null };
-        using var reader = XmlReader.Create(svg, settings);
-        var document = XDocument.Load(reader);
+        var strokeGroup = LoadStrokeGroup(svg, out var numberGroup);
 
-        var groups = document.Descendants(Svg + "g").ToList();
-        var strokeGroup = groups.First(g => GroupIdStartsWith(g, "kvg:StrokePaths_"));
-        var numberGroup = groups.FirstOrDefault(g => GroupIdStartsWith(g, "kvg:StrokeNumbers_"));
+        var components = new List<KanjiComponent>();
+        var strokeComponents = new List<short>();
+        var root = strokeGroup.Element(Svg + "g");
+        if (root != null)
+            CollectComponents(character, root, null, components, strokeComponents);
 
+        var paths = strokeGroup.Descendants(Svg + "path").ToList();
         var strokes = new KanjiStrokes
                       {
                           Character = character,
-                          Paths = strokeGroup.Descendants(Svg + "path").Select(p => (string)p.Attribute("d")!).ToList(),
+                          Paths = paths.Select(PathData).ToList(),
+                          StrokeTypes = paths.Select(StrokeType).ToList(),
+                          StrokeComponents = strokeComponents.Count == paths.Count ? strokeComponents : paths.Select(_ => (short)-1).ToList(),
                           NumberPositions = numberGroup == null ? [] : ParseNumberPositions(numberGroup)
                       };
-
-        var components = new List<KanjiComponent>();
-        var root = strokeGroup.Element(Svg + "g");
-        if (root != null)
-            CollectComponents(character, root, null, components);
 
         return new ParsedKanji(strokes, components);
     }
 
-    private static void CollectComponents(string character, XElement group, short? parentIndex, List<KanjiComponent> components)
+    public static KanjiStrokeVariant ParseVariant(string character, string variant, Stream svg)
     {
-        foreach (var child in group.Elements(Svg + "g"))
+        var paths = LoadStrokeGroup(svg, out _).Descendants(Svg + "path").ToList();
+        return new KanjiStrokeVariant
+               {
+                   Character = character, Variant = variant, Paths = paths.Select(PathData).ToList(), StrokeTypes = paths.Select(StrokeType).ToList()
+               };
+    }
+
+    private static XElement LoadStrokeGroup(Stream svg, out XElement? numberGroup)
+    {
+        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Parse, XmlResolver = null };
+        using var reader = XmlReader.Create(svg, settings);
+        var groups = XDocument.Load(reader).Descendants(Svg + "g").ToList();
+        numberGroup = groups.FirstOrDefault(g => GroupIdStartsWith(g, "kvg:StrokeNumbers_"));
+        return groups.First(g => GroupIdStartsWith(g, "kvg:StrokePaths_"));
+    }
+
+    private static string PathData(XElement path) => (string)path.Attribute("d")!;
+
+    private static string StrokeType(XElement path) => (string?)path.Attribute(Kvg + "type") ?? "";
+
+    private static void CollectComponents(string character, XElement group, short? nodeIndex, List<KanjiComponent> components,
+                                          List<short> strokeComponents)
+    {
+        foreach (var child in group.Elements())
         {
-            var node = ToComponent(character, child, parentIndex, components);
-            CollectComponents(character, child, node?.NodeIndex ?? parentIndex, components);
+            if (child.Name == Svg + "path")
+            {
+                strokeComponents.Add(nodeIndex ?? -1);
+            }
+            else if (child.Name == Svg + "g")
+            {
+                var node = ToComponent(character, child, nodeIndex, components);
+                CollectComponents(character, child, node?.NodeIndex ?? nodeIndex, components, strokeComponents);
+            }
         }
     }
 
