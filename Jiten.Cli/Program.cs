@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using CommandLine;
 using Jiten.Cli;
 using Jiten.Cli.Commands;
@@ -125,6 +125,21 @@ public class Program
         if (options.ComputeKanjiReadings)
         {
             await importCommands.ComputeKanjiReadings();
+        }
+
+        if (!string.IsNullOrEmpty(options.GenerateAnchorWords))
+        {
+            await importCommands.GenerateAnchorWords(options.GenerateAnchorWords, options.AnchorWordCandidates);
+        }
+
+        if (options.ImportAnchorWords)
+        {
+            await importCommands.ImportAnchorWords();
+        }
+
+        if (!string.IsNullOrEmpty(options.ExportKanjiStrokes))
+        {
+            await importCommands.ExportKanjiStrokes(options.ExportKanjiStrokes, options.KanjiCharacters);
         }
 
         if (!string.IsNullOrEmpty(options.ImportPitchAccents))

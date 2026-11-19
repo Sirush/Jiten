@@ -59,6 +59,8 @@ public static partial class KanjiVgImporter
         await InsertInBatches(context, variants);
 
         Console.WriteLine("KanjiVG import complete.");
+        await KanjiOrderCalculator.Run(contextFactory);
+        await KanjiAnchorWordFile.Import(contextFactory);
         return true;
     }
 

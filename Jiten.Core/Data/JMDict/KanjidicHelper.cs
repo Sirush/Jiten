@@ -35,6 +35,7 @@ public static class KanjidicHelper
         }
 
         Console.WriteLine("Kanji import complete.");
+        await KanjiOrderCalculator.Run(contextFactory);
         return true;
     }
 

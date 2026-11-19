@@ -1,4 +1,4 @@
-﻿using Jiten.Core;
+using Jiten.Core;
 using Jiten.Core.Data.JMDict;
 using Jiten.Core.Services;
 using Microsoft.EntityFrameworkCore;
@@ -43,6 +43,26 @@ public class ImportCommands(CliContext context)
         }
 
         await KanjiVgImporter.Import(context.ContextFactory, path);
+    }
+
+    public async Task GenerateAnchorWords(string frequencyListPath, string? candidatesPath = null)
+    {
+        if (!File.Exists(frequencyListPath))
+        {
+            Console.WriteLine($"Frequency list not found: {frequencyListPath}");
+            return;
+        }
+
+        Console.WriteLine("Generating kanji anchor words...");
+        await KanjiAnchorWordGenerator.Run(context.ContextFactory, frequencyListPath, candidatesPath: candidatesPath);
+    }
+
+    public async Task ImportAnchorWords() => await KanjiAnchorWordFile.Import(context.ContextFactory);
+
+    public async Task ExportKanjiStrokes(string path, string? characters)
+    {
+        var count = await KanjiStrokeExporter.Export(context.ContextFactory, path, characters);
+        Console.WriteLine($"Exported {count} kanji to {path}");
     }
 
     public async Task PopulateWordKanji()

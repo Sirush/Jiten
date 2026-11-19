@@ -21,6 +21,7 @@ public class ComputationJob(
     IPendingCoverageQueue pendingCoverageQueue,
     Jiten.Api.Services.SmartDeck.IWordReferenceCache wordReferenceCache,
     IJitenPlusService jitenPlusService,
+    IKanjiKnowledgeService kanjiKnowledge,
     ILogger<ComputationJob> logger)
 {
     private static readonly object CoverageComputeLock = new();
@@ -661,6 +662,7 @@ public class ComputationJob(
             }
 
             await userContext.SaveChangesAsync();
+            kanjiKnowledge.Invalidate(userId);
         }
         finally
         {
