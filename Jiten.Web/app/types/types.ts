@@ -1193,8 +1193,6 @@ export interface DeckDetails {
 }
 
 export interface UserAccomplishment {
-  accomplishmentId: number;
-  userId: string;
   mediaType: MediaType | null;
   completedDeckCount: number;
   completedUnitCount: number;

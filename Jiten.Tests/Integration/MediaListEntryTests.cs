@@ -729,7 +729,6 @@ public class MediaListEntryTests(JitenWebApplicationFactory factory)
 
         var listUrl = $"/api/user/profile/{TestUsers.UserA}/media-list";
         var accomplishmentsUrl = $"/api/user/profile/{TestUsers.UserA}/accomplishments";
-        var unfinishedOnlyUrl = $"/api/user/user/{TestUsers.UserA}/accomplishments/{MediaType.Novel}";
         foreach (var viewer in new[] { null, TestUsers.UserB, TestUsers.UserA })
         {
             var totals = (await Get(accomplishmentsUrl, viewer)).EnumerateArray().ToList();
@@ -737,7 +736,8 @@ public class MediaListEntryTests(JitenWebApplicationFactory factory)
             var global = totals.Single(t => t.GetProperty("mediaType").ValueKind == JsonValueKind.Null);
             global.GetProperty("unfinishedCharacterCount").GetInt64().Should().Be(500);
             global.GetProperty("totalCharacterCount").GetInt64().Should().Be(3000);
-            (await Get(unfinishedOnlyUrl, viewer)).GetProperty("unfinishedCharacterCount").GetInt64().Should().Be(200);
+            totals.Single(t => t.GetProperty("mediaType").ValueKind != JsonValueKind.Null)
+                  .GetProperty("unfinishedCharacterCount").GetInt64().Should().Be(200);
         }
 
         foreach (var viewer in new[] { null, TestUsers.UserB })

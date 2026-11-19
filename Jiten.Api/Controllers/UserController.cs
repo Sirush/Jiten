@@ -3126,58 +3126,6 @@ public partial class UserController(
     #region Accomplishments
 
     /// <summary>
-    /// Get accomplishments for a user. Requires own profile or public profile.
-    /// </summary>
-    [HttpGet("user/{targetUserId}/accomplishments")]
-    [AllowAnonymous]
-    [ProfileAccess(ProfileSection.Stats)]
-    public async Task<IResult> GetUserAccomplishments(string targetUserId)
-    {
-        var access = RequestedProfile;
-        var accomplishments = await userContext.UserAccomplishments
-                                               .AsNoTracking()
-                                               .Where(ua => ua.UserId == access.UserId)
-                                               .OrderBy(ua => ua.MediaType)
-                                               .ToListAsync();
-
-        return Results.Ok(HideCharacters(accomplishments, access));
-    }
-
-    /// <summary>
-    /// Get accomplishment for a specific MediaType. Use 'global' for all types combined.
-    /// Requires own profile or public profile.
-    /// </summary>
-    [HttpGet("user/{targetUserId}/accomplishments/global")]
-    [HttpGet("user/{targetUserId}/accomplishments/{mediaType}")]
-    [AllowAnonymous]
-    [ProfileAccess(ProfileSection.Stats)]
-    public async Task<IResult> GetUserAccomplishment(string targetUserId, Jiten.Core.Data.MediaType? mediaType = null)
-    {
-        var access = RequestedProfile;
-        var accomplishment = await userContext.UserAccomplishments
-                                              .AsNoTracking()
-                                              .FirstOrDefaultAsync(ua => ua.UserId == access.UserId && ua.MediaType == mediaType);
-
-        if (accomplishment == null)
-            return Results.NotFound();
-
-        return Results.Ok(HideCharacters([accomplishment], access)[0]);
-    }
-
-    private static List<UserAccomplishment> HideCharacters(List<UserAccomplishment> accomplishments, ProfileContext access)
-    {
-        if (access.Shows(ProfileField.Characters))
-            return accomplishments;
-
-        foreach (var accomplishment in accomplishments)
-        {
-            accomplishment.TotalCharacterCount = 0;
-            accomplishment.UnfinishedCharacterCount = 0;
-        }
-        return accomplishments;
-    }
-
-    /// <summary>
     /// Manually trigger accomplishment recomputation.
     /// </summary>
     [HttpPost("accomplishments/refresh")]
@@ -3189,133 +3137,6 @@ public partial class UserController(
         backgroundJobs.Enqueue<ComputationJob>(job => job.ComputeUserAccomplishments(userId));
 
         return Results.Accepted();
-    }
-
-    /// <summary>
-    /// Get aggregated vocabulary across all completed decks.
-    /// Requires own profile or public profile.
-    /// </summary>
-    [HttpGet("user/{targetUserId}/accomplishments/vocabulary")]
-    [AllowAnonymous]
-    [ProfileAccess(ProfileSection.Vocabulary)]
-    public async Task<ActionResult<PaginatedResponse<AccomplishmentVocabularyDto>>> GetAccomplishmentVocabulary(
-        string targetUserId,
-        [FromQuery] MediaType? mediaType = null,
-        [FromQuery] int offset = 0,
-        [FromQuery] int pageSize = 100,
-        [FromQuery] string sortBy = "occurrences",
-        [FromQuery] bool descending = true)
-    {
-        pageSize = Math.Clamp(pageSize, 1, 100);
-
-        var completedDeckIds = await LoadVisibleCompletedDeckIdsAsync(RequestedProfile, mediaType);
-
-        if (completedDeckIds.Count == 0)
-        {
-            return Ok(new PaginatedResponse<AccomplishmentVocabularyDto>(
-                                                                         new AccomplishmentVocabularyDto { Words = [] }, 0, pageSize,
-                                                                         offset));
-        }
-
-        // Aggregate vocabulary across completed decks
-        var aggregatedWordsQuery = jitenContext.DeckWords
-                                               .AsNoTracking()
-                                               .Where(dw => completedDeckIds.Contains(dw.DeckId))
-                                               .GroupBy(dw => new { dw.WordId, dw.ReadingIndex })
-                                               .Select(g => new AggregatedWord
-                                                            {
-                                                                WordId = g.Key.WordId, ReadingIndex = g.Key.ReadingIndex,
-                                                                TotalOccurrences = g.Sum(dw => dw.Occurrences)
-                                                            });
-
-        int totalCount = await aggregatedWordsQuery.CountAsync();
-
-        // Apply sorting and pagination
-        List<AggregatedWord> pagedWords;
-        if (sortBy.Equals("alphabetical", StringComparison.OrdinalIgnoreCase))
-        {
-            // For alphabetical sorting, we need to join with JMDict to get reading text
-            var sortedQuery = from aw in aggregatedWordsQuery
-                              join wf in jitenContext.WordForms on new { aw.WordId, ReadingIndex = (short)aw.ReadingIndex } equals new { wf.WordId, wf.ReadingIndex }
-                              select new { aw, ReadingText = wf.Text };
-
-            var orderedQuery = descending
-                ? sortedQuery.OrderByDescending(x => x.ReadingText)
-                : sortedQuery.OrderBy(x => x.ReadingText);
-
-            pagedWords = await orderedQuery
-                               .Skip(offset)
-                               .Take(pageSize)
-                               .Select(x => x.aw)
-                               .ToListAsync();
-        }
-        else
-        {
-            // Default: sort by occurrences
-            var orderedQuery = descending
-                ? aggregatedWordsQuery.OrderByDescending(w => w.TotalOccurrences)
-                : aggregatedWordsQuery.OrderBy(w => w.TotalOccurrences);
-
-            pagedWords = await orderedQuery
-                               .Skip(offset)
-                               .Take(pageSize)
-                               .ToListAsync();
-        }
-
-        var wordIds = pagedWords.Select(w => w.WordId).ToList();
-
-        // Fetch JMDict words
-        var jmdictWords = await jitenContext.JMDictWords
-                                            .AsNoTracking()
-                                            .Where(w => wordIds.Contains(w.WordId))
-                                            .Include(w => w.Definitions.OrderBy(d => d.SenseIndex))
-                                            .ToListAsync();
-
-        var jmdictLookup = jmdictWords.ToDictionary(w => w.WordId);
-
-        var accForms = await WordFormHelper.LoadWordForms(jitenContext, wordIds);
-        var accFormFreqs = await WordFormHelper.LoadWordFormFrequencies(jitenContext, wordIds);
-
-        // Build WordDtos - preserve the order from pagedWords
-        var wordDtos = new List<WordDto>();
-        foreach (var pw in pagedWords)
-        {
-            if (!jmdictLookup.TryGetValue(pw.WordId, out var jmWord))
-                continue;
-
-            var mainForm = accForms.GetValueOrDefault((pw.WordId, (short)pw.ReadingIndex));
-            if (mainForm == null)
-                continue;
-
-            var allFormsForWord = accForms.Where(f => f.Key.Item1 == pw.WordId)
-                                          .OrderBy(f => f.Key.Item2)
-                                          .Select(f => f.Value)
-                                          .ToList();
-
-            var alternativeReadings = allFormsForWord
-                                            .Where(f => f.ReadingIndex != pw.ReadingIndex)
-                                            .Select(f => WordFormHelper.ToPlainFormDto(f, accFormFreqs.GetValueOrDefault((f.WordId, f.ReadingIndex))))
-                                            .ToList();
-
-            var mainReading = WordFormHelper.ToFormDto(mainForm, accFormFreqs.GetValueOrDefault((pw.WordId, (short)pw.ReadingIndex)));
-
-            wordDtos.Add(new WordDto
-                         {
-                             WordId = jmWord.WordId, MainReading = mainReading, AlternativeReadings = alternativeReadings,
-                             PartsOfSpeech = jmWord.PartsOfSpeech.ToHumanReadablePartsOfSpeech(),
-                             Definitions = jmWord.Definitions.ToDefinitionDtos(), Occurrences = pw.TotalOccurrences,
-                             PitchAccents = PitchAccentResolver.For(jmWord, mainForm)
-                         });
-        }
-
-        // Apply known states
-        var knownStates = await userService.GetKnownWordsState(
-                                                               wordDtos.Select(w => (w.WordId, w.MainReading.ReadingIndex)).ToList());
-        wordDtos.ApplyKnownWordsState(knownStates);
-
-        var dto = new AccomplishmentVocabularyDto { Words = wordDtos };
-
-        return Ok(new PaginatedResponse<AccomplishmentVocabularyDto>(dto, totalCount, pageSize, offset));
     }
 
     /// <summary>Completed parents, plus completed children of unfinished parents, without the titles hidden from this viewer.</summary>
@@ -3638,13 +3459,27 @@ public partial class UserController(
     public async Task<IResult> GetUserAccomplishmentsByUsername(string username)
     {
         var access = RequestedProfile;
+        var showCharacters = access.Shows(ProfileField.Characters);
         var accomplishments = await userContext.UserAccomplishments
                                                .AsNoTracking()
                                                .Where(ua => ua.UserId == access.UserId)
                                                .OrderBy(ua => ua.MediaType)
+                                               .Select(ua => new UserAccomplishmentDto
+                                                             {
+                                                                 MediaType = ua.MediaType,
+                                                                 CompletedDeckCount = ua.CompletedDeckCount,
+                                                                 CompletedUnitCount = ua.CompletedUnitCount,
+                                                                 TotalCharacterCount = showCharacters ? ua.TotalCharacterCount : 0,
+                                                                 UnfinishedCharacterCount = showCharacters ? ua.UnfinishedCharacterCount : 0,
+                                                                 TotalWordCount = ua.TotalWordCount,
+                                                                 UniqueWordCount = ua.UniqueWordCount,
+                                                                 UniqueWordUsedOnceCount = ua.UniqueWordUsedOnceCount,
+                                                                 UniqueKanjiCount = ua.UniqueKanjiCount,
+                                                                 LastComputedAt = ua.LastComputedAt
+                                                             })
                                                .ToListAsync();
 
-        return Results.Ok(HideCharacters(accomplishments, access));
+        return Results.Ok(accomplishments);
     }
 
     /// <summary>

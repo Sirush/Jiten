@@ -31,11 +31,9 @@ public sealed class ProfileAccessAttribute : Attribute, IAsyncActionFilter
         var route = context.RouteData.Values;
         var ct = context.HttpContext.RequestAborted;
 
-        var access = route["targetUserId"] is string userId
-            ? await profiles.ResolveByIdAsync(userId, ct)
-            : (route["handle"] ?? route["username"]) is string handle
-                ? await profiles.ResolveAsync(handle, ct)
-                : throw new InvalidOperationException("The route names no profile.");
+        var access = (route["handle"] ?? route["username"]) is string handle
+            ? await profiles.ResolveAsync(handle, ct)
+            : throw new InvalidOperationException("The route names no profile.");
 
         if (access == null || (_section is { } section && !access.CanSee(section)) || (_field is { } field && !access.Shows(field)))
         {
