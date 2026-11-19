@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia';
+import { DEFAULT_KANJI_PRACTICE_SETUP, type KanjiPracticeSetup } from '~/utils/kanjiWriting/sources';
 import {
   type DifficultyDisplayStyle,
   DifficultyValueDisplayStyle,
@@ -271,6 +272,7 @@ export const useJitenStore = defineStore('jiten', () => {
 
   const kanjiGridGrouping = createLocalStorageState<KanjiGridGrouping>('kanji-grid-grouping', 'none');
   const kanjiGridOnlyTracked = createLocalStorageState<boolean>('kanji-grid-only-tracked', false);
+  const kanjiPracticeSetup = createLocalStorageState<KanjiPracticeSetup>('kanji-practice-setup', { ...DEFAULT_KANJI_PRACTICE_SETUP });
 
   // Drives the unread dot on the home page's "what's new" strip.
   const lastSeenUpdateId = createLocalStorageState<number>('last-seen-update-id', 0);
@@ -347,6 +349,7 @@ export const useJitenStore = defineStore('jiten', () => {
     kanjiStrokeSpeed,
     kanjiStrokeOrderShown,
     kanjiStrokeStepsZoom,
+    kanjiPracticeSetup,
     similarMediaPinnedType,
     preferredDictionaryId,
     hideCoverageJourney,

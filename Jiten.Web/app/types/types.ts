@@ -1270,6 +1270,32 @@ export interface KanjiStrokes {
   numberPositions: number[];
 }
 
+export interface KanjiWritingWord {
+  wordId: number;
+  readingIndex: number;
+  text: string;
+  reading: string;
+  /** UTF-16 index in `text` of the first occurrence of the kanji. */
+  kanjiStart: number;
+  gloss: string | null;
+}
+
+export interface KanjiWritingVariant {
+  name: string;
+  paths: string[];
+  strokeTypes: string[];
+}
+
+export interface KanjiWritingPrompt {
+  character: string;
+  meanings: string[];
+  onReadings: string[];
+  kunReadings: string[];
+  reference: KanjiStrokes & { strokeTypes: string[] };
+  variants: KanjiWritingVariant[];
+  exampleWord: KanjiWritingWord | null;
+}
+
 export interface KanjiList {
   character: string;
   meanings: string[];

@@ -126,9 +126,10 @@
   const toolsMenu = ref();
   const toolsMenuItems = computed(() => [
     { label: 'Frequency lists', hint: 'Yomitan and Anki frequency dictionaries', icon: 'material-symbols:bar-chart-rounded', route: '/frequency-dictionaries' },
-    { label: 'Site stats', hint: 'What everyone reads and learns', icon: 'material-symbols:monitoring', route: '/stats' },
+    { label: 'Site stats', hint: 'Global statistics about how people learn', icon: 'material-symbols:monitoring', route: '/stats' },
+    { label: 'Kanji practice', hint: 'Practice writing kanji from memory', icon: 'material-symbols:draw-outline', route: '/kanji-practice' },
     ...(auth.isAuthenticated
-      ? [{ label: 'Kanji grid', hint: 'Every kanji, coloured by how well you know it', icon: 'material-symbols:grid-view-outline', route: '/kanji-grid' }]
+      ? [{ label: 'Kanji grid', hint: 'A coloured grid of your kanji knowledge', icon: 'material-symbols:grid-view-outline', route: '/kanji-grid' }]
       : []),
   ]);
   const isToolsSection = computed(() => toolsMenuItems.value.some((item) => route.path.startsWith(item.route)));

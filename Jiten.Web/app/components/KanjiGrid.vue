@@ -96,12 +96,13 @@
 
   const groupStats = computed(() => groups.value.map((g) => kanjiGroupStats(g.kanji)));
 
-  const groupHeaderHtml = (name: string, stats: KanjiGroupStats): string => {
+  const groupHeaderHtml = (name: string, stats: KanjiGroupStats, index: number): string => {
     const seenPct = stats.total > 0 ? ((stats.seen / stats.total) * 100).toFixed(0) : '0';
     const masteredPct = stats.total > 0 ? ((stats.mastered / stats.total) * 100).toFixed(0) : '0';
     return (
       `<div class="kanji-group-header"><span class="kanji-group-title">${escapeHtml(name)}</span>` +
-      `<span class="kanji-group-stats">${stats.seen}/${stats.total} seen (${seenPct}%) · ${stats.mastered} mastered (${masteredPct}%)</span></div>`
+      `<span class="kanji-group-stats">${stats.seen}/${stats.total} seen (${seenPct}%) · ${stats.mastered} mastered (${masteredPct}%)</span>` +
+      `<button type="button" class="kanji-group-practice" lang="en" data-group="${index}">Practise Writing</button></div>`
     );
   };
 
@@ -169,7 +170,7 @@
 
     for (let gi = 0; gi < groups.value.length; gi++) {
       const group = groups.value[gi]!;
-      if (group.name) html += groupHeaderHtml(group.name, groupStats.value[gi]!);
+      if (group.name) html += groupHeaderHtml(group.name, groupStats.value[gi]!, gi);
 
       const cells = onlySeen.value ? group.kanji.filter(isTrackedKanji) : group.kanji;
       if (cells.length === 0) continue;
@@ -220,7 +221,20 @@
   };
 
   /** Keeps kanji clicks inside the app, so returning to the grid repaints from the cache instead of reloading the site. */
+  const practiseGroup = (index: number) => {
+    const group = groups.value[index];
+    if (!group) return;
+    const cells = onlySeen.value ? group.kanji.filter(isTrackedKanji) : group.kanji;
+    jitenStore.kanjiPracticeSetup = { ...jitenStore.kanjiPracticeSetup, source: 'custom', customText: cells.map((k) => k.character).join('') };
+    navigateTo('/kanji-practice');
+  };
+
   const openKanji = (e: MouseEvent) => {
+    const practice = (e.target as HTMLElement).closest<HTMLElement>('.kanji-group-practice');
+    if (practice) {
+      practiseGroup(Number(practice.dataset.group));
+      return;
+    }
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const cell = (e.target as HTMLElement).closest('.kanji-chunk > a');
     const href = cell?.getAttribute('href');
@@ -432,6 +446,31 @@
   .kanji-group-stats {
     font-size: 0.8rem;
     color: var(--p-surface-500);
+  }
+
+  .kanji-group-practice {
+    margin-left: auto;
+    padding: 0.4rem 0.5rem;
+    font-size: 0.8rem;
+    font-weight: 500;
+    color: var(--p-primary-700);
+    background: none;
+    border: 0;
+    border-radius: 0.375rem;
+    cursor: pointer;
+  }
+
+  .kanji-group-practice:hover {
+    text-decoration: underline;
+  }
+
+  .kanji-group-practice:focus-visible {
+    outline: 2px solid var(--p-primary-500);
+    outline-offset: 1px;
+  }
+
+  :root.dark-mode .kanji-group-practice {
+    color: var(--p-primary-300);
   }
 
   .kanji-chunk > a {

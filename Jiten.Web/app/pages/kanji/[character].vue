@@ -225,6 +225,15 @@
                 <Icon name="mdi:gesture" size="1.1em" />
               </template>
             </Button>
+            <Button
+              as="router-link"
+              :to="{ path: '/kanji-practice', query: { characters: kanji.character } }"
+              label="Practise Writing"
+              icon="pi pi-pencil"
+              size="small"
+              severity="secondary"
+              text
+            />
           </div>
           <div v-if="showStrokeOrder" class="flex flex-wrap items-center justify-center gap-x-1">
             <Button icon="pi pi-replay" label="Replay" size="small" severity="secondary" text @click="strokePlayKey++" />

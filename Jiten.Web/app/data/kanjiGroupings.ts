@@ -56,6 +56,10 @@ const scaleGroups: Record<Exclude<KanjiScale, 'grade'>, { name: string; characte
   tmw: tmwGroups,
 };
 
+export function kanjiScaleGroups(scale: Exclude<KanjiScale, 'grade'>): { name: string; characters: string }[] {
+  return scaleGroups[scale];
+}
+
 const scalePrefix: Record<KanjiScale, string> = {
   jlpt: 'JLPT',
   grade: 'Grade',
