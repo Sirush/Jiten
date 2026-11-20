@@ -601,6 +601,97 @@ namespace Jiten.Parser
             words.RemoveRange(start + 1, count - 1);
         }
 
+        private static bool IsNameEntry(DeckDictionaryEntry entry) =>
+            entry.EntryType is DeckDictionaryEntryType.Name or DeckDictionaryEntryType.DiscoveredName;
+
+        private static bool HasNameOnlyLookup(string surface) =>
+            _lookups.TryGetValue(surface, out var ids) && ids.Exists(static id => _nameOnlyWordIds.Contains(id));
+
+        /// <summary>A listed full name with no entry of its own counts as its listed parts (寄河景 → 寄河 + 景) when exactly one cut into known names exists; otherwise it stays one unknown token.</summary>
+        private static void SplitUnknownFullNames(List<List<SentenceInfo>> allTexts,
+                                                  Dictionary<string, DeckDictionaryEntry> entriesBySurface,
+                                                  ParserDiagnostics? diagnostics = null)
+        {
+            HashSet<string>? knownParts = null;
+            var cuts = new Dictionary<string, List<string>?>();
+
+            foreach (var sentences in allTexts)
+            foreach (var sentence in sentences)
+            {
+                var words = sentence.Words;
+                for (int i = words.Count - 1; i >= 0; i--)
+                {
+                    var (word, position, _) = words[i];
+                    var surface = word.Text;
+                    if (surface.Length < 2 || !entriesBySurface.TryGetValue(surface, out var entry) || !IsNameEntry(entry))
+                        continue;
+                    if (_lookups.TryGetValue(surface, out var ids) && ids.Count > 0)
+                        continue;
+
+                    if (!cuts.TryGetValue(surface, out var parts))
+                    {
+                        knownParts ??= entriesBySurface.Where(e => IsNameEntry(e.Value) && HasNameOnlyLookup(e.Key))
+                                                       .Select(e => e.Key)
+                                                       .ToHashSet();
+                        parts = UniqueCut(surface, knownParts);
+                        cuts[surface] = parts;
+                    }
+
+                    if (parts == null)
+                        continue;
+
+                    diagnostics?.LogParserEvent("SplitUnknownFullNames", "split", [surface], parts.ToArray(),
+                                                "listed full name without a lookup split into its listed parts");
+
+                    words.RemoveAt(i);
+                    int offset = 0;
+                    for (int p = 0; p < parts.Count; p++)
+                    {
+                        var part = parts[p];
+                        var partWord = new WordInfo(word)
+                        {
+                            Text = part,
+                            DictionaryForm = part,
+                            NormalizedForm = part,
+                            Reading = string.Empty,
+                            StartOffset = word.StartOffset >= 0 ? word.StartOffset + offset : -1,
+                            EndOffset = word.StartOffset >= 0 ? word.StartOffset + offset + part.Length : -1,
+                            IsPersonNameContext = true
+                        };
+                        words.Insert(i + p, (partWord, position + offset, part.Length));
+                        offset += part.Length;
+                    }
+                }
+            }
+        }
+
+        private static List<string>? UniqueCut(string surface, HashSet<string> parts)
+        {
+            const int ambiguous = 2;
+            var ways = new int[surface.Length + 1];
+            var nextCut = new int[surface.Length + 1];
+            ways[surface.Length] = 1;
+
+            for (int start = surface.Length - 1; start >= 0; start--)
+            for (int end = start + 1; end <= surface.Length; end++)
+            {
+                if (ways[end] == 0 || (start == 0 && end == surface.Length) || !parts.Contains(surface[start..end]))
+                    continue;
+
+                ways[start] = Math.Min(ambiguous, ways[start] + ways[end]);
+                nextCut[start] = end;
+            }
+
+            if (ways[0] != 1)
+                return null;
+
+            var cut = new List<string>();
+            for (int start = 0; start < surface.Length; start = nextCut[start])
+                cut.Add(surface[start..nextCut[start]]);
+
+            return cut;
+        }
+
         /// <summary>Splits Xして only when X completes a noun compound with preceding nouns (物々 + 交換して → 物々交換 + して).</summary>
         private static void SplitSuruInflectionsForNounCompounding(List<SentenceInfo> sentences)
         {
@@ -1117,6 +1208,8 @@ namespace Jiten.Parser
             foreach (var name in MergeDiscoveredNames(batchedSentences))
                 discoveredNames?.Add(name);
             PropagatePersonNameContexts(batchedSentences);
+            if (dictionaryEntriesBySurface != null)
+                SplitUnknownFullNames(batchedSentences, dictionaryEntriesBySurface, diagnostics);
 
             timer.Stop();
             if (timings != null) timings.PreprocessingMs = timer.Elapsed.TotalMilliseconds;
