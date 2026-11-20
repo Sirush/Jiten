@@ -5744,16 +5744,27 @@ namespace Jiten.Parser
             return result;
         }
 
-        /// <summary>Reading of the whole token from every hint inside it; unhinted characters keep their surface ({開'あ}く, {羚'かも}{羊'しか}).</summary>
+        /// <summary>Reading of the whole token from every hint inside it; unhinted characters keep their surface ({開'あ}く, {羚'かも}{羊'しか}). Hints must be sorted by offset.</summary>
         internal static FuriganaHint? FindMatchingHint(FuriganaHint[]? hints, WordInfo token)
         {
             if (hints == null || token.StartOffset < 0) return null;
             int tokenEnd = token.StartOffset + token.Text.Length;
             int cursor = token.StartOffset;
             StringBuilder? reading = null;
-            foreach (var h in hints)
+
+            int first = 0, afterLast = hints.Length;
+            while (first < afterLast)
             {
-                if (h.Offset < cursor || h.Offset >= tokenEnd) continue;
+                int mid = (first + afterLast) >>> 1;
+                if (hints[mid].Offset < token.StartOffset) first = mid + 1;
+                else afterLast = mid;
+            }
+
+            for (int hintIndex = first; hintIndex < hints.Length; hintIndex++)
+            {
+                var h = hints[hintIndex];
+                if (h.Offset >= tokenEnd) break;
+                if (h.Offset < cursor) continue;
                 int hintEnd = h.Offset + h.Length;
                 if (hintEnd > tokenEnd) continue;
 
