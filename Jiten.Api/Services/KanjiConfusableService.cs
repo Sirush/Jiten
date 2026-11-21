@@ -1,7 +1,6 @@
 using System.Collections.Frozen;
 using Jiten.Core;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Memory;
 
 namespace Jiten.Api.Services;
 
@@ -13,12 +12,19 @@ public interface IKanjiConfusableService
     void Invalidate();
 }
 
-public class KanjiConfusableService(IDbContextFactory<JitenDbContext> contextFactory, IMemoryCache memoryCache) : IKanjiConfusableService
+public class KanjiConfusableService : IKanjiConfusableService
 {
     public const int MaxConfusables = 4;
     private const int MaxStrokeDifference = 2;
-    private const string CacheKey = "kanji-confusables:index";
-    private static readonly TimeSpan Lifetime = TimeSpan.FromHours(6);
+
+    private readonly IDbContextFactory<JitenDbContext> _contextFactory;
+    private Lazy<Task<ShapeIndex>> _index;
+
+    public KanjiConfusableService(IDbContextFactory<JitenDbContext> contextFactory)
+    {
+        _contextFactory = contextFactory;
+        _index = NewIndex();
+    }
 
     /// <summary>Look-alikes whose difference is a stroke length or position, which the component tree cannot show.</summary>
     private static readonly string[][] CuratedGroups =
@@ -64,7 +70,9 @@ public class KanjiConfusableService(IDbContextFactory<JitenDbContext> contextFac
         return picked.Take(MaxConfusables).ToList();
     }
 
-    public void Invalidate() => memoryCache.Remove(CacheKey);
+    public void Invalidate() => Volatile.Write(ref _index, NewIndex());
+
+    private Lazy<Task<ShapeIndex>> NewIndex() => new(BuildIndex);
 
     private static bool IsFewStrokesMore(KanjiShape larger, KanjiShape smaller)
     {
@@ -74,12 +82,24 @@ public class KanjiConfusableService(IDbContextFactory<JitenDbContext> contextFac
 
     private static string Signature(IEnumerable<string> parts) => string.Join('|', parts.Order(StringComparer.Ordinal));
 
+    /// <summary>Concurrent cold callers share one build; a failed build is dropped so the next call retries.</summary>
     private async Task<ShapeIndex> GetIndex()
     {
-        if (memoryCache.TryGetValue(CacheKey, out ShapeIndex? cached) && cached != null)
-            return cached;
+        var index = Volatile.Read(ref _index);
+        try
+        {
+            return await index.Value;
+        }
+        catch
+        {
+            Interlocked.CompareExchange(ref _index, NewIndex(), index);
+            throw;
+        }
+    }
 
-        await using var context = await contextFactory.CreateDbContextAsync();
+    private async Task<ShapeIndex> BuildIndex()
+    {
+        await using var context = await _contextFactory.CreateDbContextAsync();
 
         var kanji = await context.Kanjis.AsNoTracking()
                                  .Where(k => context.KanjiStrokes.Any(s => s.Character == k.Character))
@@ -106,8 +126,6 @@ public class KanjiConfusableService(IDbContextFactory<JitenDbContext> contextFac
                            .GroupBy(x => x.Part, x => x.Character)
                            .ToDictionary(g => g.Key, g => g.ToArray());
 
-        var index = new ShapeIndex(shapes.ToFrozenDictionary(), bySignature.ToFrozenDictionary(), byPart.ToFrozenDictionary());
-        memoryCache.Set(CacheKey, index, Lifetime);
-        return index;
+        return new ShapeIndex(shapes.ToFrozenDictionary(), bySignature.ToFrozenDictionary(), byPart.ToFrozenDictionary());
     }
 }

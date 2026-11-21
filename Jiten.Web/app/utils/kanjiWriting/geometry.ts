@@ -20,7 +20,22 @@ export const WRITING_BOX = 109;
 export const COMPARISON_POINTS = 32;
 
 export function distance(a: Point, b: Point): number {
-  return Math.hypot(a.x - b.x, a.y - b.y);
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+const pointStrings = new WeakMap<Stroke, string>();
+
+export function formatPoint(point: Point): string {
+  return `${point.x.toFixed(2)},${point.y.toFixed(2)}`;
+}
+
+/** The `points` attribute of an SVG polyline; kept per stroke, since a finished stroke never changes. */
+export function toPoints(stroke: Stroke): string {
+  let points = pointStrings.get(stroke);
+  if (points === undefined) pointStrings.set(stroke, (points = stroke.map(formatPoint).join(" ")));
+  return points;
 }
 
 export function strokeLength(stroke: Stroke): number {
@@ -137,14 +152,16 @@ export function dropTremor(points: Stroke, minGap = 0.5): Stroke {
   return kept;
 }
 
-export function distanceToSegment(point: Point, a: Point, b: Point): number {
+function distanceToSegment(point: Point, a: Point, b: Point): number {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const lengthSquared = dx * dx + dy * dy;
   if (lengthSquared === 0) return distance(point, a);
 
   const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSquared));
-  return Math.hypot(point.x - (a.x + dx * t), point.y - (a.y + dy * t));
+  const px = point.x - (a.x + dx * t);
+  const py = point.y - (a.y + dy * t);
+  return Math.sqrt(px * px + py * py);
 }
 
 export function distanceToStroke(point: Point, stroke: Stroke): number {

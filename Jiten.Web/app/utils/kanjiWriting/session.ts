@@ -1,20 +1,34 @@
-import type { KanjiWritingPrompt } from '~/types';
+import type { KanjiWritingPrompt, KanjiWritingWordItem } from '~/types';
+import { shuffleInPlace } from '../srsWriteIn';
 import type { Stroke } from './geometry';
-import type { PermissiveVerdict } from './permissiveMatcher';
-import type { StrokeMistake } from './strictMatcher';
+import type { DrawingMatch, PermissiveVerdict } from './permissiveMatcher';
 import type { WritingMode } from './tolerance';
 
 export type WritingOutcome = 'perfect' | 'pass' | 'fail';
-export type PromptKind = 'word' | 'meaning';
+export type PromptKind = 'sentence' | 'word' | 'meaning';
 export type PracticeOrder = 'random' | 'source';
+/** Paper is graded by the learner, so it has no tolerance column of its own. */
+export type PracticeMode = WritingMode | 'paper';
+export type LearnStep = 'meet' | 'watch' | 'write';
 
-export interface WritingBox {
+export const FULL_LEARN_STEPS: LearnStep[] = ['meet', 'watch', 'write'];
+export const PRACTICE_STEPS: LearnStep[] = ['watch', 'write'];
+/** Other items shown before a missed one comes back. */
+export const RETRY_GAP = 4;
+
+export const OUTCOMES: Record<WritingOutcome, { label: string; icon: string }> = {
+  perfect: { label: 'Perfect', icon: 'pi pi-check-circle' },
+  pass: { label: 'Pass', icon: 'pi pi-check' },
+  fail: { label: 'Fail', icon: 'pi pi-times' },
+};
+
+interface WritingBox {
   character: string;
   /** UTF-16 index of the kanji in the word's text; -1 when the item has no word. */
   indexInWord: number;
 }
 
-export interface WritingItemWord {
+interface WritingItemWord {
   wordId: number;
   readingIndex: number;
   text: string;
@@ -27,29 +41,18 @@ export interface WritingItem {
   key: string;
   word: WritingItemWord | null;
   boxes: WritingBox[];
+  /** Second showing of an item missed earlier in the set. */
+  retry?: boolean;
 }
 
-export type WritingErrorKind = StrokeMistake | 'missing' | 'extra' | 'split' | 'confusable';
-
-/** What a finished drawing got right and wrong, as stroke indexes of the form it was matched to. */
-export interface ShapeNotes {
-  missing: number[];
-  misplaced: number[];
-  /** Indexes into the learner's own strokes. */
-  extra: number[];
-  joined: number[];
-  split: number[];
-  backwards: number[];
-  outOfOrder: number[];
-}
+/** What a finished drawing got right and wrong. Strokes are numbered as on the model when `numbered`, otherwise as in the form the drawing matched. */
+type ShapeNotes = Pick<DrawingMatch, 'missing' | 'misplaced' | 'extra' | 'joined' | 'split' | 'backwards' | 'outOfOrder'> & { numbered: boolean };
 
 export interface BoxResult {
   character: string;
-  mode: WritingMode;
   outcome: WritingOutcome;
   mistakes: number;
   hintsUsed: number;
-  errorKinds: WritingErrorKind[];
   revealed: boolean;
   /** KanjiVG variant the strokes followed when it was not the base file. */
   alternative: string | null;
@@ -69,15 +72,56 @@ export interface ItemResult {
 
 const OUTCOME_RANK: Record<WritingOutcome, number> = { perfect: 0, pass: 1, fail: 2 };
 
-const KANJI = /[㐀-䶿一-鿿豈-﫿\u{20000}-\u{323af}]/u;
+const KANJI = /[㐀-䶿一-鿿豈-﫿\u{20000}-\u{323af}]/u;
 
 export function kanjiItem(prompt: KanjiWritingPrompt, promptKind: PromptKind): WritingItem {
-  const word = promptKind === 'word' ? prompt.exampleWord : null;
+  const word = promptKind === 'meaning' ? null : prompt.exampleWord;
   return {
     key: prompt.character,
     word: word ? { wordId: word.wordId, readingIndex: word.readingIndex, text: word.text, reading: word.reading, gloss: word.gloss } : null,
     boxes: [{ character: prompt.character, indexInWord: word ? word.kanjiStart : -1 }],
   };
+}
+
+export function wordItem(word: KanjiWritingWordItem): WritingItem {
+  return {
+    key: `${word.wordId}:${word.readingIndex}`,
+    word: { wordId: word.wordId, readingIndex: word.readingIndex, text: word.text, reading: word.reading, gloss: word.gloss },
+    boxes: word.kanji.map((k) => ({ character: k.character, indexInWord: k.index })),
+  };
+}
+
+/** Puts a missed item back into the set once, after `gap` other items or at the end. */
+export function withRetry(items: WritingItem[], index: number, gap: number = RETRY_GAP): WritingItem[] {
+  const missed = items[index];
+  if (!missed || missed.retry) return items;
+  const at = Math.min(index + 1 + gap, items.length);
+  return [...items.slice(0, at), { ...missed, retry: true }, ...items.slice(at)];
+}
+
+/** The results a set is scored on: a retry never changes the score of its item. */
+export function firstAttempts(results: ItemResult[]): ItemResult[] {
+  return results.filter((r) => !r.item.retry);
+}
+
+/** A result with nothing to note; `details` holds what the attempt adds. */
+export function boxResult(character: string, outcome: WritingOutcome, details: Partial<Omit<BoxResult, 'character' | 'outcome'>> = {}): BoxResult {
+  return { character, outcome, mistakes: 0, hintsUsed: 0, revealed: false, alternative: null, confusable: null, shape: null, ink: [], ...details };
+}
+
+export function kanjiToLearn(item: WritingItem, learned: ReadonlySet<string>): string[] {
+  return [...new Set(item.boxes.map((b) => b.character))].filter((c) => !learned.has(c));
+}
+
+/** The kanji a sentence must not show outside the word. */
+export function blankedKanji(item: WritingItem): string {
+  return [...new Set(item.boxes.map((b) => b.character))].join('');
+}
+
+/** -1 when every box has a result. */
+export function nextOpenBox(boxCount: number, written: (BoxResult | undefined)[]): number {
+  for (let i = 0; i < boxCount; i++) if (!written[i]) return i;
+  return -1;
 }
 
 /** The word's text cut around its boxes, so each blanked kanji can be drawn as an empty square. */
@@ -101,30 +145,11 @@ export function strictOutcome(mistakes: number, hintsUsed: number, revealed: boo
   return mistakes > 0 ? 'pass' : 'perfect';
 }
 
-export function shapeNotes(verdict: PermissiveVerdict): ShapeNotes {
-  const { missing, misplaced, extra, joined, split, backwards, outOfOrder } = verdict.match;
-  return { missing, misplaced, extra, joined, split, backwards, outOfOrder };
-}
-
 /** Order, direction and joined or split strokes never fail a finished shape; they only keep it from being perfect. */
 export function permissiveOutcome(verdict: PermissiveVerdict): WritingOutcome {
   if (!verdict.passed) return 'fail';
   const { joined, split, backwards, outOfOrder } = verdict.match;
   return joined.length + split.length + backwards.length + outOfOrder.length > 0 ? 'pass' : 'perfect';
-}
-
-export function permissiveErrorKinds(verdict: PermissiveVerdict): WritingErrorKind[] {
-  const { missing, misplaced, extra, joined, split, backwards, outOfOrder } = verdict.match;
-  const kinds: WritingErrorKind[] = [];
-  if (missing.length > 0) kinds.push('missing');
-  if (misplaced.length > 0) kinds.push('misplaced');
-  if (extra.length > 0) kinds.push('extra');
-  if (joined.length > 0) kinds.push('merged');
-  if (split.length > 0) kinds.push('split');
-  if (backwards.length > 0) kinds.push('backwards');
-  if (outOfOrder.length > 0) kinds.push('wrongOrder');
-  if (verdict.confusable !== null) kinds.push('confusable');
-  return kinds;
 }
 
 /** "3", "3 and 4", "2, 3, and 4": stroke indexes as the numbers shown on the model. */
@@ -150,6 +175,11 @@ export function countOutcomes(results: ItemResult[]): Record<WritingOutcome, num
   return counts;
 }
 
+export function passedCount(results: ItemResult[]): number {
+  const counts = countOutcomes(results);
+  return counts.perfect + counts.pass;
+}
+
 /** Every distinct kanji in free text, in the order first seen; kana, Latin and punctuation are dropped. */
 export function parseKanjiList(text: string): string[] {
   const seen = new Set<string>();
@@ -159,15 +189,8 @@ export function parseKanjiList(text: string): string[] {
   return [...seen];
 }
 
-export function pickCharacters(source: string[], count: number, order: PracticeOrder, random: () => number = Math.random): string[] {
-  if (order === 'source') return source.slice(0, count);
-
-  const pool = [...source];
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j]!, pool[i]!];
-  }
-  return pool.slice(0, count);
+export function pickCharacters(source: string[], count: number, order: PracticeOrder): string[] {
+  return (order === 'source' ? source : shuffleInPlace([...source])).slice(0, count);
 }
 
 export function chunk<T>(items: T[], size: number): T[][] {

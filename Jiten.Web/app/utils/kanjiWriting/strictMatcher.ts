@@ -1,41 +1,45 @@
 import { applyFit, fitDrawing } from './drift';
-import { centroid, joinStrokes, reverseStroke, translate, type Stroke } from './geometry';
+import { distance, joinStrokes, reverseStroke, scaleAbout, translate, type Stroke } from './geometry';
 import type { WritingReference } from './reference';
-import { directionCosine, isTap, strokeDistance, tapMatches } from './strokeDistance';
-import { WRITING_TOLERANCE, type WritingTolerance } from './tolerance';
+import { acceptsTap, centreOf, directionCosine, dotOffset, inkLength, isTap, lineTotal } from './strokeDistance';
+import { WRITING_TOLERANCE } from './tolerance';
 
-export type StrokeMistake = 'backwards' | 'wrongOrder' | 'merged' | 'misplaced';
+type StrokeMistake = 'backwards' | 'wrongOrder' | 'merged' | 'misplaced';
 
 export type StrokeVerdict =
   | { accepted: true; strokeIndex: number; complete: boolean }
   | {
       accepted: false;
       mistake: StrokeMistake;
-      /** The stroke that was expected. */
       strokeIndex: number;
-      /** For wrongOrder, the later stroke that was drawn. */
+      /** The stroke that was expected, as numbered on the model. */
+      expectedIndex: number;
+      /** For wrongOrder, the later stroke that was drawn, as numbered on the model. */
       drawnIndex: number | null;
     };
 
 export const FAILURES_BEFORE_HINT = 3;
-const MIN_STROKES_FOR_FIT = 1;
+
+const tolerance = WRITING_TOLERANCE.strict;
+
+/** The model fills about three quarters of the box, so a kanji cannot be written much larger than this share of it. */
+const SMALLEST_FIRST_STROKE_SCALE = 0.75;
+
+const modelIndex = (reference: WritingReference, index: number) => reference.modelStrokes?.[index] ?? index;
 
 /** One kanji being written stroke by stroke against every accepted reference at once. */
 export class StrictAttempt {
   private readonly references: WritingReference[];
-  private readonly tolerance: WritingTolerance;
   private live: WritingReference[];
   private liveHistory: WritingReference[][] = [];
   private accepted: Stroke[] = [];
   private failuresOnStroke = 0;
   private failedStrokes = new Set<number>();
   private hintedStrokes = new Set<number>();
-  private kinds = new Set<StrokeMistake>();
 
-  constructor(references: WritingReference[], tolerance: WritingTolerance = WRITING_TOLERANCE.strict) {
+  constructor(references: WritingReference[]) {
     if (references.length === 0) throw new Error('A strict attempt needs at least one reference');
     this.references = references;
-    this.tolerance = tolerance;
     this.live = references;
   }
 
@@ -48,7 +52,6 @@ export class StrictAttempt {
     return this.accepted.length;
   }
 
-  /** The learner's own ink for the accepted strokes. */
   get ink(): Stroke[] {
     return this.accepted;
   }
@@ -66,10 +69,6 @@ export class StrictAttempt {
     return this.hintedStrokes.size;
   }
 
-  get errorKinds(): StrokeMistake[] {
-    return [...this.kinds];
-  }
-
   get hintVisible(): boolean {
     return this.hintedStrokes.has(this.accepted.length) && this.failuresOnStroke >= FAILURES_BEFORE_HINT;
   }
@@ -85,13 +84,11 @@ export class StrictAttempt {
 
   submit(input: Stroke): StrokeVerdict {
     const index = this.accepted.length;
-    if (input.length === 0 || this.complete) return { accepted: false, mistake: 'misplaced', strokeIndex: index, drawnIndex: null };
+    const expectedIndex = modelIndex(this.live[0]!, index);
+    if (input.length === 0 || this.complete) return { accepted: false, mistake: 'misplaced', strokeIndex: index, expectedIndex, drawnIndex: null };
 
     const frames = this.frames(input);
-    const fitsAny = (reference: WritingReference, strokeIndex: number) =>
-      [...frames, ...this.placedOnFirstStroke(input, reference)].some((frame) => this.fits(frame, reference, strokeIndex));
-
-    const matching = this.live.filter((reference) => fitsAny(reference, index));
+    const matching = this.live.filter((reference) => this.fit(frames, reference.strokes[index], reference.strokeTypes[index]) !== null);
     if (matching.length > 0) {
       this.liveHistory.push(this.live);
       this.live = matching;
@@ -103,9 +100,8 @@ export class StrictAttempt {
     const { mistake, drawnIndex } = this.classify(frames, index);
     this.failuresOnStroke++;
     this.failedStrokes.add(index);
-    this.kinds.add(mistake);
     if (this.failuresOnStroke >= FAILURES_BEFORE_HINT) this.hintedStrokes.add(index);
-    return { accepted: false, mistake, strokeIndex: index, drawnIndex };
+    return { accepted: false, mistake, strokeIndex: index, expectedIndex, drawnIndex };
   }
 
   /** Takes back the last accepted stroke. Mistakes and hints already counted stay counted. */
@@ -127,71 +123,71 @@ export class StrictAttempt {
 
   /** Accepted strokes are redrawn on the reference, so the next stroke may follow either that frame or the learner's own. */
   private frames(input: Stroke): Stroke[] {
-    if (this.accepted.length < MIN_STROKES_FOR_FIT) return [input];
     const fit = fitDrawing(this.accepted, this.live[0]!.strokes);
     return fit ? [input, applyFit(input, fit)] : [input];
   }
 
-  /** Nothing is drawn yet to show where the learner is placing the kanji, so the first stroke is also tried moved towards its place. */
-  private placedOnFirstStroke(input: Stroke, reference: WritingReference): Stroke[] {
-    const target = reference.strokes[0];
-    if (this.accepted.length > 0 || !target) return [];
+  /** While nothing shows where or how large the kanji is being written, a stroke is also tried moved towards the target and brought to its size. */
+  private unplaced(input: Stroke, target: Stroke): Stroke[] {
+    if (this.accepted.length > 0) return [];
 
-    const from = centroid([input]);
-    const to = centroid([target]);
-    const gap = Math.hypot(to.x - from.x, to.y - from.y);
-    if (gap < 1e-6) return [];
+    const from = centreOf(input);
+    const to = centreOf(target);
+    const gap = distance(from, to);
+    const reach = gap < 1e-6 ? 0 : Math.min(1, tolerance.firstStrokeShift / gap);
+    const moved = reach === 0 ? input : translate(input, (to.x - from.x) * reach, (to.y - from.y) * reach);
 
-    const reach = Math.min(1, this.tolerance.firstStrokeShift / gap);
-    return [translate(input, (to.x - from.x) * reach, (to.y - from.y) * reach)];
+    const ink = inkLength(input);
+    const scale = ink === 0 ? 1 : Math.min(tolerance.maxFitScale, Math.max(SMALLEST_FIRST_STROKE_SCALE, inkLength(target) / ink));
+    const sized = scale === 1 ? [] : [scaleAbout(input, from, scale), scaleAbout(moved, centreOf(moved), scale)];
+    return reach === 0 ? sized : [moved, ...sized];
   }
 
-  private fits(input: Stroke, reference: WritingReference, index: number): boolean {
-    return this.fitDistance(input, reference, index) !== null;
-  }
-
-  /** Null when the stroke does not fit. */
-  private fitDistance(input: Stroke, reference: WritingReference, index: number): number | null {
-    const target = reference.strokes[index];
+  /** The lowest distance over every frame the stroke may be read in; null when it fits the target in none. `reversed` reads it from its end. */
+  private fit(frames: Stroke[], target: Stroke | undefined, strokeType: string = '', reversed: boolean = false): number | null {
     if (!target) return null;
-    if (isTap(input, this.tolerance)) return tapMatches(input, target, reference.strokeTypes[index] ?? '', this.tolerance) ? 0 : null;
-    return this.lineDistance(input, target);
+
+    const dot = acceptsTap(target, strokeType, tolerance);
+    let best: number | null = null;
+    for (const candidate of [...frames, ...this.unplaced(frames[0]!, target)]) {
+      const frame = reversed ? reverseStroke(candidate) : candidate;
+      const offset = dot ? dotOffset(frame, target, tolerance) : null;
+      const found = offset ?? (isTap(frame, tolerance) ? null : this.lineDistance(frame, target));
+      if (found !== null && (best === null || found < best)) best = found;
+    }
+    return best;
   }
 
   private lineDistance(input: Stroke, target: Stroke): number | null {
-    if (directionCosine(input, target) < this.tolerance.minDirectionCosine) return null;
-    const total = strokeDistance(input, target, this.tolerance).total;
-    return total <= this.tolerance.maxStrokeDistance ? total : null;
+    if (directionCosine(input, target) < tolerance.minDirectionCosine) return null;
+    const total = lineTotal(input, target, tolerance, tolerance.maxStrokeDistance);
+    return total <= tolerance.maxStrokeDistance ? total : null;
   }
 
   private classify(frames: Stroke[], index: number): { mistake: StrokeMistake; drawnIndex: number | null } {
-    const drawn = isTap(frames[0]!, this.tolerance) ? null : frames;
+    const drawn = !isTap(frames[0]!, tolerance);
 
-    if (drawn && this.live.some((r) => drawn.some((frame) => this.fits(reverseStroke(frame), r, index)))) {
+    if (drawn && this.live.some((r) => this.fit(frames, r.strokes[index], r.strokeTypes[index], true) !== null)) {
       return { mistake: 'backwards', drawnIndex: null };
     }
 
     let merged: number | null = null;
-    let later: { index: number; distance: number } | null = null;
+    let later: { reference: WritingReference; index: number; distance: number } | null = null;
 
     for (const reference of this.live) {
       const current = reference.strokes[index];
       const next = reference.strokes[index + 1];
-      for (const frame of current && next && drawn ? drawn : []) {
-        const distance = this.lineDistance(frame, joinStrokes(current!, next!));
-        if (distance !== null && (merged === null || distance < merged)) merged = distance;
-      }
+      const both = drawn && current && next ? this.fit(frames, joinStrokes(current, next)) : null;
+      if (both !== null && (merged === null || both < merged)) merged = both;
 
       for (let candidate = index + 1; candidate < reference.strokes.length; candidate++) {
-        for (const frame of frames) {
-          const distance = this.fitDistance(frame, reference, candidate);
-          if (distance !== null && (later === null || distance < later.distance)) later = { index: candidate, distance };
-        }
+        const found = this.fit(frames, reference.strokes[candidate], reference.strokeTypes[candidate]);
+        if (found !== null && (later === null || found < later.distance)) later = { reference, index: candidate, distance: found };
       }
     }
 
     if (merged !== null && (later === null || merged < later.distance)) return { mistake: 'merged', drawnIndex: null };
-    if (later !== null) return { mistake: 'wrongOrder', drawnIndex: later.index };
+    if (later !== null) return { mistake: 'wrongOrder', drawnIndex: modelIndex(later.reference, later.index) };
     return { mistake: 'misplaced', drawnIndex: null };
   }
 }

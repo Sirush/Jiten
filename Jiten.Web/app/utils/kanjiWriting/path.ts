@@ -6,6 +6,14 @@ const CURVE_SEGMENTS = 24;
 const TOKEN = /([MmCcSs])|(-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)/g;
 const ARGUMENTS: Record<string, number> = { M: 2, C: 6, S: 4 };
 
+const PATH_START = /^M\s*(-?[\d.]+)[,\s]+(-?[\d.]+)/i;
+
+/** Where a KanjiVG stroke begins, read from its opening move without sampling the path. */
+export function pathStart(d: string): Point | null {
+  const match = PATH_START.exec(d);
+  return match ? { x: Number(match[1]), y: Number(match[2]) } : null;
+}
+
 function cubic(from: Point, c1: Point, c2: Point, to: Point, into: Stroke): void {
   for (let i = 1; i <= CURVE_SEGMENTS; i++) {
     const t = i / CURVE_SEGMENTS;

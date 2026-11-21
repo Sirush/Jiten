@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { joinStrokes, reverseStroke, type Stroke } from '../../app/utils/kanjiWriting/geometry';
-import { buildReferences, variantKind, type WritingReference } from '../../app/utils/kanjiWriting/reference';
+import { variantKind, type WritingReference } from '../../app/utils/kanjiWriting/reference';
 import { FAILURES_BEFORE_HINT, StrictAttempt } from '../../app/utils/kanjiWriting/strictMatcher';
-import { fixtureKanji, kanji, strokesOf, transformed } from './fixture';
-
-const referencesOf = (character: string): WritingReference[] => buildReferences(kanji(character), kanji(character).variants);
+import { fixtureKanji, referencesOf, strokesOf, transformed } from './fixture';
 
 const attemptOn = (character: string) => new StrictAttempt(referencesOf(character));
 
@@ -76,6 +74,31 @@ describe('strict attempt', () => {
     expect(variantKind('KaishoVtLst')).toBe('form');
   });
 
+  it('numbers the strokes of an alternative order as the model does', () => {
+    const variant = referencesOf('必').find((r) => r.name === 'Ten3')!;
+    const numbers = variant.modelStrokes!;
+
+    expect([...numbers].sort((a, b) => a - b)).toEqual(variant.strokes.map((_, i) => i));
+    expect(numbers).not.toEqual(variant.strokes.map((_, i) => i));
+
+    const early = numbers.findIndex((model, i) => i > 0 && model !== i);
+    const verdict = new StrictAttempt([variant]).submit(variant.strokes[early]!);
+    expect(verdict).toMatchObject({ accepted: false, mistake: 'wrongOrder', strokeIndex: 0, expectedIndex: numbers[0], drawnIndex: numbers[early] });
+  });
+
+  it('takes a dot drawn in any direction', () => {
+    const jewel = strokesOf('玉');
+    const dot = jewel[4]!;
+    const centre = { x: (dot[0]!.x + dot[dot.length - 1]!.x) / 2, y: (dot[0]!.y + dot[dot.length - 1]!.y) / 2 };
+    const sideways = dot.map((p) => ({ x: centre.x - (p.y - centre.y), y: centre.y + (p.x - centre.x) }));
+
+    for (const drawn of [sideways, reverseStroke(dot)]) {
+      const attempt = attemptOn('玉');
+      writeAll(attempt, jewel.slice(0, 4));
+      expect(attempt.submit(drawn)).toMatchObject({ accepted: true, complete: true });
+    }
+  });
+
   it('finishes on a variant with fewer strokes than the base', () => {
     const base = referencesOf('玉')[0]!;
     const shorter: WritingReference = { ...referencesOf('王')[0]!, name: 'NoDot' };
@@ -96,7 +119,6 @@ describe('strict attempt', () => {
     expect(attempt.acceptedCount).toBe(0);
     expect(attempt.submit(across!)).toMatchObject({ accepted: true, complete: true });
     expect(attempt.mistakes).toBe(1);
-    expect(attempt.errorKinds).toEqual(['backwards']);
   });
 
   it('flags a later stroke drawn too early and says which one it was', () => {

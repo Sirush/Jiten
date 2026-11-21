@@ -102,7 +102,7 @@
     return (
       `<div class="kanji-group-header"><span class="kanji-group-title">${escapeHtml(name)}</span>` +
       `<span class="kanji-group-stats">${stats.seen}/${stats.total} seen (${seenPct}%) · ${stats.mastered} mastered (${masteredPct}%)</span>` +
-      `<button type="button" class="kanji-group-practice" lang="en" data-group="${index}">Practise Writing</button></div>`
+      `<button type="button" class="kanji-group-practice" lang="en" data-group="${index}">Practice Writing</button></div>`
     );
   };
 
@@ -221,7 +221,7 @@
   };
 
   /** Keeps kanji clicks inside the app, so returning to the grid repaints from the cache instead of reloading the site. */
-  const practiseGroup = (index: number) => {
+  const practiceGroup = (index: number) => {
     const group = groups.value[index];
     if (!group) return;
     const cells = onlySeen.value ? group.kanji.filter(isTrackedKanji) : group.kanji;
@@ -232,7 +232,7 @@
   const openKanji = (e: MouseEvent) => {
     const practice = (e.target as HTMLElement).closest<HTMLElement>('.kanji-group-practice');
     if (practice) {
-      practiseGroup(Number(practice.dataset.group));
+      practiceGroup(Number(practice.dataset.group));
       return;
     }
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

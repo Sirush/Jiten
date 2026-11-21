@@ -96,17 +96,33 @@ describe('centroid and distances', () => {
 });
 
 describe('normaliseDrawing', () => {
-  it('only moves a one-stroke drawing, leaving its size alone', () => {
+  it('sizes a one-stroke drawing by its ink, since its bounding box says nothing about size', () => {
     const reference = strokesOf('一');
-    const drawn = transformed(reference, 0.5, 30, -20);
-    const [stroke] = normaliseDrawing(drawn, reference);
+    const [stroke] = normaliseDrawing(transformed(reference, 0.6, 30, -20), reference);
 
-    expect(strokeLength(stroke!)).toBeCloseTo(strokeLength(drawn[0]!), 6);
+    expect(strokeLength(stroke!)).toBeCloseTo(strokeLength(reference[0]!), 6);
     expect(centroid([stroke!]).x).toBeCloseTo(centroid(reference).x, 6);
     expect(centroid([stroke!]).y).toBeCloseTo(centroid(reference).y, 6);
   });
 
-  it('only moves a two-stroke drawing as well', () => {
+  it('never more than doubles or halves a short drawing', () => {
+    const reference = strokesOf('一');
+    const [tiny] = normaliseDrawing(transformed(reference, 0.2, 0, 0), reference);
+    const [huge] = normaliseDrawing(transformed(reference, 3, 0, 0), reference);
+
+    expect(strokeLength(tiny!)).toBeCloseTo(strokeLength(reference[0]!) * 0.4, 6);
+    expect(strokeLength(huge!)).toBeCloseTo(strokeLength(reference[0]!) * 1.5, 6);
+  });
+
+  it('keeps the proportions of a two-stroke drawing, so a short stroke stays short', () => {
+    const reference = strokesOf('人');
+    const [first, second] = normaliseDrawing(transformed(reference, 0.7, 5, 5), reference);
+
+    expect(strokeLength(first!) / strokeLength(second!)).toBeCloseTo(strokeLength(reference[0]!) / strokeLength(reference[1]!), 6);
+    expect(strokeLength(first!)).toBeCloseTo(strokeLength(reference[0]!), 6);
+  });
+
+  it('leaves a two-stroke drawing of the right size where it is but for the move', () => {
     const reference = strokesOf('人');
     const drawn = transformed(reference, 1, 12, 9);
     const normalised = normaliseDrawing(drawn, reference);

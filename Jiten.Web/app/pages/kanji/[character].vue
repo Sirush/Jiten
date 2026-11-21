@@ -228,7 +228,7 @@
             <Button
               as="router-link"
               :to="{ path: '/kanji-practice', query: { characters: kanji.character } }"
-              label="Practise Writing"
+              label="Practice Writing"
               icon="pi pi-pencil"
               size="small"
               severity="secondary"

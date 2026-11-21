@@ -18,6 +18,7 @@ describe('strokeDistance', () => {
     expect(d.nearest).toBeCloseTo(0, 6);
     expect(d.endpoints).toBeCloseTo(0, 6);
     expect(d.shape).toBeCloseTo(0, 6);
+    expect(d.coverage).toBeCloseTo(0, 6);
     expect(d.lengthRatio).toBeCloseTo(1, 6);
     expect(d.total).toBeCloseTo(0, 6);
   });
@@ -42,40 +43,40 @@ describe('strokeDistance', () => {
     expect(strokeDistance(across!, down!, strict).total).toBeGreaterThan(permissive.maxStrokeDistance);
   });
 
-  it('adds the length penalty outside the allowed ratio only', () => {
-    const reference: Stroke = [
-      { x: 10, y: 50 },
-      { x: 90, y: 50 },
-    ];
-    const stub: Stroke = [
-      { x: 10, y: 50 },
-      { x: 30, y: 50 },
-    ];
-    const most: Stroke = [
-      { x: 10, y: 50 },
-      { x: 70, y: 50 },
-    ];
+  const across = (from: number, to: number): Stroke => [
+    { x: from, y: 50 },
+    { x: to, y: 50 },
+  ];
 
-    const short = strokeDistance(stub, reference, strict);
-    const fine = strokeDistance(most, reference, strict);
-    expect(short.lengthRatio).toBeCloseTo(0.25, 6);
-    expect(short.total - (short.nearest + short.endpoints * strict.endpointWeight + short.shape * strict.shapeWeight)).toBeCloseTo(strict.lengthPenalty, 6);
-    expect(fine.total - (fine.nearest + fine.endpoints * strict.endpointWeight + fine.shape * strict.shapeWeight)).toBeCloseTo(0, 6);
+  it('charges a stroke more the further its length is from the model, with no sudden step', () => {
+    const reference = across(10, 90);
+    const totals = [0.9, 0.8, 0.65, 0.5, 0.25].map((share) => strokeDistance(across(10, 10 + 80 * share), reference, strict).total);
+
+    for (let i = 1; i < totals.length; i++) expect(totals[i]).toBeGreaterThan(totals[i - 1]!);
+    expect(totals[0]).toBeLessThan(strict.maxStrokeDistance / 2);
+    expect(totals[1]).toBeLessThan(strict.maxStrokeDistance);
+    expect(totals[2]).toBeGreaterThan(strict.maxStrokeDistance);
+    expect(strokeDistance(across(10, 150), reference, strict).total).toBeGreaterThan(strict.maxStrokeDistance);
   });
 
-  it('never judges a short stroke on its length ratio alone', () => {
-    const dash: Stroke = [
-      { x: 50, y: 50 },
-      { x: 58, y: 50 },
-    ];
-    const longerDash: Stroke = [
-      { x: 50, y: 50 },
-      { x: 66, y: 50 },
-    ];
+  it('counts what a short stroke leaves unwritten, not only where its ink lies', () => {
+    const d = strokeDistance(across(10, 50), across(10, 90), strict);
 
-    const d = strokeDistance(longerDash, dash, strict);
-    expect(d.lengthRatio).toBeCloseTo(2, 6);
-    expect(d.total - (d.nearest + d.endpoints * strict.endpointWeight + d.shape * strict.shapeWeight)).toBeCloseTo(0, 6);
+    expect(d.nearest).toBeCloseTo(0, 6);
+    expect(d.coverage).toBeGreaterThan(5);
+    expect(d.lengthRatio).toBeCloseTo(0.5, 6);
+  });
+
+  it('judges a short stroke on its length far less than a long one drawn at the same ratio', () => {
+    const lengthCost = (d: ReturnType<typeof strokeDistance>) =>
+      d.total - (d.nearest * strict.nearestWeight + d.coverage * strict.coverageWeight + d.endpoints * strict.endpointWeight + d.shape * strict.shapeWeight);
+    const dash = strokeDistance(across(50, 66), across(50, 58), strict);
+    const line = strokeDistance(across(10, 90), across(10, 50), strict);
+
+    expect(dash.lengthRatio).toBeCloseTo(2, 6);
+    expect(line.lengthRatio).toBeCloseTo(2, 6);
+    expect(lengthCost(dash)).toBeLessThan(lengthCost(line) * 0.75);
+    expect(dash.total).toBeLessThan(strict.maxStrokeDistance);
   });
 
   it('gives permissive mode more room than strict mode', () => {

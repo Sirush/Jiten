@@ -214,9 +214,9 @@ public class DeckWordResolver(JitenDbContext context, UserDbContext userContext,
         return (int)Math.Min(total, int.MaxValue);
     }
 
-    public static void ShuffleInPlace<T>(List<T> items)
+    public static void ShuffleInPlace<T>(List<T> items, Random? random = null)
     {
-        var rng = Random.Shared;
+        var rng = random ?? Random.Shared;
         for (var i = items.Count - 1; i > 0; i--)
         {
             var j = rng.Next(i + 1);

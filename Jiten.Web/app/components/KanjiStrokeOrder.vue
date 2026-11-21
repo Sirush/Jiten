@@ -1,5 +1,7 @@
 <script setup lang="ts">
   import type { KanjiStrokes } from '~/types';
+  import { WRITING_BOX } from '~/utils/kanjiWriting/geometry';
+  import { strokeNumberPositions } from '~/utils/kanjiWriting/reference';
 
   const props = defineProps<{
     strokes: KanjiStrokes;
@@ -14,11 +16,7 @@
 
   const playing = ref(false);
 
-  const numbers = computed(() =>
-    props.strokes.paths
-      .map((_, i) => ({ n: i + 1, x: props.strokes.numberPositions[i * 2], y: props.strokes.numberPositions[i * 2 + 1] }))
-      .filter((p): p is { n: number; x: number; y: number } => p.x != null && p.y != null)
-  );
+  const numbers = computed(() => strokeNumberPositions(props.strokes));
 
   watch(
     () => props.playKey,
@@ -41,17 +39,14 @@
 </script>
 
 <template>
-  <svg viewBox="0 0 109 109" role="img" :aria-label="`Stroke order for ${character}, ${strokes.paths.length} strokes`">
-    <g class="text-surface-200 dark:text-surface-700" stroke="currentColor" stroke-width="0.5" stroke-dasharray="2 2">
-      <line x1="54.5" y1="0" x2="54.5" y2="109" />
-      <line x1="0" y1="54.5" x2="109" y2="54.5" />
-    </g>
+  <svg :viewBox="`0 0 ${WRITING_BOX} ${WRITING_BOX}`" role="img" :aria-label="`Stroke order for ${character}, ${strokes.paths.length} strokes`">
+    <KanjiStrokeGrid />
 
-    <g v-if="playing" class="text-surface-200 dark:text-surface-700" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+    <g v-if="playing" class="kanji-strokes text-surface-200 dark:text-surface-700">
       <path v-for="(d, i) in strokes.paths" :key="i" :d="d" />
     </g>
 
-    <g :key="playKey" class="text-surface-900 dark:text-surface-0" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+    <g :key="playKey" class="kanji-strokes text-surface-900 dark:text-surface-0">
       <path
         v-for="(d, i) in strokes.paths"
         :key="i"
@@ -64,7 +59,7 @@
     </g>
 
     <g v-if="showNumbers && !playing" class="text-primary-600 dark:text-primary-400" fill="currentColor" font-size="8" font-weight="600">
-      <text v-for="p in numbers" :key="p.n" :x="p.x" :y="p.y">{{ p.n }}</text>
+      <text v-for="p in numbers" :key="p.index" :x="p.x" :y="p.y">{{ p.index + 1 }}</text>
     </g>
   </svg>
 </template>

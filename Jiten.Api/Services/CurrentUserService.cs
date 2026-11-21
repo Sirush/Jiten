@@ -69,19 +69,46 @@ public class CurrentUserService(
         var cardsByKey = await LoadCardSnapshots(lookupWordIds);
         var wordSets = await GetWordSets();
 
-        return keysSet.ToDictionary(k => k, k =>
-        {
-            // An existing card always wins over word-set membership, matching coverage,
-            // the known-word counters and the scheduler, which all ignore set state once a card exists.
-            if (cardsByKey.TryGetValue(k, out var card))
-                return GetKnownStatesFromCard(card);
+        return keysSet.ToDictionary(k => k, k => ResolveKnownStates(k, cardsByKey, wordSets, coversByKey.GetValueOrDefault(k)));
+    }
 
-            if (wordSets.TryGetState(k, out var setState))
-                return [KnownWordRules.WordSetTier(setState)];
+    private List<KnownState> ResolveKnownStates(
+        (int WordId, byte ReadingIndex) key,
+        IReadOnlyDictionary<(int WordId, byte ReadingIndex), KnownCardSnapshot> cardsByKey,
+        UserWordSets wordSets,
+        IReadOnlyList<DerivationCover>? covers)
+    {
+        // An existing card always wins over word-set membership, matching coverage,
+        // the known-word counters and the scheduler, which all ignore set state once a card exists.
+        if (cardsByKey.TryGetValue(key, out var card))
+            return GetKnownStatesFromCard(card);
 
-            coversByKey.TryGetValue(k, out var covers);
-            return ResolveRedundantStates(k, cardsByKey, wordSets, covers) ?? [KnownState.New];
-        });
+        if (wordSets.TryGetState(key, out var setState))
+            return [KnownWordRules.WordSetTier(setState)];
+
+        return ResolveRedundantStates(key, cardsByKey, wordSets, covers) ?? [KnownState.New];
+    }
+
+    public async Task<HashSet<(int WordId, byte ReadingIndex)>> GetLearnedWordKeys()
+    {
+        if (!IsAuthenticated)
+            return [];
+
+        var cardsByKey = await LoadCardSnapshots(null);
+        var wordSets = await GetWordSets();
+        var redundant = await ResolveRedundantTiers(cardsByKey, wordSets);
+
+        var candidates = cardsByKey.Keys.ToHashSet();
+        foreach (var set in wordSets.Sets)
+        foreach (var member in set.Members)
+            candidates.Add(WordFormHelper.DecodeWordKey(member));
+        foreach (var encoded in redundant.CardDriven.Keys.Concat(redundant.SetDriven.Keys))
+            candidates.Add(WordFormHelper.DecodeWordKey(encoded));
+
+        var coversByKey = await ResolveDerivationCovers(candidates);
+        return candidates.Where(k => ResolveKnownStates(k, cardsByKey, wordSets, coversByKey.GetValueOrDefault(k))
+                                         .Any(KnownWordRules.IsLearned))
+                         .ToHashSet();
     }
 
     /// <summary>Matches <see cref="GetKnownWordsState"/>; a card only changes forms it reaches by kana sibling or derivation, so only those resolve per request.</summary>
@@ -227,13 +254,15 @@ public class CurrentUserService(
         return states;
     }
 
-    private async Task<Dictionary<(int WordId, byte ReadingIndex), KnownCardSnapshot>> LoadCardSnapshots(List<int> wordIds)
+    /// <summary>A null <paramref name="wordIds"/> loads every card of the user.</summary>
+    private async Task<Dictionary<(int WordId, byte ReadingIndex), KnownCardSnapshot>> LoadCardSnapshots(List<int>? wordIds)
     {
-        var cards = await userContext.FsrsCards
-                                     .AsNoTracking()
-                                     .Where(u => u.UserId == UserId && wordIds.Contains(u.WordId))
-                                     .Select(u => new { u.WordId, u.ReadingIndex, u.State, u.Due, u.LastReview })
-                                     .ToListAsync();
+        var query = userContext.FsrsCards.AsNoTracking().Where(u => u.UserId == UserId);
+        if (wordIds != null)
+            query = query.Where(u => wordIds.Contains(u.WordId));
+
+        var cards = await query.Select(u => new { u.WordId, u.ReadingIndex, u.State, u.Due, u.LastReview })
+                               .ToListAsync();
 
         var result = new Dictionary<(int WordId, byte ReadingIndex), KnownCardSnapshot>();
         foreach (var c in cards)

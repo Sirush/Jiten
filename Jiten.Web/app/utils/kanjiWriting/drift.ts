@@ -1,13 +1,11 @@
 import { resample, type Point, type Stroke } from './geometry';
+import { WRITING_TOLERANCE } from './tolerance';
 
-export interface DrawingFit {
+interface DrawingFit {
   scale: number;
   from: Point;
   to: Point;
 }
-
-const MIN_SCALE = 0.6;
-const MAX_SCALE = 1.7;
 
 /** Least-squares translation and uniform scale taking the strokes drawn so far onto the reference strokes they matched. */
 export function fitDrawing(drawn: Stroke[], reference: Stroke[]): DrawingFit | null {
@@ -37,7 +35,7 @@ export function fitDrawing(drawn: Stroke[], reference: Stroke[]): DrawingFit | n
     spread += fx * fx + fy * fy;
   }
 
-  const scale = spread < 1e-6 ? 1 : Math.min(MAX_SCALE, Math.max(MIN_SCALE, cross / spread));
+  const scale = spread < 1e-6 ? 1 : Math.min(WRITING_TOLERANCE.strict.maxFitScale, Math.max(WRITING_TOLERANCE.strict.minFitScale, cross / spread));
   return { scale, from: fromMean, to: toMean };
 }
 

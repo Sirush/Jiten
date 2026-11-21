@@ -1280,16 +1280,50 @@ export interface KanjiWritingWord {
   gloss: string | null;
 }
 
-export interface KanjiWritingVariant {
-  name: string;
+export interface KanjiWritingWordPage {
+  items: KanjiWritingWordItem[];
+  nextOffset?: number | null;
+}
+
+export interface KanjiWritingWordItem {
+  wordId: number;
+  readingIndex: number;
+  text: string;
+  reading: string;
+  gloss: string | null;
+  /** Every kanji of the word in writing order; `index` is its UTF-16 position in `text`. */
+  kanji: { character: string; index: number }[];
+}
+
+export interface KanjiWritingSentence {
+  sentenceId: number;
+  text: string;
+  /** UTF-16 span in `text` of the word as it is inflected there. */
+  wordStart: number;
+  wordLength: number;
+  /** That span in kana. */
+  reading: string;
+}
+
+export interface KanjiWritingDeck {
+  deckId: number;
+  originalTitle: string;
+  romajiTitle: string | null;
+  englishTitle: string | null;
+}
+
+/** KanjiVG stroke paths with the stroke type of each. */
+export interface KanjiStrokeSource {
   paths: string[];
   strokeTypes: string[];
 }
 
-export interface KanjiWritingConfusable {
+export interface KanjiWritingVariant extends KanjiStrokeSource {
+  name: string;
+}
+
+export interface KanjiWritingConfusable extends KanjiStrokeSource {
   character: string;
-  paths: string[];
-  strokeTypes: string[];
 }
 
 export interface KanjiWritingPrompt {
@@ -1297,7 +1331,7 @@ export interface KanjiWritingPrompt {
   meanings: string[];
   onReadings: string[];
   kunReadings: string[];
-  reference: KanjiStrokes & { strokeTypes: string[] };
+  reference: KanjiStrokes & KanjiStrokeSource;
   variants: KanjiWritingVariant[];
   confusables: KanjiWritingConfusable[];
   exampleWord: KanjiWritingWord | null;

@@ -3,17 +3,22 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Jiten.Api.Controllers;
+using Jiten.Api.Dtos;
+using Jiten.Api.Helpers;
 using Jiten.Api.Services;
 using Jiten.Core;
 using Jiten.Core.Data;
+using Jiten.Core.Data.FSRS;
 using Jiten.Core.Data.JMDict;
+using Jiten.Core.Data.User;
 using Jiten.Parser.Tests.Integration.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Jiten.Parser.Tests.Integration;
 
-// Dictionary tables outlive ResetDatabaseAsync and the prompts endpoint is response-cached, so each test uses its own kanji and word ids.
+/// <summary>Dictionary tables outlive ResetDatabaseAsync and the prompts endpoint is response-cached, so each test uses its own kanji and word ids.</summary>
 public class KanjiWritingTests(JitenWebApplicationFactory factory)
     : IClassFixture<JitenWebApplicationFactory>, IAsyncLifetime
 {
@@ -23,7 +28,9 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
     {
         await factory.ResetDatabaseAsync();
         using var scope = factory.Services.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<UserDbContext>().UserKanjiGrids.ExecuteDeleteAsync();
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        await userDb.UserKanjiGrids.ExecuteDeleteAsync();
+        await userDb.FsrsCards.ExecuteDeleteAsync();
         scope.ServiceProvider.GetRequiredService<IKanjiConfusableService>().Invalidate();
         var knowledge = scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>();
         knowledge.InvalidateAnchorWords();
@@ -228,5 +235,273 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
         var known = await response.Content.ReadFromJsonAsync<List<string>>();
 
         known.Should().Equal("林", "森");
+    }
+
+    private static ExampleSentence Sentence(int deckId, string text, int wordId, string surface)
+    {
+        var tokens = new[]
+                     {
+                         new SentenceToken(wordId, 0, (byte)text.IndexOf(surface, StringComparison.Ordinal), (byte)surface.Length, IsTarget: true,
+                                           IsFunctionWord: false)
+                     };
+        return new ExampleSentence
+               {
+                   DeckId = deckId, Text = text, Difficulty = 1, Tokens = ExampleSentenceTokens.Encode(tokens),
+                   WordKeys = ExampleSentenceTokens.WordKeys(tokens, 0)
+               };
+    }
+
+    private async Task<int> SeedDeck(string title, params int[] wordIds)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+        var deck = new Deck { OriginalTitle = title, MediaType = MediaType.Novel };
+        db.Decks.Add(deck);
+        await db.SaveChangesAsync();
+        foreach (var wordId in wordIds)
+            db.DeckWords.Add(new DeckWord { DeckId = deck.DeckId, WordId = wordId, ReadingIndex = 0, Occurrences = 1 });
+        await db.SaveChangesAsync();
+        return deck.DeckId;
+    }
+
+    private async Task SeedCards(FsrsState state, params int[] wordIds)
+    {
+        using var scope = factory.Services.CreateScope();
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        foreach (var wordId in wordIds)
+        {
+            userDb.FsrsCards.Add(new FsrsCard(TestUsers.UserA, wordId, 0, state: state, stability: 4, difficulty: 5,
+                                              due: DateTime.UtcNow.AddDays(1), lastReview: state == FsrsState.New ? null : DateTime.UtcNow.AddDays(-3)));
+        }
+
+        await userDb.SaveChangesAsync();
+    }
+
+    private async Task<List<JsonElement>> GetList(string url, string? userId = TestUsers.UserA)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (userId != null)
+            request.WithUser(userId);
+        var response = await _client.SendAsync(request);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return (await response.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray().ToList();
+    }
+
+    private async Task<(List<JsonElement> Items, int? NextOffset)> GetWordPage(string url)
+    {
+        var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, url).WithUser(TestUsers.UserA));
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var page = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var hasNext = page.TryGetProperty("nextOffset", out var next) && next.ValueKind == JsonValueKind.Number;
+        return (page.GetProperty("items").EnumerateArray().ToList(), hasNext ? next.GetInt32() : null);
+    }
+
+    [Fact]
+    public async Task Words_Known_RequireAuth_AndReturnLearnedWordsWhoseKanjiAllHaveStrokes()
+    {
+        await Seed(db =>
+        {
+            db.Kanjis.AddRange(Kanji("学", ["study"]), Kanji("校", ["school"]), Kanji("病", ["ill"]), Kanji("檸", ["lemon"]));
+            db.KanjiStrokes.AddRange(Strokes("学"), Strokes("校"), Strokes("病"));
+            AddWord(db, 7201, "学校", "学[がっ]校[こう]", "school", 300, "学", "校");
+            AddWord(db, 7202, "お学び", "お学[まな]び", "learning", 800, "学");
+            AddWord(db, 7203, "りんご", "りんご", "apple", 100);
+            AddWord(db, 7204, "檸病", "檸[れい]病[びょう]", "made up", 9000, "檸", "病");
+            AddWord(db, 7205, "校", "校[こう]", "proof", 5000, "校");
+        });
+        await SeedCards(FsrsState.Review, 7201, 7202, 7203, 7204);
+        await SeedCards(FsrsState.New, 7205);
+
+        (await _client.GetAsync("/api/kanji/writing/words")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        var (words, nextOffset) = await GetWordPage("/api/kanji/writing/words?count=50&order=frequency");
+
+        nextOffset.Should().BeNull();
+        words.Select(w => w.GetProperty("wordId").GetInt32()).Should().Equal(7201, 7202);
+        var school = words[0];
+        school.GetProperty("text").GetString().Should().Be("学校");
+        school.GetProperty("reading").GetString().Should().Be("がっこう");
+        school.GetProperty("gloss").GetString().Should().Be("school");
+        school.GetProperty("kanji").EnumerateArray().Select(k => (k.GetProperty("character").GetString(), k.GetProperty("index").GetInt32()))
+              .Should().Equal(("学", 0), ("校", 1));
+        words[1].GetProperty("kanji").EnumerateArray().Select(k => k.GetProperty("index").GetInt32()).Should().Equal(1);
+
+        var (first, afterFirst) = await GetWordPage("/api/kanji/writing/words?count=1&order=frequency");
+        first.Select(w => w.GetProperty("wordId").GetInt32()).Should().Equal(7201);
+        afterFirst.Should().NotBeNull();
+
+        var (second, afterSecond) = await GetWordPage($"/api/kanji/writing/words?count=1&order=frequency&offset={afterFirst}");
+        second.Select(w => w.GetProperty("wordId").GetInt32()).Should().Equal(7202);
+        afterSecond.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Words_RandomPagesWithOneSeed_NeverRepeatAWord()
+    {
+        await Seed(db =>
+        {
+            db.Kanjis.Add(Kanji("木", ["tree"]));
+            db.KanjiStrokes.Add(Strokes("木"));
+            for (var i = 0; i < 12; i++)
+                AddWord(db, 7240 + i, $"木{(char)('あ' + i)}", $"木[き]{(char)('あ' + i)}", "tree", 100 + i, "木");
+        });
+        await SeedCards(FsrsState.Review, Enumerable.Range(7240, 12).ToArray());
+
+        var seen = new List<int>();
+        int? offset = 0;
+        while (offset != null)
+        {
+            var (items, next) = await GetWordPage($"/api/kanji/writing/words?count=5&seed=42&offset={offset}");
+            seen.AddRange(items.Select(w => w.GetProperty("wordId").GetInt32()));
+            offset = next;
+        }
+
+        seen.Should().OnlyHaveUniqueItems().And.Contain(Enumerable.Range(7240, 12));
+    }
+
+    [Fact]
+    public async Task Words_Deck_AreLimitedToLearnedWords_UnlessUnknownOnesAreIncluded()
+    {
+        await Seed(db =>
+        {
+            db.Kanjis.AddRange(Kanji("海", ["sea"]), Kanji("山", ["mountain"]));
+            db.KanjiStrokes.AddRange(Strokes("海"), Strokes("山"));
+            AddWord(db, 7211, "海", "海[うみ]", "sea", 400, "海");
+            AddWord(db, 7212, "山", "山[やま]", "mountain", 200, "山");
+            AddWord(db, 7213, "海山", "海[うみ]山[やま]", "sea and mountains", 9000, "海", "山");
+        });
+        var deckId = await SeedDeck("Deck", 7211, 7212);
+        await SeedCards(FsrsState.Review, 7211, 7213);
+
+        var (learned, _) = await GetWordPage($"/api/kanji/writing/words?source=deck&deckId={deckId}");
+        var (all, _) = await GetWordPage($"/api/kanji/writing/words?source=deck&deckId={deckId}&includeUnknown=true&order=frequency");
+
+        learned.Select(w => w.GetProperty("wordId").GetInt32()).Should().Equal(7211);
+        all.Select(w => w.GetProperty("wordId").GetInt32()).Should().Equal(7212, 7211);
+
+        var missingDeck = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/kanji/writing/words?source=deck").WithUser(TestUsers.UserA));
+        missingDeck.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Words_CountAFormCoveredByALearnedForm_AsLearned()
+    {
+        static JmDictWordDerivation SaNominal(int baseWordId, int derivedWordId) =>
+            new()
+            {
+                BaseWordId = baseWordId, BaseReadingIndex = 0, DerivedWordId = derivedWordId, DerivedReadingIndex = 0,
+                Category = DerivationCategory.SaNominal, Direction = DerivationDirection.Bidirectional,
+                Source = DerivationSource.RuleGenerated
+            };
+
+        await Seed(db =>
+        {
+            db.Kanjis.AddRange(Kanji("強", ["strong"]), Kanji("弱", ["weak"]));
+            db.KanjiStrokes.AddRange(Strokes("強"), Strokes("弱"));
+            AddWord(db, 7261, "強い", "強[つよ]い", "strong", 100, "強");
+            AddWord(db, 7262, "強さ", "強[つよ]さ", "strength", 200, "強");
+            AddWord(db, 7263, "弱い", "弱[よわ]い", "weak", 300, "弱");
+            AddWord(db, 7264, "弱さ", "弱[よわ]さ", "weakness", 400, "弱");
+            db.WordDerivations.AddRange(SaNominal(7261, 7262), SaNominal(7263, 7264));
+        });
+        using (var scope = factory.Services.CreateScope())
+        {
+            scope.ServiceProvider.GetRequiredService<IDerivationLinkCache>().Reload();
+            DerivationSettingsHelper.Invalidate(scope.ServiceProvider.GetRequiredService<IMemoryCache>(), TestUsers.UserA);
+        }
+
+        var settings = new HttpRequestMessage(HttpMethod.Put, "/api/srs/study-settings")
+                       .WithUser(TestUsers.UserA)
+                       .WithJsonContent(new StudySettingsDto { DerivationalRedundancyCategories = ["sa_i_adj"] });
+        (await _client.SendAsync(settings)).EnsureSuccessStatusCode();
+
+        var deckId = await SeedDeck("Derived", 7262, 7264);
+        await SeedCards(FsrsState.Review, 7261);
+        await SeedCards(FsrsState.New, 7263);
+
+        var (known, _) = await GetWordPage("/api/kanji/writing/words?count=50&order=frequency");
+        var (fromDeck, _) = await GetWordPage($"/api/kanji/writing/words?source=deck&deckId={deckId}");
+
+        known.Select(w => w.GetProperty("wordId").GetInt32()).Should().Equal(7261, 7262);
+        fromDeck.Select(w => w.GetProperty("wordId").GetInt32()).Should().Equal(7262);
+    }
+
+    [Fact]
+    public async Task Sentences_GiveTheInflectedReading_AndLeaveOutSentencesThatShowTheAnswerOrRunLong()
+    {
+        await Seed(db =>
+        {
+            db.Kanjis.Add(Kanji("食", ["eat"]));
+            AddWord(db, 7221, "食べる", "食[た]べる", "to eat", 50, "食");
+        });
+        var deckId = await SeedDeck("Novel");
+        long keptId = 0;
+        await Seed(db =>
+        {
+            var kept = Sentence(deckId, "\u3000昨日はパンを食べた。", 7221, "食べた");
+            db.ExampleSentences.AddRange(
+                kept,
+                Sentence(deckId, "食事の前に少し食べた。", 7221, "食べた"),
+                Sentence(deckId, "朝から晩まで何も口にしていなかったので、家に帰ってからすぐに冷蔵庫にあったものを山ほど食べた。", 7221, "食べた"),
+                Sentence(deckId, "食べた。", 7221, "食べた"));
+            db.SaveChanges();
+            keptId = kept.SentenceId;
+        });
+
+        var sentences = await GetList("/api/kanji/writing/sentences?wordId=7221&readingIndex=0&kanji=食", userId: null);
+
+        sentences.Should().HaveCount(1);
+        sentences[0].GetProperty("text").GetString().Should().Be("昨日はパンを食べた。");
+        sentences[0].GetProperty("wordStart").GetInt32().Should().Be(6);
+        sentences[0].GetProperty("wordLength").GetInt32().Should().Be(3);
+        sentences[0].GetProperty("reading").GetString().Should().Be("たべた");
+
+        (await GetList($"/api/kanji/writing/sentences?wordId=7221&readingIndex=0&kanji=食&exclude={keptId}", userId: null)).Should().BeEmpty();
+        (await GetList("/api/kanji/writing/sentences?wordId=7229&readingIndex=0", userId: null)).Should().BeEmpty();
+        (await _client.GetAsync("/api/kanji/writing/sentences?wordId=7221&readingIndex=0&exclude=abc")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Sentences_FromTheDeck_ComeFirst()
+    {
+        await Seed(db =>
+        {
+            db.Kanjis.Add(Kanji("飲", ["drink"]));
+            AddWord(db, 7231, "飲む", "飲[の]む", "to drink", 60, "飲");
+        });
+        var other = await SeedDeck("Other", 7231);
+        var mine = await SeedDeck("Mine", 7231);
+        await Seed(db => db.ExampleSentences.AddRange(Sentence(other, "毎朝コーヒーを飲む。", 7231, "飲む"),
+                                                      Sentence(other, "夜はお茶を飲む。", 7231, "飲む"),
+                                                      Sentence(mine, "水をたくさん飲む。", 7231, "飲む")));
+
+        var sentences = await GetList($"/api/kanji/writing/sentences?wordId=7231&readingIndex=0&kanji=飲&deckId={mine}", userId: null);
+
+        sentences.Should().HaveCount(3);
+        sentences[0].GetProperty("text").GetString().Should().Be("水をたくさん飲む。");
+        sentences[0].GetProperty("reading").GetString().Should().Be("のむ");
+    }
+
+    [Fact]
+    public async Task Decks_ListTheMediaDecksOfTheUsersStudyDecks()
+    {
+        var studied = await SeedDeck("Studied");
+        await SeedDeck("Not studied");
+        using (var scope = factory.Services.CreateScope())
+        {
+            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+            userDb.UserStudyDecks.AddRange(
+                new UserStudyDeck { UserId = TestUsers.UserA, DeckType = StudyDeckType.MediaDeck, DeckId = studied, Name = "Studied", IsActive = true },
+                new UserStudyDeck { UserId = TestUsers.UserA, DeckType = StudyDeckType.StaticWordList, Name = "Static", IsActive = true });
+            await userDb.SaveChangesAsync();
+        }
+
+        (await _client.GetAsync("/api/kanji/writing/decks")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        var decks = await GetList("/api/kanji/writing/decks");
+
+        decks.Should().HaveCount(1);
+        decks[0].GetProperty("deckId").GetInt32().Should().Be(studied);
+        decks[0].GetProperty("originalTitle").GetString().Should().Be("Studied");
     }
 }

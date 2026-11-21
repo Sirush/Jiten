@@ -1,13 +1,13 @@
 <script setup lang="ts">
-  import { countOutcomes, itemOutcome, type ItemResult, type WritingOutcome } from '~/utils/kanjiWriting/session';
+  import { countOutcomes, itemOutcome, OUTCOMES, passedCount, type ItemResult, type WritingOutcome } from '~/utils/kanjiWriting/session';
 
   const props = defineProps<{ results: ItemResult[] }>();
   const emit = defineEmits<{ retry: []; restart: [] }>();
 
-  const TILES: Record<WritingOutcome, { label: string; icon: string; cls: string }> = {
-    perfect: { label: 'Perfect', icon: 'pi pi-check-circle', cls: 'border-green-600 text-green-800 dark:border-green-500 dark:text-green-300' },
-    pass: { label: 'Pass', icon: 'pi pi-check', cls: 'border-amber-600 text-amber-800 dark:border-amber-500 dark:text-amber-300' },
-    fail: { label: 'Fail', icon: 'pi pi-times', cls: 'border-red-600 text-red-800 dark:border-red-500 dark:text-red-300' },
+  const TILE_COLOURS: Record<WritingOutcome, string> = {
+    perfect: 'border-green-600 text-green-800 dark:border-green-500 dark:text-green-300',
+    pass: 'border-amber-600 text-amber-800 dark:border-amber-500 dark:text-amber-300',
+    fail: 'border-red-600 text-red-800 dark:border-red-500 dark:text-red-300',
   };
   const ORDER: WritingOutcome[] = ['perfect', 'pass', 'fail'];
 
@@ -24,7 +24,7 @@
   <div class="flex flex-col gap-5">
     <div>
       <h2 class="m-0 text-xl font-semibold">Set complete</h2>
-      <p class="m-0 text-sm text-surface-600 dark:text-surface-300">{{ counts.perfect + counts.pass }} of {{ results.length }} written correctly</p>
+      <p class="m-0 text-sm text-surface-600 dark:text-surface-300">{{ passedCount(results) }} of {{ results.length }} written correctly</p>
     </div>
 
     <dl class="m-0 flex flex-wrap gap-x-6 gap-y-1">
@@ -39,12 +39,12 @@
         v-for="tile in tiles"
         :key="tile.key"
         class="flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md border-2 px-2 text-xl"
-        :class="TILES[tile.outcome].cls"
-        :title="TILES[tile.outcome].label"
+        :class="TILE_COLOURS[tile.outcome]"
+        :title="OUTCOMES[tile.outcome].label"
       >
-        <i :class="TILES[tile.outcome].icon" class="text-xs" aria-hidden="true" />
+        <i :class="OUTCOMES[tile.outcome].icon" class="text-xs" aria-hidden="true" />
         <span lang="ja">{{ tile.text }}</span>
-        <span class="sr-only">, {{ TILES[tile.outcome].label }}</span>
+        <span class="sr-only">, {{ OUTCOMES[tile.outcome].label }}</span>
       </li>
     </ul>
 

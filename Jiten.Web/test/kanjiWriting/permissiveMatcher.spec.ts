@@ -2,12 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { assignRows } from '../../app/utils/kanjiWriting/assignment';
 import { joinStrokes, reverseStroke, type Stroke } from '../../app/utils/kanjiWriting/geometry';
 import { confusableOfAccepted, gradeDrawing, matchErrors } from '../../app/utils/kanjiWriting/permissiveMatcher';
-import { buildConfusables, buildReferences, type ConfusableReference, type WritingReference } from '../../app/utils/kanjiWriting/reference';
-import { fixtureKanji, kanji, strokesOf, transformed } from './fixture';
+import { buildConfusables, type ConfusableReference } from '../../app/utils/kanjiWriting/reference';
+import { fixtureKanji, kanji, referencesOf, strokesOf, transformed } from './fixture';
 
 const LOOK_ALIKES = ['土士', '未末', '千干', '人入', '己已巳', '刀力', '午牛', '天夫', '失矢', '日曰', '玉王', '大犬太', '白百'];
-
-const referencesOf = (character: string): WritingReference[] => buildReferences(kanji(character), kanji(character).variants);
 
 const confusablesOf = (character: string): ConfusableReference[] =>
   buildConfusables(

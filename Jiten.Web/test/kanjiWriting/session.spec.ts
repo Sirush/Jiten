@@ -1,16 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import type { KanjiWritingPrompt } from '../../app/types';
 import {
+  blankedKanji,
+  boxResult,
   chunk,
   countOutcomes,
+  firstAttempts,
   itemOutcome,
   kanjiItem,
+  kanjiToLearn,
+  nextOpenBox,
   parseKanjiList,
-  permissiveErrorKinds,
+  passedCount,
   permissiveOutcome,
   pickCharacters,
+  RETRY_GAP,
   strictOutcome,
   strokeNumbers,
+  withRetry,
+  wordItem,
   wordSegments,
   worstOutcome,
   type BoxResult,
@@ -33,7 +41,7 @@ const prompt = (character: string, word: KanjiWritingPrompt['exampleWord']): Kan
 
 const verdict = (match: Partial<DrawingMatch>, confusable: string | null = null): PermissiveVerdict => {
   const full: DrawingMatch = {
-    reference: { name: null, paths: [], strokes: [], strokeTypes: [] },
+    reference: { name: null, paths: [], strokes: [], strokeTypes: [], modelStrokes: [] },
     missing: [],
     misplaced: [],
     extra: [],
@@ -48,23 +56,9 @@ const verdict = (match: Partial<DrawingMatch>, confusable: string | null = null)
   return { match: full, confusable, passed: full.missing.length + full.misplaced.length + full.extra.length === 0 && confusable === null };
 };
 
-const box = (character: string, outcome: WritingOutcome): BoxResult => ({
-  character,
-  mode: 'strict',
-  outcome,
-  mistakes: 0,
-  hintsUsed: 0,
-  errorKinds: [],
-  revealed: false,
-  alternative: null,
-  confusable: null,
-  shape: null,
-  ink: [],
-});
-
 const result = (item: WritingItem, outcomes: WritingOutcome[], overridden = false): ItemResult => ({
   item,
-  boxes: outcomes.map((o, i) => box(item.boxes[i]?.character ?? '字', o)),
+  boxes: outcomes.map((o, i) => boxResult(item.boxes[i]?.character ?? '字', o)),
   overridden,
 });
 
@@ -123,11 +117,9 @@ describe('outcomes', () => {
 
     expect(itemOutcome(result(item, ['fail'], true))).toBe('pass');
     expect(itemOutcome(result(item, ['perfect'], true))).toBe('perfect');
-    expect(countOutcomes([result(item, ['fail'], true), result(item, ['fail']), result(item, ['perfect'])])).toEqual({
-      perfect: 1,
-      pass: 1,
-      fail: 1,
-    });
+    const results = [result(item, ['fail'], true), result(item, ['fail']), result(item, ['perfect'])];
+    expect(countOutcomes(results)).toEqual({ perfect: 1, pass: 1, fail: 1 });
+    expect(passedCount(results)).toBe(2);
   });
 });
 
@@ -139,9 +131,7 @@ describe('kanji sources', () => {
 
   it('takes the first kanji in source order, or a shuffled draw', () => {
     const source = ['一', '二', '三', '四', '五'];
-    const cycle = [0.9, 0.1, 0.5, 0.3];
-    let call = 0;
-    const picked = pickCharacters(source, 3, 'random', () => cycle[call++ % cycle.length]!);
+    const picked = pickCharacters(source, 3, 'random');
 
     expect(pickCharacters(source, 3, 'source')).toEqual(['一', '二', '三']);
     expect(pickCharacters(source, 9, 'source')).toEqual(source);
@@ -173,16 +163,6 @@ describe('permissive outcome', () => {
     expect(permissiveOutcome(verdict({}, '\u672b'))).toBe('fail');
   });
 
-  it('lists every kind of error found', () => {
-    expect(permissiveErrorKinds(verdict({ missing: [4], outOfOrder: [1, 2], joined: [0, 1] }, '\u738b'))).toEqual([
-      'missing',
-      'merged',
-      'wrongOrder',
-      'confusable',
-    ]);
-    expect(permissiveErrorKinds(verdict({}))).toEqual([]);
-  });
-
   it('fails a strict attempt that adds up to a look-alike', () => {
     expect(strictOutcome(0, 0, false, '\u672b')).toBe('fail');
     expect(strictOutcome(0, 0, false, null)).toBe('perfect');
@@ -194,5 +174,100 @@ describe('stroke numbers', () => {
     expect(strokeNumbers([2])).toBe('3');
     expect(strokeNumbers([2, 3])).toBe('3 and 4');
     expect(strokeNumbers([1, 2, 3])).toBe('2, 3, and 4');
+  });
+});
+
+describe('word items', () => {
+  const item = wordItem({
+    wordId: 7,
+    readingIndex: 1,
+    text: '人々の人',
+    reading: 'ひとびとのひと',
+    gloss: 'people',
+    kanji: [
+      { character: '人', index: 0 },
+      { character: '人', index: 3 },
+    ],
+  });
+
+  it('gives a word one box per kanji', () => {
+    expect(item.key).toBe('7:1');
+    expect(item.boxes).toEqual([
+      { character: '人', indexInWord: 0 },
+      { character: '人', indexInWord: 3 },
+    ]);
+    expect(wordSegments(item)).toEqual([{ box: 0 }, { text: '々の' }, { box: 1 }]);
+  });
+
+  it('lists each blanked kanji once', () => {
+    expect(blankedKanji(item)).toBe('人');
+  });
+
+  it('finds the first box still to write, so a rewritten box is followed by the one left open', () => {
+    const done = { character: '人' } as BoxResult;
+
+    expect(nextOpenBox(3, [])).toBe(0);
+    expect(nextOpenBox(3, [done, undefined, done])).toBe(1);
+    expect(nextOpenBox(3, [done, done, done])).toBe(-1);
+  });
+});
+
+describe('set flow', () => {
+  const item = (key: string): WritingItem => ({ key, word: null, boxes: [{ character: key, indexInWord: -1 }] });
+  const set = ['一', '二', '三', '四', '五', '六', '七'].map(item);
+  const keys = (items: WritingItem[]) => items.map((i) => (i.retry ? `${i.key}*` : i.key)).join('');
+
+  it('brings a missed item back four items later', () => {
+    expect(keys(withRetry(set, 0))).toBe('一二三四五一*六七');
+    expect(RETRY_GAP).toBe(4);
+  });
+
+  it('puts it at the end when fewer items remain', () => {
+    expect(keys(withRetry(set, 4))).toBe('一二三四五六七五*');
+    expect(keys(withRetry(set, 6))).toBe('一二三四五六七七*');
+  });
+
+  it('never brings a retry back a second time', () => {
+    const once = withRetry(set, 6);
+
+    expect(withRetry(once, 7)).toBe(once);
+  });
+
+  it('scores a set on first attempts only', () => {
+    const first: ItemResult = { item: set[0]!, boxes: [boxResult('一', 'fail')], overridden: false };
+    const again: ItemResult = { item: { ...set[0]!, retry: true }, boxes: [boxResult('一', 'pass')], overridden: false };
+
+    expect(firstAttempts([first, again])).toEqual([first]);
+    expect(countOutcomes(firstAttempts([first, again]))).toEqual({ perfect: 0, pass: 0, fail: 1 });
+  });
+
+  it('builds a result with nothing to note unless details say otherwise', () => {
+    expect(boxResult('一', 'pass')).toEqual({
+      character: '一',
+      outcome: 'pass',
+      mistakes: 0,
+      hintsUsed: 0,
+      revealed: false,
+      alternative: null,
+      confusable: null,
+      shape: null,
+      ink: [],
+    });
+    expect(boxResult('一', 'fail', { revealed: true, mistakes: 2 })).toMatchObject({ outcome: 'fail', revealed: true, mistakes: 2, hintsUsed: 0 });
+  });
+
+  it('lists the kanji of an item that were not learned yet, once each', () => {
+    const word: WritingItem = {
+      key: 'w',
+      word: null,
+      boxes: [
+        { character: '人', indexInWord: 0 },
+        { character: '間', indexInWord: 1 },
+        { character: '人', indexInWord: 2 },
+      ],
+    };
+
+    expect(kanjiToLearn(word, new Set())).toEqual(['人', '間']);
+    expect(kanjiToLearn(word, new Set(['人']))).toEqual(['間']);
   });
 });

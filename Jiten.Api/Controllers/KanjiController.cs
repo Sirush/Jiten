@@ -38,20 +38,11 @@ public class KanjiController(JitenDbContext context) : ControllerBase
         if (kanji == null)
             return Results.NotFound();
 
-        // Top 20 words selected in SQL via join + PostgreSQL array indexing
-        var topWordData = await context.WordKanjis
-                                        .AsNoTracking()
-                                        .Where(wk => wk.KanjiCharacter == character)
-                                        .Select(wk => new { wk.WordId, wk.ReadingIndex })
-                                        .Distinct()
-                                        .Join(context.WordFormFrequencies.AsNoTracking(),
-                                              wk => new { wk.WordId, ReadingIndex = (short)wk.ReadingIndex },
-                                              wff => new { wff.WordId, wff.ReadingIndex },
-                                              (wk, wff) => new { wk.WordId, wk.ReadingIndex, Rank = (int?)wff.FrequencyRank })
-                                        .Where(x => x.Rank > 0)
-                                        .OrderBy(x => x.Rank)
-                                        .Take(20)
-                                        .ToListAsync();
+        var topWordData = await KanjiWordRanking.RankedWords(context, [character])
+                                                .OrderBy(x => x.FrequencyRank)
+                                                .Take(20)
+                                                .Select(x => new { x.WordId, x.ReadingIndex, Rank = x.FrequencyRank })
+                                                .ToListAsync();
 
         var topWordIds = topWordData.Select(x => x.WordId).Distinct().ToList();
         var words = await context.JMDictWords
@@ -67,13 +58,13 @@ public class KanjiController(JitenDbContext context) : ControllerBase
                        .Select(x =>
                        {
                            var word = words[x.WordId];
-                           var form = forms.GetValueOrDefault((x.WordId, (short)x.ReadingIndex));
+                           var form = forms.GetValueOrDefault((x.WordId, x.ReadingIndex));
                            var mainDefinition = word.Definitions.FirstOrDefault()?.EnglishMeanings.FirstOrDefault();
                            return new WordSummaryDto
                                   {
                                       WordId = x.WordId, ReadingIndex = (byte)x.ReadingIndex, Reading = form?.Text ?? "",
                                       ReadingFurigana = form?.RubyText ?? "", MainDefinition = mainDefinition,
-                                      FrequencyRank = x.Rank!.Value
+                                      FrequencyRank = x.Rank
                                   };
                        })
                        .ToList();
@@ -298,11 +289,8 @@ public class KanjiController(JitenDbContext context) : ControllerBase
     [ResponseCache(Duration = 3600, VaryByQueryKeys = ["characters"])]
     public async Task<IResult> GetStrokes([FromQuery] string characters = "")
     {
-        var requested = new List<string>();
-        var elements = System.Globalization.StringInfo.GetTextElementEnumerator(characters);
-        while (elements.MoveNext() && requested.Count <= MaxStrokeCharacters)
-            requested.Add(elements.GetTextElement());
-        if (requested.Count > MaxStrokeCharacters)
+        var requested = TextElementHelper.SplitCapped(characters, MaxStrokeCharacters);
+        if (requested == null)
             return Results.BadRequest(new { message = $"Ask for up to {MaxStrokeCharacters} characters." });
 
         var distinct = requested.Distinct().ToList();

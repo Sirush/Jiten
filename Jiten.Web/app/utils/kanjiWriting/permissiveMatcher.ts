@@ -1,9 +1,9 @@
 import { assignRows } from './assignment';
-import { centroid, distance, distanceToStroke, resample, reverseStroke, strokeLength, type Stroke } from './geometry';
+import { distance, joinStrokes, reverseStroke, type Stroke } from './geometry';
 import { normaliseDrawing } from './normalise';
 import type { ConfusableReference, WritingReference } from './reference';
-import { acceptsTap, directionCosine, isTap, strokeDistance } from './strokeDistance';
-import { WRITING_TOLERANCE, type WritingTolerance } from './tolerance';
+import { acceptsTap, directionCosine, dotOffset, isDotInk, isTap, lineTotal, meanNearest } from './strokeDistance';
+import { WRITING_TOLERANCE } from './tolerance';
 
 /** How a finished drawing lines up with one reference, whatever the order and direction of its strokes. */
 export interface DrawingMatch {
@@ -24,7 +24,7 @@ export interface DrawingMatch {
   outOfOrder: number[];
   /** Mean distance of the covered strokes; Infinity when none is covered. */
   distance: number;
-  /** Two-way distance summed over the covered strokes. Noise on the strokes two look-alikes share cancels out when totals are compared. */
+  /** Distance summed over the covered strokes, a joined pair counting once. Noise on the strokes two look-alikes share cancels out when totals are compared. */
   totalFit: number;
 }
 
@@ -38,85 +38,80 @@ export interface PermissiveVerdict {
 interface Cover {
   inputs: number[];
   cost: number;
-  fit: number;
 }
 
-const UNMATCHED_COST_FACTOR = 3;
-const DOT_INK_SLACK = 1.5;
-const ORDER_NOTE_COST = 0.5;
+interface LineCost {
+  cost: number;
+  reversed: boolean;
+}
+
+const tolerance = WRITING_TOLERANCE.permissive;
+const NO_FIT: LineCost = { cost: Infinity, reversed: false };
 
 export function matchErrors(match: DrawingMatch): number {
   return match.missing.length + match.misplaced.length + match.extra.length;
 }
 
-function meanNearest(from: Stroke, to: Stroke): number {
-  const points = resample(from);
-  return points.reduce((sum, p) => sum + distanceToStroke(p, to), 0) / points.length;
-}
-
-function lineCost(input: Stroke, target: Stroke, tolerance: WritingTolerance): { cost: number; reversed: boolean } {
-  if (tolerance.nearestWeight * meanNearest(input, target) > tolerance.maxStrokeDistance) return { cost: Infinity, reversed: false };
-  const forwards = strokeDistance(input, target, tolerance).total;
-  const backwards = strokeDistance(reverseStroke(input), target, tolerance).total;
+/** The cheaper of the two directions; a cost above `ceiling` comes back as Infinity, since no caller tells such costs apart. */
+function lineCost(input: Stroke, target: Stroke, ceiling: number): LineCost {
+  if (tolerance.nearestWeight * meanNearest(input, target) > tolerance.maxStrokeDistance) return NO_FIT;
+  const forwards = lineTotal(input, target, tolerance, ceiling, false);
+  const backwards = lineTotal(input, target, tolerance, Math.min(ceiling, forwards), true);
   return backwards < forwards ? { cost: backwards, reversed: true } : { cost: forwards, reversed: false };
 }
 
-/** A dot is judged on where it lands: learners tap it, flick it or pull it in any direction. */
-function strokeCost(input: Stroke, target: Stroke, strokeType: string, tolerance: WritingTolerance): { cost: number; reversed: boolean } {
-  const dot = acceptsTap(target, strokeType, tolerance);
-  if (isTap(input, tolerance)) {
-    const offset = distanceToStroke(centroid([input]), target);
-    return { cost: dot && offset <= tolerance.tapMaxDistance ? offset : Infinity, reversed: false };
-  }
-  if (dot && strokeLength(input) <= tolerance.dotMaxLength * DOT_INK_SLACK) {
-    const offset = distance(centroid([input]), centroid([target]));
-    if (offset <= tolerance.tapMaxDistance) return { cost: offset, reversed: false };
-  }
-  return lineCost(input, target, tolerance);
+function strokeCost(input: Stroke, target: Stroke, dot: boolean, ceiling: number): LineCost {
+  const offset = dot ? dotOffset(input, target, tolerance) : null;
+  if (offset !== null) return { cost: offset, reversed: false };
+  return isTap(input, tolerance) ? NO_FIT : lineCost(input, target, ceiling);
 }
 
-/** Unlike the matching cost, this counts ink the reference lacks and reference the ink lacks alike, so a stroke of the wrong length shows. */
-function exactFit(input: Stroke, target: Stroke): number {
-  const first = input[0]!;
-  const last = input[input.length - 1]!;
-  const start = target[0]!;
-  const end = target[target.length - 1]!;
-  const ends = Math.min(distance(first, start) + distance(last, end), distance(first, end) + distance(last, start)) / 2;
-  return meanNearest(input, target) + meanNearest(target, input) + ends;
-}
+/** The two strokes as one line through their nearest ends; null when those ends are further apart than joinMaxGap. */
+function joinNearestEnds(a: Stroke, b: Stroke): Stroke | null {
+  const aFirst = a[0]!;
+  const aLast = a[a.length - 1]!;
+  const bFirst = b[0]!;
+  const bLast = b[b.length - 1]!;
+  const gaps = [distance(aLast, bFirst), distance(aLast, bLast), distance(aFirst, bFirst), distance(aFirst, bLast)];
 
-function joinNearestEnds(a: Stroke, b: Stroke, maxGap: number): Stroke | null {
-  const candidates: [Stroke, Stroke][] = [
-    [a, b],
-    [a, reverseStroke(b)],
-    [reverseStroke(a), b],
-    [reverseStroke(a), reverseStroke(b)],
-  ];
-  let best: Stroke | null = null;
-  let bestGap = maxGap;
-  for (const [first, second] of candidates) {
-    const gap = distance(first[first.length - 1]!, second[0]!);
-    if (gap <= bestGap) {
-      bestGap = gap;
-      best = [...first, ...second];
+  let nearest = -1;
+  let bestGap = tolerance.joinMaxGap;
+  for (let i = 0; i < gaps.length; i++) {
+    if (gaps[i]! <= bestGap) {
+      bestGap = gaps[i]!;
+      nearest = i;
     }
   }
-  return best;
+  if (nearest < 0) return null;
+  return joinStrokes(nearest >= 2 ? reverseStroke(a) : a, nearest % 2 === 1 ? reverseStroke(b) : b);
 }
 
-export function matchDrawing(drawing: Stroke[], reference: WritingReference, tolerance: WritingTolerance = WRITING_TOLERANCE.permissive): DrawingMatch {
-  const inked = drawing.filter((s) => s.length > 0);
-  const inputs = normaliseDrawing(inked, reference.strokes);
+const joinedTargets = new WeakMap<WritingReference, Map<number, Stroke | null>>();
+
+/** Kept per reference: two reference strokes joined depend on nothing the learner drew. */
+function joinedTarget(reference: WritingReference, partner: number, j: number): Stroke | null {
+  let known = joinedTargets.get(reference);
+  if (!known) joinedTargets.set(reference, (known = new Map()));
+
+  const key = partner * reference.strokes.length + j;
+  let both = known.get(key);
+  if (both === undefined) known.set(key, (both = joinNearestEnds(reference.strokes[partner]!, reference.strokes[j]!)));
+  return both;
+}
+
+function matchDrawing(drawing: Stroke[], reference: WritingReference): DrawingMatch {
+  const inputs = normaliseDrawing(drawing, reference.strokes);
   const targets = reference.strokes;
   const limit = tolerance.maxStrokeDistance;
-  const isDot = (j: number) => acceptsTap(targets[j]!, reference.strokeTypes[j] ?? '', tolerance);
-  const isDotInk = (i: number) => strokeLength(inputs[i]!) <= tolerance.dotMaxLength * DOT_INK_SLACK;
+  const unmatched = limit * tolerance.unmatchedCostFactor;
+  const dots = targets.map((target, j) => acceptsTap(target, reference.strokeTypes[j] ?? '', tolerance));
+  const dotInk = inputs.map((input) => isDotInk(input, tolerance));
 
-  const costs = inputs.map((input) => targets.map((target, j) => strokeCost(input, target, reference.strokeTypes[j] ?? '', tolerance)));
+  const costs = inputs.map((input) => targets.map((target, j) => strokeCost(input, target, dots[j]!, unmatched)));
 
   const size = Math.max(inputs.length, targets.length);
   const matrix = Array.from({ length: size }, (_, i) =>
-    Array.from({ length: size }, (_, j) => (i < inputs.length && j < targets.length ? Math.min(costs[i]![j]!.cost, limit * UNMATCHED_COST_FACTOR) : limit))
+    Array.from({ length: size }, (_, j) => (i < inputs.length && j < targets.length ? Math.min(costs[i]![j]!.cost, unmatched) : limit))
   );
   const assigned = size > 0 ? assignRows(matrix) : [];
 
@@ -126,12 +121,12 @@ export function matchDrawing(drawing: Stroke[], reference: WritingReference, tol
   const failedPairs = new Map<number, number>();
   const joined = new Set<number>();
   const split = new Set<number>();
+  const sharedCover = new Set<number>();
 
   for (let i = 0; i < inputs.length; i++) {
     const j = assigned[i]!;
     if (j < targets.length && costs[i]![j]!.cost <= limit) {
-      const cost = costs[i]![j]!.cost;
-      covers.set(j, { inputs: [i], cost, fit: isDot(j) ? cost : exactFit(inputs[i]!, targets[j]!) });
+      covers.set(j, { inputs: [i], cost: costs[i]![j]!.cost });
       openTargets.delete(j);
       continue;
     }
@@ -145,56 +140,57 @@ export function matchDrawing(drawing: Stroke[], reference: WritingReference, tol
   };
 
   for (const j of [...openTargets]) {
-    if (isDot(j)) continue;
-    let best: { input: number; partner: number; cost: number; both: Stroke } | null = null;
+    if (dots[j]) continue;
+    let best: { input: number; partner: number; cost: number } | null = null;
 
     for (let partner = 0; partner < targets.length; partner++) {
-      if (partner === j || isDot(partner)) continue;
+      if (partner === j || dots[partner]) continue;
       const partnerCover = single(partner);
       if (!partnerCover && !openTargets.has(partner)) continue;
 
-      const both = joinNearestEnds(targets[partner]!, targets[j]!, tolerance.joinMaxGap);
+      const both = joinedTarget(reference, partner, j);
       if (!both) continue;
 
       for (const input of partnerCover ? partnerCover.inputs : openInputs) {
-        if (isDotInk(input)) continue;
-        const { cost } = lineCost(inputs[input]!, both, tolerance);
+        if (dotInk[input]) continue;
+        const { cost } = lineCost(inputs[input]!, both, Math.min(limit, partnerCover?.cost ?? Infinity, best?.cost ?? Infinity));
         if (cost > limit || (partnerCover && cost > partnerCover.cost)) continue;
         if (meanNearest(targets[j]!, inputs[input]!) > tolerance.joinCoverDistance) continue;
-        if (!best || cost < best.cost) best = { input, partner, cost, both };
+        if (!best || cost < best.cost) best = { input, partner, cost };
       }
     }
 
     if (!best) continue;
-    covers.set(j, { inputs: [best.input], cost: best.cost, fit: exactFit(inputs[best.input]!, best.both) });
-    covers.set(best.partner, { inputs: [best.input], cost: best.cost, fit: 0 });
+    covers.set(j, { inputs: [best.input], cost: best.cost });
+    covers.set(best.partner, { inputs: [best.input], cost: best.cost });
     joined.add(j).add(best.partner);
+    sharedCover.add(best.partner);
     openTargets.delete(j);
     openTargets.delete(best.partner);
     openInputs.delete(best.input);
   }
 
   for (const extraInput of [...openInputs]) {
-    if (!openInputs.has(extraInput) || isDotInk(extraInput)) continue;
-    let best: { target: number; inputs: number[]; cost: number; both: Stroke } | null = null;
+    if (!openInputs.has(extraInput) || dotInk[extraInput]) continue;
+    let best: { target: number; inputs: number[]; cost: number } | null = null;
 
     for (let j = 0; j < targets.length; j++) {
-      if (isDot(j)) continue;
+      if (dots[j]) continue;
       const cover = single(j);
       if (!cover && !openTargets.has(j)) continue;
 
       for (const other of cover ? cover.inputs : openInputs) {
-        if (other === extraInput || isDotInk(other)) continue;
-        const both = joinNearestEnds(inputs[other]!, inputs[extraInput]!, tolerance.joinMaxGap);
+        if (other === extraInput || dotInk[other]) continue;
+        const both = joinNearestEnds(inputs[other]!, inputs[extraInput]!);
         if (!both) continue;
-        const { cost } = lineCost(both, targets[j]!, tolerance);
+        const { cost } = lineCost(both, targets[j]!, Math.min(limit, cover?.cost ?? Infinity, best?.cost ?? Infinity));
         if (cost > limit || (cover && cost > cover.cost)) continue;
-        if (!best || cost < best.cost) best = { target: j, inputs: [other, extraInput], cost, both };
+        if (!best || cost < best.cost) best = { target: j, inputs: [other, extraInput], cost };
       }
     }
 
     if (!best) continue;
-    covers.set(best.target, { inputs: best.inputs, cost: best.cost, fit: exactFit(best.both, targets[best.target]!) });
+    covers.set(best.target, { inputs: best.inputs, cost: best.cost });
     split.add(best.target);
     openTargets.delete(best.target);
     for (const input of best.inputs) openInputs.delete(input);
@@ -210,7 +206,7 @@ export function matchDrawing(drawing: Stroke[], reference: WritingReference, tol
 
   const backwards: number[] = [];
   for (const [j, cover] of covers) {
-    if (joined.has(j) || split.has(j) || isDot(j)) continue;
+    if (joined.has(j) || split.has(j) || dots[j]) continue;
     const input = inputs[cover.inputs[0]!]!;
     if (costs[cover.inputs[0]!]![j]!.reversed && directionCosine(input, targets[j]!) < tolerance.minDirectionCosine) backwards.push(j);
   }
@@ -220,7 +216,7 @@ export function matchDrawing(drawing: Stroke[], reference: WritingReference, tol
   const outOfOrder = standard.filter((j, position) => written[position]!.j !== j);
 
   const coverCosts = [...covers.values()].map((c) => c.cost);
-  const totalFit = [...covers.values()].reduce((sum, c) => sum + c.fit, 0);
+  const totalFit = [...covers].reduce((sum, [j, cover]) => (sharedCover.has(j) ? sum : sum + cover.cost), 0);
 
   return {
     reference,
@@ -237,21 +233,16 @@ export function matchDrawing(drawing: Stroke[], reference: WritingReference, tol
 }
 
 function rank(match: DrawingMatch): number {
-  return match.distance + ORDER_NOTE_COST * (match.outOfOrder.length + match.backwards.length);
+  return match.distance + tolerance.orderNoteCost * (match.outOfOrder.length + match.backwards.length);
 }
 
 /** The look-alike the drawing fits clearly better than its target, e.g. 王 for a 玉 written without its dot. */
-export function findConfusable(
-  drawing: Stroke[],
-  target: DrawingMatch,
-  confusables: ConfusableReference[],
-  tolerance: WritingTolerance = WRITING_TOLERANCE.permissive
-): string | null {
+function findConfusable(drawing: Stroke[], target: DrawingMatch, confusables: ConfusableReference[]): string | null {
   const targetErrors = matchErrors(target);
   let winner: { character: string; totalFit: number } | null = null;
 
   for (const confusable of confusables) {
-    const match = matchDrawing(drawing, confusable.reference, tolerance);
+    const match = matchDrawing(drawing, confusable.reference);
     if (matchErrors(match) > 0) continue;
 
     if (targetErrors === 0 && target.totalFit - match.totalFit < tolerance.confusableMinGap) continue;
@@ -262,33 +253,22 @@ export function findConfusable(
 }
 
 /** Grades a finished drawing on its shape alone: every accepted form is tried and the closest one is reported. */
-export function gradeDrawing(
-  drawing: Stroke[],
-  references: WritingReference[],
-  confusables: ConfusableReference[] = [],
-  tolerance: WritingTolerance = WRITING_TOLERANCE.permissive
-): PermissiveVerdict {
+export function gradeDrawing(drawing: Stroke[], references: WritingReference[], confusables: ConfusableReference[] = []): PermissiveVerdict {
   if (references.length === 0) throw new Error('Grading needs at least one reference');
 
-  let best = matchDrawing(drawing, references[0]!, tolerance);
+  let best = matchDrawing(drawing, references[0]!);
   for (const reference of references.slice(1)) {
-    const match = matchDrawing(drawing, reference, tolerance);
+    const match = matchDrawing(drawing, reference);
     const errors = matchErrors(match) - matchErrors(best);
     if (errors < 0 || (errors === 0 && rank(match) < rank(best))) best = match;
   }
 
-  const confusable = findConfusable(drawing, best, confusables, tolerance);
+  const confusable = findConfusable(drawing, best, confusables);
   return { match: best, confusable, passed: matchErrors(best) === 0 && confusable === null };
 }
 
 /** A stroke-by-stroke attempt is checked once more as a whole: accepted strokes can still add up to a look-alike. */
-export function confusableOfAccepted(
-  ink: Stroke[],
-  reference: WritingReference,
-  confusables: ConfusableReference[],
-  tolerance: WritingTolerance = WRITING_TOLERANCE.permissive
-): string | null {
+export function confusableOfAccepted(ink: Stroke[], reference: WritingReference, confusables: ConfusableReference[]): string | null {
   if (confusables.length === 0) return null;
-  const target = matchDrawing(ink, reference, tolerance);
-  return matchErrors(target) === 0 ? findConfusable(ink, target, confusables, tolerance) : null;
+  return findConfusable(ink, matchDrawing(ink, reference), confusables);
 }

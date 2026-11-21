@@ -1,28 +1,26 @@
 <script setup lang="ts">
-  import type { KanjiWritingPrompt } from '~/types';
+  import type { KanjiWritingSentence } from '~/types';
   import type { Stroke } from '~/utils/kanjiWriting/geometry';
-  import { confusableOfAccepted, gradeDrawing, type PermissiveVerdict } from '~/utils/kanjiWriting/permissiveMatcher';
-  import { buildConfusables, buildReferences } from '~/utils/kanjiWriting/reference';
+  import { addFetched, canReroll, currentSentence, showNextLoaded, startRotation, type SentenceRotation } from '~/utils/kanjiWriting/sentences';
   import {
-    chunk,
-    countOutcomes,
-    kanjiItem,
+    blankedKanji,
+    boxResult,
+    firstAttempts,
+    FULL_LEARN_STEPS,
+    itemOutcome,
+    kanjiToLearn,
+    nextOpenBox,
     parseKanjiList,
-    permissiveErrorKinds,
-    permissiveOutcome,
-    pickCharacters,
-    shapeNotes,
-    strictOutcome,
+    passedCount,
+    PRACTICE_STEPS,
     type BoxResult,
     type ItemResult,
-    type PracticeOrder,
+    type LearnStep,
+    type PracticeMode,
     type WritingItem,
   } from '~/utils/kanjiWriting/session';
-  import { localSourceCharacters, MAX_PRACTICE_COUNT } from '~/utils/kanjiWriting/sources';
-  import { StrictAttempt, type StrokeVerdict } from '~/utils/kanjiWriting/strictMatcher';
-  import type { WritingMode } from '~/utils/kanjiWriting/tolerance';
-
-  const PROMPTS_PER_REQUEST = 40;
+  import type { CarriedMistakes } from '~/utils/kanjiWriting/writer';
+  import { isTypingTarget } from '~/utils/keyboard';
 
   useSeoMeta({
     title: 'Kanji Writing Practice',
@@ -30,323 +28,300 @@
       'Write kanji from memory and have the shape or the stroke order checked. Pick kanji by JLPT level, school grade, Kanken level, or your own list.',
   });
 
+  const SESSION_QUERY = 'session';
+
   const route = useRoute();
   const router = useRouter();
   const { $api } = useNuxtApp();
   const { setup, field } = useKanjiPracticeSetup();
   const showInk = field('showInk');
+  const set = useKanjiPracticeSet();
+  const { kanji, items, upcomingCount } = set;
+  const writing = useWritingAttempt();
+  const { view, feedback } = writing;
 
   const phase = ref<'setup' | 'test' | 'summary'>('setup');
-  const loading = ref(false);
-  const setupError = ref<string | null>(null);
-
-  const prompts = shallowRef(new Map<string, KanjiWritingPrompt>());
-  const items = shallowRef<WritingItem[]>([]);
-  const results = ref<ItemResult[]>([]);
+  const advancing = ref(false);
+  const advanceFailed = ref(false);
+  const results = shallowRef<ItemResult[]>([]);
   const itemIndex = ref(0);
   const boxIndex = ref(0);
-  const boxResults = ref<BoxResult[]>([]);
-  const resultShown = ref(false);
-  const feedback = ref('');
-  const mode = ref<WritingMode>('strict');
-  const freeStrokes = ref<Stroke[]>([]);
+  const boxResults = shallowRef<(BoxResult | undefined)[]>([]);
+  const rewritten = new Map<number, CarriedMistakes>();
+  const sentenceMode = ref(false);
+  const sentences = ref(new Map<string, SentenceRotation>());
+  const mode = ref<PracticeMode>('strict');
+  const paperRevealed = ref(false);
+  const learning = ref<{ characters: string[]; index: number; steps: LearnStep[] } | null>(null);
+  const learned = new Set<string>();
 
   const canvas = ref<{ showRejected: (stroke: Stroke) => void } | null>(null);
   const nextButton = ref<{ $el: HTMLElement } | null>(null);
-
-  /** The attempt mutates in place, so reads go through this counter to stay reactive. */
-  const attemptVersion = ref(0);
-  let attempt: StrictAttempt | null = null;
+  const gotItButton = ref<{ $el: HTMLElement } | null>(null);
 
   const item = computed(() => items.value[itemIndex.value] ?? null);
   const activeCharacter = computed(() => item.value?.boxes[boxIndex.value]?.character ?? null);
-  const itemPrompt = computed(() => (item.value ? (prompts.value.get(item.value.boxes[0]!.character) ?? null) : null));
-  const currentResult = computed(() => (resultShown.value ? (results.value[results.value.length - 1] ?? null) : null));
-  const passedCount = computed(() => {
-    const counts = countOutcomes(results.value);
-    return counts.perfect + counts.pass;
-  });
+  const itemPrompt = computed(() => (item.value ? (kanji.value.get(item.value.boxes[0]!.character)?.prompt ?? null) : null));
+  const currentResult = computed(() => results.value[itemIndex.value] ?? null);
+  const resultShown = computed(() => currentResult.value !== null);
+  const rotation = computed(() => (item.value ? sentences.value.get(item.value.key) : undefined));
+  const scored = computed(() => firstAttempts(results.value));
+  const comesBack = computed(() => !!currentResult.value && !currentResult.value.item.retry && itemOutcome(currentResult.value) === 'fail');
+  const learningPrompt = computed(() => (learning.value ? (kanji.value.get(learning.value.characters[learning.value.index]!)?.prompt ?? null) : null));
+  const boxInks = computed(() => (item.value ? item.value.boxes.map((_, i) => boxResults.value[i]?.ink) : []));
+  const severalBoxes = computed(() => mode.value !== 'paper' && set.hasWords.value);
 
-  const drawing = computed(() => {
-    void attemptVersion.value;
-    if (mode.value === 'permissive') {
-      return { acceptedPaths: [] as string[], hintPath: null as string | null, strokes: freeStrokes.value.length, ink: [] as Stroke[] };
+  const openBox = (index: number) => {
+    boxIndex.value = index;
+    const character = item.value?.boxes[index]?.character;
+    writing.open(character ? kanji.value.get(character) : undefined, mode.value, rewritten.get(index));
+  };
+
+  const fetchSentences = async (target: WritingItem, exclude: number[]): Promise<KanjiWritingSentence[]> => {
+    if (!target.word) return [];
+    try {
+      return await $api<KanjiWritingSentence[]>('kanji/writing/sentences', {
+        query: {
+          wordId: target.word.wordId,
+          readingIndex: target.word.readingIndex,
+          kanji: blankedKanji(target),
+          deckId: set.deckId.value ?? undefined,
+          exclude: exclude.length ? exclude.join(',') : undefined,
+        },
+      });
+    } catch {
+      return [];
     }
-    if (!attempt) return { acceptedPaths: [] as string[], hintPath: null as string | null, strokes: 0, ink: [] as Stroke[] };
-    const count = attempt.acceptedCount;
-    return {
-      acceptedPaths: attempt.shown.paths.slice(0, count),
-      hintPath: attempt.hintVisible ? (attempt.shown.paths[count] ?? null) : null,
-      strokes: count,
-      ink: [...attempt.ink],
-    };
-  });
+  };
 
-  const activePrompt = () => (activeCharacter.value ? prompts.value.get(activeCharacter.value) : undefined);
+  const loadSentences = async (target: WritingItem | undefined) => {
+    if (!sentenceMode.value || !target?.word || sentences.value.has(target.key)) return;
+    sentences.value.set(target.key, { list: [], index: 0, exhausted: true, loading: true });
+    sentences.value.set(target.key, startRotation(await fetchSentences(target, [])));
+  };
 
-  const openBox = () => {
-    const prompt = activePrompt();
-    attempt = prompt && mode.value === 'strict' ? new StrictAttempt(buildReferences(prompt.reference, prompt.variants)) : null;
-    freeStrokes.value = [];
-    feedback.value = '';
-    attemptVersion.value++;
+  const reroll = async () => {
+    const target = item.value;
+    const current = rotation.value;
+    if (!target || !current || current.loading || resultShown.value || !canReroll(current)) return;
+    if (showNextLoaded(current)) return;
+
+    current.loading = true;
+    const fetched = await fetchSentences(
+      target,
+      current.list.map((s) => s.sentenceId)
+    );
+    current.loading = false;
+    addFetched(current, fetched);
   };
 
   const openItem = (index: number) => {
     itemIndex.value = index;
-    boxIndex.value = 0;
     boxResults.value = [];
-    resultShown.value = false;
-    openBox();
+    rewritten.clear();
+    paperRevealed.value = false;
+    openBox(0);
+    loadSentences(items.value[index]);
+    loadSentences(items.value[index + 1]);
+    set.loadAheadOf(index);
+
+    const opened = items.value[index];
+    const toLearn = opened && setup.value.learnFirst && !opened.retry ? kanjiToLearn(opened, learned) : [];
+    learning.value = toLearn.length > 0 ? { characters: toLearn, index: 0, steps: FULL_LEARN_STEPS } : null;
   };
 
-  const loadPrompts = async (characters: string[]) => {
-    const missing = characters.filter((c) => !prompts.value.has(c));
-    if (missing.length === 0) return;
-
-    const loaded = await Promise.all(
-      chunk(missing, PROMPTS_PER_REQUEST).map((group) => $api<KanjiWritingPrompt[]>('kanji/writing/prompts', { query: { characters: group.join('') } }))
-    );
-    const next = new Map(prompts.value);
-    for (const prompt of loaded.flat()) next.set(prompt.character, prompt);
-    prompts.value = next;
+  const practice = (character: string) => {
+    learning.value = { characters: [character], index: 0, steps: PRACTICE_STEPS };
   };
 
-  const sourceCharacters = async (): Promise<string[]> => {
-    const local = localSourceCharacters(setup.value);
-    if (local) return local;
-    return setup.value.source === 'known' ? await $api<string[]>('kanji/writing/known') : await $api<string[]>(`kanji/writing/grade/${setup.value.group}`);
+  const finishLearning = () => {
+    const current = learning.value;
+    if (!current) return;
+    learned.add(current.characters[current.index]!);
+    learning.value = current.index < current.characters.length - 1 ? { ...current, index: current.index + 1 } : null;
   };
 
-  const emptySourceMessage = () =>
-    setup.value.source === 'known'
-      ? 'No known kanji yet. Kanji appear here once the words that use them are learned.'
-      : 'None of these kanji have stroke data. Choose other kanji.';
-
-  const begin = async (characters: string[], count: number, order: PracticeOrder) => {
-    loading.value = true;
-    setupError.value = null;
-    try {
-      const picked = pickCharacters(characters, count, order);
-      await loadPrompts(picked);
-      const ready = picked.filter((c) => prompts.value.has(c));
-      if (ready.length === 0) {
-        setupError.value = emptySourceMessage();
-        phase.value = 'setup';
-        return;
-      }
-
-      items.value = ready.map((c) => kanjiItem(prompts.value.get(c)!, setup.value.promptKind));
-      results.value = [];
-      mode.value = setup.value.mode;
-      openItem(0);
-      phase.value = 'test';
-    } catch {
-      setupError.value = 'Could not load the kanji. Check the connection and try again.';
+  /** Opens the first item of a set the loader has just made ready. */
+  const run = async (ready: Promise<boolean>) => {
+    if (!(await ready)) {
       phase.value = 'setup';
-    } finally {
-      loading.value = false;
+      return;
     }
+    results.value = [];
+    advanceFailed.value = false;
+    mode.value = setup.value.mode;
+    sentenceMode.value = setup.value.promptKind === 'sentence';
+    sentences.value = new Map();
+    await loadSentences(items.value[0]);
+    openItem(0);
+    phase.value = 'test';
   };
 
+  const queryWithoutSession = () => Object.fromEntries(Object.entries(route.query).filter(([key]) => key !== SESSION_QUERY));
+
+  /** Starting from setup pushes a history entry so the browser's back button returns to setup. */
   const start = async () => {
-    loading.value = true;
-    setupError.value = null;
-    try {
-      const characters = await sourceCharacters();
-      await begin(characters, setup.value.count, setup.value.order);
-    } catch {
-      setupError.value = 'Could not load the kanji. Check the connection and try again.';
-      loading.value = false;
-    }
+    await run(set.start());
+    if (phase.value === 'test' && !route.query[SESSION_QUERY]) router.push({ query: { ...route.query, [SESSION_QUERY]: '1' } });
   };
+  const retryMissed = () => run(set.restart(scored.value.filter((r) => itemOutcome(r) === 'fail').map((r) => r.item)));
 
-  const retryMissed = () => {
-    const missed = results.value.filter((r) => countOutcomes([r]).fail > 0).flatMap((r) => r.item.boxes.map((b) => b.character));
-    begin([...new Set(missed)], MAX_PRACTICE_COUNT, 'source');
+  const resetToSetup = () => {
+    phase.value = 'setup';
+    writing.close();
+    learning.value = null;
   };
 
   const backToSetup = () => {
-    phase.value = 'setup';
-    attempt = null;
+    if (route.query[SESSION_QUERY]) {
+      router.back();
+      return;
+    }
+    resetToSetup();
     if (route.query.characters) router.replace({ query: {} });
   };
 
-  const strictResult = (character: string, revealed: boolean): BoxResult | null => {
-    if (!attempt) return null;
-    const lookAlikes = revealed ? [] : buildConfusables(prompts.value.get(character)?.confusables ?? []);
-    const confusable = revealed ? null : confusableOfAccepted(attempt.ink, attempt.shown, lookAlikes);
-    return {
-      character,
-      mode: 'strict',
-      outcome: strictOutcome(attempt.mistakes, attempt.hintsUsed, revealed, confusable),
-      mistakes: attempt.mistakes,
-      hintsUsed: attempt.hintsUsed,
-      errorKinds: confusable ? [...attempt.errorKinds, 'confusable'] : attempt.errorKinds,
-      revealed,
-      alternative: revealed ? null : attempt.alternative,
-      confusable,
-      shape: null,
-      ink: [...attempt.ink],
-    };
+  /** A session lives only in memory, so a session entry reached by reload or forward falls back to setup. */
+  watch(
+    () => route.query[SESSION_QUERY],
+    (marked) => {
+      if (!marked && phase.value !== 'setup') resetToSetup();
+      else if (marked && phase.value === 'setup') router.replace({ query: queryWithoutSession() });
+    }
+  );
+
+  const addResult = (boxes: BoxResult[]) => {
+    results.value = [...results.value, { item: item.value!, boxes, overridden: false }];
   };
 
-  const permissiveResult = (character: string, verdict: PermissiveVerdict | null): BoxResult => ({
-    character,
-    mode: 'permissive',
-    outcome: verdict ? permissiveOutcome(verdict) : 'fail',
-    mistakes: 0,
-    hintsUsed: 0,
-    errorKinds: verdict ? permissiveErrorKinds(verdict) : [],
-    revealed: verdict === null,
-    alternative: verdict?.match.reference.name ?? null,
-    confusable: verdict?.confusable ?? null,
-    shape: verdict ? shapeNotes(verdict) : null,
-    ink: [...freeStrokes.value],
-  });
+  const finishBox = (written: BoxResult) => {
+    if (!item.value) return;
+    const boxes = [...boxResults.value];
+    boxes[boxIndex.value] = written;
+    boxResults.value = boxes;
 
-  const finishBox = (revealed: boolean, verdict: PermissiveVerdict | null = null) => {
-    if (!activeCharacter.value || !item.value) return;
-    const written = mode.value === 'strict' ? strictResult(activeCharacter.value, revealed) : permissiveResult(activeCharacter.value, verdict);
-    if (!written) return;
-    boxResults.value.push(written);
-
-    if (!revealed && boxIndex.value < item.value.boxes.length - 1) {
-      boxIndex.value++;
-      openBox();
+    const open = nextOpenBox(item.value.boxes.length, boxes);
+    if (!written.revealed && open >= 0) {
+      openBox(open);
       return;
     }
 
-    for (const box of item.value.boxes.slice(boxResults.value.length)) {
-      boxResults.value.push({
-        character: box.character,
-        mode: mode.value,
-        outcome: 'fail',
-        mistakes: 0,
-        hintsUsed: 0,
-        errorKinds: [],
-        revealed: true,
-        alternative: null,
-        confusable: null,
-        shape: null,
-        ink: [],
-      });
-    }
-    results.value.push({ item: item.value, boxes: boxResults.value, overridden: false });
-    resultShown.value = true;
+    const finished = item.value.boxes.map((box, i) => boxes[i] ?? boxResult(box.character, 'fail', { revealed: true }));
+    boxResults.value = finished;
+    addResult(finished);
     feedback.value = '';
     nextTick(() => nextButton.value?.$el.focus());
   };
 
-  const describe = (verdict: Extract<StrokeVerdict, { accepted: false }>): string => {
-    if (attempt?.hintVisible) return 'The expected stroke is shown in grey. It starts at the dot.';
-    switch (verdict.mistake) {
-      case 'backwards':
-        return 'Wrong direction. Draw this stroke the other way.';
-      case 'wrongOrder':
-        return `That is stroke ${(verdict.drawnIndex ?? 0) + 1}. Stroke ${verdict.strokeIndex + 1} comes first.`;
-      case 'merged':
-        return 'These are two strokes. Lift the pen between them.';
-      default:
-        return 'That stroke does not match. Try again.';
-    }
+  const reopenBox = (index: number) => {
+    const written = boxResults.value[index];
+    if (resultShown.value || !written || index === boxIndex.value) return;
+    rewritten.set(index, { mistakes: written.mistakes, hintsUsed: written.hintsUsed });
+    boxResults.value = boxResults.value.map((box, i) => (i === index ? undefined : box));
+    openBox(index);
   };
 
   const onStroke = (stroke: Stroke) => {
     if (resultShown.value) return;
-    if (mode.value === 'permissive') {
-      freeStrokes.value = [...freeStrokes.value, stroke];
-      return;
-    }
-    if (!attempt) return;
-    const verdict = attempt.submit(stroke);
-    attemptVersion.value++;
-
-    if (!verdict.accepted) {
-      canvas.value?.showRejected(stroke);
-      feedback.value = describe(verdict);
-      return;
-    }
-
-    feedback.value = '';
-    if (verdict.complete) finishBox(false);
+    const { result, refused } = writing.submit(stroke);
+    if (refused) canvas.value?.showRejected(stroke);
+    if (result) finishBox(result);
   };
 
   const undoStroke = () => {
-    if (resultShown.value) return;
-    if (mode.value === 'permissive') {
-      freeStrokes.value = freeStrokes.value.slice(0, -1);
-      return;
-    }
-    if (!attempt || !attempt.undo()) return;
-    feedback.value = '';
-    attemptVersion.value++;
+    if (!resultShown.value) writing.undo();
   };
 
   const clearStrokes = () => {
-    if (resultShown.value) return;
-    freeStrokes.value = [];
-    if (!attempt) return;
-    attempt.clear();
-    feedback.value = '';
-    attemptVersion.value++;
-  };
-
-  const showAnswer = () => {
-    if (!resultShown.value) finishBox(true);
+    if (!resultShown.value) writing.clear();
   };
 
   const checkDrawing = () => {
-    const prompt = activePrompt();
-    if (resultShown.value || mode.value !== 'permissive' || !prompt || freeStrokes.value.length === 0) return;
-    const verdict = gradeDrawing(freeStrokes.value, buildReferences(prompt.reference, prompt.variants), buildConfusables(prompt.confusables));
-    finishBox(false, verdict);
+    const graded = resultShown.value ? null : writing.check();
+    if (graded) finishBox(graded);
   };
 
-  const next = () => {
-    if (!resultShown.value) return;
-    if (itemIndex.value < items.value.length - 1) openItem(itemIndex.value + 1);
+  const showAnswer = () => {
+    if (resultShown.value) return;
+    if (mode.value === 'paper') {
+      paperRevealed.value = true;
+      nextTick(() => gotItButton.value?.$el.focus());
+      return;
+    }
+    const revealed = writing.reveal();
+    if (revealed) finishBox(revealed);
+  };
+
+  const next = async () => {
+    if (!resultShown.value || advancing.value) return;
+    const shown = itemIndex.value;
+    advancing.value = true;
+    advanceFailed.value = false;
+    try {
+      while (shown >= items.value.length - 1 && set.hasMore()) await set.loadMore();
+    } catch {
+      advanceFailed.value = true;
+      return;
+    } finally {
+      advancing.value = false;
+    }
+    if (phase.value !== 'test' || itemIndex.value !== shown) return;
+
+    if (comesBack.value) set.retryLater(shown);
+    if (shown < items.value.length - 1) openItem(shown + 1);
     else phase.value = 'summary';
   };
 
-  const setOverride = (overridden: boolean) => {
-    const last = results.value[results.value.length - 1];
-    if (last) last.overridden = overridden;
+  const gradePaper = (passed: boolean) => {
+    if (!item.value || !paperRevealed.value || resultShown.value) return;
+    addResult(item.value.boxes.map((b) => boxResult(b.character, passed ? 'pass' : 'fail')));
+    next();
   };
 
-  const onKeydown = (event: KeyboardEvent) => {
-    if (phase.value !== 'test' || event.altKey) return;
-    const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+  const setOverride = (overridden: boolean) => {
+    results.value = results.value.map((result, i) => (i === results.value.length - 1 ? { ...result, overridden } : result));
+  };
 
-    const key = event.key.toLowerCase();
-    if ((event.ctrlKey || event.metaKey) && key === 'z') {
+  const shortcutsActive = () => phase.value === 'test' && !learning.value;
+
+  useCheckKeyboard(shortcutsActive, () => ({
+    Escape: clearStrokes,
+    h: showAnswer,
+    r: reroll,
+    g: () => gradePaper(true),
+    m: () => gradePaper(false),
+    Enter: () => {
+      if (resultShown.value) next();
+      else if (mode.value !== 'paper') checkDrawing();
+      else if (paperRevealed.value) gradePaper(true);
+      else showAnswer();
+    },
+  }));
+
+  /** A held Enter must not click the button a shortcut has just focused, or it grades and skips the result unseen. */
+  const onKeydown = (event: KeyboardEvent) => {
+    if (!shortcutsActive() || event.altKey || isTypingTarget(event.target)) return;
+
+    if (event.repeat && event.key === 'Enter') {
+      event.preventDefault();
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
       event.preventDefault();
       undoStroke();
-    } else if (event.ctrlKey || event.metaKey) {
-      return;
-    } else if (key === 'escape') {
-      clearStrokes();
-    } else if (key === 'h') {
-      showAnswer();
-    } else if (key === 'enter' && !target?.closest('button, a')) {
-      event.preventDefault();
-      if (resultShown.value) next();
-      else checkDrawing();
     }
   };
 
-  onMounted(() => {
+  onMounted(async () => {
     window.addEventListener('keydown', onKeydown);
 
+    if (route.query[SESSION_QUERY]) await router.replace({ query: queryWithoutSession() });
     const requested = typeof route.query.characters === 'string' ? parseKanjiList(route.query.characters) : [];
-    if (requested.length > 0) begin(requested, MAX_PRACTICE_COUNT, 'source');
+    if (requested.length > 0) run(set.startKanji(requested));
   });
   onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-xl flex-col gap-3 px-4 py-3 sm:gap-4 sm:py-4">
+  <div class="mx-auto flex w-full max-w-5xl flex-col gap-3 px-4 py-3 sm:gap-4 sm:py-4">
     <div v-if="phase !== 'test'">
       <h1 class="m-0 text-2xl font-bold">Kanji Writing Practice</h1>
       <p class="m-0 text-sm text-surface-600 dark:text-surface-300">Write each kanji from memory and have it checked.</p>
@@ -354,59 +329,98 @@
 
     <Card v-if="phase === 'setup'">
       <template #content>
-        <KanjiPracticeSetup :loading="loading" :error="setupError" @start="start" />
+        <KanjiPracticeSetup :loading="set.loading.value" :error="set.error.value" @start="start" />
       </template>
     </Card>
 
     <template v-else-if="phase === 'test' && item && itemPrompt">
       <div class="flex items-center justify-between gap-2">
         <p class="m-0 text-sm tabular-nums text-surface-700 dark:text-surface-200" aria-live="off">
-          <span class="font-semibold">{{ itemIndex + 1 }} / {{ items.length }}</span>
-          <span class="ml-3 text-surface-600 dark:text-surface-300">{{ passedCount }} passed</span>
+          <span class="font-semibold">{{ itemIndex + 1 }} / {{ items.length + upcomingCount }}</span>
+          <span class="ml-3 text-surface-600 dark:text-surface-300">{{ passedCount(scored) }} passed</span>
+          <span v-if="item.retry" class="ml-3 font-medium text-amber-700 dark:text-amber-400">Once more</span>
         </p>
         <Button label="End Set" icon="pi pi-times" size="small" severity="secondary" text @click="backToSetup" />
       </div>
 
+      <KanjiPracticeLearn
+        v-if="learning && learningPrompt"
+        :key="`${learning.characters[learning.index]}:${learning.steps.length}`"
+        :prompt="learningPrompt"
+        :steps="learning.steps"
+        :position="learning.characters.length > 1 ? `Kanji ${learning.index + 1} of ${learning.characters.length}` : null"
+        @done="finishLearning"
+      />
+
       <KanjiPracticePrompt
+        v-else
         class="prompt"
         :item="item"
         :prompt="itemPrompt"
-        :active-box="resultShown ? -1 : boxIndex"
-        :inks="boxResults.map((b) => b.ink)"
-        :answer-shown="resultShown"
+        :active-box="resultShown || mode === 'paper' ? -1 : boxIndex"
+        :thumbnails="mode !== 'paper'"
+        :class="{ 'with-sentence': sentenceMode, 'with-boxes': severalBoxes }"
+        :inks="boxInks"
+        :answer-shown="resultShown || paperRevealed"
+        :sentence="currentSentence(rotation)"
+        :can-reroll="canReroll(rotation)"
+        :rerolling="rotation?.loading ?? false"
+        @reroll="reroll"
+        @reopen="reopenBox"
       />
 
-      <div class="stage mx-auto flex w-full flex-col gap-3">
+      <div v-if="!learning" class="stage mx-auto flex w-full flex-col gap-3">
         <template v-if="currentResult">
-          <KanjiPracticeResult :key="itemIndex" :result="currentResult" :prompts="prompts" @override="setOverride" />
+          <KanjiPracticeResult :key="itemIndex" :result="currentResult" :kanji="kanji" @override="setOverride" @practice="practice" />
           <div>
             <Button
               ref="nextButton"
-              :label="itemIndex < items.length - 1 ? 'Next' : 'Finish'"
+              :label="itemIndex < items.length - 1 || upcomingCount > 0 || comesBack ? 'Next' : 'Finish'"
+              :loading="advancing"
               icon="pi pi-arrow-right"
               icon-pos="right"
               class="w-full sm:w-auto"
               @click="next"
             />
+            <p v-if="advanceFailed" role="alert" class="m-0 mt-2 text-sm text-red-700 dark:text-red-400">
+              Could not load the next kanji. Check the connection and try again.
+            </p>
           </div>
+        </template>
+
+        <template v-else-if="mode === 'paper'">
+          <template v-if="paperRevealed">
+            <ul class="m-0 flex list-none flex-wrap justify-center gap-3 p-0">
+              <li v-for="(box, i) in item.boxes" :key="i" class="paper-model">
+                <KanjiPracticeModel :label="`Model of ${box.character} with numbered strokes`" :reference="kanji.get(box.character)?.prompt.reference" />
+              </li>
+            </ul>
+            <div class="flex flex-wrap gap-2">
+              <Button ref="gotItButton" label="Got It" icon="pi pi-check" class="flex-1" @click="gradePaper(true)" />
+              <Button label="Missed" icon="pi pi-times" severity="secondary" outlined class="flex-1" @click="gradePaper(false)" />
+            </div>
+          </template>
+          <template v-else>
+            <p class="m-0 text-sm text-surface-700 dark:text-surface-200">Write it on paper, then compare with the model.</p>
+            <Button label="Show Answer" icon="pi pi-eye" class="w-full" @click="showAnswer" />
+          </template>
         </template>
 
         <template v-else-if="activeCharacter">
           <KanjiPracticeCanvas
             ref="canvas"
-            :character="activeCharacter"
-            :accepted-paths="drawing.acceptedPaths"
-            :hint-path="drawing.hintPath"
-            :own-ink="showInk ? drawing.ink : []"
-            :free-strokes="freeStrokes"
+            :accepted-paths="view.acceptedPaths"
+            :hint="view.hint"
+            :own-ink="showInk ? view.ownInk : []"
+            :free-strokes="view.freeStrokes"
             :disabled="resultShown"
             @stroke="onStroke"
           />
-          <Button v-if="mode === 'permissive'" label="Check" icon="pi pi-check" class="w-full" :disabled="drawing.strokes === 0" @click="checkDrawing" />
+          <Button v-if="mode === 'permissive'" label="Check" icon="pi pi-check" class="w-full" :disabled="view.strokeCount === 0" @click="checkDrawing" />
           <p v-else class="feedback m-0 text-sm text-surface-700 dark:text-surface-200" role="status">{{ feedback }}</p>
           <div class="controls flex flex-wrap gap-2">
-            <Button label="Undo" icon="pi pi-undo" severity="secondary" outlined class="compact" :disabled="drawing.strokes === 0" @click="undoStroke" />
-            <Button label="Clear" icon="pi pi-eraser" severity="secondary" outlined class="compact" :disabled="drawing.strokes === 0" @click="clearStrokes" />
+            <Button label="Undo" icon="pi pi-undo" severity="secondary" outlined class="compact" :disabled="view.strokeCount === 0" @click="undoStroke" />
+            <Button label="Clear" icon="pi pi-eraser" severity="secondary" outlined class="compact" :disabled="view.strokeCount === 0" @click="clearStrokes" />
             <Button label="Show Answer" icon="pi pi-eye" severity="secondary" outlined class="ml-auto" @click="showAnswer" />
           </div>
           <div v-if="mode === 'strict'" class="flex min-h-11 items-center gap-2">
@@ -421,7 +435,7 @@
 
     <Card v-else-if="phase === 'summary'">
       <template #content>
-        <KanjiPracticeSummary :results="results" @retry="retryMissed" @restart="backToSetup" />
+        <KanjiPracticeSummary :results="scored" @retry="retryMissed" @restart="backToSetup" />
       </template>
     </Card>
   </div>
@@ -434,17 +448,36 @@
   }
 
   .prompt {
-    min-height: 7.5rem;
+    --prompt-base: 7.5rem;
+    --prompt-sentence: 0rem;
+    --prompt-boxes: 0rem;
+    min-height: calc(var(--prompt-base) + var(--prompt-sentence) + var(--prompt-boxes));
     justify-content: center;
+  }
+
+  .prompt.with-sentence {
+    --prompt-sentence: 2.5rem;
+  }
+
+  .prompt.with-boxes {
+    --prompt-boxes: 3.25rem;
   }
 
   .feedback {
     min-height: 1.25rem;
   }
 
+  .paper-model {
+    width: calc(50% - 0.375rem);
+  }
+
   @media (max-width: 420px) {
     .prompt {
-      min-height: 6.5rem;
+      --prompt-base: 6.5rem;
+    }
+
+    .prompt.with-sentence {
+      --prompt-sentence: 3.5rem;
     }
 
     .controls :deep(.compact) {

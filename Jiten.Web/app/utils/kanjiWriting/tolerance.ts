@@ -5,11 +5,11 @@ export interface WritingTolerance {
   endpointWeight: number;
   /** ViewBox units charged per unit of Fréchet distance, which is measured on size-normalised curves. */
   shapeWeight: number;
-  /** Added when the drawn stroke is shorter or longer than the reference beyond the two ratios. */
-  lengthPenalty: number;
-  minLengthRatio: number;
-  maxLengthRatio: number;
-  /** ViewBox units of length difference that never count, so a short stroke is not judged on its ratio alone. */
+  /** Weight of the mean distance from the reference to the drawn stroke, in viewBox units: what a stroke drawn too short leaves unwritten. */
+  coverageWeight: number;
+  /** ViewBox units charged per natural-log unit of length ratio, so half and double the model's length cost the same. */
+  lengthWeight: number;
+  /** ViewBox units added to both lengths before they are compared, so a short stroke is not judged on its ratio alone. */
   lengthSlack: number;
   /** A stroke passes when its total distance is at or under this. */
   maxStrokeDistance: number;
@@ -28,45 +28,43 @@ export interface WritingTolerance {
   joinMaxGap: number;
   /** A stroke only counts as written inside a joined one when the ink runs within this of it, on average. */
   joinCoverDistance: number;
+  /** Cost of pairing ink with a stroke it does not fit, as a multiple of maxStrokeDistance; leaving both unpaired costs twice maxStrokeDistance. */
+  unmatchedCostFactor: number;
+  /** Ink up to this multiple of dotMaxLength is still read as a dot. */
+  dotInkSlack: number;
+  /** ViewBox units charged per stroke out of order or backwards when choosing between accepted forms. */
+  orderNoteCost: number;
+  /** Bounds on how much the strokes drawn so far may rescale the next one. */
+  minFitScale: number;
+  maxFitScale: number;
 }
 
 export type WritingMode = 'strict' | 'permissive';
 
+const strict: WritingTolerance = {
+  nearestWeight: 1,
+  endpointWeight: 0.5,
+  shapeWeight: 20,
+  coverageWeight: 1,
+  lengthWeight: 45,
+  lengthSlack: 10,
+  maxStrokeDistance: 28,
+  minDirectionCosine: 0,
+  firstStrokeShift: 14,
+  tapMaxLength: 4,
+  dotMaxLength: 12,
+  tapMaxDistance: 12,
+  confusableMinGap: 8,
+  joinMaxGap: 10,
+  joinCoverDistance: 6,
+  unmatchedCostFactor: 3,
+  dotInkSlack: 1.5,
+  orderNoteCost: 0.5,
+  minFitScale: 0.6,
+  maxFitScale: 1.7,
+};
+
 export const WRITING_TOLERANCE: Record<WritingMode, WritingTolerance> = {
-  strict: {
-    nearestWeight: 1,
-    endpointWeight: 0.5,
-    shapeWeight: 20,
-    lengthPenalty: 25,
-    minLengthRatio: 0.5,
-    maxLengthRatio: 1.7,
-    lengthSlack: 10,
-    maxStrokeDistance: 22,
-    minDirectionCosine: 0,
-    firstStrokeShift: 14,
-    tapMaxLength: 4,
-    dotMaxLength: 12,
-    tapMaxDistance: 12,
-    confusableMinGap: 4,
-    joinMaxGap: 10,
-    joinCoverDistance: 6,
-  },
-  permissive: {
-    nearestWeight: 1,
-    endpointWeight: 0.5,
-    shapeWeight: 20,
-    lengthPenalty: 30,
-    minLengthRatio: 0.5,
-    maxLengthRatio: 1.7,
-    lengthSlack: 10,
-    maxStrokeDistance: 28,
-    minDirectionCosine: 0,
-    firstStrokeShift: 14,
-    tapMaxLength: 4,
-    dotMaxLength: 12,
-    tapMaxDistance: 16,
-    confusableMinGap: 4,
-    joinMaxGap: 10,
-    joinCoverDistance: 6,
-  },
+  strict,
+  permissive: { ...strict, lengthWeight: 55, maxStrokeDistance: 34, tapMaxDistance: 16 },
 };
