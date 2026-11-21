@@ -164,6 +164,22 @@ public class SmartDeckEndpointTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task Preview_ZeroRankAndEmptyPosFilter_ClearTheSavedFilters()
+    {
+        await SeedSeries();
+        await SetPlus(true);
+        (await Send(HttpMethod.Put, "/api/srs/smart-deck/settings",
+                    new { targetPercentage = 100, maxGlobalFrequency = 1, posFilter = "[\"v1\"]" })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var asSaved = await (await Send(HttpMethod.Get, "/api/srs/smart-deck?targetPercentage=100")).Content.ReadFromJsonAsync<JsonElement>();
+        asSaved.GetProperty("preview").GetProperty("words").GetInt32().Should().Be(0);
+
+        var cleared = await (await Send(HttpMethod.Get, "/api/srs/smart-deck?targetPercentage=100&minGlobalFrequency=0&maxGlobalFrequency=0&posFilter=[]"))
+                            .Content.ReadFromJsonAsync<JsonElement>();
+        cleared.GetProperty("preview").GetProperty("words").GetInt32().Should().Be(1);
+    }
+
+    [Fact]
     public async Task WriteEndpoints_AreGatedBehindJitenPlus()
     {
         await SetPlus(false);
