@@ -14,6 +14,7 @@
   const toast = useToast();
   const confirm = useConfirm();
   const convertToRuby = useConvertToRuby();
+  const { isKanji } = useSrsCardType();
 
   interface ArchivedCard {
     wordId: number;
@@ -257,11 +258,14 @@
 </script>
 
 <template>
+  <SettingsKanjiRecentlyRemoved v-if="isKanji" />
   <SettingsListItem
+    v-else
     title="Recently Removed"
     description="Cards that left your collection keep their review history here, whether you removed them yourself or they were replaced automatically with another form of the same word. Restoring one brings its schedule and every review back. You can also restore them individually on vocabulary pages."
   >
     <template #action>
+      <SrsCardTypeSwitch />
       <Skeleton v-if="countLoading" width="7rem" height="1.2rem" />
       <span v-else-if="archivedCount === 0" class="text-sm text-muted-color italic">Nothing has been removed.</span>
       <span v-else class="text-sm text-muted-color">

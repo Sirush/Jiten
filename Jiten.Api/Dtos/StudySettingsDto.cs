@@ -114,6 +114,13 @@ public enum WriteInWrongBehavior
     Retry
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<KanjiDrawMode>))]
+public enum KanjiDrawMode
+{
+    Strict,
+    Permissive
+}
+
 [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
 public class StudySettingsDto
 {
@@ -122,6 +129,28 @@ public class StudySettingsDto
 
     [JsonPropertyName("maxReviewsPerDay")]
     public int MaxReviewsPerDay { get; set; } = 200;
+
+    [JsonPropertyName("kanjiNewCardsPerDay")]
+    public int KanjiNewCardsPerDay { get; set; } = 5;
+
+    [JsonPropertyName("kanjiMaxReviewsPerDay")]
+    public int KanjiMaxReviewsPerDay { get; set; } = 100;
+
+    /// <summary>Off hides kanji decks and keeps kanji cards out of sessions and counts; adding a kanji deck turns it on. Null on a PUT means unchanged; readers see false when unset.</summary>
+    [JsonPropertyName("kanjiStudyEnabled")]
+    public bool? KanjiStudyEnabled { get; set; }
+
+    /// <summary>What a study session holds when the request names no mode. Null on a PUT means unchanged; readers see Words when unset.</summary>
+    [JsonPropertyName("sessionMode")]
+    public StudySessionMode? SessionMode { get; set; }
+
+    /// <summary>Which back sections a kanji card shows. Client-side only; null on a PUT means unchanged, readers see all sections when unset.</summary>
+    [JsonPropertyName("kanjiCardLayout")]
+    public KanjiCardLayoutDto? KanjiCardLayout { get; set; }
+
+    /// <summary>Which review styles kanji cards rotate through. Client-side only; null on a PUT means unchanged, readers see standard cards only when unset.</summary>
+    [JsonPropertyName("kanjiReviewStyles")]
+    public KanjiReviewStylesDto? KanjiReviewStyles { get; set; }
 
     [JsonPropertyName("batchSize")]
     public int BatchSize { get; set; } = 100;
@@ -343,6 +372,26 @@ public class StudySettingsDto
 
     [JsonPropertyName("cardLayoutPresets")]
     public List<CardLayoutPresetDto>? CardLayoutPresets { get; set; }
+}
+
+[JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
+public class KanjiCardLayoutDto
+{
+    [JsonPropertyName("showReadings")] public bool ShowReadings { get; set; } = true;
+    [JsonPropertyName("showComponents")] public bool ShowComponents { get; set; } = true;
+    [JsonPropertyName("showKnownWords")] public bool ShowKnownWords { get; set; } = true;
+    [JsonPropertyName("showStrokeOrder")] public bool ShowStrokeOrder { get; set; } = true;
+    [JsonPropertyName("showBadges")] public bool ShowBadges { get; set; } = true;
+}
+
+[JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
+public class KanjiReviewStylesDto
+{
+    [JsonPropertyName("standard")] public bool Standard { get; set; } = true;
+    [JsonPropertyName("meaning")] public bool Meaning { get; set; }
+    [JsonPropertyName("reading")] public bool Reading { get; set; }
+    [JsonPropertyName("draw")] public bool Draw { get; set; }
+    [JsonPropertyName("drawMode")] public KanjiDrawMode DrawMode { get; set; } = KanjiDrawMode.Strict;
 }
 
 [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]

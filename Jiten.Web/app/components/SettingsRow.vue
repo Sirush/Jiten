@@ -4,13 +4,16 @@
     /** The control's input id, so clicking the label focuses it. */
     for?: string;
     description?: string;
+    /** The control's options; the help of the selected one shows, the others open when find-in-page matches them. */
+    choices?: readonly { label: string; value: unknown; help?: string }[];
+    choice?: unknown;
     /** Label and control on one line, for switches. */
     inline?: boolean;
     /** Extra words the settings search should find this row by. */
     keywords?: string;
   }>();
 
-  const visible = useSettingsSearchItem(() => [props.label, props.description, props.keywords]);
+  const visible = useSettingsSearchItem(() => [props.label, props.description, props.keywords, ...(props.choices ?? []).flatMap((c) => [c.label, c.help])]);
 </script>
 
 <template>
@@ -33,6 +36,14 @@
     </div>
     <div class="flex min-w-0 flex-col gap-2">
       <slot />
+      <ul v-if="choices" class="-mt-2 text-xs text-surface-600 dark:text-surface-400">
+        <template v-for="option in choices" :key="option.label">
+          <li v-if="option.help" :class="{ 'pt-1.5': option.value === choice }" :hidden.attr="option.value === choice ? null : 'until-found'">
+            <span class="font-semibold">{{ option.label }}</span
+            >: {{ option.help }}
+          </li>
+        </template>
+      </ul>
       <slot name="preview" />
     </div>
   </div>

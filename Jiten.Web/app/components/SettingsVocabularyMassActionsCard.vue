@@ -4,6 +4,7 @@
 
   const { $api } = useNuxtApp();
   const toast = useToast();
+  const { isKanji, showSwitch } = useSrsCardType();
 
   const stateOptions = [
     { label: 'New', value: 0 },
@@ -155,7 +156,11 @@
 </script>
 
 <template>
-  <SettingsListItem title="Bulk Edit Cards">
+  <SettingsKanjiMassActions v-if="isKanji" />
+  <SettingsListItem v-else title="Bulk Edit Cards">
+    <template v-if="showSwitch" #action>
+      <SrsCardTypeSwitch />
+    </template>
     <template #default>
       <Message severity="warn" :closable="false" class="mb-4">Bulk edits are permanent and cannot be undone. Export a complete backup first.</Message>
 
