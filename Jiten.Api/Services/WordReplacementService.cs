@@ -8,7 +8,6 @@ using Jiten.Core.Data.FSRS;
 using Jiten.Core.Data.JMDict;
 using Jiten.Core.Services;
 using Microsoft.EntityFrameworkCore;
-using StackExchange.Redis;
 
 namespace Jiten.Api.Services;
 
@@ -16,12 +15,10 @@ public class WordReplacementService(
     IDbContextFactory<JitenDbContext> contextFactory,
     IDbContextFactory<UserDbContext> userContextFactory,
     IBackgroundJobClient backgroundJobs,
-    IConnectionMultiplexer redis,
     IWordSetMemberCache wordSetCache,
     ILogger<WordReplacementService> logger)
 {
     private readonly IDatabase _redis = redis.GetDatabase();
-
     private async Task QueueParentDeckRecalcIfNeeded(int parentDeckId)
     {
         var key = $"jiten:parent-deck-recalc-pending:{parentDeckId}";
@@ -625,54 +622,6 @@ public class WordReplacementService(
             .CountAsync();
 
         return result;
-    }
-
-    public async Task RecalculateParentDeck(int parentDeckId)
-    {
-        try
-        {
-            await using var context = await contextFactory.CreateDbContextAsync();
-
-            var parentDeck = await context.Decks
-                                          .Include(d => d.Children)
-                                          .ThenInclude(c => c.DeckWords).Include(deck => deck.DeckWords)
-                                          .FirstOrDefaultAsync(d => d.DeckId == parentDeckId);
-
-            if (parentDeck == null)
-            {
-                logger.LogWarning("Parent deck {DeckId} not found for recalculation", parentDeckId);
-                return;
-            }
-
-            if (parentDeck.Children.Count == 0)
-            {
-                logger.LogWarning("Deck {DeckId} has no children to aggregate", parentDeckId);
-                return;
-            }
-
-            // Delete existing parent DeckWords
-            await context.Database.ExecuteSqlRawAsync(
-                @"DELETE FROM jiten.""DeckWords"" WHERE ""DeckId"" = {0}",
-                parentDeckId);
-
-            // Recalculate using the existing method
-            await parentDeck.AddChildDeckWords(context);
-
-            // Bulk insert new DeckWords
-            await JitenHelper.BulkInsertDeckWords(contextFactory, parentDeck.DeckWords, parentDeckId);
-
-            // Update deck statistics
-            parentDeck.LastUpdate = DateTime.UtcNow;
-            await context.SaveChangesAsync();
-
-            logger.LogInformation("Parent deck {DeckId} recalculated with {WordCount} unique words",
-                parentDeckId, parentDeck.UniqueWordCount);
-        }
-        finally
-        {
-            // Always clear the pending flag so deck can be recalculated again
-            await _redis.KeyDeleteAsync($"jiten:parent-deck-recalc-pending:{parentDeckId}");
-        }
     }
 
     public async Task<SplitWordResult> SplitAsync(
