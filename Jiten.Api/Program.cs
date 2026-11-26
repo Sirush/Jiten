@@ -55,7 +55,7 @@ ImageMagickHardening.Configure();
 // Suppress verbose HTTP client logging
 builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
 
-builder.Services.AddControllers().AddJsonOptions(options =>
+builder.Services.AddControllers(options => { options.MaxModelBindingCollectionSize = 10_000; }).AddJsonOptions(options =>
 {
     options.JsonSerializerOptions.NumberHandling =
         JsonNumberHandling.AllowNamedFloatingPointLiterals;
@@ -1196,7 +1196,7 @@ builder.Services.AddHangfireServer((options) =>
 });
 
 
-builder.Services.Configure<FormOptions>(options => { options.ValueCountLimit = 8192; });
+builder.Services.Configure<FormOptions>(options => { options.ValueCountLimit = 65_536; });
 
 var app = builder.Build();
 
