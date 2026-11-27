@@ -1743,6 +1743,9 @@ export interface StudyDeckDto {
   kanjiRangeFrom?: number;
   kanjiRangeTo?: number;
   kanjiIncludeRare?: boolean;
+  kanjiIncludeComponents?: boolean;
+  /** Component kanji from outside the deck's source still to learn; part of unseenCount, not of totalWords. */
+  kanjiComponentCount?: number;
   kanjiSourceDeckIds?: number[];
   /** The media decks of kanjiSourceDeckIds that still exist. */
   kanjiSourceDecks?: KanjiSourceDeck[];
@@ -2492,6 +2495,8 @@ export interface StudyKanjiCardDto {
   kanji: KanjiCardContentDto;
   intervalPreview?: IntervalPreviewDto;
   sourceDeckName?: string | null;
+  /** The deck kanji a new card was added for as a component. */
+  componentOf?: string | null;
   dueAt?: number;
 }
 
@@ -2722,8 +2727,10 @@ export interface BatchAddDeckKanjiResult {
 
 export interface KanjiDeckPreviewCount {
   total: number;
-  /** Kanji the deck would still offer as new. */
+  /** Kanji the deck would still offer as new, components included. */
   unlearned: number;
+  /** Of unlearned, the component kanji from outside the deck's source. */
+  components: number;
 }
 
 export interface AddStudyDeckRequest {
@@ -2754,6 +2761,7 @@ export interface AddStudyDeckRequest {
   kanjiRangeFrom?: number;
   kanjiRangeTo?: number;
   kanjiIncludeRare?: boolean;
+  kanjiIncludeComponents?: boolean;
   kanjiSourceDeckIds?: number[];
   /** List decks only: initial kanji, added like the batch-add endpoint. */
   kanjiCharacters?: string[];
@@ -2802,6 +2810,7 @@ export interface UpdateStudyDeckRequest {
   kanjiRangeFrom?: number;
   kanjiRangeTo?: number;
   kanjiIncludeRare?: boolean;
+  kanjiIncludeComponents?: boolean;
   /** Replaces the media decks; omitted keeps them. */
   kanjiSourceDeckIds?: number[];
 }

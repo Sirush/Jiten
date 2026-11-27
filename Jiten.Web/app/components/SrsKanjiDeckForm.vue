@@ -181,6 +181,8 @@
     { immediate: true }
   );
 
+  const previewNewInDeck = computed(() => (previewCount.value ? previewCount.value.unlearned - (previewCount.value.components ?? 0) : 0));
+
   const noMatches = computed(() => !isList.value && !previewLoading.value && previewCount.value?.total === 0);
 
   const noMatchesText = computed(() =>
@@ -342,6 +344,16 @@
     </div>
 
     <div class="mb-3">
+      <div class="flex items-center gap-2">
+        <ToggleSwitch v-model="form.includeComponents" input-id="kanjiDeckComponents" class="shrink-0" />
+        <label for="kanjiDeckComponents" class="text-sm cursor-pointer">Include components</label>
+      </div>
+      <p class="mt-1 mb-0 text-xs text-gray-500 dark:text-gray-400">
+        Add kanji that composes the ones in your list but are not present in it.
+      </p>
+    </div>
+
+    <div class="mb-3">
       <label for="kanjiDeckOrder" class="block text-sm font-medium mb-1">Card order</label>
       <Select
         v-model="form.order"
@@ -377,10 +389,14 @@
       <span v-else-if="noMatches" class="text-amber-600 dark:text-amber-400">{{ noMatchesText }}</span>
       <span v-else-if="previewCount">
         <span class="font-bold text-gray-900 dark:text-gray-100">{{ formatNumber(previewCount.total) }}</span> kanji match,
-        <template v-if="previewCount.unlearned !== previewCount.total">
-          <span class="font-bold text-gray-900 dark:text-gray-100">{{ formatNumber(previewCount.unlearned) }}</span> new to you
+        <template v-if="previewNewInDeck !== previewCount.total">
+          <span class="font-bold text-gray-900 dark:text-gray-100">{{ formatNumber(previewNewInDeck) }}</span> new to you
         </template>
         <template v-else>all new to you</template>
+        <template v-if="previewCount.components > 0"
+          >, plus <span class="font-bold text-gray-900 dark:text-gray-100">{{ formatNumber(previewCount.components) }}</span>
+          {{ previewCount.components === 1 ? 'component' : 'components' }}
+        </template>
       </span>
     </div>
 

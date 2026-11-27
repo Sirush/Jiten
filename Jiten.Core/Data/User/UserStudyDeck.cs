@@ -54,6 +54,9 @@ public class UserStudyDeck
     /// <summary>Lets the All source keep kanji with no grade, JLPT level or frequency rank.</summary>
     public bool KanjiIncludeRare { get; set; }
 
+    /// <summary>Teaches the graded or JLPT kanji a deck kanji is built from just before it, even from outside the deck's source.</summary>
+    public bool KanjiIncludeComponents { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public List<UserStudyDeckWord> Words { get; set; } = new();

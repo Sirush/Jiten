@@ -49,6 +49,9 @@ public class StudyKanjiCardDto
     public IntervalPreviewDto? IntervalPreview { get; set; }
 
     public string? SourceDeckName { get; set; }
+
+    /// <summary>The deck kanji this new card was added for as a component; null for a kanji of the deck's own source.</summary>
+    public string? ComponentOf { get; set; }
 }
 
 public class RecentKanjiReviewDto

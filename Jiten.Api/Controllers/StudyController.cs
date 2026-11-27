@@ -429,6 +429,10 @@ public partial class StudyController(
                 KanjiRangeFrom = sd.KanjiRangeFrom,
                 KanjiRangeTo = sd.KanjiRangeTo,
                 KanjiIncludeRare = sd.DeckType == StudyDeckType.KanjiDynamic ? sd.KanjiIncludeRare : null,
+                KanjiIncludeComponents = sd.DeckType == StudyDeckType.KanjiDynamic ? sd.KanjiIncludeComponents : null,
+                KanjiComponentCount = sd is { DeckType: StudyDeckType.KanjiDynamic, KanjiIncludeComponents: true }
+                    ? kanjiOverview?.ComponentCounts.GetValueOrDefault(sd.UserStudyDeckId)
+                    : null,
                 KanjiSourceDeckIds = kanjiOverview?.Specs.GetValueOrDefault(sd.UserStudyDeckId) is { MediaDeckIds.Count: > 0 } kanjiSpec
                     ? kanjiSpec.MediaDeckIds.Order().ToList()
                     : null

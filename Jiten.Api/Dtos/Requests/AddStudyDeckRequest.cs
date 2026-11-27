@@ -48,6 +48,7 @@ public class AddStudyDeckRequest
     public short? KanjiRangeFrom { get; set; }
     public short? KanjiRangeTo { get; set; }
     public bool? KanjiIncludeRare { get; set; }
+    public bool? KanjiIncludeComponents { get; set; }
     public List<int>? KanjiSourceDeckIds { get; set; }
 
     /// <summary>Initial kanji of a list deck, added with the same rules as the batch-add endpoint, in the same save as the deck.</summary>

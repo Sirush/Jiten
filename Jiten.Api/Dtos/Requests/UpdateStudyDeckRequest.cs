@@ -41,6 +41,7 @@ public class UpdateStudyDeckRequest
     public short? KanjiRangeFrom { get; set; }
     public short? KanjiRangeTo { get; set; }
     public bool? KanjiIncludeRare { get; set; }
+    public bool? KanjiIncludeComponents { get; set; }
 
     /// <summary>Replaces the media decks of a kanji deck; null keeps them.</summary>
     public List<int>? KanjiSourceDeckIds { get; set; }

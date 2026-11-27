@@ -17,7 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Jiten.Parser.Tests.Integration;
 
-/// <summary>Dictionary tables outlive ResetDatabaseAsync and the kanji catalog is cached per factory, so every kanji, word and anchor is seeded once per fixture. Scale positions come from the shipped lists: 壱 弐 伍 are N1, 参 is N3, 肆 has no JLPT level.</summary>
+/// <summary>Dictionary tables outlive ResetDatabaseAsync and the kanji catalog is cached per factory, so every kanji, word and anchor is seeded once per fixture. Scale positions come from the shipped lists: 壱 弐 伍 are N1, 参 is N3, 肆 has no JLPT level. Parts: 伍 is 弐 (through a variant shape) and 肆, 肆 is 参, and 参 loops back to 伍.</summary>
 public class KanjiDeckTests(JitenWebApplicationFactory factory)
     : IClassFixture<JitenWebApplicationFactory>, IAsyncLifetime
 {
@@ -78,6 +78,11 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
                                    new WordKanji { WordId = GoDeckWord, ReadingIndex = 0, KanjiCharacter = Go, Position = 1 },
                                    new WordKanji { WordId = ShiDeckWord, ReadingIndex = 0, KanjiCharacter = Shi, Position = 0 });
             db.KanjiAnchorWords.AddRange(Anchor(Ichi, IchiWord), Anchor(Ni, NiWord), Anchor(San, SanWord), Anchor(Go, GoWord));
+            db.KanjiComponents.AddRange(new KanjiComponent { KanjiCharacter = Go, NodeIndex = 0, Component = "亻", Original = Ni },
+                                        new KanjiComponent { KanjiCharacter = Go, NodeIndex = 1, Component = Shi },
+                                        new KanjiComponent { KanjiCharacter = Go, NodeIndex = 2, ParentIndex = 1, Component = Ichi },
+                                        new KanjiComponent { KanjiCharacter = Shi, NodeIndex = 0, Component = San },
+                                        new KanjiComponent { KanjiCharacter = San, NodeIndex = 0, Component = Go });
             await db.SaveChangesAsync();
         }
 
@@ -169,6 +174,15 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
         return (cards.Where(c => !c.TryGetProperty("cardType", out _)).ToList(),
                 cards.Where(c => c.TryGetProperty("cardType", out var t) && t.GetInt32() == (int)CardType.Kanji).ToList());
     }
+
+    private async Task<int> AddListDeck(bool includeComponents, params string[] characters)
+        => (await Json(await Send(HttpMethod.Post, "/api/srs/study-decks", new
+                                                                          {
+                                                                              deckType = (int)StudyDeckType.KanjiDynamic, name = "Parts",
+                                                                              kanjiSource = (int)KanjiDeckSource.List,
+                                                                              kanjiCharacters = characters,
+                                                                              kanjiIncludeComponents = includeComponents
+                                                                          }))).GetProperty("userStudyDeckId").GetInt32();
 
     private static List<string> NewKanji(List<JsonElement> kanji)
         => kanji.Where(c => c.GetProperty("isNewCard").GetBoolean()).Select(c => c.GetProperty("character").GetString()!).ToList();
@@ -1015,5 +1029,106 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
             go.KunReadings = ["ひと"];
             await db.SaveChangesAsync();
         }
+    }
+
+    [Fact]
+    public async Task IncludeComponents_TeachesPartsFirst_WalksThroughUngradedParts_AndNamesTheKanjiTheyLeadTo()
+    {
+        await SetSettings();
+        var id = await AddListDeck(includeComponents: true, Go);
+
+        var (_, kanji) = await Batch("Kanji");
+        NewKanji(kanji).Should().Equal([Ni, San, Go], "肆 has no grade or JLPT level, so only its own part 参 is taught, and 壱 is not a direct part");
+        kanji.Select(c => c.TryGetProperty("componentOf", out var of) ? of.GetString() : null).Should().Equal(Go, Go, null);
+
+        var deck = (await Get("/api/srs/study-decks")).EnumerateArray().Single(d => d.GetProperty("userStudyDeckId").GetInt32() == id);
+        deck.GetProperty("kanjiIncludeComponents").GetBoolean().Should().BeTrue();
+        deck.GetProperty("totalWords").GetInt32().Should().Be(1, "the deck total stays the chosen kanji");
+        deck.GetProperty("kanjiComponentCount").GetInt32().Should().Be(2);
+        deck.GetProperty("unseenCount").GetInt32().Should().Be(3);
+        (await Get($"/api/srs/study-decks/{id}/kanji")).GetProperty("total").GetInt32().Should().Be(1);
+    }
+
+    [Fact]
+    public async Task IncludeComponents_TeachesAPartOutsideJouyou_WhenItHasAGradeOrAJlptLevel()
+    {
+        await SetSettings();
+        await AddListDeck(includeComponents: true, San);
+
+        NewKanji((await Batch("Kanji")).Kanji).Should().Equal([Ni, Go, San], "伍 is grade 9, and brings its own part 弐");
+    }
+
+    [Fact]
+    public async Task IncludeComponents_IsOffByDefault_AndCanBeTurnedOnLater()
+    {
+        await SetSettings();
+        var id = await AddListDeck(includeComponents: false, Go);
+        NewKanji((await Batch("Kanji")).Kanji).Should().Equal(Go);
+        var deck = (await Get("/api/srs/study-decks")).EnumerateArray().Single(d => d.GetProperty("userStudyDeckId").GetInt32() == id);
+        deck.GetProperty("kanjiIncludeComponents").GetBoolean().Should().BeFalse();
+        deck.TryGetProperty("kanjiComponentCount", out _).Should().BeFalse();
+
+        await Json(await Send(HttpMethod.Put, $"/api/srs/study-decks/{id}", new { kanjiIncludeComponents = true }));
+        NewKanji((await Batch("Kanji")).Kanji).Should().Equal(Ni, San, Go);
+    }
+
+    [Fact]
+    public async Task IncludeComponents_SkipsPartsTheUserKnowsOrStudies()
+    {
+        await SetSettings();
+        await SeedKanjiCard(San, FsrsState.Blacklisted);
+        await MarkKnownThroughTheGrid(Ni);
+        var id = await AddListDeck(includeComponents: true, Go);
+
+        NewKanji((await Batch("Kanji")).Kanji).Should().Equal(Go);
+        var deck = (await Get("/api/srs/study-decks")).EnumerateArray().Single(d => d.GetProperty("userStudyDeckId").GetInt32() == id);
+        deck.GetProperty("kanjiComponentCount").GetInt32().Should().Be(0);
+        deck.GetProperty("unseenCount").GetInt32().Should().Be(1);
+    }
+
+    [Fact]
+    public async Task IncludeComponents_AddsNothingForADeckKanjiKnownThroughVocabulary()
+    {
+        await SetSettings();
+        await MarkKnownThroughTheGrid(Go);
+        await AddListDeck(includeComponents: true, Go);
+
+        NewKanji((await Batch("Kanji")).Kanji).Should().Equal(Go);
+    }
+
+    [Fact]
+    public async Task IncludeComponents_MovesAPartAlreadyInTheDeckForward_WhateverTheOrder()
+    {
+        await SetSettings();
+        await AddListDeck(includeComponents: true, Go, Ichi, San);
+
+        var (_, kanji) = await Batch("Kanji");
+        NewKanji(kanji).Should().Equal(Ni, San, Go, Ichi);
+        kanji.Select(c => c.TryGetProperty("componentOf", out var of) ? of.GetString() : null).Should().Equal(Go, null, null, null);
+    }
+
+    [Fact]
+    public async Task PreviewCount_ReportsTheComponentsSeparately()
+    {
+        var body = new
+                   {
+                       deckType = (int)StudyDeckType.KanjiDynamic, name = "Preview", kanjiSource = (int)KanjiDeckSource.Grade,
+                       kanjiRangeFrom = (short)1, kanjiRangeTo = (short)1, kanjiIncludeComponents = true
+                   };
+        var preview = await Json(await Send(HttpMethod.Post, "/api/srs/study-decks/preview-count", body));
+
+        (preview.GetProperty("total").GetInt32(), preview.GetProperty("unlearned").GetInt32(), preview.GetProperty("components").GetInt32())
+            .Should().Be((1, 1, 0), "壱 has no parts");
+
+        var jlpt = await Json(await Send(HttpMethod.Post, "/api/srs/study-decks/preview-count", new
+                                                                                                {
+                                                                                                    deckType = (int)StudyDeckType.KanjiDynamic,
+                                                                                                    name = "Preview",
+                                                                                                    kanjiSource = (int)KanjiDeckSource.Jlpt,
+                                                                                                    kanjiRangeFrom = (short)1,
+                                                                                                    kanjiIncludeComponents = true
+                                                                                                }));
+        (jlpt.GetProperty("total").GetInt32(), jlpt.GetProperty("unlearned").GetInt32(), jlpt.GetProperty("components").GetInt32())
+            .Should().Be((3, 4, 1), "N1 holds 弐 壱 伍, and 伍 brings 参 from N3");
     }
 }

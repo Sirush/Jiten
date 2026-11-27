@@ -573,6 +573,7 @@ export const useSrsStore = defineStore('srs', () => {
       kanjiRangeFrom: request.kanjiRangeFrom,
       kanjiRangeTo: request.kanjiRangeTo,
       kanjiIncludeRare: request.kanjiIncludeRare,
+      kanjiIncludeComponents: request.kanjiIncludeComponents,
       kanjiSourceDeckIds: request.kanjiSourceDeckIds,
       totalWords: 0,
       unseenCount: 0,
@@ -634,6 +635,7 @@ export const useSrsStore = defineStore('srs', () => {
         deck.kanjiRangeFrom = request.kanjiRangeFrom ?? deck.kanjiRangeFrom;
         deck.kanjiRangeTo = request.kanjiRangeTo ?? deck.kanjiRangeTo;
         deck.kanjiIncludeRare = request.kanjiIncludeRare ?? deck.kanjiIncludeRare;
+        deck.kanjiIncludeComponents = request.kanjiIncludeComponents ?? deck.kanjiIncludeComponents;
         deck.kanjiSourceDeckIds = request.kanjiSourceDeckIds ?? deck.kanjiSourceDeckIds;
       }
     }

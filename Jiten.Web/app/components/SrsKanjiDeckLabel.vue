@@ -15,5 +15,6 @@
   </template>
   <span v-else-if="deck.totalWords"> · {{ deck.totalWords }} kanji</span>
   <span v-else-if="deck.building"> · Building</span>
+  <span v-if="deck.kanjiComponentCount"> · {{ formatNumber(deck.kanjiComponentCount) }} {{ deck.kanjiComponentCount === 1 ? 'component' : 'components' }}</span>
   <span v-if="orderLabel"> · {{ orderLabel }}</span>
 </template>

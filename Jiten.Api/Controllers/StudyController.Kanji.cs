@@ -18,7 +18,8 @@ public partial class StudyController
     private const int MaxExcludedDrawSentences = 100;
 
     /// <param name="NextDeckId">The kanji deck the round-robin cursor moves to once this kanji is first reviewed; null outside rotation.</param>
-    private sealed record KanjiCandidate(string Character, string DeckName, int? NextDeckId);
+    /// <param name="ComponentOf">The deck kanji this one was added for as a component; null for a kanji of the deck's own source.</param>
+    private sealed record KanjiCandidate(string Character, string DeckName, int? NextDeckId, string? ComponentOf);
 
     private sealed record KanjiBatchSelection(List<FsrsCard> DueCards, List<KanjiCandidate> NewCards, int TotalDue, FsrsScheduler Scheduler);
 
@@ -49,17 +50,18 @@ public partial class StudyController
         if (topDeck || lanes.Count <= 1)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            return lanes.SelectMany(l => l.Kanji.Select(character => (Character: character, l.Deck.Name)))
+            return lanes.SelectMany(l => l.Candidates.Kanji.Select(character => (Character: character, Lane: l)))
                         .Where(c => seen.Add(c.Character))
                         .Take(budget)
-                        .Select(c => new KanjiCandidate(c.Character, c.Name, null))
+                        .Select(c => new KanjiCandidate(c.Character, c.Lane.Deck.Name, null, c.Lane.Candidates.ComponentOf.GetValueOrDefault(c.Character)))
                         .ToList();
         }
 
-        var cardLanes = lanes.Select(l => new NewCardLane<string>(l.Deck.UserStudyDeckId, l.Deck.SortOrder, l.Kanji)).ToList();
+        var cardLanes = lanes.Select(l => new NewCardLane<string>(l.Deck.UserStudyDeckId, l.Deck.SortOrder, l.Candidates.Kanji)).ToList();
         var start = ResolveCursorLane(cardLanes, cursorDeckId, studyDecks);
         return InterleaveLanes(cardLanes, start, new HashSet<string>(StringComparer.Ordinal), k => k, budget)
-               .Select(c => new KanjiCandidate(c.Item, lanes[c.Lane].Deck.Name, lanes[(c.Lane + 1) % lanes.Count].Deck.UserStudyDeckId))
+               .Select(c => new KanjiCandidate(c.Item, lanes[c.Lane].Deck.Name, lanes[(c.Lane + 1) % lanes.Count].Deck.UserStudyDeckId,
+                                               lanes[c.Lane].Candidates.ComponentOf.GetValueOrDefault(c.Item)))
                .ToList();
     }
 
@@ -67,23 +69,24 @@ public partial class StudyController
         => (await GatherKanjiCandidates(userId, studyDecks, StudyNewCardGathering.TopDeck, budget, null)).Count;
 
     /// <param name="stopAt">Stops resolving decks once this many kanji are gathered, repeats included; null resolves every deck.</param>
-    private async Task<List<(UserStudyDeck Deck, List<string> Kanji)>> ResolveKanjiLanes(string userId, List<UserStudyDeck> studyDecks, int? stopAt)
+    private async Task<List<(UserStudyDeck Deck, KanjiCandidates Candidates)>> ResolveKanjiLanes(string userId, List<UserStudyDeck> studyDecks, int? stopAt)
     {
         var decks = studyDecks.Where(sd => sd.IsActive && sd.DeckType == StudyDeckType.KanjiDynamic).OrderBy(sd => sd.SortOrder).ToList();
         if (decks.Count == 0)
             return [];
 
         var tracked = await TrackedKanji(userId);
+        var known = decks.Any(d => d.KanjiIncludeComponents) ? await KnownKanji(userId) : NoKanji;
         var specs = await kanjiDeckResolver.SpecsOf(decks);
-        var lanes = new List<(UserStudyDeck Deck, List<string> Kanji)>();
+        var lanes = new List<(UserStudyDeck Deck, KanjiCandidates Candidates)>();
         var gathered = 0;
         foreach (var deck in decks)
         {
-            var kanji = await kanjiDeckResolver.ResolveKanjiCandidates(specs[deck.UserStudyDeckId], tracked);
-            if (kanji.Count == 0) continue;
+            var candidates = await kanjiDeckResolver.ResolveKanjiCandidates(specs[deck.UserStudyDeckId], tracked, known);
+            if (candidates.Kanji.Count == 0) continue;
 
-            lanes.Add((deck, kanji));
-            gathered += kanji.Count;
+            lanes.Add((deck, candidates));
+            gathered += candidates.Kanji.Count;
             if (gathered >= stopAt) break;
         }
 
@@ -126,6 +129,7 @@ public partial class StudyController
                                      IsNewCard = true,
                                      Kanji = ContentOf(c.Character),
                                      SourceDeckName = c.DeckName,
+                                     ComponentOf = c.ComponentOf,
                                      IntervalPreview = IntervalPreviewDto.From(kanji.Scheduler.PreviewOutcomes(FsrsCard.ForKanji(userId, c.Character), now))
                                  };
         }
@@ -136,17 +140,29 @@ public partial class StudyController
     private async Task<(int Total, int Unseen, int Learning, int Review, int Mastered, int Blacklisted, int Suspended, int Due, int Young, int Mature, bool WasTruncated)>
         ComputeKanjiDeckStats(UserStudyDeck deck, KanjiDeckOverview overview, SrsDueWindow dueCutoff)
     {
-        var kanji = await kanjiDeckResolver.GetDeckKanji(overview.Specs[deck.UserStudyDeckId]);
+        var spec = overview.Specs[deck.UserStudyDeckId];
+        var kanji = await kanjiDeckResolver.GetDeckKanji(spec);
         var total = kanji.Count;
         var inDeck = kanji.ToHashSet(StringComparer.Ordinal);
         var stats = CountCardStats(overview.Cards.Where(c => inDeck.Contains(c.Character)).Select(c => (c.State, c.Due, c.LastReview)), dueCutoff);
 
-        return (total, Math.Max(0, total - stats.Tracked), stats.Learning, stats.Review, stats.Mastered, stats.Blacklisted, stats.Suspended,
+        var components = 0;
+        if (spec.IncludeComponents)
+        {
+            components = (await kanjiDeckResolver.ResolveKanjiCandidates(spec, overview.Tracked, overview.Known)).ComponentOf.Count;
+            overview.ComponentCounts[deck.UserStudyDeckId] = components;
+        }
+
+        return (total, Math.Max(0, total - stats.Tracked) + components, stats.Learning, stats.Review, stats.Mastered, stats.Blacklisted, stats.Suspended,
                 stats.Due, stats.Young, stats.Mature, false);
     }
 
+    /// <param name="ComponentCounts">By study deck id, filled as each deck's stats are computed.</param>
     private sealed record KanjiDeckOverview(Dictionary<int, KanjiDeckSpec> Specs,
-                                            List<(string Character, FsrsState State, DateTime Due, DateTime? LastReview)> Cards);
+                                            List<(string Character, FsrsState State, DateTime Due, DateTime? LastReview)> Cards,
+                                            IReadOnlySet<string> Tracked,
+                                            IReadOnlySet<string> Known,
+                                            Dictionary<int, int> ComponentCounts);
 
     private async Task<KanjiDeckOverview> LoadKanjiDeckOverview(string userId, List<UserStudyDeck> studyDecks)
     {
@@ -159,18 +175,22 @@ public partial class StudyController
               .Select(c => (c.Character, c.State, c.Due, c.LastReview))
               .ToList()
             : [];
-        return new KanjiDeckOverview(await kanjiDeckResolver.SpecsOf(kanjiDecks), cards);
+        var known = kanjiDecks.Any(d => d.KanjiIncludeComponents) ? await KnownKanji(userId) : NoKanji;
+        return new KanjiDeckOverview(await kanjiDeckResolver.SpecsOf(kanjiDecks), cards,
+                                     cards.Select(c => c.Character).ToHashSet(StringComparer.Ordinal), known, []);
     }
 
     /// <summary>The kanji settings of a create or update request; a null field keeps the deck's value.</summary>
     private sealed record KanjiDeckChange(KanjiDeckOrder? Order, KanjiDeckSource? Source, short? RangeFrom, short? RangeTo,
-                                          bool? IncludeRare, int? MinOccurrences, List<int>? SourceDeckIds)
+                                          bool? IncludeRare, bool? IncludeComponents, int? MinOccurrences, List<int>? SourceDeckIds)
     {
         public static KanjiDeckChange Of(AddStudyDeckRequest r)
-            => new(r.KanjiOrder, r.KanjiSource, r.KanjiRangeFrom, r.KanjiRangeTo, r.KanjiIncludeRare, r.MinOccurrences, r.KanjiSourceDeckIds);
+            => new(r.KanjiOrder, r.KanjiSource, r.KanjiRangeFrom, r.KanjiRangeTo, r.KanjiIncludeRare, r.KanjiIncludeComponents, r.MinOccurrences,
+                   r.KanjiSourceDeckIds);
 
         public static KanjiDeckChange Of(UpdateStudyDeckRequest r)
-            => new(r.KanjiOrder, r.KanjiSource, r.KanjiRangeFrom, r.KanjiRangeTo, r.KanjiIncludeRare, r.MinOccurrences, r.KanjiSourceDeckIds);
+            => new(r.KanjiOrder, r.KanjiSource, r.KanjiRangeFrom, r.KanjiRangeTo, r.KanjiIncludeRare, r.KanjiIncludeComponents, r.MinOccurrences,
+                   r.KanjiSourceDeckIds);
     }
 
     /// <summary>A changed source without an order takes that source's default order; list rows and media decks stay when the source changes, so switching back loses nothing.</summary>
@@ -180,6 +200,7 @@ public partial class StudyController
         deck.KanjiSource = change.Source ?? deck.KanjiSource;
         deck.KanjiOrder = change.Order ?? (sourceChanged ? KanjiDeckResolver.DefaultOrder(deck.KanjiSource!.Value) : deck.KanjiOrder);
         deck.KanjiIncludeRare = change.IncludeRare ?? deck.KanjiIncludeRare;
+        deck.KanjiIncludeComponents = change.IncludeComponents ?? deck.KanjiIncludeComponents;
         deck.MinOccurrences = change.MinOccurrences ?? deck.MinOccurrences;
 
         var ranged = deck.KanjiSource is { } current && KanjiDeckResolver.IsRanged(current);
@@ -199,11 +220,13 @@ public partial class StudyController
         if (error != null) return error;
 
         var spec = KanjiDeckSpec.Of(deck, KanjiSourceDeckIds(deck), []);
-        var tracked = await TrackedKanji(userId);
+        var known = spec.IncludeComponents ? await KnownKanji(userId) : NoKanji;
+        var candidates = await kanjiDeckResolver.ResolveKanjiCandidates(spec, await TrackedKanji(userId), known);
         return Results.Ok(new
                           {
                               total = (await kanjiDeckResolver.GetDeckKanji(spec)).Count,
-                              unlearned = (await kanjiDeckResolver.ResolveKanjiCandidates(spec, tracked)).Count
+                              unlearned = candidates.Kanji.Count,
+                              components = candidates.ComponentOf.Count
                           });
     }
 
@@ -255,6 +278,11 @@ public partial class StudyController
 
     private async Task<IReadOnlySet<string>> TrackedKanji(string userId)
         => await HttpContext.RequestServices.GetRequiredService<IKanjiKnowledgeService>().GetTrackedKanji(userId);
+
+    private static readonly IReadOnlySet<string> NoKanji = new HashSet<string>();
+
+    private async Task<IReadOnlySet<string>> KnownKanji(string userId)
+        => await HttpContext.RequestServices.GetRequiredService<IKanjiKnowledgeService>().GetKnownKanji(userId);
 
     /// <summary>What a request that names no mode covers.</summary>
     private static StudySessionMode DefaultSessionMode(StudySettingsDto settings)

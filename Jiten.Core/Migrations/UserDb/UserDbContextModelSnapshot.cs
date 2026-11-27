@@ -1197,6 +1197,9 @@ namespace Jiten.Core.Migrations.UserDb
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("KanjiIncludeComponents")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("KanjiIncludeRare")
                         .HasColumnType("boolean");
 

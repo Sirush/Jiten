@@ -398,9 +398,9 @@
           <div
             v-if="card.isNewCard && card.sourceDeckName"
             class="mt-4 pt-3 border-t border-surface-200 dark:border-surface-700 text-xs text-surface-400 dark:text-surface-400"
-            v-bind="japaneseTextAttrs(card.sourceDeckName)"
           >
-            {{ card.sourceDeckName }}
+            <span v-bind="japaneseTextAttrs(card.sourceDeckName)">{{ card.sourceDeckName }}</span>
+            <span v-if="card.componentOf"> · Part of <span v-bind="japaneseTextAttrs(card.componentOf)">{{ card.componentOf }}</span></span>
           </div>
         </div>
       </Transition>

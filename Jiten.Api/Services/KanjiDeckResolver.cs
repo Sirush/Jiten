@@ -15,6 +15,7 @@ public sealed record KanjiDeckSpec(
     short? RangeFrom,
     short? RangeTo,
     bool IncludeRare,
+    bool IncludeComponents,
     int MinOccurrences,
     IReadOnlyList<int> MediaDeckIds,
     IReadOnlyList<string> ListCharacters)
@@ -23,9 +24,14 @@ public sealed record KanjiDeckSpec(
     {
         var source = deck.KanjiSource ?? KanjiDeckSource.All;
         return new KanjiDeckSpec(source, deck.KanjiOrder ?? KanjiDeckResolver.DefaultOrder(source), deck.KanjiRangeFrom, deck.KanjiRangeTo,
-                                 deck.KanjiIncludeRare, Math.Max(1, deck.MinOccurrences ?? 1), mediaDeckIds, listCharacters);
+                                 deck.KanjiIncludeRare, deck.KanjiIncludeComponents, Math.Max(1, deck.MinOccurrences ?? 1), mediaDeckIds,
+                                 listCharacters);
     }
 }
+
+/// <param name="Kanji">In teaching order, each added component just before the first kanji that needs it.</param>
+/// <param name="ComponentOf">For a kanji from outside the deck's source, the deck kanji it was added for.</param>
+public sealed record KanjiCandidates(List<string> Kanji, IReadOnlyDictionary<string, string> ComponentOf);
 
 /// <summary>The list-row fields of one kanji, its meanings without KANJIDIC notes.</summary>
 public sealed record KanjiSummary(string Character, IReadOnlyList<string> Meanings, short? Grade, short? JlptLevel, int? FrequencyRank)
@@ -51,8 +57,11 @@ public interface IKanjiDeckResolver
     /// <summary>How often each kanji appears in the deck's media; null for every source but media.</summary>
     Task<IReadOnlyDictionary<string, long>?> GetOccurrences(KanjiDeckSpec spec);
 
-    /// <summary>Kanji the deck still has to teach: those without a kanji card, whatever vocabulary the user knows them through.</summary>
-    Task<List<string>> ResolveKanjiCandidates(KanjiDeckSpec spec, IReadOnlySet<string> trackedKanji);
+    /// <summary>
+    /// Kanji the deck still has to teach: those without a kanji card, whatever vocabulary the user knows them through.
+    /// A deck that includes components adds them per user: a known or tracked kanji brings none and is never added as one.
+    /// </summary>
+    Task<KanjiCandidates> ResolveKanjiCandidates(KanjiDeckSpec spec, IReadOnlySet<string> trackedKanji, IReadOnlySet<string> knownKanji);
 
     /// <summary>Those of <paramref name="characters"/> with a meaning containing the text or, for Japanese text, an on or kun reading containing it as hiragana, okurigana dots ignored.</summary>
     Task<List<string>> MatchText(IEnumerable<string> characters, string text);
@@ -65,6 +74,7 @@ public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext
     public const short LastGrade = 6;
 
     private const string CatalogCacheKey = "kanji-deck:catalog";
+    private const string PartsCacheKey = "kanji-deck:parts";
     private static readonly TimeSpan CatalogLifetime = TimeSpan.FromHours(6);
     private static readonly TimeSpan MediaLifetime = TimeSpan.FromHours(1);
 
@@ -167,8 +177,59 @@ public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext
     public async Task<IReadOnlyDictionary<string, long>?> GetOccurrences(KanjiDeckSpec spec)
         => spec.Source == KanjiDeckSource.Media ? await MediaOccurrences(spec.MediaDeckIds) : null;
 
-    public async Task<List<string>> ResolveKanjiCandidates(KanjiDeckSpec spec, IReadOnlySet<string> trackedKanji)
-        => (await GetDeckKanji(spec)).Where(k => !trackedKanji.Contains(k)).ToList();
+    public async Task<KanjiCandidates> ResolveKanjiCandidates(KanjiDeckSpec spec, IReadOnlySet<string> trackedKanji,
+                                                              IReadOnlySet<string> knownKanji)
+    {
+        var deckKanji = await GetDeckKanji(spec);
+        if (!spec.IncludeComponents)
+            return new KanjiCandidates(deckKanji.Where(k => !trackedKanji.Contains(k)).ToList(), new Dictionary<string, string>());
+
+        var catalog = await GetCatalog();
+        var parts = await GetParts();
+        var inDeck = deckKanji.ToHashSet(StringComparer.Ordinal);
+        var placed = new HashSet<string>(StringComparer.Ordinal);
+        var walkedThrough = new HashSet<string>(StringComparer.Ordinal);
+        var kanji = new List<string>(deckKanji.Count);
+        var componentOf = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        foreach (var character in deckKanji)
+        {
+            if (!trackedKanji.Contains(character))
+                Place(character, character);
+        }
+
+        return new KanjiCandidates(kanji, componentOf);
+
+        void Place(string character, string neededBy)
+        {
+            if (!placed.Add(character))
+                return;
+
+            if (!knownKanji.Contains(character))
+                PlaceParts(character, neededBy);
+
+            kanji.Add(character);
+            if (!inDeck.Contains(character))
+                componentOf[character] = neededBy;
+        }
+
+        void PlaceParts(string character, string neededBy)
+        {
+            if (!parts.TryGetValue(character, out var direct))
+                return;
+
+            foreach (var part in direct)
+            {
+                if (trackedKanji.Contains(part) || knownKanji.Contains(part))
+                    continue;
+
+                if (inDeck.Contains(part) || IsTaughtAsComponent(catalog[part]))
+                    Place(part, neededBy);
+                else if (walkedThrough.Add(part))
+                    PlaceParts(part, neededBy);
+            }
+        }
+    }
 
     public async Task<List<string>> MatchText(IEnumerable<string> characters, string text)
     {
@@ -277,6 +338,38 @@ public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext
                                         StringComparer.Ordinal);
         memoryCache.Set(CatalogCacheKey, catalog, CatalogLifetime);
         return catalog;
+    }
+
+    /// <summary>A grade or a JLPT level marks a kanji in real use; radical shapes and obscure phonetic parts have neither.</summary>
+    private static bool IsTaughtAsComponent(KanjiRow part) => part.Grade != null || part.JlptLevel != null;
+
+    /// <summary>Direct parts of each kanji that are kanji themselves, a variant shape resolved to its full form (亻 to 人), easiest first.</summary>
+    private async Task<Dictionary<string, string[]>> GetParts()
+    {
+        if (memoryCache.TryGetValue(PartsCacheKey, out Dictionary<string, string[]>? cached) && cached != null)
+            return cached;
+
+        var catalog = await GetCatalog();
+        var rows = await context.KanjiComponents.AsNoTracking()
+                                .Where(c => c.ParentIndex == null)
+                                .Select(c => new { c.KanjiCharacter, c.Component, c.Original })
+                                .ToListAsync();
+
+        var parts = rows.Where(r => catalog.ContainsKey(r.KanjiCharacter))
+                        .Select(r => (r.KanjiCharacter,
+                                      Part: r.Original != null && catalog.ContainsKey(r.Original) ? r.Original
+                                          : catalog.ContainsKey(r.Component) ? r.Component
+                                          : null))
+                        .Where(r => r.Part != null && r.Part != r.KanjiCharacter)
+                        .GroupBy(r => r.KanjiCharacter, r => r.Part!, StringComparer.Ordinal)
+                        .ToDictionary(g => g.Key,
+                                      g => g.Distinct(StringComparer.Ordinal)
+                                            .OrderBy(p => catalog[p].ComponentOrder ?? int.MaxValue)
+                                            .ThenBy(p => p, StringComparer.Ordinal)
+                                            .ToArray(),
+                                      StringComparer.Ordinal);
+        memoryCache.Set(PartsCacheKey, parts, CatalogLifetime);
+        return parts;
     }
 
     private static string SearchableReading(string reading) => WanaKana.ToHiragana(reading.Replace(".", "").Replace("-", ""));

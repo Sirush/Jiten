@@ -37,6 +37,7 @@ function values(overrides: Partial<KanjiDeckFormValues> = {}): KanjiDeckFormValu
     rangeFrom: 5,
     rangeTo: 5,
     includeRare: false,
+    includeComponents: false,
     mediaDeckIds: [],
     minOccurrences: 1,
     customText: '',
@@ -168,6 +169,9 @@ describe('create request', () => {
 
     const all = buildKanjiDeckRequest(values({ source: KanjiDeckSource.All, includeRare: true, mediaDeckIds: [4] }));
     expect(all.kanjiIncludeRare).toBe(true);
+    expect(all.kanjiIncludeComponents).toBe(false);
+    expect(buildKanjiDeckRequest(values({ source: KanjiDeckSource.List, includeComponents: true })).kanjiIncludeComponents).toBe(true);
+    expect(buildKanjiDeckUpdate(values({ source: KanjiDeckSource.Jouyou, includeComponents: true })).kanjiIncludeComponents).toBe(true);
     expect(all.kanjiSourceDeckIds).toBeUndefined();
   });
 

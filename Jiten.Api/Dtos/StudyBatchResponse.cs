@@ -259,6 +259,13 @@ public class StudyDeckDto
     public bool? KanjiIncludeRare { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? KanjiIncludeComponents { get; set; }
+
+    /// <summary>Component kanji from outside the deck's source that the user still has to learn; counted in the unseen total, not in the deck total.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? KanjiComponentCount { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<int>? KanjiSourceDeckIds { get; set; }
 
     /// <summary>The media decks of <see cref="KanjiSourceDeckIds"/> that still exist.</summary>

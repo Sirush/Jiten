@@ -24,6 +24,7 @@ export interface KanjiDeckFormValues {
   rangeFrom: number | null;
   rangeTo: number | null;
   includeRare: boolean;
+  includeComponents: boolean;
   mediaDeckIds: number[];
   minOccurrences: number;
   customText: string;
@@ -111,6 +112,7 @@ function kanjiSourceFields(values: KanjiDeckFormValues) {
     kanjiRangeFrom: ranged ? (values.rangeFrom ?? undefined) : undefined,
     kanjiRangeTo: ranged ? to : undefined,
     kanjiIncludeRare: source === KanjiDeckSource.All ? values.includeRare : undefined,
+    kanjiIncludeComponents: values.includeComponents,
     kanjiSourceDeckIds: source === KanjiDeckSource.Media ? values.mediaDeckIds : undefined,
     minOccurrences: source === KanjiDeckSource.Media ? values.minOccurrences : undefined,
   };
@@ -142,6 +144,7 @@ export function emptyKanjiDeckValues(source: KanjiDeckSource): KanjiDeckFormValu
     rangeFrom: range.from,
     rangeTo: range.to,
     includeRare: false,
+    includeComponents: false,
     mediaDeckIds: [],
     minOccurrences: 1,
     customText: '',
@@ -160,6 +163,7 @@ export function kanjiDeckValuesFromDeck(deck: StudyDeckDto): KanjiDeckFormValues
     rangeFrom: range.from,
     rangeTo: range.to,
     includeRare: deck.kanjiIncludeRare ?? defaults.includeRare,
+    includeComponents: deck.kanjiIncludeComponents ?? defaults.includeComponents,
     mediaDeckIds: (deck.kanjiSourceDeckIds ?? []).slice(0, 1),
     minOccurrences: deck.minOccurrences ?? defaults.minOccurrences,
     order: deck.kanjiOrder ?? defaults.order,
