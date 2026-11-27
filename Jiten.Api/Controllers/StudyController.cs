@@ -3144,15 +3144,17 @@ public partial class StudyController(
 
     [HttpGet("knowledge-growth")]
     [EnableRateLimiting("journey")]
-    [SwaggerOperation(Summary = "Get the user's known-word count over time",
-                      Description = "Cumulative known words per adaptive bucket, dated from each word's first review.")]
+    [SwaggerOperation(Summary = "Get the user's known-word or learned-kanji count over time",
+                      Description = "Cumulative known words per adaptive bucket, dated from each word's first review. With cardType=Kanji, the same series over kanji cards, in the word-named fields.")]
     [ProducesResponseType(typeof(GlobalGrowthDto), StatusCodes.Status200OK)]
-    public async Task<ActionResult<GlobalGrowthDto>> GetKnowledgeGrowth(CancellationToken ct)
+    public async Task<ActionResult<GlobalGrowthDto>> GetKnowledgeGrowth(CancellationToken ct, [FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null) return Unauthorized();
 
-        return Ok(await coverageJourneyService.GetGlobalGrowthAsync(userId, ct));
+        return Ok(cardType == CardType.Kanji
+                      ? await coverageJourneyService.GetKanjiGrowthAsync(userId, ct)
+                      : await coverageJourneyService.GetGlobalGrowthAsync(userId, ct));
     }
 
     [HttpGet("review-forecast-30d")]

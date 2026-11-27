@@ -19,6 +19,9 @@ public interface ICoverageJourneyService
     Task<JourneyDto?> GetDeckJourneyAsync(string userId, int deckId, CancellationToken ct = default);
 
     Task<GlobalGrowthDto> GetGlobalGrowthAsync(string userId, CancellationToken ct = default);
+
+    /// <summary>Counts kanji that have a card of their own; kanji known only through vocabulary have no dated history.</summary>
+    Task<GlobalGrowthDto> GetKanjiGrowthAsync(string userId, CancellationToken ct = default);
 }
 
 public class CoverageJourneyService(
@@ -32,6 +35,8 @@ public class CoverageJourneyService(
 
     /// <summary>Version-suffixed: entries written before the series moved from counting cards to counting words are not comparable.</summary>
     public const string GrowthCacheKeyPrefix = "journey:growth:v3:";
+
+    public const string KanjiGrowthCacheKeyPrefix = "journey:growth:kanji:v1:";
 
     /// <summary>Version-suffixed: the cached payload gained the walk stamp the prior-knowledge split reads.</summary>
     public const string TransitionDatesKeyPrefix = "srsdates:v2:";
@@ -163,6 +168,44 @@ public class CoverageJourneyService(
         var stamp = await GetCoverageStampAsync(userId, ct);
         var cards = await GetCardSegmentsAsync(userId, stamp, ct);
         var growth = CoverageJourneyBuilder.BuildGlobalGrowth(cards.GrowthFlat, DateOnly.FromDateTime(DateTime.UtcNow));
+
+        await WriteJsonAsync(cacheKey, growth, GrowthCacheTtl);
+        LogIfSlow(started, null);
+        return growth;
+    }
+
+    public async Task<GlobalGrowthDto> GetKanjiGrowthAsync(string userId, CancellationToken ct = default)
+    {
+        var cacheKey = KanjiGrowthCacheKeyPrefix + userId;
+
+        var cached = await ReadJsonAsync<GlobalGrowthDto>(cacheKey);
+        if (cached != null)
+        {
+            Requests.Add(1, new KeyValuePair<string, object?>("cache", "hit"), new KeyValuePair<string, object?>("scope", "kanji"));
+            return cached;
+        }
+
+        Requests.Add(1, new KeyValuePair<string, object?>("cache", "miss"), new KeyValuePair<string, object?>("scope", "kanji"));
+        var started = Stopwatch.StartNew();
+
+        var cards = await userContext.KanjiCards.AsNoTracking()
+                                     .Where(c => c.UserId == userId && c.State != FsrsState.Blacklisted)
+                                     .Select(c => new { c.CardId, c.State, c.Due, c.LastReview, c.CreatedAt })
+                                     .ToListAsync(ct);
+
+        var segments = new List<KnownSegment>(cards.Count * 2);
+        if (cards.Count > 0)
+        {
+            var walk = await ComputeTransitionDatesAsync(userContext.KanjiCards, userId, ct);
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            foreach (var card in cards)
+            {
+                TransitionDates? dates = walk.Dates.TryGetValue(card.CardId, out var cardDates) ? cardDates : null;
+                segments.AddRange(DeriveSegments(card.State, card.Due, card.LastReview, card.CreatedAt, dates, today));
+            }
+        }
+
+        var growth = CoverageJourneyBuilder.BuildGlobalGrowth(segments, DateOnly.FromDateTime(DateTime.UtcNow));
 
         await WriteJsonAsync(cacheKey, growth, GrowthCacheTtl);
         LogIfSlow(started, null);
@@ -478,7 +521,7 @@ public class CoverageJourneyService(
             return cached;
         }
 
-        var walk = await ComputeTransitionDatesAsync(userId, ct);
+        var walk = await ComputeTransitionDatesAsync(userContext.WordCards, userId, ct);
         await WriteTransitionDatesAsync(cacheKey, walk);
         memoryCache.Set(cacheKey, walk, SegmentsL1Ttl);
         return walk;
@@ -488,13 +531,13 @@ public class CoverageJourneyService(
     /// Streamed in one ordered pass, counting as it goes: a separate COUNT to decide whether the walk is
     /// affordable would itself be a full scan of the rows it is guarding against.
     /// </summary>
-    private async Task<ReviewWalk> ComputeTransitionDatesAsync(string userId, CancellationToken ct)
+    private async Task<ReviewWalk> ComputeTransitionDatesAsync(IQueryable<FsrsCard> cards, string userId, CancellationToken ct)
     {
         // Stamped before the first row is read, so a review landing mid-walk is never taken as covered.
         var walkedAt = DateTime.UtcNow;
 
         var logs = (from log in userContext.FsrsReviewLogs.AsNoTracking()
-                    join card in userContext.WordCards.AsNoTracking() on log.CardId equals card.CardId
+                    join card in cards.AsNoTracking() on log.CardId equals card.CardId
                     where card.UserId == userId
                     orderby log.CardId, log.ReviewDateTime
                     select new { log.CardId, log.ReviewDateTime })

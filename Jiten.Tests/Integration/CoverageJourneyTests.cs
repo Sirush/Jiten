@@ -96,6 +96,7 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
         foreach (var id in new[] { TestUsers.UserA, TestUsers.UserB, TestUsers.Admin })
         {
             await redis.KeyDeleteAsync(CoverageJourneyService.GrowthCacheKeyPrefix + id);
+            await redis.KeyDeleteAsync(CoverageJourneyService.KanjiGrowthCacheKeyPrefix + id);
             await redis.KeyDeleteAsync(CoverageJourneyService.TransitionDatesKeyPrefix + id);
         }
 
@@ -196,6 +197,31 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
         });
         userDb.FsrsReviewLogs.Add(new FsrsReviewLog(cardId, FsrsRating.Good, firstReview));
         userDb.FsrsReviewLogs.Add(new FsrsReviewLog(cardId, FsrsRating.Good, lastReview));
+        await userDb.SaveChangesAsync();
+    }
+
+    private async Task AddKanjiCard(string character, DateTime[] reviews, int finalIntervalDays, FsrsState state = FsrsState.Review)
+    {
+        using var scope = factory.Services.CreateScope();
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+
+        var cardId = _nextCardId++;
+        userDb.FsrsCards.Add(new FsrsCard
+        {
+            CardId = cardId,
+            UserId = TestUsers.UserA,
+            CardType = CardType.Kanji,
+            KanjiCharacter = character,
+            WordId = null,
+            State = state,
+            Due = reviews[^1].AddDays(finalIntervalDays),
+            LastReview = reviews[^1],
+            CreatedAt = reviews[0]
+        });
+
+        foreach (var review in reviews)
+            userDb.FsrsReviewLogs.Add(new FsrsReviewLog(cardId, FsrsRating.Good, review));
+
         await userDb.SaveChangesAsync();
     }
 
@@ -306,6 +332,14 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
 
     private Task<HttpResponseMessage> GetGrowth(string userId) =>
         _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/srs/knowledge-growth").WithUser(userId));
+
+    private async Task<GlobalGrowthDto> GetKanjiGrowth()
+    {
+        var response = await _client.SendAsync(
+            new HttpRequestMessage(HttpMethod.Get, "/api/srs/knowledge-growth?cardType=Kanji").WithUser(TestUsers.UserA));
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return (await response.Content.ReadFromJsonAsync<GlobalGrowthDto>())!;
+    }
 
     private static DateOnly WeekStart(DateTime moment)
     {
@@ -820,6 +854,54 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
     {
         var response = await GetGrowth(TestUsers.UserA);
         var growth = (await response.Content.ReadFromJsonAsync<GlobalGrowthDto>())!;
+
+        growth.Points.Should().BeEmpty();
+        growth.HasEnoughHistory.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task KanjiGrowth_CountsKanjiCardsAndLeavesWordsOut()
+    {
+        await AddCard(1, 0, Now.AddDays(-100), mature: true);
+        await AddKanjiCard("時", [Now.AddDays(-90), Now.AddDays(-60)], finalIntervalDays: 40);
+        await AddKanjiCard("寺", [Now.AddDays(-30), Now.AddDays(-29)], finalIntervalDays: 3);
+
+        var growth = await GetKanjiGrowth();
+
+        growth.HasEnoughHistory.Should().BeTrue();
+        growth.Points[^1].KnownWords.Should().Be(1);
+        growth.Points[^1].KnownWordsCombined.Should().Be(2);
+        growth.Points[0].KnownWordsCombined.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task KanjiGrowth_LeavesTheWordSeriesUnchanged()
+    {
+        await AddCard(1, 0, Now.AddDays(-100), mature: true);
+        await AddKanjiCard("時", [Now.AddDays(-90), Now.AddDays(-60)], finalIntervalDays: 40);
+
+        var growth = (await (await GetGrowth(TestUsers.UserA)).Content.ReadFromJsonAsync<GlobalGrowthDto>())!;
+
+        growth.Points[^1].KnownWordsCombined.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task KanjiGrowth_ExcludesBlacklistedKanji()
+    {
+        await AddKanjiCard("時", [Now.AddDays(-90), Now.AddDays(-60)], finalIntervalDays: 40);
+        await AddKanjiCard("寺", [Now.AddDays(-80), Now.AddDays(-50)], finalIntervalDays: 40, state: FsrsState.Blacklisted);
+
+        var growth = await GetKanjiGrowth();
+
+        growth.Points[^1].KnownWordsCombined.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task KanjiGrowth_WithNoKanjiCards_IsEmpty()
+    {
+        await AddCard(1, 0, Now.AddDays(-100), mature: true);
+
+        var growth = await GetKanjiGrowth();
 
         growth.Points.Should().BeEmpty();
         growth.HasEnoughHistory.Should().BeFalse();
