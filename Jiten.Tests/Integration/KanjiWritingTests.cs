@@ -34,7 +34,7 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
         scope.ServiceProvider.GetRequiredService<IKanjiConfusableService>().Invalidate();
         var knowledge = scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>();
         knowledge.InvalidateAnchorWords();
-        knowledge.Invalidate(TestUsers.UserA);
+        knowledge.InvalidateAll(TestUsers.UserA);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -75,6 +75,18 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
     {
         var body = await _client.GetFromJsonAsync<JsonElement>($"/api/kanji/writing/prompts?characters={Uri.EscapeDataString(characters)}");
         return body.EnumerateArray().ToList();
+    }
+
+    [Fact]
+    public async Task StrokeDiagrams_CarryPathsAndNumberPositions_AndLeaveOutCharactersWithoutData()
+    {
+        await Seed(db => db.KanjiStrokes.Add(Strokes("鑿")));
+
+        var diagrams = await _client.GetFromJsonAsync<Dictionary<string, KanjiStrokesDto>>("/api/kanji/strokes/diagrams?characters=鑿あ");
+
+        diagrams!.Keys.Should().Equal("鑿");
+        diagrams["鑿"].Paths.Should().HaveCount(2);
+        diagrams["鑿"].NumberPositions.Should().Equal(1, 2, 3, 4);
     }
 
     [Fact]
@@ -129,6 +141,30 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
         word.GetProperty("wordId").GetInt32().Should().Be(7012);
         word.GetProperty("reading").GetString().Should().Be("おちゃ");
         word.GetProperty("kanjiStart").GetInt32().Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Prompts_AnchorWordThatIsTheKanjiAlone_GivesWayToACommonCompound()
+    {
+        await Seed(db =>
+        {
+            db.Kanjis.AddRange(Kanji("邦", ["country", "(kokuji)", "country radical (no. 31)"]), Kanji("曙", ["dawn"]));
+            db.KanjiStrokes.AddRange(Strokes("邦"), Strokes("曙"));
+            AddWord(db, 7015, "邦", "邦[くに]", "country", 10, "邦");
+            AddWord(db, 7016, "邦に入る", "邦[くに]に入[い]る", "to enter", 20, "邦");
+            AddWord(db, 7017, "異邦", "異邦[とつくに]", "foreign land", 30, "邦");
+            AddWord(db, 7018, "連邦", "連[れん]邦[ぽう]", "federation", 4000, "邦");
+            AddWord(db, 7019, "曙", "曙[あけぼの]", "daybreak", 50, "曙");
+            AddWord(db, 7020, "曙光", "曙[しょ]光[こう]", "first light", 15_001, "曙");
+            db.JMDictWords.Local.Single(w => w.WordId == 7016).PartsOfSpeech = ["exp", "v5r"];
+            db.KanjiAnchorWords.Add(new KanjiAnchorWord { KanjiCharacter = "邦", WordId = 7015, ReadingIndex = 0 });
+        });
+
+        var prompts = await Prompts("邦曙");
+
+        prompts[0].GetProperty("exampleWord").GetProperty("wordId").GetInt32().Should().Be(7018, "expressions and readings shared by two kanji are skipped");
+        prompts[0].GetProperty("meanings").EnumerateArray().Select(m => m.GetString()).Should().Equal("country");
+        prompts[1].GetProperty("exampleWord").GetProperty("wordId").GetInt32().Should().Be(7019, "the only compound is too rare");
     }
 
     [Fact]
@@ -480,6 +516,123 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
         sentences.Should().HaveCount(3);
         sentences[0].GetProperty("text").GetString().Should().Be("水をたくさん飲む。");
         sentences[0].GetProperty("reading").GetString().Should().Be("のむ");
+    }
+
+    private static string DrawSentences(string character, string query = "") =>
+        $"/api/srs/kanji/{Uri.EscapeDataString(character)}/draw-sentences{query}";
+
+    private async Task SeedSavedSentences(params UserExampleSentence[] sentences)
+    {
+        using var scope = factory.Services.CreateScope();
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        await userDb.UserExampleSentences.ExecuteDeleteAsync();
+        for (var i = 0; i < sentences.Length; i++)
+            sentences[i].SortOrder = (byte)i;
+        userDb.UserExampleSentences.AddRange(sentences);
+        await userDb.SaveChangesAsync();
+    }
+
+    private static UserExampleSentence Saved(int wordId, string text, byte readingIndex = 0, string userId = TestUsers.UserA) =>
+        new() { UserId = userId, WordId = wordId, ReadingIndex = readingIndex, Text = text };
+
+    [Fact]
+    public async Task DrawSentences_PutTheUsersSavedOnesFirst_WithTheWordTheyWereSavedUnder()
+    {
+        await Seed(db =>
+        {
+            db.Kanjis.Add(Kanji("泳", ["swim"]));
+            AddWord(db, 7271, "泳ぐ", "泳[およ]ぐ", "to swim", 70, "泳");
+            AddWord(db, 7272, "水泳", "水[すい]泳[えい]", "swimming", 71, "泳");
+            db.WordForms.Add(new JmDictWordForm
+                             {
+                                 WordId = 7272, ReadingIndex = 1, Text = "すいえい", RubyText = "すいえい", FormType = JmDictFormType.KanaForm
+                             });
+        });
+        var deckId = await SeedDeck("Swim", 7271);
+        await Seed(db => db.ExampleSentences.AddRange(Sentence(deckId, "毎朝プールで泳ぐ。", 7271, "泳ぐ"),
+                                                      Sentence(deckId, "夏は海で泳ぐ。", 7271, "泳ぐ")));
+        await SeedSavedSentences(
+            Saved(7272, "**水泳**の授業が\nとても長くて疲れてしまったので、家に帰ってからすぐに布団に入って朝まで眠った。", readingIndex: 1),
+            Saved(7271, "夏は海で**泳ぐ**。"),
+            Saved(7271, "泳げないのに**泳いだ**。"),
+            Saved(7271, "プールで**泳ぎ始めた**。"),
+            Saved(7271, "もう水泳は**嫌だ**。"),
+            Saved(7271, "川で**泳ぐ**。", userId: TestUsers.UserB));
+
+        var sentences = await GetList(DrawSentences("泳", "?wordId=7271&readingIndex=0"));
+
+        sentences.Should().HaveCount(3);
+        sentences.Take(2).Should().OnlyContain(s => s.GetProperty("isSaved").GetBoolean() && s.GetProperty("sentenceId").GetInt64() < 0);
+        var compound = sentences.Single(s => s.GetProperty("word").GetProperty("wordId").GetInt32() == 7272);
+        compound.GetProperty("text").GetString().Should().StartWith("水泳の授業が とても");
+        compound.GetProperty("wordStart").GetInt32().Should().Be(0);
+        compound.GetProperty("wordLength").GetInt32().Should().Be(2);
+        compound.GetProperty("reading").GetString().Should().Be("すいえい");
+        compound.GetProperty("word").GetProperty("text").GetString().Should().Be("水泳");
+        compound.GetProperty("word").GetProperty("readingIndex").GetInt32().Should().Be(0);
+        compound.GetProperty("word").GetProperty("kanjiStart").GetInt32().Should().Be(1);
+        compound.GetProperty("word").GetProperty("gloss").GetString().Should().Be("swimming");
+
+        var stored = sentences[2];
+        stored.GetProperty("isSaved").GetBoolean().Should().BeFalse();
+        stored.GetProperty("text").GetString().Should().Be("毎朝プールで泳ぐ。", "the other stored sentence is already saved");
+        stored.GetProperty("word").GetProperty("text").GetString().Should().Be("泳ぐ");
+        stored.GetProperty("word").GetProperty("reading").GetString().Should().Be("およぐ");
+
+        var exclude = string.Join(",", sentences.Select(s => s.GetProperty("sentenceId").GetInt64()));
+        (await GetList(DrawSentences("泳", $"?wordId=7271&readingIndex=0&exclude={exclude}"))).Should().BeEmpty();
+
+        var withoutForm = await GetList(DrawSentences("泳"));
+        withoutForm.Should().HaveCount(3);
+        withoutForm[2].GetProperty("word").GetProperty("wordId").GetInt32().Should().Be(7271, "without a form the kanji's example word is used");
+        withoutForm[2].GetProperty("text").GetString().Should().Be("毎朝プールで泳ぐ。");
+    }
+
+    [Fact]
+    public async Task DrawSentences_PreferStudyDecks()
+    {
+        await Seed(db =>
+        {
+            db.Kanjis.Add(Kanji("走", ["run"]));
+            AddWord(db, 7281, "走る", "走[はし]る", "to run", 80, "走");
+        });
+        var other = await SeedDeck("Other", 7281);
+        var studied = await SeedDeck("Studied", 7281);
+        await Seed(db =>
+        {
+            db.ExampleSentences.AddRange(Enumerable.Range(0, 9).Select(i => Sentence(other, $"毎日{i}時に走る。", 7281, "走る")));
+            db.ExampleSentences.Add(Sentence(studied, "犬が庭を走る。", 7281, "走る"));
+        });
+        await SeedSavedSentences();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+            await userDb.UserFsrsSettings.ExecuteDeleteAsync();
+            userDb.UserStudyDecks.Add(new UserStudyDeck
+                                      {
+                                          UserId = TestUsers.UserA, DeckType = StudyDeckType.MediaDeck, DeckId = studied, Name = "Studied", IsActive = true
+                                      });
+            await userDb.SaveChangesAsync();
+        }
+
+        var sentences = await GetList(DrawSentences("走", "?wordId=7281&readingIndex=0"));
+
+        sentences.Should().HaveCount(KanjiWritingWordService.MaxSentences);
+        sentences[0].GetProperty("text").GetString().Should().Be("犬が庭を走る。");
+    }
+
+    [Fact]
+    public async Task DrawSentences_NeedASignedInUser_OneKanji_AndValidExcludedIds()
+    {
+        (await _client.GetAsync(DrawSentences("走"))).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        async Task<HttpStatusCode> Status(string url) =>
+            (await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, url).WithUser(TestUsers.UserA))).StatusCode;
+
+        (await Status(DrawSentences("走る"))).Should().Be(HttpStatusCode.BadRequest);
+        (await Status(DrawSentences("走", "?exclude=abc"))).Should().Be(HttpStatusCode.BadRequest);
+        (await Status(DrawSentences("走", "?exclude=-3,4"))).Should().Be(HttpStatusCode.OK);
+        (await Status(DrawSentences("走", "?exclude=" + string.Join(",", Enumerable.Range(1, 101))))).Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]

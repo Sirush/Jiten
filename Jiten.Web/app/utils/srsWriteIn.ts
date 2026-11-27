@@ -3,6 +3,9 @@ import type { StudyCardDto } from '~/types';
 
 export type WriteInMode = 'srs' | 'reading' | 'meaning';
 
+/** Words never draw; only kanji cards do. */
+export type StudyCardMode = WriteInMode | 'draw';
+
 export interface WriteInResult {
   ok: boolean;
   /** The user's input normalized to hiragana (reading) or lowercased (meaning). */
@@ -11,6 +14,8 @@ export interface WriteInResult {
   expected: string;
   /** Meaning mode: the input held no content word (only filler like "to") — not a gradeable answer. */
   invalid?: boolean;
+  /** Kanji cards: the readings (canonical form) or listed meanings the answer named. */
+  matched?: string[];
 }
 
 /**
@@ -19,7 +24,7 @@ export interface WriteInResult {
  * katakana→hiragana but preserves it from hiragana, so hiragana folding makes katakana-only words
  * (コーヒー) unmatchable by their hiragana/romaji spelling. Katakana folding makes script irrelevant.
  */
-function canon(input: string): string {
+export function canonReading(input: string): string {
   return toKatakana((input ?? '').trim(), { passRomaji: false });
 }
 
@@ -31,12 +36,12 @@ function canon(input: string): string {
  * since the alt is still a valid apostrophe-free romanization. Mostly relevant when the romaji IME is
  * off (when on, wanakana already converts each keystroke live).
  */
-function readingCandidates(input: string): string[] {
+export function readingCandidates(input: string): string[] {
   const trimmed = (input ?? '').trim();
-  const base = canon(trimmed);
+  const base = canonReading(trimmed);
   const candidates = [base];
   if (/n[aiueoy]/i.test(trimmed)) {
-    const alt = canon(trimmed.replace(/n(?=[aiueoy])/gi, "n'"));
+    const alt = canonReading(trimmed.replace(/n(?=[aiueoy])/gi, "n'"));
     if (alt !== base) candidates.push(alt);
   }
   return candidates;
@@ -58,8 +63,8 @@ export function checkReading(input: string, card: StudyCardDto): WriteInResult {
   const candidates = readingCandidates(input);
   const norm = candidates[0] ?? '';
   const accepted = new Set<string>();
-  for (const r of card.readings) if (r.text) accepted.add(canon(r.text));
-  if (card.wordTextPlain) accepted.add(canon(card.wordTextPlain));
+  for (const r of card.readings) if (r.text) accepted.add(canonReading(r.text));
+  if (card.wordTextPlain) accepted.add(canonReading(card.wordTextPlain));
   const ok = candidates.some((c) => c.length > 0 && accepted.has(c));
   return { ok, normalized: norm, expected: cardReading(card) };
 }
@@ -68,7 +73,7 @@ export function checkReading(input: string, card: StudyCardDto): WriteInResult {
 const STOPWORDS = new Set(['the', 'a', 'an', 'to', 'of', 'for', 'in', 'on', 'at', 'by', 'and', 'or', 'as']);
 
 /** Content words in a piece of English text: lowercased, parenthetical notes & function words removed. */
-function contentTokens(text: string): string[] {
+export function contentTokens(text: string): string[] {
   const cleaned = (text ?? '').replace(/\([^)]*\)/g, ' ').toLowerCase();
   const out: string[] = [];
   for (const raw of cleaned.split(/[^a-z'’-]+/)) {

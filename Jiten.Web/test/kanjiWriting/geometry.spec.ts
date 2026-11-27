@@ -4,7 +4,6 @@ import {
   centroid,
   COMPARISON_POINTS,
   distance,
-  distanceToStroke,
   dropTremor,
   resample,
   resampleByStep,
@@ -12,6 +11,7 @@ import {
   type Stroke,
 } from '../../app/utils/kanjiWriting/geometry';
 import { normaliseDrawing } from '../../app/utils/kanjiWriting/normalise';
+import { meanNearest } from '../../app/utils/kanjiWriting/strokeDistance';
 import { strokesOf, transformed } from './fixture';
 
 const line = (x1: number, y1: number, x2: number, y2: number): Stroke => [
@@ -90,8 +90,8 @@ describe('centroid and distances', () => {
   });
 
   it('measures to the nearest part of a segment, not just its points', () => {
-    expect(distanceToStroke({ x: 50, y: 3 }, line(0, 0, 100, 0))).toBeCloseTo(3, 9);
-    expect(distanceToStroke({ x: -4, y: 3 }, line(0, 0, 100, 0))).toBeCloseTo(5, 9);
+    expect(meanNearest([{ x: 50, y: 3 }], line(0, 0, 100, 0))).toBeCloseTo(3, 9);
+    expect(meanNearest([{ x: -4, y: 3 }], line(0, 0, 100, 0))).toBeCloseTo(5, 9);
   });
 });
 

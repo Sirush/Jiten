@@ -7,7 +7,10 @@ import {
   parseOverviewVersion,
   tokenSubject,
   type CachedStudyDecks,
+  countStudyDeckUsage,
+  parseHiddenDeckCount,
 } from '~/utils/studyDecksCache';
+import { StudyDeckType, type StudyDeckDto } from '~/types';
 
 function jwt(claims: object) {
   const payload = btoa(JSON.stringify(claims)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -75,5 +78,21 @@ describe('canSkipRefetch', () => {
   it('never trusts an unverified copy or an unknown server version', () => {
     expect(canSkipRefetch(entry({ version: UNVERIFIED_VERSION }), UNVERIFIED_VERSION, now)).toBe(false);
     expect(canSkipRefetch(entry(), null, now)).toBe(false);
+  });
+});
+
+describe('countStudyDeckUsage', () => {
+  const deck = (deckType: StudyDeckType) => ({ deckType }) as StudyDeckDto;
+
+  it('counts hidden decks and leaves the Smart Deck out', () => {
+    const decks = [deck(StudyDeckType.MediaDeck), deck(StudyDeckType.Smart), deck(StudyDeckType.StaticWordList)];
+    expect(countStudyDeckUsage(decks, 0)).toBe(2);
+    expect(countStudyDeckUsage(decks, 3)).toBe(5);
+  });
+
+  it('reads a missing or malformed hidden count as none', () => {
+    expect(parseHiddenDeckCount(null)).toBe(0);
+    expect(parseHiddenDeckCount('abc')).toBe(0);
+    expect(parseHiddenDeckCount('2')).toBe(2);
   });
 });

@@ -7,6 +7,7 @@
     type StudyDeckDto,
     DeckDownloadType,
     DeckOrder,
+    KanjiDeckSource,
     MediaGroupKind,
     StudyDeckType,
     MediaType,
@@ -41,12 +42,14 @@
     initialFilterMode?: Mode;
     initialMinOccurrences?: number;
     initialOrder?: DeckOrder;
+    startAt?: 'kanji' | 'kanji-list' | null;
   }>();
 
   const emit = defineEmits(['update:visible', 'smart']);
   const { $api } = useNuxtApp();
   const srsStore = useSrsStore();
   const { isPlus, hasFeature, fetched: planFetched } = useJitenPlus();
+  const { hasKanji: kanjiStudyEnabled } = useSrsCardType();
   const hasSmartDeck = computed(() => srsStore.studyDecks.some((d) => d.deckType === StudyDeckType.Smart));
 
   function pickSmart() {
@@ -67,15 +70,22 @@
   watch(localVisible, (v) => {
     emit('update:visible', v);
   });
+  watch(
+    () => props.visible,
+    (v) => {
+      if (v && props.startAt && !props.editDeck) step.value = 'kanji';
+    }
+  );
 
   const isEditMode = computed(() => !!props.editDeck);
 
-  type Step = 'type' | 'search' | 'filters' | 'global' | 'static' | 'static-import-preview';
+  type Step = 'type' | 'search' | 'filters' | 'global' | 'static' | 'static-import-preview' | 'kanji';
 
   function initialStep(): Step {
     if (props.editDeck) {
       if (props.editDeck.deckType === StudyDeckType.GlobalDynamic) return 'global';
       if (props.editDeck.deckType === StudyDeckType.StaticWordList) return 'static';
+      if (props.editDeck.deckType === StudyDeckType.KanjiDynamic) return 'kanji';
       return 'filters';
     }
     if (props.preselectedDeck || props.preselectedGroup) return 'filters';
@@ -232,6 +242,8 @@
       staticDescription.value = deck.description ?? '';
       staticOrder.value = deck.order;
       step.value = 'static';
+    } else if (deck.deckType === StudyDeckType.KanjiDynamic) {
+      step.value = 'kanji';
     }
   }
 
@@ -576,6 +588,7 @@
     if (step.value === 'global') return isEditMode.value ? 'Edit Frequency Deck' : 'Add Frequency Deck';
     if (step.value === 'static-import-preview') return 'Import Preview';
     if (step.value === 'static') return isEditMode.value ? 'Edit Word List' : 'Create Word List';
+    if (step.value === 'kanji') return 'Add Kanji Deck';
     return 'Add Study Deck';
   });
 
@@ -661,6 +674,12 @@
     } finally {
       adding.value = false;
     }
+  }
+
+  function onKanjiSaved(result: { deckId: number | null; isList: boolean }) {
+    localVisible.value = false;
+    resetForm();
+    if (result.isList && result.deckId) router.push(`/srs/decks/${result.deckId}/kanji`);
   }
 
   function resetForm() {
@@ -821,6 +840,19 @@
         <div>
           <div class="font-semibold flex items-center gap-2">Smart Deck <JitenPlusBadge v-if="!isPlus" :link="false" /></div>
           <div class="text-sm text-gray-500 dark:text-gray-400">Automatically selects the best words to learn for what you're currently immersing in.</div>
+        </div>
+      </button>
+      <button
+        class="flex items-center gap-4 p-4 rounded-lg border border-gray-200 dark:border-gray-700 hover:border-teal-400 dark:hover:border-teal-500 transition-colors text-left cursor-pointer"
+        @click="step = 'kanji'"
+      >
+        <Icon name="mdi:ideogram-cjk" size="28" class="text-teal-500 shrink-0" />
+        <div>
+          <div class="font-semibold">Kanji Deck</div>
+          <div class="text-sm text-gray-500 dark:text-gray-400">Study kanji by JLPT level, school grade, course, media or your own list.</div>
+          <div v-if="!kanjiStudyEnabled" class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+            Adding one turns on kanji study. It can be turned off in SRS Settings.
+          </div>
         </div>
       </button>
     </div>
@@ -1179,6 +1211,15 @@
         <Button label="Save Changes" class="w-full" :loading="adding" :disabled="!staticName.trim()" @click="addDeck" />
       </template>
     </div>
+
+    <LazySrsKanjiDeckForm
+      v-if="step === 'kanji'"
+      :key="editDeck?.userStudyDeckId ?? 'new'"
+      :edit-deck="editDeck"
+      :initial-source="startAt === 'kanji-list' ? KanjiDeckSource.List : undefined"
+      @back="goBack"
+      @saved="onKanjiSaved"
+    />
 
     <!-- Step: Static import preview -->
     <div v-if="step === 'static-import-preview'">

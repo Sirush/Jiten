@@ -1936,7 +1936,7 @@ public class MediaDeckController(
             return Results.NotFound();
 
         // Same eligibility gate as ComputationJob: a recompute for a user with almost no tracked words only writes zeroes.
-        var hasSufficientFsrsCards = await userContext.FsrsCards.CountAsync(fc => fc.UserId == userId) >= 10;
+        var hasSufficientFsrsCards = await userContext.WordCards.CountAsync(fc => fc.UserId == userId) >= 10;
         var hasWordSetSubscriptions = await userContext.UserWordSetStates.AnyAsync(uwss => uwss.UserId == userId);
         if (!hasSufficientFsrsCards && !hasWordSetSubscriptions)
             return Results.Ok(new DeckCoverageRefreshResponse { Status = "not_eligible" });

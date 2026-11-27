@@ -1,12 +1,23 @@
 <script setup lang="ts">
   import { useSrsStore } from '~/stores/srsStore';
-  import { FsrsRating } from '~/types';
+  import { CardType, FsrsRating } from '~/types';
   import type { StudyMoreParams } from '~/types';
   import { useStudyKeyboard } from '~/composables/useStudyKeyboard';
   import { useStudyTimer } from '~/composables/useStudyTimer';
   import { useSwipeGesture } from '~/composables/useSwipeGesture';
   import { useSrsSessionCache } from '~/composables/useSrsSessionCache';
   import { useToast } from 'primevue/usetoast';
+  import type { WriteInMode } from '~/utils/srsWriteIn';
+  import { CARD_TYPES } from '~/utils/cardTypes';
+  import { formatNextReview } from '~/utils/nextReview';
+  import { parseSessionMode, summaryForMode } from '~/utils/srsSessionMode';
+  import { isKanjiStudyCard, isWordStudyCard, studyCardKey, studyCardType, type StudyCardHandle } from '~/utils/studyCard';
+  import { studyEmptyReason, studyEmptyText, studyMoreReviewBudgetHit } from '~/utils/srsStudyEmpty';
+  import SrsStudyCardPlaceholder from '~/components/SrsStudyCardPlaceholder.vue';
+
+  /** Word-only sessions never load the kanji card; until it lands a placeholder of the card holds its place. */
+  const loadKanjiStudyCard = () => import('~/components/SrsKanjiStudyCard.vue');
+  const SrsKanjiStudyCard = defineAsyncComponent({ loader: loadKanjiStudyCard, loadingComponent: SrsStudyCardPlaceholder, delay: 0 });
 
   definePageMeta({ middleware: ['auth'] });
   useHead({ title: 'Study', htmlAttrs: { class: 'stable-gutter' } });
@@ -14,6 +25,7 @@
   const srsStore = useSrsStore();
   useSrsSessionCache();
   const router = useRouter();
+  const route = useRoute();
   const confirm = useConfirm();
   const toast = useToast();
   const studyHeaderVisible = inject<Ref<boolean>>('studyHeaderVisible', ref(false));
@@ -88,8 +100,12 @@
 
   const cardKey = computed(() => {
     const c = srsStore.currentCard;
-    return c ? `${c.wordId}-${c.readingIndex}` : '';
+    return c ? studyCardKey(c) : '';
   });
+  const wordCard = computed(() => (isWordStudyCard(srsStore.currentCard) ? srsStore.currentCard : null));
+  const currentCardType = computed(() => studyCardType(srsStore.currentCard));
+  const kanjiHistoryOpen = ref(false);
+  const timerSuspended = computed(() => showSettingsDialog.value || kanjiHistoryOpen.value);
 
   watch(cardKey, () => {
     const wasDismissing = swipe.isDismissing.value;
@@ -196,7 +212,7 @@
     return segments;
   });
 
-  const studyCardRef = ref<{ cycleDictionary: (direction: 1 | -1) => void; replayAudio: () => void } | null>(null);
+  const studyCardRef = ref<StudyCardHandle | null>(null);
 
   const { pressedKey } = useStudyKeyboard({
     onGrade: handleGrade,
@@ -214,25 +230,79 @@
     onContinueBatch: handleContinueBatch,
     onEndSession: handleEndSession,
     suggestedRating: () => writeInSuggested.value,
+    onReveal: handleReveal,
+    onCardKey: handleAnswerKey,
   });
 
   // Write-in review: per-card modality, input/reveal phase, suggested grade and auto-advance.
-  const writeIn = useWriteInReview({ commitGrade: handleGrade, reveal: handleFlip });
+  const writeIn = useWriteInReview({ commitGrade: handleGrade, reveal: handleFlip, isDrawable: useKanjiDrawReferences().isDrawable });
   const {
-    currentMode: writeInMode,
+    currentMode: cardMode,
+    modeFor: cardModeFor,
     isWriteInCard,
     isInputPhase: writeInInputPhase,
     shake: writeInShake,
     result: writeInResult,
+    typedText: writeInTypedText,
+    drawing: writeInDrawing,
     gaveUp: writeInGaveUp,
     message: writeInMessage,
     suggestedRating: writeInSuggested,
     autoAdvanceRating: writeInAutoRating,
     autoAdvanceFraction: writeInAutoFraction,
     submit: writeInSubmit,
+    finishDrawing,
+    clearMessage: clearWriteInMessage,
     giveUp: writeInGiveUp,
     cancelAutoAdvance: cancelWriteInAuto,
   } = writeIn;
+
+  const writeInMode = computed<WriteInMode>(() => (cardMode.value === 'draw' ? 'srs' : cardMode.value));
+  const { kanjiCard, drawPhase, drawReference, drawLoadFailed, drawSentence, rerollDrawSentence, retryDrawLoad } = useKanjiStudySession({
+    modeFor: cardModeFor,
+    currentMode: cardMode,
+    inputPhase: writeInInputPhase,
+  });
+  const typedPhase = computed(() => writeInInputPhase.value && cardMode.value !== 'draw');
+  const kanjiTypedAnswer = computed(() => (writeInResult.value ? { ok: writeInResult.value.ok, text: writeInTypedText.value, matched: writeInResult.value.matched ?? [] } : null));
+
+  const writeInInputRef = ref<{ focus: () => void } | null>(null);
+  const writeInInputBindings = computed(() => ({
+    mode: writeInMode.value,
+    romajiInput: srsStore.studySettings.writeInReview.romajiInput,
+    wrongBehavior: srsStore.studySettings.writeInReview.wrongBehavior,
+    shake: writeInShake.value,
+    message: writeInMessage.value,
+    cardKey: cardKey.value,
+    disabled: srsStore.isBusy,
+    canUndo: srsStore.canUndo,
+    onSubmit: writeInSubmit,
+    onChange: clearWriteInMessage,
+    onGiveUp: () => writeInGiveUp(),
+    onUndo: handleUndo,
+  }));
+
+  watch(
+    () => srsStore.currentBatch.some(isKanjiStudyCard),
+    (hasKanji) => {
+      if (hasKanji) void loadKanjiStudyCard();
+    },
+    { immediate: true }
+  );
+
+  function handleReveal() {
+    if (writeInInputPhase.value) writeInGiveUp(studyCardRef.value?.unfinishedAnswer() ?? null);
+    else handleFlip();
+  }
+
+  function handleAnswerKey(e: KeyboardEvent): boolean {
+    if (writeInInputPhase.value && e.key === 'Escape') {
+      handleReveal();
+      e.preventDefault();
+      return true;
+    }
+    return studyCardRef.value?.onKey(e) ?? false;
+  }
 
   const writeInPlacement = computed(() => (srsStore.studySettings.writeInReview.inlineInput ? 'inline' : 'bar'));
   const frontFuriganaForCard = computed<'default' | 'hide' | 'show'>(() => {
@@ -268,7 +338,7 @@
     togglePause: toggleTimerPause,
   } = useStudyTimer({
     active: effectiveTimedActive,
-    suspended: showSettingsDialog,
+    suspended: timerSuspended,
     onReveal: handleFlip,
     onGrade: handleGrade,
   });
@@ -324,6 +394,7 @@
 
   onMounted(async () => {
     loading.value = true;
+    srsStore.requestedSessionMode = parseSessionMode(route.query.mode);
     await srsStore.fetchSettings();
     const restored = await srsStore.tryRestoreSession();
     if (!restored) {
@@ -403,10 +474,16 @@
   }
 
   async function handleMaster() {
+    const copy = CARD_TYPES[currentCardType.value].copy;
     const ok = await srsStore.quickAction('master');
     if (!ok) toast.add({ severity: 'error', summary: 'Action failed', detail: 'Could not master card. Try again.', life: 5000 });
     else if (srsStore.lastAutoRestoredCount > 0)
-      toast.add({ severity: 'info', summary: 'History restored', detail: 'Brought back the review history of a card this word had replaced.', life: 5000 });
+      toast.add({
+        severity: 'info',
+        summary: 'History restored',
+        detail: copy.historyRestored,
+        life: 5000,
+      });
   }
 
   async function handleSuspend() {
@@ -421,8 +498,7 @@
 
   function handleForget() {
     confirm.require({
-      message:
-        'Forget this card? The card will leave your collection, but your review history will be kept and can be restored ay any time from Recently Removed in your vocabulary settings, or deleted completely there.',
+      message: CARD_TYPES[currentCardType.value].copy.forgetConfirm,
       header: 'Forget Card',
       acceptLabel: 'Forget',
       rejectLabel: 'Cancel',
@@ -482,32 +558,16 @@
     if (!srsStore.isSessionComplete) startElapsedTimer();
   }
 
-  // Human-readable time until the next review comes due (from the due summary).
-  const nextReviewText = computed(() => {
-    const at = srsStore.dueSummary?.nextReviewAt;
-    if (!at) return null;
-    const diffMs = new Date(at).getTime() - Date.now();
-    if (diffMs <= 0) return 'now';
-    const diffMin = Math.floor(diffMs / 60000);
-    if (diffMin < 60) return `${diffMin}m`;
-    const diffHr = Math.floor(diffMin / 60);
-    if (diffHr < 24) return `${diffHr}h ${diffMin % 60}m`;
-    return `${Math.floor(diffHr / 24)}d ${diffHr % 24}h`;
-  });
+  const currentMode = computed(() => srsStore.activeSessionMode ?? srsStore.requestedSessionMode ?? srsStore.sessionMode);
+  const modeSummary = computed(() => summaryForMode(srsStore.dueSummary, currentMode.value));
+
+  const nextReviewText = computed(() => formatNextReview(modeSummary.value?.nextReviewAt));
 
   // Why is the queue empty? The batch returned nothing, so disambiguate the cause
   // using the due summary (raw due/budget counts) rather than just the new-card budget.
-  type EmptyReason = 'reviewCap' | 'newLimit' | 'caughtUp';
-  const emptyReason = computed<EmptyReason>(() => {
-    const ds = srsStore.dueSummary;
-    // Reviews are due right now but blocked by today's review cap.
-    if (ds && ds.reviewsDue > 0 && ds.reviewBudgetLeft <= 0) return 'reviewCap';
-    // Daily new-card budget used up — reviews are caught up, more new words may remain for tomorrow.
-    if (srsStore.newCardsRemaining <= 0) return 'newLimit';
-    // New-card budget remains but nothing was servable: every available word is tracked and
-    // no reviews are due → genuinely caught up.
-    return 'caughtUp';
-  });
+  const emptyReason = computed(() => studyEmptyReason(modeSummary.value, srsStore.newCardsRemaining));
+  const emptyText = computed(() => studyEmptyText(currentMode.value, emptyReason.value, modeSummary.value, srsStore.studySettings, nextReviewText.value));
+  const studyMoreBudgetHit = computed(() => studyMoreReviewBudgetHit(currentMode.value, srsStore.reviewsToday, modeSummary.value, srsStore.studySettings));
 </script>
 
 <template>
@@ -558,7 +618,7 @@
         :buried="srsStore.sessionBuried"
         @close="exitStudy"
         @study-more="studyMore"
-        @suspend-leech="(wordId, readingIndex) => srsStore.suspendLeech(wordId, readingIndex)"
+        @suspend-leech="srsStore.suspendLeech"
       />
     </div>
 
@@ -745,9 +805,36 @@
               Again
             </div>
 
-            <SrsStudyCard
+            <SrsKanjiStudyCard
+              v-if="kanjiCard"
               ref="studyCardRef"
-              :card="srsStore.currentCard"
+              v-model:history-visible="kanjiHistoryOpen"
+              :card="kanjiCard"
+              :is-flipped="srsStore.isFlipped"
+              :mode="cardMode"
+              :draw-phase="drawPhase"
+              :typed-answer="kanjiTypedAnswer"
+              :drawing="writeInDrawing"
+              :draw-reference="drawReference"
+              :draw-load-failed="drawLoadFailed"
+              :draw-sentence="drawSentence"
+              :shake="writeInShake"
+              :message="writeInMessage"
+              :disabled="srsStore.isBusy"
+              @reroll-sentence="rerollDrawSentence"
+              @finish-drawing="finishDrawing"
+              @input-change="clearWriteInMessage"
+              @retry-draw="retryDrawLoad"
+              @flip="handleReveal"
+            >
+              <template v-if="typedPhase && writeInPlacement === 'inline'" #input>
+                <SrsWriteInInput ref="writeInInputRef" v-bind="writeInInputBindings" :card-type="CardType.Kanji" placement="inline" />
+              </template>
+            </SrsKanjiStudyCard>
+            <SrsStudyCard
+              v-else-if="wordCard"
+              ref="studyCardRef"
+              :card="wordCard"
               :is-flipped="srsStore.isFlipped"
               :write-in-active="isWriteInCard"
               :front-furigana="frontFuriganaForCard"
@@ -756,20 +843,7 @@
               @flip="handleFlip"
             >
               <template v-if="writeInPlacement === 'inline'" #writeInput>
-                <SrsWriteInInput
-                  :mode="writeInMode"
-                  placement="inline"
-                  :romaji-input="srsStore.studySettings.writeInReview.romajiInput"
-                  :wrong-behavior="srsStore.studySettings.writeInReview.wrongBehavior"
-                  :shake="writeInShake"
-                  :message="writeInMessage"
-                  :card-key="cardKey"
-                  :disabled="srsStore.isBusy"
-                  :can-undo="srsStore.canUndo"
-                  @submit="writeInSubmit"
-                  @give-up="writeInGiveUp"
-                  @undo="handleUndo"
-                />
+                <SrsWriteInInput ref="writeInInputRef" v-bind="writeInInputBindings" placement="inline" />
               </template>
             </SrsStudyCard>
           </div>
@@ -790,23 +864,15 @@
       >
         <div class="w-full mx-auto" :class="cardWidthClass">
           <SrsWriteInInput
-            v-if="writeInInputPhase && writeInPlacement === 'bar'"
-            :mode="writeInMode"
+            v-if="typedPhase && writeInPlacement === 'bar'"
+            ref="writeInInputRef"
+            v-bind="writeInInputBindings"
+            :card-type="currentCardType"
             placement="bar"
-            :romaji-input="srsStore.studySettings.writeInReview.romajiInput"
-            :wrong-behavior="srsStore.studySettings.writeInReview.wrongBehavior"
-            :shake="writeInShake"
-            :message="writeInMessage"
-            :card-key="cardKey"
-            :disabled="srsStore.isBusy"
-            :can-undo="srsStore.canUndo"
-            @submit="writeInSubmit"
-            @give-up="writeInGiveUp"
-            @undo="handleUndo"
           />
           <!-- Inline placement: the input lives in the card, so the bar just guides the user. -->
           <div
-            v-else-if="writeInInputPhase"
+            v-else-if="typedPhase"
             class="flex items-center justify-center gap-1 text-sm text-surface-400 dark:text-surface-400"
             :class="compactBar ? 'min-h-[36px]' : 'min-h-[44px] md:min-h-[72px]'"
           >
@@ -835,7 +901,7 @@
             :themes="studyThemes"
             :active-theme="studyTheme"
             @grade="handleGrade"
-            @flip="handleFlip"
+            @flip="handleReveal"
             @blacklist="handleBlacklist"
             @master="handleMaster"
             @suspend="handleSuspend"
@@ -937,26 +1003,8 @@
           class="mb-4"
           :class="emptyReason === 'reviewCap' ? 'text-amber-400 dark:text-amber-500' : 'text-gray-300 dark:text-gray-400'"
         />
-        <div class="text-gray-400 text-lg mb-4">
-          <template v-if="emptyReason === 'reviewCap'">Daily review limit reached</template>
-          <template v-else-if="emptyReason === 'newLimit'">Daily new cards done</template>
-          <template v-else>All caught up!</template>
-        </div>
-        <p class="text-gray-500 dark:text-gray-400 mb-6">
-          <template v-if="emptyReason === 'reviewCap'">
-            {{ srsStore.dueSummary?.reviewsDue }} review{{ srsStore.dueSummary?.reviewsDue === 1 ? '' : 's' }} waiting, but you've hit your daily cap of
-            {{ srsStore.studySettings.maxReviewsPerDay }}. They'll be ready tomorrow or you can use Study More to push ahead.
-          </template>
-          <template v-else-if="emptyReason === 'newLimit'">
-            You've added your {{ srsStore.studySettings.newCardsPerDay }} new card{{ srsStore.studySettings.newCardsPerDay === 1 ? '' : 's' }} for today.
-            <template v-if="nextReviewText">Next review in {{ nextReviewText }}.</template>
-            <template v-else>Reviews are all caught up.</template>
-          </template>
-          <template v-else>
-            <template v-if="nextReviewText">You're all caught up — next review in {{ nextReviewText }}.</template>
-            <template v-else>Every available word is tracked and no reviews are due. Add a deck or adjust your filters to learn more.</template>
-          </template>
-        </p>
+        <div class="text-gray-400 text-lg mb-4">{{ emptyText.title }}</div>
+        <p class="text-gray-500 dark:text-gray-400 mb-6">{{ emptyText.body }}</p>
         <div class="flex justify-center gap-6 text-xs text-gray-400 mb-6">
           <span>New today: {{ srsStore.newCardsToday }}</span>
           <span>Reviews today: {{ srsStore.reviewsToday }}</span>
@@ -968,10 +1016,11 @@
       </div>
     </div>
 
-    <Dialog v-model:visible="showSettingsDialog" header="Study Settings" :modal="true" class="w-full md:w-[36rem]">
-      <SettingsSrsStudy v-if="showSettingsDialog" ref="settingsRef" inline />
+    <Dialog v-model:visible="showSettingsDialog" header="Study Settings" :modal="true" class="w-full md:w-[36rem]" @after-hide="writeInInputRef?.focus()">
+      <SettingsSrsStudy v-if="showSettingsDialog" ref="settingsRef" inline :kanji-first="!!kanjiCard" />
       <template #footer>
         <div class="flex items-center justify-end w-full gap-2">
+          <NuxtLink to="/settings/srs" target="_blank" class="text-sm underline">All SRS Settings</NuxtLink>
           <SrsSaveStatus class="mr-auto" :state="settingsRef?.saveState ?? 'idle'" @retry="() => settingsRef?.save()" />
           <Button label="Close" severity="secondary" @click="showSettingsDialog = false" />
         </div>
@@ -980,7 +1029,8 @@
 
     <SrsStudyMoreDialog
       v-model:visible="showStudyMoreDialog"
-      :review-budget-hit="srsStore.reviewsToday >= srsStore.studySettings.maxReviewsPerDay"
+      :review-budget-hit="studyMoreBudgetHit"
+      :session-mode="currentMode"
       @select="handleStudyMoreSelect"
     />
   </div>

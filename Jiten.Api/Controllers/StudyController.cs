@@ -58,10 +58,11 @@ public partial class StudyController(
     ISentenceUnlockOrder sentenceUnlockOrder,
     IJitenPlusService jitenPlusService,
     ICardBatchService cardBatches,
+    IKanjiCardContentService kanjiCardContent,
+    IKanjiDeckResolver kanjiDeckResolver,
     ILogger<StudyController> logger) : ControllerBase
 {
-    private static readonly Regex SentenceMarkerRegex =
-        new(@"\*\*[^*]+\*\*", RegexOptions.Compiled);
+    private static readonly Regex SentenceMarkerRegex = SentenceMarkers.Marked();
 
     /// <summary>Sentences per form drawn for ExampleSentenceSource.Random: variety without an unbounded scan.</summary>
     private const int RandomSourcePoolSize = 30;
@@ -84,6 +85,9 @@ public partial class StudyController(
     /// <summary>Read before the decks are computed, so a client caching the response can only ever under-claim its freshness.</summary>
     public const string OverviewVersionHeader = "X-Overview-Version";
 
+    /// <summary>Decks left out of the list that still count towards the study deck limit.</summary>
+    public const string HiddenStudyDecksHeader = "X-Hidden-Study-Decks";
+
     [HttpGet("study-decks")]
     [SwaggerOperation(Summary = "Get user's studied decks")]
     public async Task<IResult> GetStudyDecks()
@@ -100,26 +104,40 @@ public partial class StudyController(
             .ThenBy(sd => sd.SortOrder)
             .ToListAsync();
 
+        var settings = await LoadStudySettings(userId);
+        Response.Headers[HiddenStudyDecksHeader] = StudyDeckReviewScope.RemoveHiddenKanjiDecks(studyDecks, settings).ToString();
+
         if (studyDecks.Count == 0)
             return Results.Ok(new List<StudyDeckDto>());
 
-        var deckIds = studyDecks.Where(sd => sd.DeckId.HasValue).Select(sd => sd.DeckId!.Value).ToList();
+        var deckIds = studyDecks.Where(sd => sd.DeckId.HasValue).Select(sd => sd.DeckId!.Value).ToHashSet();
+        var kanjiSourceDeckIds = studyDecks.Where(sd => sd.DeckType == StudyDeckType.KanjiDynamic && sd.KanjiSource == KanjiDeckSource.Media)
+                                           .SelectMany(KanjiSourceDeckIds)
+                                           .ToHashSet();
+        var lookupDeckIds = deckIds.Union(kanjiSourceDeckIds).ToList();
 
         var decksTask = context.Decks
             .AsNoTracking()
-            .Where(d => deckIds.Contains(d.DeckId))
+            .Where(d => lookupDeckIds.Contains(d.DeckId))
             .Select(d => new { d.DeckId, d.OriginalTitle, d.RomajiTitle, d.EnglishTitle, d.CoverName, d.MediaType, d.ParentDeckId, d.WordCount })
             .ToListAsync();
 
-        var cardsTask = userContext.FsrsCards
+        var cardsTask = userContext.WordCards
             .AsNoTracking()
             .Where(fc => fc.UserId == userId)
-            .Select(fc => new { fc.WordId, fc.ReadingIndex, fc.State, fc.Due, fc.LastReview })
+            .Select(fc => new { WordId = fc.WordId!.Value, fc.ReadingIndex, fc.State, fc.Due, fc.LastReview })
             .ToListAsync();
 
         await Task.WhenAll(decksTask, cardsTask);
 
-        var decks = decksTask.Result.ToDictionary(d => d.DeckId, d => new Deck
+        var kanjiSourceDecks = decksTask.Result.Where(d => kanjiSourceDeckIds.Contains(d.DeckId))
+                                        .ToDictionary(d => d.DeckId, d => new KanjiSourceDeckDto
+                                                                          {
+                                                                              DeckId = d.DeckId, OriginalTitle = d.OriginalTitle,
+                                                                              RomajiTitle = d.RomajiTitle, EnglishTitle = d.EnglishTitle,
+                                                                              CoverName = d.CoverName, MediaType = (int)d.MediaType
+                                                                          });
+        var decks = decksTask.Result.Where(d => deckIds.Contains(d.DeckId)).ToDictionary(d => d.DeckId, d => new Deck
         {
             DeckId = d.DeckId,
             OriginalTitle = d.OriginalTitle,
@@ -153,7 +171,6 @@ public partial class StudyController(
                                                       kv => new KnownCardSnapshot(kv.Value.State, kv.Value.Due, kv.Value.LastReview));
         var redundantTiers = await currentUserService.ResolveRedundantTiers(cardSnapshots, wordSets);
 
-        var settings = await LoadStudySettings(userId);
         var now = DateTime.UtcNow;
         var dueCutoff = GetDueWindow(now, settings);
         var resolvedDecks = new List<(UserStudyDeck Sd, Deck? Deck)>();
@@ -306,6 +323,15 @@ public partial class StudyController(
             }
         }
 
+        KanjiDeckOverview? kanjiOverview = null;
+        var kanjiDecks = studyDecks.Where(sd => sd.DeckType == StudyDeckType.KanjiDynamic).ToList();
+        if (kanjiDecks.Count > 0)
+        {
+            kanjiOverview = await LoadKanjiDeckOverview(userId, studyDecks);
+            foreach (var sd in kanjiDecks)
+                countOnlyStats[sd.UserStudyDeckId] = await ComputeKanjiDeckStats(sd, kanjiOverview, dueCutoff);
+        }
+
         // Await all parallel deck queries
         var allParallelTasks = mediaDeckCountTasks.Select(t => (Task)t.Item2)
             .Concat(globalDynamicCountTasks.Select(t => (Task)t.CountTask))
@@ -397,8 +423,17 @@ public partial class StudyController(
                 GroupFranchiseId = group?.FranchiseId,
                 GroupMediaTypes = StudyDeckGroupFilter.ParseIds(sd.GroupMediaTypes),
                 GroupExcludedDeckIds = StudyDeckGroupFilter.ParseIds(sd.GroupExcludedDeckIds),
-                GroupCoverNames = groupCovers.GetValueOrDefault(sd.UserStudyDeckId)
+                GroupCoverNames = groupCovers.GetValueOrDefault(sd.UserStudyDeckId),
+                KanjiOrder = sd.KanjiOrder,
+                KanjiSource = sd.KanjiSource,
+                KanjiRangeFrom = sd.KanjiRangeFrom,
+                KanjiRangeTo = sd.KanjiRangeTo,
+                KanjiIncludeRare = sd.DeckType == StudyDeckType.KanjiDynamic ? sd.KanjiIncludeRare : null,
+                KanjiSourceDeckIds = kanjiOverview?.Specs.GetValueOrDefault(sd.UserStudyDeckId) is { MediaDeckIds.Count: > 0 } kanjiSpec
+                    ? kanjiSpec.MediaDeckIds.Order().ToList()
+                    : null
             };
+            dto.KanjiSourceDecks = dto.KanjiSourceDeckIds?.Select(kanjiSourceDecks.GetValueOrDefault).OfType<KanjiSourceDeckDto>().ToList();
 
             if (deck?.ParentDeckId != null && parentDecks.TryGetValue(deck.ParentDeckId.Value, out var parent))
             {
@@ -472,6 +507,7 @@ public partial class StudyController(
         if (deckCount >= limits.StudyDecks)
             return Results.BadRequest(LimitMessages.StudyDeckCount(limits));
 
+        KanjiListPlan? initialKanji = null;
         if (request.DeckType == StudyDeckType.MediaDeck)
         {
             if (!request.DeckId.HasValue)
@@ -524,6 +560,24 @@ public partial class StudyController(
             if (string.IsNullOrWhiteSpace(request.Name))
                 return Results.BadRequest("Name is required for word list decks.");
         }
+        else if (request.DeckType == StudyDeckType.KanjiDynamic)
+        {
+            if (string.IsNullOrWhiteSpace(request.Name))
+                return Results.BadRequest("Name is required for kanji decks.");
+
+            var kanjiError = await ValidateKanjiDeck(CreateStudyDeck(userId, request, 0));
+            if (kanjiError != null) return kanjiError;
+
+            if (request.KanjiCharacters != null || request.KanjiText != null)
+            {
+                if (request.KanjiSource != KanjiDeckSource.List)
+                    return Results.BadRequest("An initial kanji list only applies to kanji list decks.");
+
+                var (requested, inputError) = RequestedKanji(request.KanjiCharacters, request.KanjiText);
+                if (inputError != null) return Results.BadRequest(inputError);
+                initialKanji = await PlanDeckKanji(requested, new HashSet<string>(StringComparer.Ordinal));
+            }
+        }
         else
         {
             return Results.BadRequest("Invalid deck type.");
@@ -540,13 +594,19 @@ public partial class StudyController(
 
         var maxOrder = await GetMaxStudyDeckSortOrder(userId);
         var studyDeck = CreateStudyDeck(userId, request, maxOrder + 1);
+        if (initialKanji != null)
+            studyDeck.KanjiList = initialKanji.Added.Select((k, i) => new UserStudyDeckKanji { KanjiCharacter = k, SortOrder = i }).ToList();
 
         userContext.UserStudyDecks.Add(studyDeck);
+        if (request.DeckType == StudyDeckType.KanjiDynamic)
+            await EditStoredSettings(userId, stored => stored.KanjiStudyEnabled = true);
         await userContext.SaveChangesAsync();
         await sessionService.BumpStudyOverviewVersion(userId);
         logger.LogInformation("User added study deck: DeckType={DeckType}, DeckId={DeckId}, GroupKind={GroupKind}, GroupId={GroupId}",
                               request.DeckType, request.DeckId, studyDeck.GroupKind, studyDeck.GroupId);
-        return Results.Ok(new { studyDeck.UserStudyDeckId });
+        return initialKanji != null
+            ? Results.Ok(new { studyDeck.UserStudyDeckId, added = initialKanji.Added.Count, skipped = initialKanji.Skipped, unknown = initialKanji.Unknown })
+            : Results.Ok(new { studyDeck.UserStudyDeckId });
     }
 
     /// <summary>Maximum number of media decks one batch call may carry, so a crafted request cannot fan out unbounded.</summary>
@@ -694,14 +754,15 @@ public partial class StudyController(
             .Where(sd => sd.UserId == userId && sd.IsActive)
             .MaxAsync(sd => (int?)sd.SortOrder) ?? -1;
 
-    private static UserStudyDeck CreateStudyDeck(string userId, AddStudyDeckRequest request, int sortOrder) =>
-        new()
+    private static UserStudyDeck CreateStudyDeck(string userId, AddStudyDeckRequest request, int sortOrder)
+    {
+        var deck = new UserStudyDeck
         {
             UserId = userId,
             DeckType = request.DeckType,
             Name = request.Name?.Trim() ?? "",
             Description = request.Description?.Trim(),
-            DeckId = request.DeckType == StudyDeckType.MediaGroup ? null : request.DeckId,
+            DeckId = request.DeckType is StudyDeckType.MediaGroup or StudyDeckType.KanjiDynamic ? null : request.DeckId,
             GroupKind = request.DeckType == StudyDeckType.MediaGroup ? request.GroupKind : null,
             GroupId = request.DeckType == StudyDeckType.MediaGroup ? request.GroupId : null,
             GroupMediaTypes = request.DeckType == StudyDeckType.MediaGroup ? StudyDeckGroupFilter.Serialize(request.GroupMediaTypes) : null,
@@ -723,6 +784,10 @@ public partial class StudyController(
             FrequencyListId = request.DeckType == StudyDeckType.GlobalDynamic ? request.FrequencyListId : null,
             CreatedAt = DateTime.UtcNow
         };
+        if (request.DeckType == StudyDeckType.KanjiDynamic)
+            ApplyKanjiDeckChange(deck, KanjiDeckChange.Of(request));
+        return deck;
+    }
 
     [HttpPut("study-decks/{id:int}")]
     [SwaggerOperation(Summary = "Update study deck filters")]
@@ -758,6 +823,13 @@ public partial class StudyController(
             if (sourceError != null) return sourceError;
         }
 
+        if (studyDeck.DeckType == StudyDeckType.KanjiDynamic)
+        {
+            ApplyKanjiDeckChange(studyDeck, KanjiDeckChange.Of(request));
+            var kanjiError = await ValidateKanjiDeck(studyDeck);
+            if (kanjiError != null) return kanjiError;
+        }
+
         if (!IsValidPosFilter(request.PosFilter))
             return Results.BadRequest("PosFilter must be a valid JSON array of strings.");
 
@@ -772,8 +844,8 @@ public partial class StudyController(
 
         if (studyDeck.DeckType.DrawsFromDecks())
         {
-            studyDeck.DownloadType = request.DownloadType;
-            studyDeck.Order = request.Order;
+            studyDeck.DownloadType = request.DownloadType ?? studyDeck.DownloadType;
+            studyDeck.Order = request.Order ?? studyDeck.Order;
             studyDeck.MinFrequency = request.MinFrequency;
             studyDeck.MaxFrequency = request.MaxFrequency;
             studyDeck.TargetPercentage = request.TargetPercentage;
@@ -791,7 +863,7 @@ public partial class StudyController(
         }
         else if (studyDeck.DeckType == StudyDeckType.GlobalDynamic)
         {
-            studyDeck.Order = request.Order;
+            studyDeck.Order = request.Order ?? studyDeck.Order;
             studyDeck.MinGlobalFrequency = request.MinGlobalFrequency;
             studyDeck.MaxGlobalFrequency = request.MaxGlobalFrequency;
             studyDeck.ExcludeKana = request.ExcludeKana;
@@ -801,7 +873,7 @@ public partial class StudyController(
         }
         else if (studyDeck.DeckType == StudyDeckType.StaticWordList)
         {
-            studyDeck.Order = request.Order;
+            studyDeck.Order = request.Order ?? studyDeck.Order;
             studyDeck.ExcludeKana = request.ExcludeKana;
         }
 
@@ -1822,6 +1894,9 @@ public partial class StudyController(
 
         List<(int WordId, byte ReadingIndex)> wordPairs;
 
+        if (request.DeckType == StudyDeckType.KanjiDynamic)
+            return await PreviewKanjiDeckCount(userId, request);
+
         if (request.DeckType == StudyDeckType.GlobalDynamic)
         {
             var sourceError = await ValidateFrequencySource(userId, request.FrequencyMediaType, request.FrequencyListId);
@@ -1907,11 +1982,17 @@ public partial class StudyController(
         }
 
         var total = wordPairs.Count;
+        var unlearned = await CountUntrackedWords(userId, wordPairs);
 
+        return Results.Ok(new { total, unlearned });
+    }
+
+    private async Task<int> CountUntrackedWords(string userId, List<(int WordId, byte ReadingIndex)> wordPairs)
+    {
         var wordIds = wordPairs.Select(w => w.WordId).Distinct().ToList();
-        var learnedSet = await userContext.FsrsCards
-            .Where(c => c.UserId == userId && wordIds.Contains(c.WordId))
-            .Select(c => new { c.WordId, c.ReadingIndex, c.State })
+        var learnedSet = await userContext.WordCards
+            .Where(c => c.UserId == userId && wordIds.Contains(c.WordId!.Value))
+            .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex, c.State })
             .ToListAsync();
         var cardStateMap = new Dictionary<(int, byte), FsrsState>();
         foreach (var c in learnedSet)
@@ -1924,13 +2005,11 @@ public partial class StudyController(
 
         WordFormHelper.ExpandKanaRedundancyKeys(wordFormCache, cardStateMap.Keys, trackedKeys);
 
-        var unlearned = wordPairs.Count(w =>
+        return wordPairs.Count(w =>
         {
             var key = WordFormHelper.EncodeWordKey(w.WordId, (byte)w.ReadingIndex);
             return !trackedKeys.Contains(key) && !wordSets.Covers(key);
         });
-
-        return Results.Ok(new { total, unlearned });
     }
 
     [HttpGet("study-batch")]
@@ -1942,13 +2021,16 @@ public partial class StudyController(
         [FromQuery] int? extraReviews = null,
         [FromQuery] int? aheadMinutes = null,
         [FromQuery] int? mistakeDays = null,
-        [FromQuery] DateTimeOffset? reviewedBefore = null)
+        [FromQuery] DateTimeOffset? reviewedBefore = null,
+        [FromQuery] StudySessionMode? mode = null)
     {
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
 
         if (aheadMinutes.HasValue && mistakeDays.HasValue)
             return Results.BadRequest("Cannot combine aheadMinutes and mistakeDays");
+        if (mode is { } requestedMode && !Enum.IsDefined(requestedMode))
+            return Results.BadRequest("Unknown study mode.");
 
         if (extraNewCards.HasValue) extraNewCards = Math.Clamp(extraNewCards.Value, 0, 200);
         if (extraReviews.HasValue) extraReviews = Math.Clamp(extraReviews.Value, 0, 500);
@@ -1962,20 +2044,18 @@ public partial class StudyController(
 
         var userSettingsRow = await FsrsSettingsHelper.LoadAsync(userContext, userId);
         var settings = FsrsSettingsHelper.GetStudySettings(userSettingsRow);
+        var sessionMode = mode ?? DefaultSessionMode(settings);
         var memoryScheduler = FsrsSettingsHelper.CreateScheduler(userSettingsRow, enableFuzzing: false);
         limit = Math.Clamp(limit, 1, settings.BatchSize);
         var now = DateTime.UtcNow;
         var (todayStart, _) = ResolveTimezone(now, settings.Timezone);
         Dictionary<long, int>? cursorHintByKey = null;
 
-        var todayStats = await LoadTodayStats(userId, todayStart);
-        var newCardsToday = todayStats.NewCardsToday;
-        var reviewsToday = settings.CountFailedReviews ? todayStats.ReviewsToday : todayStats.UniqueCardsToday;
-
-
-        var newCardBudget = extraNewCards ?? Math.Max(0, settings.NewCardsPerDay - newCardsToday);
-        if (aheadMinutes.HasValue || mistakeDays.HasValue)
-            newCardBudget = 0;
+        var studyMore = aheadMinutes.HasValue || mistakeDays.HasValue;
+        var todayByType = await LoadTodayStatsByType(userId, todayStart, SessionCardType(sessionMode));
+        var budgets = SessionCardTypes(sessionMode)
+            .ToDictionary(type => type, type => BudgetFor(settings, type, todayByType[type], extraNewCards, extraReviews, studyMore));
+        var newCardBudget = budgets.GetValueOrDefault(CardType.Word).NewCardBudget;
 
         // ── Phase 1: Build the known-key set that makes deck forms redundant ──
         HashSet<long>? existingKeys = newCardBudget > 0 ? new HashSet<long>() : null;
@@ -1987,10 +2067,10 @@ public partial class StudyController(
         // newCardBudget > 0), so skip the full-table scan + word-set query on pure-review fetches.
         if (newCardBudget > 0)
         {
-            await foreach (var c in userContext.FsrsCards
+            await foreach (var c in userContext.WordCards
                 .AsNoTracking()
                 .Where(c => c.UserId == userId)
-                .Select(c => new { c.WordId, c.ReadingIndex })
+                .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex })
                 .AsAsyncEnumerable())
             {
                 existingKeys?.Add(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex));
@@ -2016,153 +2096,20 @@ public partial class StudyController(
             .Where(sd => sd.UserId == userId)
             .OrderBy(sd => sd.SortOrder)
             .ToListAsync();
+        StudyDeckReviewScope.RemoveHiddenKanjiDecks(studyDecks, settings);
 
         // ── Phase 3: Collect due reviews ──
         var baseCutoff = GetDueCutoff(now, settings);
         var dueCutoff = aheadMinutes.HasValue ? baseCutoff.AddMinutes(aheadMinutes.Value) : baseCutoff;
         var learnAheadCutoff = GetLearnAheadCutoff(now, settings);
         if (learnAheadCutoff < dueCutoff) learnAheadCutoff = dueCutoff;
-        var batch = new List<(int WordId, byte ReadingIndex, long CardId, bool IsNew, int State)>();
+        var batch = new List<BatchEntry>();
         var dueCardLookup = new Dictionary<(int, byte), FsrsCard>();
-
-        var reviewBudget = aheadMinutes.HasValue || mistakeDays.HasValue
-            ? int.MaxValue
-            : extraReviews ?? Math.Max(0, settings.MaxReviewsPerDay - reviewsToday);
-        var totalDueCount = 0;
-        if (reviewBudget > 0 && mistakeDays.HasValue)
-        {
-            // ── Study More: Recent Mistakes mode ──
-            // Find cards rated Again in the last N days that have since graduated to Review and aren't due yet
-            var mistakeCutoff = now.AddDays(-mistakeDays.Value);
-
-            var mistakeCardIds = await userContext.FsrsReviewLogs
-                .AsNoTracking()
-                .Where(l => l.Card.UserId == userId
-                            && l.Rating == FsrsRating.Again
-                            && l.ReviewDateTime >= mistakeCutoff)
-                .Select(l => l.CardId)
-                .Distinct()
-                .ToListAsync();
-
-            if (mistakeCardIds.Count > 0)
-            {
-                var mistakeQuery = userContext.FsrsCards
-                    .AsNoTracking()
-                    .Where(c => mistakeCardIds.Contains(c.CardId)
-                                && c.State == FsrsState.Review
-                                && c.Due > now);
-
-                if (reviewedBefore.HasValue)
-                {
-                    var sessionStart = reviewedBefore.Value.UtcDateTime;
-                    mistakeQuery = mistakeQuery.Where(c => !c.LastReview.HasValue || c.LastReview < sessionStart);
-                }
-
-                var mistakeCards = await mistakeQuery
-                    .OrderBy(c => c.Due)
-                    .Take(reviewBudget)
-                    .ToListAsync();
-
-                // Recent mistakes keeps its due-date order unless the user picked a different review order.
-                if (settings.ReviewSortOrder != StudyReviewSortOrder.RetrievabilityAscending)
-                    mistakeCards = await OrderDueReviews(mistakeCards, settings.ReviewSortOrder, memoryScheduler, now, dueCutoff);
-
-                totalDueCount = mistakeCards.Count;
-                foreach (var card in mistakeCards)
-                {
-                    batch.Add((card.WordId, card.ReadingIndex, card.CardId, false, (int)card.State));
-                    dueCardLookup[(card.WordId, card.ReadingIndex)] = card;
-                }
-            }
-        }
-        else if (reviewBudget > 0)
-        {
-            var dueQuery = userContext.FsrsCards
-                .AsNoTracking()
-                .Where(c => c.UserId == userId
-                            && c.State != FsrsState.Blacklisted
-                            && c.State != FsrsState.Mastered
-                            && c.State != FsrsState.Suspended
-                            && (c.Due <= dueCutoff
-                                || ((c.State == FsrsState.Learning || c.State == FsrsState.Relearning) && c.Due <= learnAheadCutoff)))
-                .Where(ReviewNotServedEarlySameDay(now, todayStart));
-
-            HashSet<long>? studyDeckWordKeys = null;
-            var activeStudyDecks = studyDecks.Where(sd => sd.IsActive).ToList();
-            var globalDynamicDecks = activeStudyDecks
-                .Where(sd => sd.DeckType == StudyDeckType.GlobalDynamic).ToList();
-
-            if (settings.ReviewFrom == StudyReviewFrom.StudyDecksOnly)
-            {
-                var mediaDecks = activeStudyDecks
-                    .Where(sd => sd.DeckType.DrawsFromDecks())
-                    .ToList();
-                studyDeckWordKeys = await GetFilteredMediaWordKeys(mediaDecks);
-
-                var staticDeckIds = activeStudyDecks
-                    .Where(sd => sd.DeckType.HasMaterialisedWords())
-                    .Select(sd => sd.UserStudyDeckId).ToList();
-                if (staticDeckIds.Count > 0)
-                    studyDeckWordKeys.UnionWith(await deckWordResolver.GetStaticDeckWordKeys(staticDeckIds));
-
-            }
-
-            List<FsrsCard> dueCards;
-
-            if (studyDeckWordKeys != null)
-            {
-                var allDueCards = await dueQuery.ToListAsync();
-
-                if (globalDynamicDecks.Count > 0)
-                {
-                    var unmatchedWordIds = allDueCards
-                        .Where(c => !studyDeckWordKeys.Contains(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex)))
-                        .Select(c => (int)c.WordId)
-                        .Distinct()
-                        .ToList();
-
-                    if (unmatchedWordIds.Count > 0)
-                    {
-                        foreach (var gd in globalDynamicDecks)
-                        {
-                            studyDeckWordKeys.UnionWith(await deckWordResolver.GetGlobalDynamicWordKeysForWordIds(
-                                gd.MinGlobalFrequency, gd.MaxGlobalFrequency, gd.PosFilter, unmatchedWordIds, gd.ExcludeKana,
-                                FrequencyScope.From(gd)));
-                        }
-                    }
-                }
-
-                allDueCards = allDueCards
-                    .Where(c => studyDeckWordKeys.Contains(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex)))
-                    .ToList();
-
-                totalDueCount = allDueCards.Count;
-                dueCards = allDueCards
-                    .OrderBy(c => c.Due <= dueCutoff ? 0 : 1)
-                    .ThenBy(c => c.State == FsrsState.Learning || c.State == FsrsState.Relearning ? 0 : 1)
-                    .ThenBy(c => c.Due)
-                    .Take(reviewBudget)
-                    .ToList();
-            }
-            else
-            {
-                totalDueCount = await dueQuery.CountAsync();
-                dueCards = await dueQuery
-                    .OrderBy(c => c.Due <= dueCutoff ? 0 : 1)
-                    .ThenBy(c => c.State == FsrsState.Learning || c.State == FsrsState.Relearning ? 0 : 1)
-                    .ThenBy(c => c.Due)
-                    .Take(reviewBudget)
-                    .ToListAsync();
-            }
-
-            dueCards = await OrderDueReviews(dueCards, settings.ReviewSortOrder, memoryScheduler, now, dueCutoff);
-
-            foreach (var card in dueCards)
-            {
-                batch.Add((card.WordId, card.ReadingIndex, card.CardId, false, (int)card.State));
-                dueCardLookup[(card.WordId, card.ReadingIndex)] = card;
-            }
-        }
+        var (totalDueCount, wordDueCards) = await SelectReviews(userId, CardType.Word, settings, budgets.GetValueOrDefault(CardType.Word).ReviewBudget,
+                                                                mistakeDays, reviewedBefore, now, todayStart, dueCutoff, learnAheadCutoff,
+                                                                studyDecks.Where(sd => sd.IsActive).ToList());
+        foreach (var card in wordDueCards)
+            dueCardLookup[card.WordKey()] = card;
 
         // ── Phase 4: Resolve new word candidates from study decks ──
         var sourceDeckNames = new Dictionary<long, string>();
@@ -2176,7 +2123,7 @@ public partial class StudyController(
 
             var isCrossDeck = settings.NewCardGathering == StudyNewCardGathering.CrossDeckFrequency;
             var isRoundRobin = settings.NewCardGathering == StudyNewCardGathering.RoundRobin;
-            var lanes = new List<NewCardLane>();
+            var lanes = new List<NewCardLane<(int WordId, byte ReadingIndex)>>();
             var laneSources = new Dictionary<int, (string Name, bool IsSmart)>();
             var totalCandidates = 0;
             var allEligibleMediaKeys = isCrossDeck ? new HashSet<long>() : null;
@@ -2251,7 +2198,7 @@ public partial class StudyController(
                 }
 
                 if (deckCandidates.Count > 0)
-                    lanes.Add(new NewCardLane(studyDeck.UserStudyDeckId, studyDeck.SortOrder, deckCandidates));
+                    lanes.Add(new NewCardLane<(int WordId, byte ReadingIndex)>(studyDeck.UserStudyDeckId, studyDeck.SortOrder, deckCandidates));
 
                 totalCandidates += deckCandidates.Count;
 
@@ -2284,7 +2231,7 @@ public partial class StudyController(
 
                 // Every media and media group deck shares one ranked lane; the first of them by sort order identifies it for the cursor.
                 var firstMedia = activeDecks.First(sd => sd.DeckType.DrawsFromDecks() && deckSources.ContainsKey(sd.UserStudyDeckId));
-                lanes.Insert(0, new NewCardLane(firstMedia.UserStudyDeckId, firstMedia.SortOrder, ranked));
+                lanes.Insert(0, new NewCardLane<(int WordId, byte ReadingIndex)>(firstMedia.UserStudyDeckId, firstMedia.SortOrder, ranked));
             }
 
             var rotates = (isRoundRobin || isCrossDeck) && lanes.Count > 1;
@@ -2292,7 +2239,9 @@ public partial class StudyController(
             if (rotates)
             {
                 var startLane = ResolveCursorLane(lanes, userSettingsRow?.NewCardCursorStudyDeckId, studyDecks);
-                candidates = InterleaveLanes(lanes, startLane, existingKeys!);
+                candidates = InterleaveLanes(lanes, startLane, existingKeys!, c => WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex))
+                             .Select(c => (c.Item.WordId, c.Item.ReadingIndex, c.Lane))
+                             .ToList();
             }
             else if (isRoundRobin || isCrossDeck)
             {
@@ -2308,7 +2257,7 @@ public partial class StudyController(
             if (rotates) cursorHintByKey = new Dictionary<long, int>();
             foreach (var c in candidates.Take(newCardBudget))
             {
-                batch.Add((c.WordId, c.ReadingIndex, 0, true, (int)FsrsState.New));
+                batch.Add(BatchEntry.NewWord(c.WordId, c.ReadingIndex));
                 var key = WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex);
                 if (laneSources.TryGetValue(lanes[c.Lane].UserStudyDeckId, out var source))
                 {
@@ -2316,20 +2265,32 @@ public partial class StudyController(
                     if (source.IsSmart) smartDeckKeys.Add(key);
                 }
                 if (rotates)
-                    cursorHintByKey![key] = lanes[(c.Lane + 1) % lanes.Count].UserStudyDeckId;
+                    cursorHintByKey![CardKey.ForWord(c.WordId, c.ReadingIndex).CursorHint] = lanes[(c.Lane + 1) % lanes.Count].UserStudyDeckId;
             }
         }
+
+        KanjiBatchSelection? kanjiBatch = budgets.TryGetValue(CardType.Kanji, out var kanjiBudget)
+            ? await SelectKanjiBatch(userId, userSettingsRow, settings, studyDecks, kanjiBudget, now, todayStart, dueCutoff, learnAheadCutoff,
+                                     mistakeDays, reviewedBefore)
+            : null;
+        totalDueCount += kanjiBatch?.TotalDue ?? 0;
+        batch = await MergeCardTypes([..wordDueCards, ..kanjiBatch?.DueCards ?? []], batch, kanjiBatch?.NewCards ?? [], settings, memoryScheduler,
+                                     kanjiBatch?.Scheduler, now, dueCutoff, mistakeDays.HasValue);
+        var newCardsToday = budgets.Values.Sum(b => b.NewCardsToday);
+        var reviewsToday = budgets.Values.Sum(b => b.ReviewsToday);
+        var newCardsRemaining = budgets.Values.Sum(b => b.NewCardsRemaining);
 
         if (batch.Count == 0)
         {
             return Results.Ok(new StudyBatchResponse
             {
                 SessionId = sessionId,
-                NewCardsRemaining = Math.Max(0, settings.NewCardsPerDay - newCardsToday),
+                NewCardsRemaining = newCardsRemaining,
                 ReviewsRemaining = 0,
                 NewCardsToday = newCardsToday,
                 ReviewsToday = reviewsToday,
-                ServerTime = now
+                ServerTime = now,
+                Mode = sessionMode,
             });
         }
 
@@ -2343,36 +2304,48 @@ public partial class StudyController(
 
         ordered = ordered.Take(limit).ToList();
 
+        foreach (var c in kanjiBatch?.NewCards ?? [])
+            if (c.NextDeckId is { } nextDeckId)
+                (cursorHintByKey ??= [])[CardKey.ForKanji(c.Character).CursorHint] = nextDeckId;
+
         if (cursorHintByKey != null)
         {
             // The cursor moves on first grade, not on fetch, so a peeked or abandoned batch never skips decks.
-            var servedKeys = ordered.Where(c => c.IsNew).Select(c => WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex)).ToHashSet();
+            var servedKeys = ordered.Where(c => c.IsNew).Select(c => c.Key.CursorHint).ToHashSet();
             await sessionService.StoreNewCardCursorHints(userId,
                 cursorHintByKey.Where(kv => servedKeys.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value));
         }
 
-        var wordIds = ordered.Select(c => c.WordId).Distinct().ToList();
+        var wordItems = ordered.Where(c => c.Key.Type == CardType.Word).ToList();
+        var wordIds = wordItems.Select(c => c.Key.WordId).Distinct().ToList();
+        var hasWords = wordIds.Count > 0;
 
-        var wordsDataTask = context.JMDictWords
-            .AsNoTracking()
-            .Include(w => w.Definitions)
-            .Where(w => wordIds.Contains(w.WordId))
-            .ToDictionaryAsync(w => w.WordId);
-        var confusablePairs = ordered.Select(c => (c.WordId, c.ReadingIndex)).Distinct().ToList();
+        var wordsDataTask = hasWords
+            ? context.JMDictWords
+                .AsNoTracking()
+                .Include(w => w.Definitions)
+                .Where(w => wordIds.Contains(w.WordId))
+                .ToDictionaryAsync(w => w.WordId)
+            : Task.FromResult(new Dictionary<int, JmDictWord>());
+        var confusablePairs = wordItems.Select(c => (c.Key.WordId, c.Key.ReadingIndex)).Distinct().ToList();
         var confusablesTask = ConfusableReadingsHelper.LoadBatchConfusableReadings(contextFactory, confusablePairs);
 
         var wordsData = await wordsDataTask;
-        var wordForms = await context.WordForms
-            .AsNoTracking()
-            .Where(wf => wordIds.Contains(wf.WordId))
-            .ToListAsync();
+        var wordForms = hasWords
+            ? await context.WordForms
+                .AsNoTracking()
+                .Where(wf => wordIds.Contains(wf.WordId))
+                .ToListAsync()
+            : [];
         RubyTextHelper.EnrichForms(wordForms);
         var wordFormsMap = wordForms.GroupBy(wf => wf.WordId)
             .ToDictionary(g => g.Key, g => g.OrderBy(wf => wf.ReadingIndex).ToList());
-        var freqs = await frequencySource.LoadFrequencies(context, wordIds);
+        var freqs = hasWords ? await frequencySource.LoadFrequencies(context, wordIds) : null;
         var confusables = await confusablesTask;
 
-        var occDeckIds = (await wordSources.ResolveAsync(studyDecks)).Values.SelectMany(src => src.DeckIds).Distinct().ToList();
+        var occDeckIds = hasWords
+            ? (await wordSources.ResolveAsync(studyDecks)).Values.SelectMany(src => src.DeckIds).Distinct().ToList()
+            : [];
         var deckOccurrences = occDeckIds.Count > 0
             ? await context.DeckWords
                 .AsNoTracking()
@@ -2400,29 +2373,35 @@ public partial class StudyController(
                 .ToDictionaryAsync(d => d.DeckId)
             : new();
 
-        var cards = new List<StudyCardDto>();
+        var kanjiCards = kanjiBatch != null
+            ? await BuildKanjiStudyCards(userId, kanjiBatch,
+                                         ordered.Where(o => o.Key.Type == CardType.Kanji).Select(o => o.Key.KanjiCharacter).ToHashSet(StringComparer.Ordinal),
+                                         settings, now)
+            : [];
         var smartReasons = new Dictionary<long, SmartDeckReasonDto>();
         if (smartDeckKeys.Count > 0)
         {
-            var newKeys = ordered.Where(o => o.IsNew).Select(o => WordFormHelper.EncodeWordKey(o.WordId, o.ReadingIndex)).ToHashSet();
+            var newKeys = wordItems.Where(o => o.IsNew).Select(o => o.WordKey).ToHashSet();
             smartReasons = await BuildSmartReasons(userId, smartDeckKeys.Where(newKeys.Contains).ToList());
         }
 
-        foreach (var item in ordered)
+        var wordCards = new List<StudyCardDto>(wordItems.Count);
+        foreach (var item in wordItems)
         {
-            wordsData.TryGetValue(item.WordId, out var word);
-            wordFormsMap.TryGetValue(item.WordId, out var forms);
-            var freq = freqs.Resolve(item.WordId, (short)item.ReadingIndex);
+            var (wordId, readingIndex) = (item.Key.WordId, item.Key.ReadingIndex);
+            wordsData.TryGetValue(wordId, out var word);
+            wordFormsMap.TryGetValue(wordId, out var forms);
+            var freq = freqs!.Resolve(wordId, readingIndex);
 
-            var mainForm = forms?.FirstOrDefault(f => f.ReadingIndex == item.ReadingIndex);
-            var exKey = WordFormHelper.EncodeWordKey(item.WordId, item.ReadingIndex);
-            var fsrsCard = dueCardLookup.GetValueOrDefault((item.WordId, item.ReadingIndex));
+            var mainForm = forms?.FirstOrDefault(f => f.ReadingIndex == readingIndex);
+            var exKey = item.WordKey;
+            var fsrsCard = dueCardLookup.GetValueOrDefault((wordId, readingIndex));
 
-            cards.Add(new StudyCardDto
+            wordCards.Add(new StudyCardDto
             {
                 CardId = item.CardId,
-                WordId = item.WordId,
-                ReadingIndex = item.ReadingIndex,
+                WordId = wordId,
+                ReadingIndex = readingIndex,
                 State = item.State,
                 IsNewCard = item.IsNew,
                 Due = fsrsCard?.Due,
@@ -2477,20 +2456,20 @@ public partial class StudyController(
                     : null,
                 SourceDeckName = item.IsNew && sourceDeckNames.TryGetValue(exKey, out var srcName) ? srcName : null,
                 SmartReason = item.IsNew && smartDeckKeys.Contains(exKey) ? smartReasons.GetValueOrDefault(exKey) : null,
-                ConfusableReadings = confusables.GetValueOrDefault((item.WordId, item.ReadingIndex))
+                ConfusableReadings = confusables.GetValueOrDefault((wordId, readingIndex))
             });
         }
 
+        if (hasWords)
         {
-            var userSettings = await FsrsSettingsHelper.LoadAsync(userContext, userId);
-            var previewScheduler = FsrsSettingsHelper.CreateScheduler(settings, FsrsSettingsHelper.GetParameters(userSettings),
-                                                                       FsrsSettingsHelper.GetDesiredRetention(userSettings), enableFuzzing: false);
+            var previewScheduler = FsrsSettingsHelper.CreateScheduler(settings, FsrsSettingsHelper.GetParameters(userSettingsRow),
+                                                                       FsrsSettingsHelper.GetDesiredRetention(userSettingsRow), enableFuzzing: false);
 
             var now2 = DateTime.UtcNow;
-            foreach (var dto in cards)
+            foreach (var dto in wordCards)
             {
                 FsrsCard fsrsCard;
-                if (dueCardLookup.TryGetValue((dto.WordId, (byte)dto.ReadingIndex), out var existing))
+                if (dueCardLookup.TryGetValue((dto.WordId, (byte)dto.ReadingIndex), out var existing) && existing.State != FsrsState.New)
                     fsrsCard = existing;
                 else
                     fsrsCard = new FsrsCard(userId, dto.WordId, (byte)dto.ReadingIndex);
@@ -2501,17 +2480,28 @@ public partial class StudyController(
 
         var remainingReviews = totalDueCount - ordered.Count(k => !k.IsNew);
 
-        await sessionService.RecordServedCards(userId, cards.Select(c => WordFormHelper.EncodeWordKey(c.WordId, (byte)c.ReadingIndex)).ToList());
+        await sessionService.RecordServedCards(userId, wordItems.Select(c => c.WordKey).ToList());
+
+        var cards = new List<object>(ordered.Count);
+        var nextWordCard = 0;
+        foreach (var item in ordered)
+            cards.Add(item.Key.Type switch
+            {
+                CardType.Word => wordCards[nextWordCard++],
+                CardType.Kanji => kanjiCards[item.Key.KanjiCharacter],
+                _ => throw new ArgumentOutOfRangeException(nameof(item), item.Key.Type, "Unknown card type.")
+            });
 
         return Results.Ok(new StudyBatchResponse
         {
             SessionId = sessionId,
             Cards = cards,
-            NewCardsRemaining = Math.Max(0, settings.NewCardsPerDay - newCardsToday),
+            NewCardsRemaining = newCardsRemaining,
             ReviewsRemaining = Math.Max(0, remainingReviews),
             NewCardsToday = newCardsToday,
             ReviewsToday = reviewsToday,
             ServerTime = now,
+            Mode = sessionMode,
         });
     }
 
@@ -2537,6 +2527,8 @@ public partial class StudyController(
 
         request.NewCardsPerDay = Math.Clamp(request.NewCardsPerDay, 0, 9999);
         request.MaxReviewsPerDay = Math.Clamp(request.MaxReviewsPerDay, 0, 9999);
+        request.KanjiNewCardsPerDay = Math.Clamp(request.KanjiNewCardsPerDay, 0, 9999);
+        request.KanjiMaxReviewsPerDay = Math.Clamp(request.KanjiMaxReviewsPerDay, 0, 9999);
         request.BatchSize = Math.Clamp(request.BatchSize, 1, 999);
         request.GradingButtons = request.GradingButtons is 2 or 4 ? request.GradingButtons : 4;
 
@@ -2570,6 +2562,8 @@ public partial class StudyController(
         request.WriteInReview.AutoAdvanceSeconds = Math.Clamp(request.WriteInReview.AutoAdvanceSeconds, 0.0, 60.0);
         if (!request.WriteInReview.ModalitySrs && !request.WriteInReview.ModalityReading && !request.WriteInReview.ModalityMeaning)
             request.WriteInReview.ModalitySrs = true;
+        if (request.KanjiReviewStyles is { Standard: false, Meaning: false, Reading: false, Draw: false } kanjiStyles)
+            kanjiStyles.Standard = true;
 
         // Easy Days: must be 7 weekday weights in [0, 1]; drop anything malformed.
         if (request.EasyDays != null)
@@ -2613,6 +2607,9 @@ public partial class StudyController(
             request.CardLayoutPresets = stored.CardLayoutPresets;
         request.LearningSteps ??= stored?.LearningSteps;
         request.RelearningSteps ??= stored?.RelearningSteps;
+        request.KanjiStudyEnabled ??= stored?.KanjiStudyEnabled;
+        request.KanjiCardLayout ??= stored?.KanjiCardLayout;
+        request.KanjiReviewStyles ??= stored?.KanjiReviewStyles;
 
         var previousTimezone = stored?.Timezone;
         var previousDerivationCategories =
@@ -2655,7 +2652,7 @@ public partial class StudyController(
             stored?.DefaultFrequencyListId != request.DefaultFrequencyListId)
             FrequencySourceResolver.Invalidate(memoryCache, userId);
 
-        return Results.Ok(FsrsSettingsHelper.FillStepDefaults(request));
+        return Results.Ok(FsrsSettingsHelper.FillUnsetDefaults(request));
     }
 
     private async Task<StudySettingsDto> LoadStudySettings(string userId)
@@ -2740,10 +2737,10 @@ public partial class StudyController(
         return value.Length > maxLength ? value[..maxLength] : value;
     }
 
-    private sealed record NewCardLane(int UserStudyDeckId, int SortOrder, List<(int WordId, byte ReadingIndex)> Candidates);
+    private sealed record NewCardLane<T>(int UserStudyDeckId, int SortOrder, IReadOnlyList<T> Candidates);
 
     /// <summary>A cursor deck without a lane hands over to the next lane by sort order; a vanished deck restarts at lane 0.</summary>
-    private static int ResolveCursorLane(List<NewCardLane> lanes, int? cursorDeckId, List<UserStudyDeck> studyDecks)
+    private static int ResolveCursorLane<T>(List<NewCardLane<T>> lanes, int? cursorDeckId, List<UserStudyDeck> studyDecks)
     {
         if (cursorDeckId == null) return 0;
 
@@ -2758,15 +2755,16 @@ public partial class StudyController(
         return 0;
     }
 
-    /// <summary>Each turn a lane yields its first word no other lane has claimed yet, so overlap never costs a lane its turn.</summary>
-    private static List<(int WordId, byte ReadingIndex, int Lane)> InterleaveLanes(List<NewCardLane> lanes, int startLane, HashSet<long> claimed)
+    /// <summary>Each turn a lane yields its first candidate no other lane has claimed yet, so overlap never costs a lane its turn.</summary>
+    private static List<(T Item, int Lane)> InterleaveLanes<T, TKey>(List<NewCardLane<T>> lanes, int startLane, HashSet<TKey> claimed,
+                                                                    Func<T, TKey> claimKey, int limit = int.MaxValue)
     {
-        var result = new List<(int, byte, int)>();
+        var result = new List<(T, int)>();
         var indexes = new int[lanes.Count];
-        var exhausted = 0;
-        while (exhausted < lanes.Count)
+        var exhausted = lanes.Count(l => l.Candidates.Count == 0);
+        while (exhausted < lanes.Count && result.Count < limit)
         {
-            for (var d = 0; d < lanes.Count; d++)
+            for (var d = 0; d < lanes.Count && result.Count < limit; d++)
             {
                 var lane = (d + startLane) % lanes.Count;
                 var candidates = lanes[lane].Candidates;
@@ -2775,8 +2773,8 @@ public partial class StudyController(
                 while (indexes[lane] < candidates.Count)
                 {
                     var c = candidates[indexes[lane]++];
-                    if (!claimed.Add(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex))) continue;
-                    result.Add((c.WordId, c.ReadingIndex, lane));
+                    if (!claimed.Add(claimKey(c))) continue;
+                    result.Add((c, lane));
                     break;
                 }
                 if (indexes[lane] >= candidates.Count) exhausted++;
@@ -2785,8 +2783,7 @@ public partial class StudyController(
         return result;
     }
 
-    private static List<(int WordId, byte ReadingIndex, long CardId, bool IsNew, int State)> InterleaveMixed(
-        List<(int WordId, byte ReadingIndex, long CardId, bool IsNew, int State)> items, int limit)
+    private static List<BatchEntry> InterleaveMixed(List<BatchEntry> items, int limit)
     {
         var reviews = items.Where(i => !i.IsNew).ToList();
         var newCards = items.Where(i => i.IsNew).ToList();
@@ -2801,7 +2798,7 @@ public partial class StudyController(
             Math.Min(newCards.Count, limit));
         var reviewsInWindow = Math.Min(reviews.Count, Math.Max(0, limit - newInWindow));
 
-        var result = new List<(int, byte, long, bool, int)>(reviewsInWindow + newInWindow);
+        var result = new List<BatchEntry>(reviewsInWindow + newInWindow);
         var ratio = Math.Max(1, reviewsInWindow / newInWindow);
         var ri = 0;
         var ni = 0;
@@ -2820,92 +2817,63 @@ public partial class StudyController(
 
     [HttpGet("due-summary")]
     [SwaggerOperation(Summary = "Get due card counts for decks overview")]
-    public async Task<IResult> GetDueSummary()
+    public async Task<IResult> GetDueSummary([FromQuery] StudySessionMode? mode = null)
     {
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
+        if (mode is { } requestedMode && !Enum.IsDefined(requestedMode)) return Results.BadRequest("Unknown study mode.");
+
+        var settings = await LoadStudySettings(userId);
+        var effective = mode ?? DefaultSessionMode(settings);
 
         var now = DateTime.UtcNow;
-        var settings = await LoadStudySettings(userId);
         var (todayStart, _) = ResolveTimezone(now, settings.Timezone);
+        var todayByType = await LoadTodayStatsByType(userId, todayStart, SessionCardType(effective));
+        List<UserStudyDeck>? activeStudyDecks = null;
+        async Task<List<UserStudyDeck>> ActiveStudyDecks() => activeStudyDecks ??= await LoadActiveStudyDecks(userId, settings);
+        Task<DueSummaryDto> DueSummaryOf(CardType type) => ComputeDueSummary(userId, type, settings, now, todayStart, todayByType[type], ActiveStudyDecks);
 
+        var summary = effective switch
+        {
+            StudySessionMode.Words => await DueSummaryOf(CardType.Word),
+            StudySessionMode.Kanji => await DueSummaryOf(CardType.Kanji),
+            _ => CombineDueSummaries(await DueSummaryOf(CardType.Word), await DueSummaryOf(CardType.Kanji))
+        };
+        summary.HasStudyDecks = await userContext.UserStudyDecks.AsNoTracking().AnyAsync(sd => sd.UserId == userId);
+        summary.HasKanji = settings.KanjiStudyEnabled == true;
+        summary.SessionMode = effective;
+        return Results.Ok(summary);
+    }
+
+    private async Task<DueSummaryDto> ComputeDueSummary(string userId, CardType cardType, StudySettingsDto settings, DateTime now, DateTime todayStart,
+                                                        TodayReviewStats todayStats, Func<Task<List<UserStudyDeck>>> activeStudyDecks)
+    {
         var dueCutoff = GetDueCutoff(now, settings);
         var learnAheadCutoff = GetLearnAheadCutoff(now, settings);
+        var budget = BudgetFor(settings, cardType, todayStats);
 
-        var dueBaseQuery = userContext.FsrsCards
-            .AsNoTracking()
-            .Where(c => c.UserId == userId
-                        && c.State != FsrsState.New
-                        && c.State != FsrsState.Blacklisted
-                        && c.State != FsrsState.Mastered
-                        && c.State != FsrsState.Suspended);
-        var dueNowQuery = dueBaseQuery
-            .Where(c => c.Due <= dueCutoff
-                        || ((c.State == FsrsState.Learning || c.State == FsrsState.Relearning) && c.Due <= learnAheadCutoff))
-            .Where(ReviewNotServedEarlySameDay(now, todayStart));
+        var dueBaseQuery = ReviewableCards(userId, cardType).Where(c => c.State != FsrsState.New);
+        var dueNowQuery = DueQuery(userId, cardType, now, todayStart, dueCutoff, learnAheadCutoff).Where(c => c.State != FsrsState.New);
 
-        HashSet<long>? deckFilter = null;
-        List<UserStudyDeck>? activeStudyDecks = null;
+        List<UserStudyDeck>? scopeDecks = null;
         HashSet<long>? studyDeckBaseKeys = null;
-        int reviewsDue;
-
-        if (settings.ReviewFrom == StudyReviewFrom.StudyDecksOnly)
+        if (StudyDeckReviewScope.ReviewsLimitedToStudyDecks(settings, cardType))
         {
-            var dueCardKeys = await dueNowQuery
-                .Select(c => new { c.WordId, c.ReadingIndex })
-                .ToListAsync();
-            activeStudyDecks = await LoadActiveStudyDecks(userId);
-            studyDeckBaseKeys = await GetStudyDeckBaseKeys(activeStudyDecks);
-            deckFilter = await BuildDeckReviewFilter(userId,
-                dueCardKeys.Select(c => (c.WordId, c.ReadingIndex)).ToList(), activeStudyDecks, studyDeckBaseKeys);
-            reviewsDue = dueCardKeys
-                .Count(c => deckFilter.Contains(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex)));
-        }
-        else
-        {
-            reviewsDue = await dueNowQuery.CountAsync();
+            scopeDecks = await activeStudyDecks();
+            studyDeckBaseKeys = await GetStudyDeckBaseKeys(scopeDecks);
         }
 
-        var todayStats = await LoadTodayStats(userId, todayStart);
-        var reviewsToday = settings.CountFailedReviews ? todayStats.ReviewsToday : todayStats.UniqueCardsToday;
-        var newCardsToday = todayStats.NewCardsToday;
+        var (reviewsDue, deckFilter) = await CountInReviewScope(userId, cardType, settings, dueNowQuery, scopeDecks, studyDeckBaseKeys);
 
-        var newCardBudget = Math.Max(0, settings.NewCardsPerDay - newCardsToday);
-        var newCardsAvailable = 0;
-        if (newCardBudget > 0)
-        {
-            var existingKeys = new HashSet<long>();
-            var cards = await userContext.FsrsCards.AsNoTracking()
-                .Where(c => c.UserId == userId)
-                .Select(c => new { c.WordId, c.ReadingIndex, c.State })
-                .ToListAsync();
-            foreach (var c in cards)
-                existingKeys.Add(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex));
-
-            // Same known set as the selection path, or the count promises new cards the batch then filters out.
-            var derivationKnownKeys = cards.Select(c => (c.WordId, c.ReadingIndex)).ToList();
-
-            var derivationCategories = DerivationSettingsHelper.Parse(settings.DerivationalRedundancyCategories);
-            var wordSets = await wordSetCache.LoadForUserAsync(userContext, userId, withKanaRedundancy: true,
-                                                               derivationCategories: derivationCategories);
-
-            WordFormHelper.ExpandKanaRedundancyKeys(wordFormCache, derivationKnownKeys, existingKeys);
-            WordFormHelper.ExpandDerivationRedundancyKeys(derivationCache, derivationCategories, derivationKnownKeys, existingKeys);
-
-            var studyDecks = activeStudyDecks ?? await LoadActiveStudyDecks(userId);
-            var candidateKeys = new HashSet<long>(studyDeckBaseKeys ?? await GetStudyDeckBaseKeys(studyDecks));
-
-            foreach (var sd in studyDecks.Where(sd => sd.DeckType == StudyDeckType.GlobalDynamic))
-                candidateKeys.UnionWith(await deckWordResolver.GetGlobalDynamicWordKeys(sd.MinGlobalFrequency, sd.MaxGlobalFrequency, sd.PosFilter,
-                                                                    FrequencyScope.From(sd)));
-
-            candidateKeys.ExceptWith(existingKeys);
-            if (!wordSets.IsEmpty)
-                candidateKeys.RemoveWhere(wordSets.Covers);
-            newCardsAvailable = Math.Min(candidateKeys.Count, newCardBudget);
-        }
-
-        var reviewBudgetLeft = Math.Max(0, settings.MaxReviewsPerDay - reviewsToday);
+        var newCardsAvailable = budget.NewCardBudget <= 0
+            ? 0
+            : cardType switch
+            {
+                CardType.Word => await CountNewWords(userId, settings, await activeStudyDecks(), studyDeckBaseKeys, budget.NewCardBudget,
+                                                kanaRedundancyFromAllCards: true),
+                CardType.Kanji => await CountKanjiCandidates(userId, await activeStudyDecks(), budget.NewCardBudget),
+                _ => throw new ArgumentOutOfRangeException(nameof(cardType), cardType, "Unknown card type.")
+            };
 
         DateTime? nextReviewAt = null;
         if (reviewsDue == 0)
@@ -2915,7 +2883,7 @@ public partial class StudyController(
                 var ordered = dueBaseQuery
                     .Where(c => c.Due > dueCutoff)
                     .OrderBy(c => c.Due)
-                    .Select(c => new { c.WordId, c.ReadingIndex, c.Due });
+                    .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex, c.Due });
                 var skip = 0;
                 const int pageSize = 200;
                 while (true)
@@ -2940,196 +2908,158 @@ public partial class StudyController(
 
         nextReviewAt = SnapToLocalDayStart(nextReviewAt, settings);
 
-        var hasStudyDecks = await userContext.UserStudyDecks
-            .AsNoTracking()
-            .AnyAsync(sd => sd.UserId == userId);
-
-        return Results.Ok(new
+        return new DueSummaryDto
         {
-            reviewsDue,
-            newCardsAvailable,
-            reviewsToday,
-            newCardsToday,
-            reviewBudgetLeft,
-            nextReviewAt,
-            hasStudyDecks,
-        });
+            ReviewsDue = reviewsDue,
+            NewCardsAvailable = newCardsAvailable,
+            ReviewsToday = budget.ReviewsToday,
+            NewCardsToday = budget.NewCardsToday,
+            ReviewBudgetLeft = budget.ReviewBudgetLeft,
+            NextReviewAt = nextReviewAt,
+        };
+    }
+
+    /// <summary>New words still to study. The due summary counts kana siblings of every card as known, the same known set as the selection path; the study-more dialog counts only those of reviewed cards.</summary>
+    private async Task<int> CountNewWords(string userId, StudySettingsDto settings, List<UserStudyDeck> studyDecks, HashSet<long>? studyDeckBaseKeys,
+                                          int budget, bool kanaRedundancyFromAllCards)
+    {
+        var existingKeys = new HashSet<long>();
+        var cards = await userContext.WordCards.AsNoTracking()
+            .Where(c => c.UserId == userId)
+            .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex, c.State })
+            .ToListAsync();
+        foreach (var c in cards)
+            existingKeys.Add(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex));
+
+        var derivationKnownKeys = cards.Select(c => (c.WordId, c.ReadingIndex)).ToList();
+
+        var derivationCategories = DerivationSettingsHelper.Parse(settings.DerivationalRedundancyCategories);
+        var wordSets = await wordSetCache.LoadForUserAsync(userContext, userId, withKanaRedundancy: kanaRedundancyFromAllCards,
+                                                           derivationCategories: derivationCategories);
+
+        var kanaKnownKeys = kanaRedundancyFromAllCards
+            ? derivationKnownKeys
+            : cards.Where(c => c.State != FsrsState.New).Select(c => (c.WordId, c.ReadingIndex));
+        WordFormHelper.ExpandKanaRedundancyKeys(wordFormCache, kanaKnownKeys, existingKeys);
+        WordFormHelper.ExpandDerivationRedundancyKeys(derivationCache, derivationCategories, derivationKnownKeys, existingKeys);
+
+        var candidateKeys = new HashSet<long>(studyDeckBaseKeys ?? await GetStudyDeckBaseKeys(studyDecks));
+
+        foreach (var sd in studyDecks.Where(sd => sd.DeckType == StudyDeckType.GlobalDynamic))
+            candidateKeys.UnionWith(await deckWordResolver.GetGlobalDynamicWordKeys(sd.MinGlobalFrequency, sd.MaxGlobalFrequency, sd.PosFilter,
+                                                                FrequencyScope.From(sd)));
+
+        candidateKeys.ExceptWith(existingKeys);
+        if (!wordSets.IsEmpty)
+            candidateKeys.RemoveWhere(wordSets.Covers);
+        return Math.Min(candidateKeys.Count, budget);
     }
 
     [HttpGet("study-more-count")]
-    [SwaggerOperation(Summary = "Preview card count for study-more options")]
+    [SwaggerOperation(Summary = "Preview card count for study-more options",
+                      Description = "With sessionMode, the counts of the card types that study mode reviews, summed; without it, one card type.")]
     public async Task<IResult> GetStudyMoreCount(
         [FromQuery] string mode,
         [FromQuery] int? extraNewCards = null,
         [FromQuery] int? extraReviews = null,
         [FromQuery] int? aheadMinutes = null,
-        [FromQuery] int? mistakeDays = null)
+        [FromQuery] int? mistakeDays = null,
+        [FromQuery] CardType cardType = CardType.Word,
+        [FromQuery] StudySessionMode? sessionMode = null)
     {
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
 
         var now = DateTime.UtcNow;
         var settings = await LoadStudySettings(userId);
+        var count = 0;
+        foreach (var type in sessionMode is { } m ? SessionCardTypes(m) : new[] { cardType })
+            count += await CountStudyMore(userId, type, settings, now, mode, extraNewCards, extraReviews, aheadMinutes, mistakeDays);
+
+        return Results.Ok(new { count });
+    }
+
+    private async Task<int> CountStudyMore(string userId, CardType cardType, StudySettingsDto settings, DateTime now, string mode, int? extraNewCards,
+                                           int? extraReviews, int? aheadMinutes, int? mistakeDays)
+    {
         var (todayStart, _) = ResolveTimezone(now, settings.Timezone);
         var dueCutoff = GetDueCutoff(now, settings);
-        int count = 0;
+        var count = 0;
 
         switch (mode)
         {
             case "extraNew":
             {
-                var newCardsToday = (await LoadTodayStats(userId, todayStart)).NewCardsToday;
-
-                var budget = extraNewCards ?? Math.Max(0, settings.NewCardsPerDay - newCardsToday);
-
-                var studyDecks = await userContext.UserStudyDecks
-                    .AsNoTracking()
-                    .Where(sd => sd.UserId == userId && sd.IsActive)
-                    .ToListAsync();
-
-                var existingKeys = new HashSet<long>();
-                var userCards = await userContext.FsrsCards.AsNoTracking()
-                    .Where(c => c.UserId == userId)
-                    .Select(c => new { c.WordId, c.ReadingIndex, c.State })
-                    .ToListAsync();
-                foreach (var c in userCards)
-                    existingKeys.Add(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex));
-
-                WordFormHelper.ExpandKanaRedundancyKeys(wordFormCache,
-                    userCards.Where(c => c.State != FsrsState.New).Select(c => (c.WordId, c.ReadingIndex)),
-                    existingKeys);
-
-                // Same known set as the selection path, or the count promises new cards the batch then filters out.
-                var derivationKnownKeys = userCards.Select(c => (c.WordId, c.ReadingIndex)).ToList();
-
-                var smDerivationCategories = DerivationSettingsHelper.Parse(settings.DerivationalRedundancyCategories);
-                var smWordSets = await wordSetCache.LoadForUserAsync(userContext, userId,
-                                                                     derivationCategories: smDerivationCategories);
-
-                WordFormHelper.ExpandDerivationRedundancyKeys(derivationCache, smDerivationCategories,
-                    derivationKnownKeys, existingKeys);
-
-                var mediaDecks = studyDecks
-                    .Where(sd => sd.DeckType.DrawsFromDecks())
-                    .ToList();
-
-                var allCandidateKeys = new HashSet<long>();
-
-                if (mediaDecks.Count > 0)
-                    allCandidateKeys.UnionWith(await GetFilteredMediaWordKeys(mediaDecks));
-
-                var staticDeckIds = studyDecks
-                    .Where(sd => sd.DeckType.HasMaterialisedWords())
-                    .Select(sd => sd.UserStudyDeckId).ToList();
-                if (staticDeckIds.Count > 0)
-                    allCandidateKeys.UnionWith(await deckWordResolver.GetStaticDeckWordKeys(staticDeckIds));
-
-                foreach (var sd in studyDecks.Where(sd => sd.DeckType == StudyDeckType.GlobalDynamic))
-                    allCandidateKeys.UnionWith(await deckWordResolver.GetGlobalDynamicWordKeys(sd.MinGlobalFrequency, sd.MaxGlobalFrequency, sd.PosFilter,
-                                                                    FrequencyScope.From(sd)));
-
-                allCandidateKeys.ExceptWith(existingKeys);
-                if (!smWordSets.IsEmpty)
-                    allCandidateKeys.RemoveWhere(smWordSets.Covers);
-                count = Math.Min(allCandidateKeys.Count, budget);
+                var budget = BudgetFor(settings, cardType, await LoadTodayStats(userId, todayStart, cardType), extraNewCards).NewCardBudget;
+                count = cardType switch
+                {
+                    CardType.Word => await CountNewWords(userId, settings, await LoadActiveStudyDecks(userId, settings), null, budget,
+                                                        kanaRedundancyFromAllCards: false),
+                    CardType.Kanji => budget > 0 ? await CountKanjiCandidates(userId, await LoadActiveStudyDecks(userId, settings), budget) : 0,
+                    _ => throw new ArgumentOutOfRangeException(nameof(cardType), cardType, "Unknown card type.")
+                };
                 break;
             }
 
             case "extraReview":
             {
-                var extraReviewQuery = userContext.FsrsCards
-                    .AsNoTracking()
-                    .Where(c => c.UserId == userId
-                                && c.State != FsrsState.Blacklisted
-                                && c.State != FsrsState.Mastered
-                                && c.State != FsrsState.Suspended
-                                && c.Due <= dueCutoff)
+                var due = ReviewableCards(userId, cardType)
+                    .Where(c => c.Due <= dueCutoff)
                     .Where(ReviewNotServedEarlySameDay(now, todayStart));
-
-                int totalDue;
-                if (settings.ReviewFrom == StudyReviewFrom.StudyDecksOnly)
-                {
-                    var keys = await extraReviewQuery.Select(c => new { c.WordId, c.ReadingIndex }).ToListAsync();
-                    var filter = await BuildDeckReviewFilter(userId, keys.Select(c => (c.WordId, c.ReadingIndex)).ToList());
-                    totalDue = keys.Count(c => filter.Contains(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex)));
-                }
-                else
-                {
-                    totalDue = await extraReviewQuery.CountAsync();
-                }
-
-                count = Math.Min(totalDue, extraReviews ?? 0);
+                count = Math.Min((await CountInReviewScope(userId, cardType, settings, due)).Count, extraReviews ?? 0);
                 break;
             }
 
             case "ahead":
             {
-                var minutes = Math.Clamp(aheadMinutes ?? 1440, 60, 10080);
-                var aheadCutoff = GetDueCutoff(now, settings).AddMinutes(minutes);
-                var aheadQuery = userContext.FsrsCards
-                    .AsNoTracking()
-                    .Where(c => c.UserId == userId
-                                && c.State != FsrsState.New
-                                && c.State != FsrsState.Blacklisted
-                                && c.State != FsrsState.Mastered
-                                && c.State != FsrsState.Suspended
-                                && c.Due <= aheadCutoff)
+                var aheadCutoff = dueCutoff.AddMinutes(Math.Clamp(aheadMinutes ?? 1440, 60, 10080));
+                var ahead = ReviewableCards(userId, cardType)
+                    .Where(c => c.State != FsrsState.New && c.Due <= aheadCutoff)
                     .Where(ReviewNotServedEarlySameDay(now, todayStart));
-
-                if (settings.ReviewFrom == StudyReviewFrom.StudyDecksOnly)
-                {
-                    var keys = await aheadQuery.Select(c => new { c.WordId, c.ReadingIndex }).ToListAsync();
-                    var filter = await BuildDeckReviewFilter(userId, keys.Select(c => (c.WordId, c.ReadingIndex)).ToList());
-                    count = keys.Count(c => filter.Contains(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex)));
-                }
-                else
-                {
-                    count = await aheadQuery.CountAsync();
-                }
+                count = (await CountInReviewScope(userId, cardType, settings, ahead)).Count;
                 break;
             }
 
             case "mistakes":
             {
-                var days = Math.Clamp(mistakeDays ?? 3, 1, 7);
-                var mistakeCutoff = now.AddDays(-days);
-
-                var userCardIds = userContext.FsrsCards
-                    .Where(c => c.UserId == userId)
-                    .Select(c => c.CardId);
-                var mistakeCardIds = await userContext.FsrsReviewLogs
-                    .AsNoTracking()
-                    .Where(l => userCardIds.Contains(l.CardId)
-                                && l.Rating == FsrsRating.Again
-                                && l.ReviewDateTime >= mistakeCutoff)
-                    .Select(l => l.CardId)
-                    .Distinct()
-                    .ToListAsync();
-
-                if (mistakeCardIds.Count > 0)
-                {
-                    count = await userContext.FsrsCards
-                        .CountAsync(c => mistakeCardIds.Contains(c.CardId)
-                                         && c.State == FsrsState.Review
-                                         && c.Due > now);
-                }
+                var mistakes = await RecentMistakeQuery(userId, cardType, now, now.AddDays(-Math.Clamp(mistakeDays ?? 3, 1, 7)));
+                count = mistakes == null ? 0 : await mistakes.CountAsync();
                 break;
             }
         }
 
-        return Results.Ok(new { count });
+        return count;
     }
 
     [HttpGet("review-forecast")]
-    [SwaggerOperation(Summary = "Get upcoming review forecast")]
-    public async Task<IResult> GetReviewForecast()
+    [SwaggerOperation(Summary = "Get upcoming review forecast",
+                      Description = "With mode, the card types that study mode reviews summed bucket by bucket, with the earliest next review; without it, one card type.")]
+    public async Task<IResult> GetReviewForecast([FromQuery] CardType cardType = CardType.Word, [FromQuery] StudySessionMode? mode = null)
     {
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
 
         var now = DateTime.UtcNow;
-        var oneHour = now.AddHours(1);
         var settings = await LoadStudySettings(userId);
+        var forecasts = new List<ReviewForecast>();
+        foreach (var type in mode is { } m ? SessionCardTypes(m) : new[] { cardType })
+            forecasts.Add(await ComputeReviewForecast(userId, type, settings, now));
+
+        return Results.Ok(forecasts.Count == 1
+                              ? forecasts[0]
+                              : new ReviewForecast(forecasts.Sum(f => f.DueWithinHour), forecasts.Sum(f => f.DueToday),
+                                                      forecasts.Sum(f => f.DueTomorrow), forecasts.Min(f => f.NextReviewAt),
+                                                      forecasts.Any(f => f.DayBoundaryScheduling)));
+    }
+
+    private sealed record ReviewForecast(int DueWithinHour, int DueToday, int DueTomorrow, DateTime? NextReviewAt, bool DayBoundaryScheduling);
+
+    private static IReadOnlyList<CardType> SessionCardTypes(StudySessionMode mode)
+        => SessionCardType(mode) is { } only ? [only] : Enum.GetValues<CardType>();
+
+    private async Task<ReviewForecast> ComputeReviewForecast(string userId, CardType cardType, StudySettingsDto settings, DateTime now)
+    {
+        var oneHour = now.AddHours(1);
         var (todayStart, _) = ResolveTimezone(now, settings.Timezone);
         var tomorrowUtc = todayStart.AddHours(24);
         var dayAfterUtc = todayStart.AddHours(48);
@@ -3151,25 +3081,18 @@ public partial class StudyController(
             bucket2End = dayAfterUtc;
         }
 
-        var baseQuery = userContext.FsrsCards
-            .AsNoTracking()
-            .Where(c => c.UserId == userId
-                        && c.State != FsrsState.New
-                        && c.State != FsrsState.Blacklisted
-                        && c.State != FsrsState.Mastered
-                        && c.State != FsrsState.Suspended
-                        && c.Due > forecastBase);
+        var baseQuery = ReviewableCards(userId, cardType).Where(c => c.State != FsrsState.New && c.Due > forecastBase);
 
         int dueWithinHour, dueToday, dueTomorrow;
         DateTime? nextReviewAt = null;
 
-        if (settings.ReviewFrom == StudyReviewFrom.StudyDecksOnly)
+        if (StudyDeckReviewScope.ReviewsLimitedToStudyDecks(settings, cardType))
         {
             var upcomingCards = await baseQuery
                 .Where(c => c.Due <= bucket2End)
-                .Select(c => new { c.WordId, c.ReadingIndex, c.Due })
+                .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex, c.Due })
                 .ToListAsync();
-            var filter = await BuildDeckReviewFilter(userId, upcomingCards.Select(c => (c.WordId, c.ReadingIndex)).ToList());
+            var filter = await BuildDeckReviewFilter(userId, settings, upcomingCards.Select(c => (c.WordId, c.ReadingIndex)).ToList());
             var filtered = upcomingCards.Where(c => filter.Contains(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex))).ToList();
 
             dueWithinHour = filtered.Count(c => c.Due <= bucket0End);
@@ -3179,7 +3102,7 @@ public partial class StudyController(
             if (dueWithinHour == 0 && dueToday == 0 && (!dayBoundary || dueTomorrow == 0))
             {
                 var ordered = baseQuery.OrderBy(c => c.Due)
-                    .Select(c => new { c.WordId, c.ReadingIndex, c.Due });
+                    .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex, c.Due });
                 var skip = 0;
                 const int pageSize = 200;
                 while (true)
@@ -3216,14 +3139,7 @@ public partial class StudyController(
 
         nextReviewAt = SnapToLocalDayStart(nextReviewAt, settings);
 
-        return Results.Ok(new
-        {
-            dueWithinHour,
-            dueToday,
-            dueTomorrow,
-            nextReviewAt,
-            dayBoundaryScheduling = dayBoundary,
-        });
+        return new ReviewForecast(dueWithinHour, dueToday, dueTomorrow, nextReviewAt, dayBoundary);
     }
 
     [HttpGet("knowledge-growth")]
@@ -3240,8 +3156,10 @@ public partial class StudyController(
     }
 
     [HttpGet("review-forecast-30d")]
-    [SwaggerOperation(Summary = "Get review forecast bucketed by user-local day (default 30 days, optional days param clamped to [7, 365])")]
-    public async Task<IResult> GetReviewForecast30d([FromQuery] int days = 30)
+    [SwaggerOperation(Summary = "Get review forecast bucketed by user-local day (default 30 days, optional days param clamped to [7, 365])",
+                      Description = "With mode, each day counts the card types that study mode reviews, and kanjiCount the kanji among them; without it, one card type.")]
+    public async Task<IResult> GetReviewForecast30d([FromQuery] int days = 30, [FromQuery] CardType cardType = CardType.Word,
+                                                    [FromQuery] StudySessionMode? mode = null)
     {
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
@@ -3253,26 +3171,46 @@ public partial class StudyController(
         var (_, offsetHours) = ResolveTimezone(now, settings.Timezone);
 
         var localToday = now.AddHours(offsetHours).Date;
+        string DateOf(int i) => localToday.AddDays(i).ToString("yyyy-MM-dd");
+
+        if (mode is not { } sessionMode)
+        {
+            var counts = await CountDuePerDay(userId, cardType, settings, localToday, offsetHours, dayCount);
+            return Results.Ok(new { days = counts.Select((count, i) => (object)new { date = DateOf(i), count }).ToArray() });
+        }
+
+        var total = new int[dayCount];
+        var kanji = new int[dayCount];
+        foreach (var type in SessionCardTypes(sessionMode))
+        {
+            var counts = await CountDuePerDay(userId, type, settings, localToday, offsetHours, dayCount);
+            for (var i = 0; i < dayCount; i++)
+            {
+                total[i] += counts[i];
+                if (type == CardType.Kanji) kanji[i] += counts[i];
+            }
+        }
+
+        return Results.Ok(new { days = total.Select((count, i) => (object)new { date = DateOf(i), count, kanjiCount = kanji[i] }).ToArray() });
+    }
+
+    /// <summary>Due reviews of one card type per user-local day from <paramref name="localToday"/>; anything overdue lands on day 0.</summary>
+    private async Task<int[]> CountDuePerDay(string userId, CardType cardType, StudySettingsDto settings, DateTime localToday, double offsetHours,
+                                             int dayCount)
+    {
         var windowStartUtc = localToday.AddHours(-offsetHours);
         var windowEndUtc = localToday.AddDays(dayCount).AddHours(-offsetHours);
 
-        var baseQuery = userContext.FsrsCards
-            .AsNoTracking()
-            .Where(c => c.UserId == userId
-                        && c.State != FsrsState.New
-                        && c.State != FsrsState.Blacklisted
-                        && c.State != FsrsState.Mastered
-                        && c.State != FsrsState.Suspended
-                        && c.Due <= windowEndUtc);
+        var baseQuery = ReviewableCards(userId, cardType).Where(c => c.State != FsrsState.New && c.Due <= windowEndUtc);
 
         var counts = new int[dayCount];
 
-        if (settings.ReviewFrom == StudyReviewFrom.StudyDecksOnly)
+        if (StudyDeckReviewScope.ReviewsLimitedToStudyDecks(settings, cardType))
         {
             var cards = await baseQuery
-                .Select(c => new { c.WordId, c.ReadingIndex, c.Due })
+                .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex, c.Due })
                 .ToListAsync();
-            var filter = await BuildDeckReviewFilter(userId, cards.Select(c => (c.WordId, c.ReadingIndex)).ToList());
+            var filter = await BuildDeckReviewFilter(userId, settings, cards.Select(c => (c.WordId, c.ReadingIndex)).ToList());
             foreach (var c in cards)
             {
                 if (!filter.Contains(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex))) continue;
@@ -3290,11 +3228,7 @@ public partial class StudyController(
             }
         }
 
-        var days_ = new object[dayCount];
-        for (var i = 0; i < dayCount; i++)
-            days_[i] = new { date = localToday.AddDays(i).ToString("yyyy-MM-dd"), count = counts[i] };
-
-        return Results.Ok(new { days = days_ });
+        return counts;
     }
 
     // Retention grid for the workload curve. Spans 0.70-0.97 by default and is widened to always
@@ -3325,7 +3259,8 @@ public partial class StudyController(
     public async Task<IResult> GetWorkloadCurve(
         [FromQuery] int horizonDays = 365,
         [FromQuery] bool includeNewCards = false,
-        [FromQuery] bool respectStudyDecksOnly = true)
+        [FromQuery] bool respectStudyDecksOnly = true,
+        [FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
@@ -3335,27 +3270,22 @@ public partial class StudyController(
         var userSettings = await userContext.UserFsrsSettings
             .AsNoTracking()
             .FirstOrDefaultAsync(s => s.UserId == userId);
-        var fsrsParams = FsrsSettingsHelper.GetParameters(userSettings);
-        var baseRetention = userSettings?.DesiredRetention is double dr and > 0 and < 1 ? dr : FsrsConstants.DefaultDesiredRetention;
+        var parameterBlock = await FsrsSettingsHelper.ParameterBlockFor(userContext, userId, cardType, userSettings);
+        var baseRetention = parameterBlock?.DesiredRetention is double dr and > 0 and < 1 ? dr : FsrsConstants.DefaultDesiredRetention;
 
         var studySettings = await LoadStudySettings(userId);
         var now = DateTime.UtcNow;
 
-        var cardRows = await userContext.FsrsCards
-            .AsNoTracking()
-            .Where(c => c.UserId == userId
-                        && c.State != FsrsState.New
-                        && c.State != FsrsState.Blacklisted
-                        && c.State != FsrsState.Mastered
-                        && c.State != FsrsState.Suspended)
+        var cardRows = await ReviewableCards(userId, cardType)
+            .Where(c => c.State != FsrsState.New)
             .Select(c => new { c.WordId, c.ReadingIndex, c.State, c.Step, c.Stability, c.Difficulty, c.StabilityFast, c.Due, c.LastReview })
             .ToListAsync();
 
-        if (respectStudyDecksOnly && studySettings.ReviewFrom == StudyReviewFrom.StudyDecksOnly)
+        if (respectStudyDecksOnly && StudyDeckReviewScope.ReviewsLimitedToStudyDecks(studySettings, cardType))
         {
-            var filter = await BuildDeckReviewFilter(userId, cardRows.Select(c => (c.WordId, c.ReadingIndex)).ToList());
+            var filter = await BuildDeckReviewFilter(userId, studySettings, cardRows.Select(c => (c.WordId!.Value, c.ReadingIndex)).ToList());
             cardRows = cardRows
-                .Where(c => filter.Contains(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex)))
+                .Where(c => filter.Contains(WordFormHelper.EncodeWordKey(c.WordId!.Value, c.ReadingIndex)))
                 .ToList();
         }
 
@@ -3374,9 +3304,10 @@ public partial class StudyController(
             });
         }
 
-        if (includeNewCards && studySettings.NewCardsPerDay > 0)
+        var newCardsPerDay = LimitsFor(studySettings, cardType).NewCardsPerDay;
+        if (includeNewCards && newCardsPerDay > 0)
         {
-            var perDay = Math.Min(studySettings.NewCardsPerDay, WorkloadMaxNewCardsPerDay);
+            var perDay = Math.Min(newCardsPerDay, WorkloadMaxNewCardsPerDay);
             for (var day = 0; day < horizonDays; day++)
             {
                 var due = now.AddDays(day);
@@ -3400,13 +3331,13 @@ public partial class StudyController(
         var scale = FsrsWorkloadSimulator.SampleInPlace(seeds, 20260612);
 
         // Per-maturity time model from the user's own review durations (data we already store).
-        var (learningSeconds, youngSeconds, matureSeconds) = await ComputeReviewSecondsModel(userId);
+        var (learningSeconds, youngSeconds, matureSeconds) = await ComputeReviewSecondsModel(userId, cardType);
 
         var retentions = BuildWorkloadRetentionGrid(baseRetention);
         var projByRetention = new Dictionary<double, FsrsWorkloadSimulator.WorkloadProjection>();
         foreach (var r in retentions)
         {
-            var scheduler = FsrsSettingsHelper.CreateScheduler(userSettings, enableFuzzing: false, desiredRetention: r);
+            var scheduler = FsrsSettingsHelper.CreateScheduler(userSettings, parameterBlock, enableFuzzing: false, desiredRetention: r);
             projByRetention[r] = FsrsWorkloadSimulator.Project(seeds, scheduler, horizonDays, now);
         }
 
@@ -3455,9 +3386,9 @@ public partial class StudyController(
     /// falls back to the user's overall average, and a
     /// fresh user to neutral defaults, so the curve is always populated.
     /// </summary>
-    private async Task<(double LearningSeconds, double YoungSeconds, double MatureSeconds)> ComputeReviewSecondsModel(string userId)
+    private async Task<(double LearningSeconds, double YoungSeconds, double MatureSeconds)> ComputeReviewSecondsModel(string userId, CardType cardType)
     {
-        var rows = (await CardArchiveService.LoadAllReviewsAsync(userContext, userId))
+        var rows = (await CardArchiveService.LoadAllReviewsAsync(userContext, userId, cardType))
                    .Where(r => r.DurationMs != null)
                    .ToList();
 
@@ -3546,7 +3477,7 @@ public partial class StudyController(
             // Includes archived history, and buckets each review at its own instant's offset exactly as the
             // rollup rebuild does, so the numbers do not shift when the backfill reaches this user.
             var timezone = FsrsSettingsHelper.ResolveTimeZone(settings.Timezone);
-            var byDay = (await CardArchiveService.LoadAllReviewsAsync(userContext, userId))
+            var byDay = (await CardArchiveService.LoadAllReviewsAsync(userContext, userId, null))
                         .GroupBy(r => ReviewRollupHelper.LocalDateOf(r.ReviewUtc, timezone))
                         .ToList();
 
@@ -3608,7 +3539,7 @@ public partial class StudyController(
 
     [HttpGet("retention")]
     [SwaggerOperation(Summary = "Get measured true retention (overall / young / mature) over 30d, 90d, all-time and a monthly series")]
-    public async Task<IResult> GetRetention()
+    public async Task<IResult> GetRetention([FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
@@ -3617,13 +3548,11 @@ public partial class StudyController(
         var now = DateTime.UtcNow;
         var (_, offsetHours) = ResolveTimezone(now, settings.Timezone);
 
-        var userSettings = await userContext.UserFsrsSettings
-            .AsNoTracking()
-            .FirstOrDefaultAsync(s => s.UserId == userId);
+        var userSettings = await FsrsSettingsHelper.LoadParameterBlockAsync(userContext, userId, cardType);
         var desiredRetention = userSettings?.DesiredRetention is double dr and > 0 and < 1 ? dr : FsrsConstants.DefaultDesiredRetention;
 
 
-        var entries = (await CardArchiveService.LoadAllReviewsAsync(userContext, userId))
+        var entries = (await CardArchiveService.LoadAllReviewsAsync(userContext, userId, cardType))
             .Select(r => new RetentionCalculator.ReviewEntry(
                         r.CardId, r.ReviewUtc, r.Rating == FsrsRating.Again, (int)r.Rating, r.DurationMs, r.State));
 
@@ -3720,26 +3649,29 @@ public partial class StudyController(
     private static readonly double[] StabilityEdgesDays = [1, 3, 7, 14, 30, 60, 90, 180, 365];
 
     [HttpGet("card-stats")]
-    [SwaggerOperation(Summary = "Get card state counts plus difficulty / stability / retrievability histograms for the SRS stats page")]
-    public async Task<IResult> GetCardStats()
+    [SwaggerOperation(Summary = "Get card state counts plus difficulty / stability / retrievability histograms for the SRS stats page",
+                      Description = "dueCount counts learning, review and relearning cards due before the end of the user's local day.")]
+    public async Task<IResult> GetCardStats([FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
 
         var userSettings = await FsrsSettingsHelper.LoadAsync(userContext, userId);
-        var scheduler = FsrsSettingsHelper.CreateScheduler(userSettings, enableFuzzing: false);
+        var parameterBlock = await FsrsSettingsHelper.ParameterBlockFor(userContext, userId, cardType, userSettings);
+        var scheduler = FsrsSettingsHelper.CreateScheduler(userSettings, parameterBlock, enableFuzzing: false);
 
         var now = DateTime.UtcNow;
         var studySettings = FsrsSettingsHelper.GetStudySettings(userSettings);
         var leechThreshold = studySettings.LeechThreshold;
+        var tomorrowStart = FsrsSettingsHelper.LocalDayStartUtc(now, studySettings.Timezone, daysOffset: 1);
 
-        var cards = await userContext.FsrsCards
+        var cards = await userContext.CardsOfType(cardType)
             .AsNoTracking()
             .Where(c => c.UserId == userId)
-            .Select(c => new { c.WordId, c.ReadingIndex, c.State, c.Stability, c.Difficulty, c.StabilityFast, c.Due, c.LastReview, c.Lapses })
+            .Select(c => new { c.WordId, c.ReadingIndex, c.KanjiCharacter, c.State, c.Stability, c.Difficulty, c.StabilityFast, c.Due, c.LastReview, c.Lapses })
             .ToListAsync();
 
-        int newCount = 0, learning = 0, relearning = 0, young = 0, mature = 0, suspended = 0, mastered = 0, blacklisted = 0;
+        int newCount = 0, learning = 0, relearning = 0, young = 0, mature = 0, suspended = 0, mastered = 0, blacklisted = 0, dueCount = 0;
 
         var difficultyValues = new List<double>();
         var stabilityValues = new List<double>();
@@ -3752,7 +3684,7 @@ public partial class StudyController(
         int masteredCount = 0;
 
         int activeLeeches = 0, suspendedLeeches = 0, recoveredLeeches = 0;
-        var leechCards = new List<(int WordId, byte ReadingIndex, int Lapses, FsrsState State)>();
+        var leechCards = new List<(int? WordId, byte ReadingIndex, string? Kanji, int Lapses, FsrsState State)>();
 
         foreach (var c in cards)
         {
@@ -3774,9 +3706,12 @@ public partial class StudyController(
                 {
                     if (c.State == FsrsState.Suspended) suspendedLeeches++;
                     else activeLeeches++;
-                    leechCards.Add((c.WordId, c.ReadingIndex, c.Lapses, c.State));
+                    leechCards.Add((c.WordId, c.ReadingIndex, c.KanjiCharacter, c.Lapses, c.State));
                 }
             }
+
+            if ((c.State is FsrsState.Learning or FsrsState.Review or FsrsState.Relearning) && c.Due < tomorrowStart)
+                dueCount++;
 
             switch (c.State)
             {
@@ -3829,8 +3764,8 @@ public partial class StudyController(
             .OrderByDescending(l => l.Lapses)
             .Take(10)
             .ToList();
-        var leechForms = topLeeches.Count > 0
-            ? await WordFormHelper.LoadWordForms(context, topLeeches.Select(l => l.WordId).Distinct().ToList())
+        var leechForms = topLeeches.Count > 0 && cardType == CardType.Word
+            ? await WordFormHelper.LoadWordForms(context, topLeeches.Select(l => l.WordId!.Value).Distinct().ToList())
             : new Dictionary<(int, short), JmDictWordForm>();
 
         return Results.Ok(new
@@ -3847,6 +3782,7 @@ public partial class StudyController(
                 blacklisted,
                 total,
             },
+            dueCount,
             difficulty = new
             {
                 buckets = difficultyBuckets,
@@ -3874,14 +3810,19 @@ public partial class StudyController(
                 active = activeLeeches,
                 suspended = suspendedLeeches,
                 recovered = recoveredLeeches,
-                top = topLeeches.Select(l => new
+                top = cardType switch
                 {
-                    wordId = l.WordId,
-                    readingIndex = l.ReadingIndex,
-                    wordText = leechForms.GetValueOrDefault((l.WordId, l.ReadingIndex))?.Text ?? "",
-                    lapses = l.Lapses,
-                    state = (int)l.State,
-                }).ToList(),
+                    CardType.Word => topLeeches.Select(l => (object)new
+                    {
+                        wordId = l.WordId!.Value,
+                        readingIndex = l.ReadingIndex,
+                        wordText = leechForms.GetValueOrDefault((l.WordId!.Value, l.ReadingIndex))?.Text ?? "",
+                        lapses = l.Lapses,
+                        state = (int)l.State,
+                    }).ToList(),
+                    CardType.Kanji => topLeeches.Select(l => (object)new { character = l.Kanji!, lapses = l.Lapses, state = (int)l.State }).ToList(),
+                    _ => throw new ArgumentOutOfRangeException(nameof(cardType), cardType, "Unknown card type.")
+                },
             },
         });
     }
@@ -4250,24 +4191,34 @@ public partial class StudyController(
 
     private record TodayReviewStats(int ReviewsToday, int UniqueCardsToday, int NewCardsToday);
 
-    /// <summary>A card is new today when it has no review before <paramref name="todayStart"/>; ReviewsToday counts only reviews of the other cards.</summary>
-    private async Task<TodayReviewStats> LoadTodayStats(string userId, DateTime todayStart)
+    private async Task<TodayReviewStats> LoadTodayStats(string userId, DateTime todayStart, CardType cardType = CardType.Word)
+        => (await LoadTodayStatsByType(userId, todayStart, cardType))[cardType];
+
+    /// <summary>A card is new today when it has no review before <paramref name="todayStart"/>; ReviewsToday counts only reviews of the other cards. A null <paramref name="cardType"/> covers both types; a type left out counts as zero.</summary>
+    private async Task<Dictionary<CardType, TodayReviewStats>> LoadTodayStatsByType(string userId, DateTime todayStart, CardType? cardType)
     {
-        var perCard = await userContext.FsrsReviewLogs
+        var logs = (cardType is { } only ? userContext.ReviewLogsOf(only) : userContext.FsrsReviewLogs)
             .AsNoTracking()
-            .Where(l => l.Card.UserId == userId && l.ReviewDateTime >= todayStart)
-            .GroupBy(l => l.CardId)
+            .Where(l => l.Card.UserId == userId && l.ReviewDateTime >= todayStart);
+
+        var perCard = await logs
+            .GroupBy(l => new { l.CardId, l.Card.CardType })
             .Select(g => new
             {
+                g.Key.CardType,
                 Count = g.Count(),
-                HadEarlier = userContext.FsrsReviewLogs.Any(p => p.CardId == g.Key && p.ReviewDateTime < todayStart)
+                HadEarlier = userContext.FsrsReviewLogs.Any(p => p.CardId == g.Key.CardId && p.ReviewDateTime < todayStart)
             })
             .ToListAsync();
 
-        return new TodayReviewStats(
-            perCard.Where(c => c.HadEarlier).Sum(c => c.Count),
-            perCard.Count(c => c.HadEarlier),
-            perCard.Count(c => !c.HadEarlier));
+        return Enum.GetValues<CardType>().ToDictionary(type => type, type =>
+        {
+            var ofType = perCard.Where(c => c.CardType == type).ToList();
+            return new TodayReviewStats(
+                ofType.Where(c => c.HadEarlier).Sum(c => c.Count),
+                ofType.Count(c => c.HadEarlier),
+                ofType.Count(c => !c.HadEarlier));
+        });
     }
 
     private sealed class HeldForm
@@ -4639,7 +4590,10 @@ public partial class StudyController(
     private static VocabularyTier ToTier(WordSetStateType state)
         => state == WordSetStateType.Mastered ? VocabularyTier.Mastered : VocabularyTier.Blacklisted;
 
-    private async Task<(UserStudyDeck? Deck, IResult? Error)> GetStaticDeckForUser(int id, string action)
+    private Task<(UserStudyDeck? Deck, IResult? Error)> GetStaticDeckForUser(int id, string action)
+        => GetOwnedStudyDeck(id, sd => sd.DeckType == StudyDeckType.StaticWordList, $"Words can only be {action} in static word list decks.");
+
+    private async Task<(UserStudyDeck? Deck, IResult? Error)> GetOwnedStudyDeck(int id, Func<UserStudyDeck, bool> isAllowed, string wrongTypeMessage)
     {
         var userId = currentUserService.UserId;
         if (userId == null) return (null, Results.Unauthorized());
@@ -4647,10 +4601,8 @@ public partial class StudyController(
         var studyDeck = await userContext.UserStudyDecks
             .FirstOrDefaultAsync(sd => sd.UserStudyDeckId == id && sd.UserId == userId);
         if (studyDeck == null) return (null, Results.NotFound());
-        if (studyDeck.DeckType != StudyDeckType.StaticWordList)
-            return (null, Results.BadRequest($"Words can only be {action} in static word list decks."));
 
-        return (studyDeck, null);
+        return isAllowed(studyDeck) ? (studyDeck, null) : (null, Results.BadRequest(wrongTypeMessage));
     }
 
     [HttpPost("study-decks/{id:int}/download")]
@@ -5064,18 +5016,19 @@ public partial class StudyController(
         return Results.Ok(await query.CountAsync());
     }
 
-    private Task<List<UserStudyDeck>> LoadActiveStudyDecks(string userId)
-        => studyDeckReviewScope.LoadActiveStudyDecks(userId);
+    private Task<List<UserStudyDeck>> LoadActiveStudyDecks(string userId, StudySettingsDto settings)
+        => studyDeckReviewScope.LoadActiveStudyDecks(userId, settings);
 
     private Task<HashSet<long>> GetStudyDeckBaseKeys(List<UserStudyDeck> activeStudyDecks)
         => studyDeckReviewScope.GetStudyDeckBaseKeys(activeStudyDecks);
 
     private Task<HashSet<long>> BuildDeckReviewFilter(
         string userId,
+        StudySettingsDto settings,
         List<(int WordId, byte ReadingIndex)>? cardKeys = null,
         List<UserStudyDeck>? activeStudyDecks = null,
         HashSet<long>? baseKeys = null)
-        => studyDeckReviewScope.BuildDeckReviewFilter(userId, cardKeys, activeStudyDecks, baseKeys);
+        => studyDeckReviewScope.BuildDeckReviewFilter(userId, settings, cardKeys, activeStudyDecks, baseKeys);
 
     private Task<HashSet<long>> GetFilteredMediaWordKeys(List<UserStudyDeck> mediaStudyDecks)
         => studyDeckReviewScope.GetFilteredMediaWordKeys(mediaStudyDecks);

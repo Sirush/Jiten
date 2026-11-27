@@ -566,6 +566,9 @@ namespace Jiten.Core.Migrations.UserDb
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("CardId"));
 
+                    b.Property<int>("CardType")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -576,6 +579,9 @@ namespace Jiten.Core.Migrations.UserDb
 
                     b.Property<DateTime>("Due")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("KanjiCharacter")
+                        .HasColumnType("text");
 
                     b.Property<int>("Lapses")
                         .HasColumnType("integer");
@@ -607,12 +613,17 @@ namespace Jiten.Core.Migrations.UserDb
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
-                    b.Property<int>("WordId")
+                    b.Property<int?>("WordId")
                         .HasColumnType("integer");
 
                     b.HasKey("CardId");
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("UserId", "KanjiCharacter")
+                        .IsUnique()
+                        .HasDatabaseName("IX_FsrsCard_UserId_KanjiCharacter")
+                        .HasFilter("\"CardType\" = 1");
 
                     b.HasIndex("UserId", "SourceBatchId")
                         .HasDatabaseName("IX_FsrsCard_UserId_SourceBatchId")
@@ -624,7 +635,10 @@ namespace Jiten.Core.Migrations.UserDb
                     b.HasIndex("UserId", "WordId", "ReadingIndex")
                         .IsUnique();
 
-                    b.ToTable("FsrsCards", "user");
+                    b.ToTable("FsrsCards", "user", t =>
+                        {
+                            t.HasCheckConstraint("CK_FsrsCard_CardKey", "(\"CardType\" = 0 AND \"WordId\" IS NOT NULL AND \"KanjiCharacter\" IS NULL) OR (\"CardType\" = 1 AND \"WordId\" IS NULL AND \"KanjiCharacter\" IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.FSRS.FsrsCardArchive", b =>
@@ -640,6 +654,9 @@ namespace Jiten.Core.Migrations.UserDb
 
                     b.Property<DateTime>("CardCreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("CardType")
+                        .HasColumnType("integer");
 
                     b.Property<byte?>("CoveringReadingIndex")
                         .HasColumnType("smallint");
@@ -662,6 +679,9 @@ namespace Jiten.Core.Migrations.UserDb
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(false);
+
+                    b.Property<string>("KanjiCharacter")
+                        .HasColumnType("text");
 
                     b.Property<int>("Lapses")
                         .HasColumnType("integer");
@@ -699,7 +719,7 @@ namespace Jiten.Core.Migrations.UserDb
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
-                    b.Property<int>("WordId")
+                    b.Property<int?>("WordId")
                         .HasColumnType("integer");
 
                     b.HasKey("ArchiveId");
@@ -707,11 +727,19 @@ namespace Jiten.Core.Migrations.UserDb
                     b.HasIndex("UserId", "ArchivedAt")
                         .HasDatabaseName("IX_FsrsCardArchive_UserId_ArchivedAt");
 
+                    b.HasIndex("UserId", "KanjiCharacter")
+                        .IsUnique()
+                        .HasDatabaseName("IX_FsrsCardArchive_UserId_KanjiCharacter")
+                        .HasFilter("\"CardType\" = 1");
+
                     b.HasIndex("UserId", "WordId", "ReadingIndex")
                         .IsUnique()
                         .HasDatabaseName("IX_FsrsCardArchive_UserId_WordId_ReadingIndex");
 
-                    b.ToTable("FsrsCardArchives", "user");
+                    b.ToTable("FsrsCardArchives", "user", t =>
+                        {
+                            t.HasCheckConstraint("CK_FsrsCardArchive_CardKey", "(\"CardType\" = 0 AND \"WordId\" IS NOT NULL AND \"KanjiCharacter\" IS NULL) OR (\"CardType\" = 1 AND \"WordId\" IS NULL AND \"KanjiCharacter\" IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.FSRS.FsrsReviewLog", b =>
@@ -756,6 +784,9 @@ namespace Jiten.Core.Migrations.UserDb
                     b.Property<int>("CorrectCount")
                         .HasColumnType("integer");
 
+                    b.Property<int>("KanjiReviewCount")
+                        .HasColumnType("integer");
+
                     b.Property<int>("NewCardCount")
                         .HasColumnType("integer");
 
@@ -777,6 +808,9 @@ namespace Jiten.Core.Migrations.UserDb
                         .HasColumnType("bigint");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("CardType")
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
@@ -1025,6 +1059,9 @@ namespace Jiten.Core.Migrations.UserDb
                     b.Property<double?>("DesiredRetention")
                         .HasColumnType("double precision");
 
+                    b.Property<int?>("KanjiNewCardCursorStudyDeckId")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("NewCardCursorStudyDeckId")
                         .HasColumnType("integer");
 
@@ -1069,6 +1106,47 @@ namespace Jiten.Core.Migrations.UserDb
                     b.HasKey("UserId", "WordId");
 
                     b.ToTable("UserHiddenDefinitions", "user");
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.User.UserKanjiFsrsSettings", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("AutoOptimise")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("AutoOptimiseAttemptedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("AutoOptimiseAttemptedReviewCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("AutoOptimiseLastOutcome")
+                        .HasColumnType("integer");
+
+                    b.Property<double?>("DesiredRetention")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateTime?>("ParametersFittedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("ParametersFittedReviewCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ParametersJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("ParametersSource")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PreviousParametersJson")
+                        .HasColumnType("jsonb");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("UserKanjiFsrsSettings", "user");
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.User.UserStudyDeck", b =>
@@ -1118,6 +1196,24 @@ namespace Jiten.Core.Migrations.UserDb
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
+
+                    b.Property<bool>("KanjiIncludeRare")
+                        .HasColumnType("boolean");
+
+                    b.Property<short?>("KanjiOrder")
+                        .HasColumnType("smallint");
+
+                    b.Property<short?>("KanjiRangeFrom")
+                        .HasColumnType("smallint");
+
+                    b.Property<short?>("KanjiRangeTo")
+                        .HasColumnType("smallint");
+
+                    b.Property<short?>("KanjiSource")
+                        .HasColumnType("smallint");
+
+                    b.Property<string>("KanjiSourceDeckIds")
+                        .HasColumnType("text");
 
                     b.Property<int>("MaxFrequency")
                         .HasColumnType("integer");
@@ -1177,6 +1273,24 @@ namespace Jiten.Core.Migrations.UserDb
                         .HasFilter("\"DeckType\" = 3");
 
                     b.ToTable("UserStudyDecks", "user");
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.User.UserStudyDeckKanji", b =>
+                {
+                    b.Property<int>("UserStudyDeckId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("KanjiCharacter")
+                        .HasColumnType("text");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.HasKey("UserStudyDeckId", "KanjiCharacter");
+
+                    b.HasIndex("UserStudyDeckId", "SortOrder");
+
+                    b.ToTable("UserStudyDeckKanji", "user");
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.User.UserStudyDeckWord", b =>
@@ -1969,6 +2083,15 @@ namespace Jiten.Core.Migrations.UserDb
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Jiten.Core.Data.User.UserKanjiFsrsSettings", b =>
+                {
+                    b.HasOne("Jiten.Core.Data.Authentication.User", null)
+                        .WithOne()
+                        .HasForeignKey("Jiten.Core.Data.User.UserKanjiFsrsSettings", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Jiten.Core.Data.User.UserStudyDeck", b =>
                 {
                     b.HasOne("Jiten.Core.Data.Authentication.User", null)
@@ -1976,6 +2099,17 @@ namespace Jiten.Core.Migrations.UserDb
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.User.UserStudyDeckKanji", b =>
+                {
+                    b.HasOne("Jiten.Core.Data.User.UserStudyDeck", "StudyDeck")
+                        .WithMany("KanjiList")
+                        .HasForeignKey("UserStudyDeckId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("StudyDeck");
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.User.UserStudyDeckWord", b =>
@@ -2169,6 +2303,8 @@ namespace Jiten.Core.Migrations.UserDb
 
             modelBuilder.Entity("Jiten.Core.Data.User.UserStudyDeck", b =>
                 {
+                    b.Navigation("KanjiList");
+
                     b.Navigation("Words");
                 });
 #pragma warning restore 612, 618

@@ -153,9 +153,9 @@
     <slot name="presetBar" />
 
     <p class="text-xs text-surface-500 dark:text-surface-400">
-      Drag blocks with the handle, or use each block's
+      Drag handles to reorder blocks, or use a block's
       <i class="pi pi-cog text-[0.7rem]" />
-      menu to move, duplicate, remove and configure them. The menu bar, reveal hint and grade buttons are fixed.
+      menu to move, duplicate, configure, or remove it. The top bar, reveal hint, and grading buttons are fixed.
     </p>
 
     <!-- FRONT -->

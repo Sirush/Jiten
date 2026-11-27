@@ -11,24 +11,45 @@ import type {
   BatchAddStudyDecksResult,
   DueSummaryDto,
   DeckStreakDto,
-  ReviewForecast30dDto,
   StudyMoreParams,
   CardExamplesResponse,
   StudyExampleSentenceDto,
   SessionStreakDto,
   ReviewForecastDto,
+  StudyBatchCard,
+  StudySessionMode,
+  KanjiCardLayoutSettings,
+  BatchAddDeckKanjiResult,
 } from '~/types';
 import { FsrsRating, FsrsState, StudyDeckType } from '~/types';
 import { DEFAULT_KEYBINDS } from '~/composables/useStudyKeyboard';
-import { DEFAULT_CARD_DISPLAY_SETTINGS } from '~/utils/defaultStudySettings';
+import { DEFAULT_STUDY_SETTINGS } from '~/utils/defaultStudySettings';
 import { useAuthStore } from '~/stores/authStore';
-import { cardReading } from '~/utils/srsWriteIn';
+import { useSrsCardTypeStore } from '~/stores/srsCardTypeStore';
+import { CARD_TYPES, cardRefOnly, type CardRef } from '~/utils/cardTypes';
+import {
+  cardRefIdentity,
+  cardRefKey,
+  cardRefOf,
+  isKanjiStudyCard,
+  isWordStudyCard,
+  studyCardApi,
+  studyCardKey,
+  studyCardReading,
+  studyCardText,
+} from '~/utils/studyCard';
+import { resolveKanjiLayout } from '~/utils/settingsSrsKanji';
+import { resolveKanjiReviewStyles } from '~/utils/srsKanjiStyles';
+import { canResumeSession, sessionModeOf, type ReviewForecastDay } from '~/utils/srsSessionMode';
 import {
   type CachedStudyDecks,
+  HIDDEN_STUDY_DECKS_HEADER,
   OVERVIEW_VERSION_HEADER,
   UNVERIFIED_VERSION,
   canSkipRefetch,
+  countStudyDeckUsage,
   mayStillBeFresh,
+  parseHiddenDeckCount,
   parseOverviewVersion,
   readStudyDecksCache,
   removeStudyDecksCache,
@@ -36,14 +57,13 @@ import {
   writeStudyDecksCache,
 } from '~/utils/studyDecksCache';
 
-interface SessionReview {
-  wordId: number;
-  readingIndex: number;
-  wordText: string;
-  reading: string;
+/** A card as the session summary lists it; kanji entries use the character as wordText. */
+type SessionEntry = CardRef & { wordText: string; reading: string };
+
+type SessionReview = SessionEntry & {
   rating: FsrsRating;
   duration: number | undefined;
-}
+};
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -56,7 +76,8 @@ interface PersistedSession {
   version: number;
   savedAt: number;
   sessionId: string | null;
-  currentBatch: StudyCardDto[];
+  sessionMode?: StudySessionMode | null;
+  currentBatch: StudyBatchCard[];
   currentCardIndex: number;
   againCardKeys: string[];
   learningCardKeys: string[];
@@ -79,7 +100,7 @@ interface PersistedSession {
   reviewsToday: number;
   studyMoreParams: StudyMoreParams | null;
   isWrappingUp: boolean;
-  preWrapUpBatch: StudyCardDto[];
+  preWrapUpBatch: StudyBatchCard[];
   moreCardsLikely?: boolean;
 }
 
@@ -88,38 +109,23 @@ interface PrefetchedBatch {
   effectiveLimit: number;
 }
 
-export interface LeechCard {
-  wordId: number;
-  readingIndex: number;
-  wordText: string;
-  reading: string;
-  suspended: boolean;
-}
+export type LeechCard = SessionEntry & { suspended: boolean };
 
-export interface BuriedCard {
-  wordId: number;
-  readingIndex: number;
-  wordText: string;
-  reading: string;
-}
+export type BuriedCard = SessionEntry;
 
-export interface HardestCard {
-  wordId: number;
-  readingIndex: number;
-  wordText: string;
-  reading: string;
+export type HardestCard = SessionEntry & {
   againCount: number;
   reviewCount: number;
   avgDuration: number;
-}
+};
 
 interface PendingReview {
   cardKey: string;
-  card: StudyCardDto;
+  card: StudyBatchCard;
   rating: FsrsRating;
   reviewEntry: SessionReview;
-  reinsertedAgainCard: StudyCardDto | null;
-  reinsertedLearningCard: StudyCardDto | null;
+  reinsertedAgainCard: StudyBatchCard | null;
+  reinsertedLearningCard: StudyBatchCard | null;
   epoch: number;
   deltas: {
     counted: boolean;
@@ -132,10 +138,10 @@ interface PendingReview {
 }
 
 interface UndoSnapshot {
-  card: StudyCardDto;
+  card: StudyBatchCard;
   type: 'grade' | 'blacklist' | 'master' | 'forget' | 'suspend' | 'bury';
   rating?: FsrsRating;
-  batch: StudyCardDto[];
+  batch: StudyBatchCard[];
   cardIndex: number;
   againKeys: Set<string>;
   learningKeys: Set<string>;
@@ -159,8 +165,13 @@ export const useSrsStore = defineStore('srs', () => {
 
   const studyDecks = ref<StudyDeckDto[]>([]);
   const overviewVersion = ref<number>(0);
+  const hiddenStudyDeckCount = ref<number>(0);
   const sessionId = ref<string | null>(null);
-  const currentBatch = ref<StudyCardDto[]>([]);
+  const currentBatch = ref<StudyBatchCard[]>([]);
+  /** The mode of the running session, from its first batch; later batches ask for the same one. */
+  const activeSessionMode = ref<StudySessionMode | null>(null);
+  /** Null leaves the next session's mode to the server, which serves everything due. */
+  const requestedSessionMode = ref<StudySessionMode | null>(null);
   const currentCardIndex = ref(0);
   const isFlipped = ref(false);
   const isNoteEditorOpen = ref(false);
@@ -175,7 +186,7 @@ export const useSrsStore = defineStore('srs', () => {
     });
   });
   const isWrappingUp = ref(false);
-  const preWrapUpBatch = ref<StudyCardDto[]>([]);
+  const preWrapUpBatch = ref<StudyBatchCard[]>([]);
   // Drives the "batch complete" checkpoint popup: set when a full batch is exhausted and the
   // pause-between-batches setting is on, instead of transparently fetching the next batch.
   const batchComplete = ref(false);
@@ -185,79 +196,7 @@ export const useSrsStore = defineStore('srs', () => {
   const moreCardsLikely = ref(false);
   const settingsLoaded = ref(false);
   const studySettings = ref<StudySettingsDto>({
-    ...DEFAULT_CARD_DISPLAY_SETTINGS,
-    newCardsPerDay: 20,
-    maxReviewsPerDay: 200,
-    batchSize: 100,
-    pauseBetweenBatches: true,
-    gradingButtons: 4,
-    interleaving: 'Mixed',
-    newCardGathering: 'TopDeck',
-    reviewFrom: 'AllTracked',
-    reviewSortOrder: 'RetrievabilityAscending',
-    exampleSentenceSorting: 'Random',
-    exampleSentenceSource: 'StudyDecks',
-    cardImageLayout: 'beside',
-    cardImagePosition: 'Back',
-    blurCardImage: true,
-    showNextInterval: true,
-    showKeybinds: true,
-    showElapsedTime: true,
-    enableSwipeGesture: true,
-    swipeVibration: true,
-    countFailedReviews: true,
-    autoPlayWord: true,
-    autoPlaySentence: true,
-    autoPlayWordOnFront: false,
-    autoPlayWordOnFrontNewOnly: false,
-    autoPlaySentenceOnFront: false,
-    autoPlayCustomAudio: true,
-    autoPlayCustomAudioPosition: 'Back',
-    customAudioReplacesHeadword: true,
-    customAudioReplacesSentence: true,
-    audioDefaultsVersion: 1,
-    showReviewActivity: true,
-    showReviewForecast: true,
-    timezone: 'Europe/London',
-    dayBoundaryScheduling: false,
-    loadBalancing: true,
-    easyDays: null,
-    derivationalRedundancyCategories: [],
-    defaultFrequencyMediaType: null,
-    defaultFrequencyListId: null,
-    learningSteps: [10],
-    relearningSteps: [10],
-    learnAheadMinutes: 20,
-    leechThreshold: 8,
-    againBuryThreshold: 0,
-    leechAction: 'NotifyOnly',
-    timedReview: {
-      enabled: false,
-      showTimer: true,
-      skipNewCards: true,
-      revealEnabled: true,
-      revealSeconds: 8,
-      revealAction: 'Reveal',
-      answerEnabled: true,
-      answerSeconds: 4,
-      answerAction: 'SoftFail',
-      alertSound: true,
-    },
-    writeInReview: {
-      modalitySrs: true,
-      modalityReading: false,
-      modalityMeaning: false,
-      inlineInput: false,
-      wrongBehavior: 'Reveal',
-      romajiInput: true,
-      meaningShowReading: false,
-      skipNewCards: true,
-      autoAdvance: false,
-      autoAdvanceWrong: false,
-      autoAdvanceSeconds: 2,
-      sound: false,
-      timed: false,
-    },
+    ...structuredClone(DEFAULT_STUDY_SETTINGS),
     keybinds: { ...DEFAULT_KEYBINDS },
   });
   const lastLeechEvent = ref<{ detected: boolean; suspended: boolean } | null>(null);
@@ -307,30 +246,41 @@ export const useSrsStore = defineStore('srs', () => {
   let prefetchedBatch: { epoch: number; promise: Promise<PrefetchedBatch | null> } | null = null;
   const dueSummary = ref<DueSummaryDto | null>(null);
   const deckStreak = ref<DeckStreakDto | null>(null);
-  const reviewForecast30d = ref<ReviewForecast30dDto | null>(null);
+  const reviewForecast30d = ref<{ days: ReviewForecastDay[] } | null>(null);
   const studyMoreParams = ref<StudyMoreParams | null>(null);
   const exampleCache = ref(new Map<string, StudyExampleSentenceDto | null>());
   const inFlightExampleKeys = new Set<string>();
   const EXAMPLE_PREFETCH_AHEAD = 4;
   const MEDIA_WARM_AHEAD = 3;
   const sessionDirty = ref(false);
-  const sessionStreak = ref<SessionStreakDto | null>(null);
-  const sessionForecast = ref<ReviewForecastDto | null>(null);
+  let sessionStreakRequest: Promise<SessionStreakDto | null> | null = null;
+  let sessionForecastRequest: Promise<ReviewForecastDto | null> | null = null;
+
   let summaryPrefetched = false;
 
   function prefetchSessionSummary() {
     if (summaryPrefetched) return;
     summaryPrefetched = true;
-    $api<SessionStreakDto>('srs/session-streak')
-      .then((r) => {
-        sessionStreak.value = r;
-      })
-      .catch(() => {});
-    $api<ReviewForecastDto>('srs/review-forecast')
-      .then((r) => {
-        sessionForecast.value = r;
-      })
-      .catch(() => {});
+    void loadSessionStreak();
+    void loadSessionForecast();
+  }
+
+  /** Fetched once per session for its summary; a failed request is tried again on the next call. */
+  function loadSessionStreak(): Promise<SessionStreakDto | null> {
+    return (sessionStreakRequest ??= $api<SessionStreakDto>('srs/session-streak').catch(() => {
+      sessionStreakRequest = null;
+      return null;
+    }));
+  }
+
+  /** The forecast of the session's own mode, fetched once per session; a failed request is tried again on the next call. */
+  function loadSessionForecast(): Promise<ReviewForecastDto | null> {
+    return (sessionForecastRequest ??= $api<ReviewForecastDto>('srs/review-forecast', { query: { mode: activeSessionMode.value ?? 'Words' } }).catch(
+      () => {
+        sessionForecastRequest = null;
+        return null;
+      }
+    ));
   }
 
   function invalidateSession() {
@@ -364,7 +314,7 @@ export const useSrsStore = defineStore('srs', () => {
     let count = 0;
     for (let i = currentCardIndex.value; i < currentBatch.value.length; i++) {
       const c = currentBatch.value[i];
-      if (againCardKeys.value.has(`${c.wordId}-${c.readingIndex}`)) count++;
+      if (againCardKeys.value.has(studyCardKey(c!))) count++;
     }
     return count;
   });
@@ -372,8 +322,7 @@ export const useSrsStore = defineStore('srs', () => {
   const learningCardsAhead = computed(() => {
     let count = 0;
     for (let i = currentCardIndex.value; i < currentBatch.value.length; i++) {
-      const c = currentBatch.value[i];
-      const key = `${c.wordId}-${c.readingIndex}`;
+      const key = studyCardKey(currentBatch.value[i]!);
       if (learningCardKeys.value.has(key) && !againCardKeys.value.has(key)) count++;
     }
     return count;
@@ -382,7 +331,7 @@ export const useSrsStore = defineStore('srs', () => {
   const hardestCards = computed<HardestCard[]>(() => {
     const grouped = new Map<string, HardestCard>();
     for (const r of sessionReviews.value) {
-      const key = `${r.wordId}-${r.readingIndex}`;
+      const key = cardRefKey(r);
       const existing = grouped.get(key);
       if (existing) {
         if (r.rating === FsrsRating.Again) existing.againCount++;
@@ -390,8 +339,7 @@ export const useSrsStore = defineStore('srs', () => {
         existing.reviewCount++;
       } else {
         grouped.set(key, {
-          wordId: r.wordId,
-          readingIndex: r.readingIndex,
+          ...cardRefOnly(r),
           wordText: r.wordText,
           reading: r.reading,
           againCount: r.rating === FsrsRating.Again ? 1 : 0,
@@ -409,7 +357,7 @@ export const useSrsStore = defineStore('srs', () => {
       .slice(0, 5);
   });
 
-  function takeSnapshot(card: StudyCardDto, type: UndoSnapshot['type'], rating?: FsrsRating) {
+  function takeSnapshot(card: StudyBatchCard, type: UndoSnapshot['type'], rating?: FsrsRating) {
     const snapshot: UndoSnapshot = {
       card,
       type,
@@ -441,17 +389,20 @@ export const useSrsStore = defineStore('srs', () => {
     fetchStudyDecksPromise = (async () => {
       try {
         let version: number | null = null;
+        let hiddenDeckCount = 0;
         const decks = await $api<StudyDeckDto[]>('srs/study-decks', {
           onResponse({ response }) {
             version = parseOverviewVersion(response.headers.get(OVERVIEW_VERSION_HEADER));
+            hiddenDeckCount = parseHiddenDeckCount(response.headers.get(HIDDEN_STUDY_DECKS_HEADER));
           },
         });
         studyDecks.value = decks;
+        hiddenStudyDeckCount.value = hiddenDeckCount;
         fetchError.value = null;
         studyDecksFetchedThisLoad = true;
 
         const owner = studyDecksCacheOwner();
-        if (owner) writeStudyDecksCache(owner, { version: version ?? UNVERIFIED_VERSION, savedAt: Date.now(), decks });
+        if (owner) writeStudyDecksCache(owner, { version: version ?? UNVERIFIED_VERSION, savedAt: Date.now(), decks, hiddenDeckCount });
       } catch (error) {
         console.error('Failed to fetch study decks:', error);
         fetchError.value = 'Failed to load study decks. Please try again.';
@@ -468,7 +419,10 @@ export const useSrsStore = defineStore('srs', () => {
     const owner = studyDecksCacheOwner();
     if (!owner) return null;
     const cached = readStudyDecksCache(owner);
-    if (cached) studyDecks.value = cached.decks;
+    if (cached) {
+      studyDecks.value = cached.decks;
+      hiddenStudyDeckCount.value = cached.hiddenDeckCount ?? 0;
+    }
     return cached;
   }
 
@@ -496,11 +450,19 @@ export const useSrsStore = defineStore('srs', () => {
 
   let fetchDueSummaryPromise: Promise<void> | null = null;
 
+  /** Also remembers whether the user has kanji, so the next page load knows before the summary arrives. */
+  function setDueSummary(summary: DueSummaryDto) {
+    dueSummary.value = summary;
+    const cardTypes = useSrsCardTypeStore();
+    const hasKanji = !!summary.hasKanji;
+    if (cardTypes.hasKanjiHint !== hasKanji) cardTypes.hasKanjiHint = hasKanji;
+  }
+
   async function fetchDueSummary() {
     if (fetchDueSummaryPromise) return fetchDueSummaryPromise;
     fetchDueSummaryPromise = (async () => {
       try {
-        dueSummary.value = await $api<DueSummaryDto>('srs/due-summary');
+        setDueSummary(await $api<DueSummaryDto>('srs/due-summary'));
       } catch {
         dueSummary.value = null;
       } finally {
@@ -509,6 +471,11 @@ export const useSrsStore = defineStore('srs', () => {
     })();
     return fetchDueSummaryPromise;
   }
+
+  /** What the due summary counts and Study starts; Words for a user without kanji. */
+  const sessionMode = computed<StudySessionMode>(() => sessionModeOf(dueSummary.value));
+  const kanjiCardLayout = computed<KanjiCardLayoutSettings>(() => resolveKanjiLayout(studySettings.value.kanjiCardLayout));
+  const kanjiReviewStyles = computed(() => resolveKanjiReviewStyles(studySettings.value.kanjiReviewStyles));
 
   let fetchDeckStreakPromise: Promise<void> | null = null;
 
@@ -526,9 +493,11 @@ export const useSrsStore = defineStore('srs', () => {
     return fetchDeckStreakPromise;
   }
 
-  async function fetchReviewForecast30d() {
+  async function fetchReviewForecast30d(withKanji: boolean) {
     try {
-      reviewForecast30d.value = await $api<ReviewForecast30dDto>('srs/review-forecast-30d');
+      reviewForecast30d.value = await $api<{ days: ReviewForecastDay[] }>('srs/review-forecast-30d', {
+        query: { mode: withKanji ? 'Interleaved' : 'Words' },
+      });
     } catch {
       reviewForecast30d.value = null;
     }
@@ -560,8 +529,14 @@ export const useSrsStore = defineStore('srs', () => {
     return refreshOverviewPromise;
   }
 
+  /** The server turns kanji study on with a kanji deck; a later settings save would send the stale off value back. */
+  function markKanjiStudyEnabled() {
+    studySettings.value = { ...studySettings.value, kanjiStudyEnabled: true };
+    if (dueSummary.value) setDueSummary({ ...dueSummary.value, hasKanji: true });
+  }
+
   async function addStudyDeck(request: AddStudyDeckRequest) {
-    const result = await $api<{ userStudyDeckId: number }>('srs/study-decks', {
+    const result = await $api<{ userStudyDeckId: number } & Partial<BatchAddDeckKanjiResult>>('srs/study-decks', {
       method: 'POST',
       body: request,
     });
@@ -593,6 +568,12 @@ export const useSrsStore = defineStore('srs', () => {
       groupId: request.groupId,
       groupMediaTypes: request.groupMediaTypes?.length ? request.groupMediaTypes : null,
       groupExcludedDeckIds: request.groupExcludedDeckIds?.length ? request.groupExcludedDeckIds : null,
+      kanjiOrder: request.kanjiOrder,
+      kanjiSource: request.kanjiSource,
+      kanjiRangeFrom: request.kanjiRangeFrom,
+      kanjiRangeTo: request.kanjiRangeTo,
+      kanjiIncludeRare: request.kanjiIncludeRare,
+      kanjiSourceDeckIds: request.kanjiSourceDeckIds,
       totalWords: 0,
       unseenCount: 0,
       learningCount: 0,
@@ -604,6 +585,7 @@ export const useSrsStore = defineStore('srs', () => {
       suspendedCount: 0,
       dueReviewCount: 0,
     });
+    if (request.deckType === StudyDeckType.KanjiDynamic) markKanjiStudyEnabled();
     refreshOverview();
     invalidateSession();
     return result;
@@ -645,6 +627,14 @@ export const useSrsStore = defineStore('srs', () => {
       if (deck.deckType === StudyDeckType.MediaGroup) {
         deck.groupMediaTypes = request.groupMediaTypes?.length ? request.groupMediaTypes : null;
         deck.groupExcludedDeckIds = request.groupExcludedDeckIds?.length ? request.groupExcludedDeckIds : null;
+      }
+      if (deck.deckType === StudyDeckType.KanjiDynamic) {
+        deck.kanjiOrder = request.kanjiOrder ?? deck.kanjiOrder;
+        deck.kanjiSource = request.kanjiSource ?? deck.kanjiSource;
+        deck.kanjiRangeFrom = request.kanjiRangeFrom ?? deck.kanjiRangeFrom;
+        deck.kanjiRangeTo = request.kanjiRangeTo ?? deck.kanjiRangeTo;
+        deck.kanjiIncludeRare = request.kanjiIncludeRare ?? deck.kanjiIncludeRare;
+        deck.kanjiSourceDeckIds = request.kanjiSourceDeckIds ?? deck.kanjiSourceDeckIds;
       }
     }
     refreshOverview();
@@ -760,6 +750,7 @@ export const useSrsStore = defineStore('srs', () => {
   }
 
   const activeDecks = computed(() => studyDecks.value.filter((d) => d.isActive));
+  const studyDeckUsage = computed(() => countStudyDeckUsage(studyDecks.value, hiddenStudyDeckCount.value));
   const inactiveDecks = computed(() => studyDecks.value.filter((d) => !d.isActive));
 
   const REORDER_DEBOUNCE_MS = 400;
@@ -836,6 +827,7 @@ export const useSrsStore = defineStore('srs', () => {
 
     if (sessionDirty.value) {
       sessionId.value = null;
+      activeSessionMode.value = null;
       currentBatch.value = [];
       currentCardIndex.value = 0;
       isFlipped.value = false;
@@ -879,6 +871,8 @@ export const useSrsStore = defineStore('srs', () => {
   function requestBatch(effectiveLimit: number): Promise<StudyBatchResponse> {
     const params = new URLSearchParams({ limit: String(effectiveLimit) });
     if (sessionId.value) params.append('sessionId', sessionId.value);
+    const mode = sessionId.value && activeSessionMode.value ? activeSessionMode.value : requestedSessionMode.value;
+    if (mode) params.append('mode', mode);
     const sm = studyMoreParams.value;
     if (sm) {
       if (sm.extraNewCards) {
@@ -903,6 +897,7 @@ export const useSrsStore = defineStore('srs', () => {
     const sm = studyMoreParams.value;
     if (sm?.mistakeDays && !sm.reviewedBefore) studyMoreParams.value = { ...sm, reviewedBefore: response.serverTime };
     sessionId.value = response.sessionId;
+    if (!isRefetch || !activeSessionMode.value) activeSessionMode.value = response.mode ?? 'Words';
     if (isRefetch && response.cards.length > 0) {
       currentBatch.value = [...currentBatch.value, ...response.cards];
     } else if (isRefetch && response.cards.length === 0) {
@@ -1047,6 +1042,7 @@ export const useSrsStore = defineStore('srs', () => {
 
     for (let i = start; i < end; i++) {
       const c = currentBatch.value[i];
+      if (!isWordStudyCard(c)) continue;
       const key = cardExampleKey(c);
       if (!exampleCache.value.has(key) && !inFlightExampleKeys.has(key)) pairs.push({ wordId: c.wordId, readingIndex: c.readingIndex });
     }
@@ -1088,7 +1084,8 @@ export const useSrsStore = defineStore('srs', () => {
   // then start byte downloads for the first few cards once the URLs are cached.
   function prefetchCardMedia() {
     if (!import.meta.client || currentBatch.value.length === 0) return;
-    const pairs = currentBatch.value.map((c) => ({ wordId: c.wordId, readingIndex: c.readingIndex }));
+    const pairs = currentBatch.value.filter(isWordStudyCard).map((c) => ({ wordId: c.wordId, readingIndex: c.readingIndex }));
+    if (pairs.length === 0) return;
     useCardMedia()
       .prefetch(pairs)
       .then(() => warmCardMedia(currentCardIndex.value));
@@ -1103,7 +1100,7 @@ export const useSrsStore = defineStore('srs', () => {
     const end = Math.min(start + MEDIA_WARM_AHEAD + 1, currentBatch.value.length);
     for (let i = start; i < end; i++) {
       const c = currentBatch.value[i];
-      if (c) media.warm(c.wordId, c.readingIndex);
+      if (isWordStudyCard(c)) media.warm(c.wordId, c.readingIndex);
     }
   }
 
@@ -1119,7 +1116,7 @@ export const useSrsStore = defineStore('srs', () => {
   // The interval the server will schedule for this grade when it is a learning step inside the
   // learn-ahead window, else null. FSRS-7 review intervals can be minutes, so the step flag, not the
   // window, keeps a graduated card from repeating at near-full recall.
-  function learningStepSeconds(card: StudyCardDto, rating: FsrsRating): number | null {
+  function learningStepSeconds(card: StudyBatchCard, rating: FsrsRating): number | null {
     const preview = card.intervalPreview;
     if (!preview || rating === FsrsRating.Again) return null;
     const isStep = rating === FsrsRating.Hard ? preview.hardIsStep : rating === FsrsRating.Easy ? preview.easyIsStep : preview.goodIsStep;
@@ -1132,7 +1129,7 @@ export const useSrsStore = defineStore('srs', () => {
 
   // A failed card only comes back this session when its first (re)learning step ends inside the
   // learn-ahead window, matching Anki. Without a preview the step is unknown, so it comes back.
-  function againRepeatsInSession(card: StudyCardDto): boolean {
+  function againRepeatsInSession(card: StudyBatchCard): boolean {
     const seconds = card.intervalPreview?.againSeconds;
     if (!seconds || seconds <= 0) return true;
     return seconds <= (studySettings.value.learnAheadMinutes ?? 0) * 60;
@@ -1176,7 +1173,7 @@ export const useSrsStore = defineStore('srs', () => {
   }
 
   function settleCurrentCard(): void {
-    const deferred = new Set<StudyCardDto>();
+    const deferred = new Set<StudyBatchCard>();
     for (;;) {
       const card = currentBatch.value[currentCardIndex.value];
       if (!card?.dueAt || card.dueAt <= Date.now() || deferred.has(card)) return;
@@ -1207,15 +1204,12 @@ export const useSrsStore = defineStore('srs', () => {
     const AFK_THRESHOLD = 60_000;
     const reviewDuration = thinkingDuration.value !== undefined ? Math.min(thinkingDuration.value, AFK_THRESHOLD) : undefined;
 
-    const cardKey = `${card.wordId}-${card.readingIndex}`;
+    const cardKey = studyCardKey(card);
     const isRepeat = againCardKeys.value.has(cardKey);
-    const kanaReading = cardReading(card);
-
     const reviewEntry: SessionReview = {
-      wordId: card.wordId,
-      readingIndex: card.readingIndex,
-      wordText: card.wordTextPlain,
-      reading: kanaReading,
+      ...cardRefOf(card),
+      wordText: studyCardText(card),
+      reading: studyCardReading(card),
       rating,
       duration: reviewDuration,
     };
@@ -1248,8 +1242,8 @@ export const useSrsStore = defineStore('srs', () => {
 
     // Optimistic queue mutation — assume the review succeeds and the card is not a fresh leech.
     // Leech suspension and the freshly-computed interval preview are reconciled when the request lands.
-    let reinsertedAgainCard: StudyCardDto | null = null;
-    let reinsertedLearningCard: StudyCardDto | null = null;
+    let reinsertedAgainCard: StudyBatchCard | null = null;
+    let reinsertedLearningCard: StudyBatchCard | null = null;
     let clearedGrade: 'hard' | 'good' | 'easy' | null = null;
     if (learningCardKeys.value.has(cardKey)) {
       const newSet = new Set(learningCardKeys.value);
@@ -1315,8 +1309,7 @@ export const useSrsStore = defineStore('srs', () => {
     cardShownAt.value = Date.now();
 
     const body = {
-      wordId: card.wordId,
-      readingIndex: card.readingIndex,
+      ...studyCardApi(card).identity,
       rating,
       reviewDuration,
       sessionId: sessionId.value,
@@ -1346,7 +1339,7 @@ export const useSrsStore = defineStore('srs', () => {
     let reviewResult: any;
     let failure: { status?: number } | null = null;
     try {
-      reviewResult = await $api('srs/review', { method: 'POST', body });
+      reviewResult = await $api(studyCardApi(ctx.card).review, { method: 'POST', body });
     } catch (firstError: any) {
       const status = firstError?.status;
       if (status === 400) {
@@ -1354,7 +1347,7 @@ export const useSrsStore = defineStore('srs', () => {
       } else {
         if (status === 409 || status === 429) await new Promise((r) => setTimeout(r, 1100));
         try {
-          reviewResult = await $api('srs/review', { method: 'POST', body });
+          reviewResult = await $api(studyCardApi(ctx.card).review, { method: 'POST', body });
         } catch (secondError) {
           failure = secondError as { status?: number };
         }
@@ -1374,7 +1367,7 @@ export const useSrsStore = defineStore('srs', () => {
 
   // Copies behind the cursor are graded history and stay, so indices ahead of them are untouched.
   function purgeQueuedCopies(cardKey: string, keepUndoThrough?: UndoSnapshot): boolean {
-    const isCopy = (c: StudyCardDto) => `${c.wordId}-${c.readingIndex}` === cardKey;
+    const isCopy = (c: StudyBatchCard) => studyCardKey(c) === cardKey;
     const batch = currentBatch.value;
     const kept = batch.filter((c, i) => i < currentCardIndex.value || !isCopy(c));
     const removed = kept.length !== batch.length;
@@ -1401,7 +1394,7 @@ export const useSrsStore = defineStore('srs', () => {
   function applyReviewResult(reviewResult: any, ctx: PendingReview): void {
     if (typeof reviewResult?.isLeech === 'boolean') {
       for (const queued of currentBatch.value) {
-        if (`${queued.wordId}-${queued.readingIndex}` !== ctx.cardKey) continue;
+        if (studyCardKey(queued) !== ctx.cardKey) continue;
         queued.isLeech = reviewResult.isLeech;
         if (typeof reviewResult.lapses === 'number') queued.lapses = reviewResult.lapses;
       }
@@ -1409,13 +1402,12 @@ export const useSrsStore = defineStore('srs', () => {
 
     if (reviewResult?.leechDetected || reviewResult?.leechSuspended) {
       lastLeechEvent.value = { detected: true, suspended: !!reviewResult.leechSuspended };
-      if (!sessionLeeches.value.some((l) => `${l.wordId}-${l.readingIndex}` === ctx.cardKey)) {
+      if (!sessionLeeches.value.some((l) => cardRefKey(l) === ctx.cardKey)) {
         sessionLeeches.value = [
           ...sessionLeeches.value,
           {
-            wordId: ctx.card.wordId,
-            readingIndex: ctx.card.readingIndex,
-            wordText: ctx.card.wordTextPlain,
+            ...cardRefOnly(ctx.reviewEntry),
+            wordText: ctx.reviewEntry.wordText,
             reading: ctx.reviewEntry.reading,
             suspended: !!reviewResult.leechSuspended,
           },
@@ -1424,11 +1416,15 @@ export const useSrsStore = defineStore('srs', () => {
     }
 
     if (reviewResult?.autoBuried) {
-      lastAutoBuryEvent.value = { wordText: ctx.card.wordTextPlain };
-      if (!sessionBuried.value.some((b) => `${b.wordId}-${b.readingIndex}` === ctx.cardKey)) {
+      lastAutoBuryEvent.value = { wordText: ctx.reviewEntry.wordText };
+      if (!sessionBuried.value.some((b) => cardRefKey(b) === ctx.cardKey)) {
         sessionBuried.value = [
           ...sessionBuried.value,
-          { wordId: ctx.card.wordId, readingIndex: ctx.card.readingIndex, wordText: ctx.card.wordTextPlain, reading: ctx.reviewEntry.reading },
+          {
+            ...cardRefOnly(ctx.reviewEntry),
+            wordText: ctx.reviewEntry.wordText,
+            reading: ctx.reviewEntry.reading,
+          },
         ];
       }
     }
@@ -1477,7 +1473,7 @@ export const useSrsStore = defineStore('srs', () => {
   function dropRejectedCard(ctx: PendingReview): void {
     revertOptimisticGrade(ctx);
     purgeQueuedCopies(ctx.cardKey);
-    lastReviewError.value = { wordText: ctx.card.wordTextPlain, dropped: true };
+    lastReviewError.value = { wordText: ctx.reviewEntry.wordText, dropped: true };
     if (currentCardIndex.value >= currentBatch.value.length) void onBatchExhausted();
   }
 
@@ -1508,7 +1504,7 @@ export const useSrsStore = defineStore('srs', () => {
     // The re-queue shifts indices, so snapshots taken after this card can no longer be trusted.
     undoStack.value = [];
 
-    lastReviewError.value = { wordText: ctx.card.wordTextPlain, dropped: false };
+    lastReviewError.value = { wordText: ctx.reviewEntry.wordText, dropped: false };
   }
 
   async function quickAction(action: 'blacklist' | 'master' | 'forget' | 'suspend' | 'bury'): Promise<boolean> {
@@ -1532,14 +1528,8 @@ export const useSrsStore = defineStore('srs', () => {
       if (action !== 'forget') takeSnapshot(card, action);
       else undoStack.value = [];
 
-      const result = await $api<{ autoRestored?: number }>('srs/set-vocabulary-state', {
-        method: 'POST',
-        body: {
-          wordId: card.wordId,
-          readingIndex: card.readingIndex,
-          state: stateMap[action],
-        },
-      });
+      const api = studyCardApi(card);
+      const result = await $api<{ autoRestored?: number }>(api.setState, { method: 'POST', body: { ...api.identity, state: stateMap[action] } });
 
       lastAutoRestoredCount.value = result?.autoRestored ?? 0;
 
@@ -1565,14 +1555,13 @@ export const useSrsStore = defineStore('srs', () => {
     return true;
   }
 
-  async function suspendLeech(wordId: number, readingIndex: number): Promise<boolean> {
+  async function suspendLeech(leech: CardRef): Promise<boolean> {
+    const card = cardRefOnly(leech);
     try {
-      await $api('srs/set-vocabulary-state', {
-        method: 'POST',
-        body: { wordId, readingIndex, state: 'suspend-add' },
-      });
-      sessionLeeches.value = sessionLeeches.value.map((l) => (l.wordId === wordId && l.readingIndex === readingIndex ? { ...l, suspended: true } : l));
-      if (purgeQueuedCopies(`${wordId}-${readingIndex}`) && currentCardIndex.value >= currentBatch.value.length) void onBatchExhausted();
+      await $api(CARD_TYPES[card.type].endpoints.setState, { method: 'POST', body: { ...cardRefIdentity(card), state: 'suspend-add' } });
+      const key = cardRefKey(card);
+      sessionLeeches.value = sessionLeeches.value.map((l) => (cardRefKey(l) === key ? { ...l, suspended: true } : l));
+      if (purgeQueuedCopies(key) && currentCardIndex.value >= currentBatch.value.length) void onBatchExhausted();
       return true;
     } catch {
       return false;
@@ -1585,16 +1574,14 @@ export const useSrsStore = defineStore('srs', () => {
     isBusy.value = true;
 
     try {
+      const api = studyCardApi(snap.card);
       if (snap.type === 'grade') {
         // Make sure the (possibly still in-flight) review for this card has landed before undoing it.
-        const key = `${snap.card.wordId}-${snap.card.readingIndex}`;
+        const key = studyCardKey(snap.card);
         await inFlightReviews.get(key)?.catch(() => {});
         // If that review failed, it already reverted itself and cleared the stack — nothing to undo.
         if (undoStack.value[undoStack.value.length - 1] !== snap) return true;
-        await $api('srs/undo-review', {
-          method: 'POST',
-          body: { wordId: snap.card.wordId, readingIndex: snap.card.readingIndex },
-        });
+        await $api(api.undoReview, { method: 'POST', body: api.identity });
       } else {
         const revertMap: Record<string, string> = {
           blacklist: 'blacklist-remove',
@@ -1603,16 +1590,8 @@ export const useSrsStore = defineStore('srs', () => {
           master: 'neverForget-remove',
         };
         const revertState = revertMap[snap.type] ?? 'neverForget-remove';
-        await $api('srs/set-vocabulary-state', {
-          method: 'POST',
-          body: {
-            wordId: snap.card.wordId,
-            readingIndex: snap.card.readingIndex,
-            state: revertState,
-            // Burying overwrote the due date server-side; hand back the one the card had.
-            restoreDue: snap.type === 'bury' ? snap.card.due : undefined,
-          },
-        });
+        const dueBeforeBury = snap.type === 'bury' ? snap.card.due : undefined;
+        await $api(api.setState, { method: 'POST', body: { ...api.identity, state: revertState, restoreDue: dueBeforeBury } });
       }
 
       currentBatch.value = snap.batch;
@@ -1646,8 +1625,8 @@ export const useSrsStore = defineStore('srs', () => {
 
     // Keep the current card + any "again" cards and learning-step repeats still in the queue
     const upcoming = currentBatch.value.slice(currentCardIndex.value + 1);
-    const isKept = (c: StudyCardDto) => {
-      const key = `${c.wordId}-${c.readingIndex}`;
+    const isKept = (c: StudyBatchCard) => {
+      const key = studyCardKey(c);
       return againCardKeys.value.has(key) || learningCardKeys.value.has(key);
     };
     const keptAgain = upcoming.filter(isKept);
@@ -1717,6 +1696,21 @@ export const useSrsStore = defineStore('srs', () => {
     refreshOverview();
   }
 
+  /** import.meta.client is fixed at build time; a window check is the same in the app and lets unit tests stub the storage. */
+  function hasBrowserStorage(): boolean {
+    return typeof window !== 'undefined';
+  }
+
+  function readPersistedSession(): PersistedSession | null {
+    if (!hasBrowserStorage()) return null;
+    try {
+      const raw = localStorage.getItem(sessionCacheKey());
+      return raw ? (JSON.parse(raw) as PersistedSession) : null;
+    } catch {
+      return null;
+    }
+  }
+
   function sessionCacheKey(): string {
     const auth = useAuthStore();
     const uid = auth.user?.id ?? auth.user?.email ?? 'anon';
@@ -1728,13 +1722,14 @@ export const useSrsStore = defineStore('srs', () => {
   // Excludes undoStack (each snapshot copies the whole batch → huge), in-flight promises and the
   // example cache (re-prefetched on restore).
   function persistSession() {
-    if (!import.meta.client) return;
+    if (!hasBrowserStorage()) return;
     if (currentBatch.value.length === 0 || isSessionComplete.value) return;
     try {
       const blob = {
         version: SESSION_CACHE_VERSION,
         savedAt: Date.now(),
         sessionId: sessionId.value,
+        sessionMode: activeSessionMode.value,
         currentBatch: currentBatch.value,
         currentCardIndex: currentCardIndex.value,
         againCardKeys: Array.from(againCardKeys.value),
@@ -1763,7 +1758,7 @@ export const useSrsStore = defineStore('srs', () => {
   }
 
   function clearPersistedSession() {
-    if (!import.meta.client) return;
+    if (!hasBrowserStorage()) return;
     try {
       localStorage.removeItem(sessionCacheKey());
     } catch {
@@ -1775,20 +1770,19 @@ export const useSrsStore = defineStore('srs', () => {
   // if the session was restored (caller should skip the initial fetchBatch).
   async function tryRestoreSession(): Promise<boolean> {
     if (sessionDirty.value) return false;
+    const canResume = (mode: StudySessionMode) => canResumeSession(mode, requestedSessionMode.value, !!studySettings.value.kanjiStudyEnabled);
     if (currentBatch.value.length > 0 && !isSessionComplete.value) {
+      if (!canResume(activeSessionMode.value ?? 'Words')) {
+        clearPersistedSession();
+        invalidateSession();
+        return false;
+      }
       isFlipped.value = false;
       cardShownAt.value = Date.now();
       return true;
     }
-    if (!import.meta.client) return false;
-    let blob: PersistedSession;
-    try {
-      const raw = localStorage.getItem(sessionCacheKey());
-      if (!raw) return false;
-      blob = JSON.parse(raw) as PersistedSession;
-    } catch {
-      return false;
-    }
+    const blob = readPersistedSession();
+    if (!blob) return false;
 
     const valid =
       blob &&
@@ -1801,12 +1795,13 @@ export const useSrsStore = defineStore('srs', () => {
       // still restores; onBatchExhausted() below re-derives the checkpoint instead of losing progress.
       blob.currentCardIndex <= blob.currentBatch.length;
 
-    if (!valid) {
+    if (!valid || !canResume(sessionModeOf(blob))) {
       clearPersistedSession();
       return false;
     }
 
     sessionId.value = blob.sessionId ?? null;
+    activeSessionMode.value = blob.sessionMode ?? null;
     currentBatch.value = blob.currentBatch;
     currentCardIndex.value = blob.currentCardIndex;
     againCardKeys.value = new Set(blob.againCardKeys ?? []);
@@ -1857,6 +1852,7 @@ export const useSrsStore = defineStore('srs', () => {
   function clearSessionState() {
     clearPersistedSession();
     sessionId.value = null;
+    activeSessionMode.value = null;
     currentBatch.value = [];
     currentCardIndex.value = 0;
     isFlipped.value = false;
@@ -1882,24 +1878,27 @@ export const useSrsStore = defineStore('srs', () => {
     exampleCache.value = new Map();
     inFlightExampleKeys.clear();
     sessionDirty.value = false;
-    sessionStreak.value = null;
-    sessionForecast.value = null;
+    sessionStreakRequest = null;
+    sessionForecastRequest = null;
     summaryPrefetched = false;
   }
 
   function startStudyMore(params: StudyMoreParams) {
     studyMoreParams.value = params;
+    requestedSessionMode.value = activeSessionMode.value ?? requestedSessionMode.value;
     clearSessionState();
   }
 
   function resetSession() {
     studyMoreParams.value = null;
+    requestedSessionMode.value = null;
     clearSessionState();
   }
 
   return {
     studyDecks,
     activeDecks,
+    studyDeckUsage,
     inactiveDecks,
     currentBatch,
     currentCardIndex,
@@ -1983,12 +1982,17 @@ export const useSrsStore = defineStore('srs', () => {
     fetchSettings,
     updateSettings,
     resetSession,
-    sessionStreak,
-    sessionForecast,
+    loadSessionStreak,
+    loadSessionForecast,
     persistSession,
     tryRestoreSession,
     invalidateSession,
     sessionDirty,
     clearPersistedSession,
+    activeSessionMode,
+    requestedSessionMode,
+    sessionMode,
+    kanjiCardLayout,
+    kanjiReviewStyles,
   };
 });

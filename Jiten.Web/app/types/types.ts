@@ -3,8 +3,10 @@ import type { FranchiseLine, MediaGroupKind, MediaGroupTitles } from './mediaGro
 import type { AvatarStyle } from '~/utils/profileAppearance';
 import type { FsrsParametersSource } from '~/utils/fsrsProvenance';
 import type {
+  CardArchiveReason,
   CardBatchKind,
   CardSource,
+  CardType,
   ComparisonOutcome,
   CommunityListStatus,
   ForumDiscussionStatus,
@@ -14,6 +16,8 @@ import type {
   FsrsRating,
   FsrsState,
   Genre,
+  KanjiDeckOrder,
+  KanjiDeckSource,
   KnownState,
   LinkType,
   MediaType,
@@ -24,6 +28,7 @@ import type {
   RequestKind,
   RequestMetadataStatus,
   RequestStatus,
+  SortOrder,
   StudyDeckType,
   WordSetStateType,
 } from '~/types';
@@ -1305,6 +1310,20 @@ export interface KanjiWritingSentence {
   reading: string;
 }
 
+/** A sentence that asks for one kanji in a study session. */
+export interface KanjiCardSentence extends KanjiWritingSentence {
+  word: KanjiWritingWord;
+  /** One of the user's own example sentences; `sentenceId` is then negative. */
+  isSaved: boolean;
+}
+
+export interface KanjiDrawSentenceState {
+  sentence: KanjiCardSentence | null;
+  pending: boolean;
+  canReroll: boolean;
+  rerolling: boolean;
+}
+
 export interface KanjiWritingDeck {
   deckId: number;
   originalTitle: string;
@@ -1719,6 +1738,23 @@ export interface StudyDeckDto {
   groupExcludedDeckIds?: number[] | null;
   /** Front cover first. */
   groupCoverNames?: string[] | null;
+  kanjiOrder?: KanjiDeckOrder;
+  kanjiSource?: KanjiDeckSource;
+  kanjiRangeFrom?: number;
+  kanjiRangeTo?: number;
+  kanjiIncludeRare?: boolean;
+  kanjiSourceDeckIds?: number[];
+  /** The media decks of kanjiSourceDeckIds that still exist. */
+  kanjiSourceDecks?: KanjiSourceDeck[];
+}
+
+export interface KanjiSourceDeck {
+  deckId: number;
+  originalTitle: string;
+  romajiTitle?: string | null;
+  englishTitle?: string | null;
+  coverName?: string | null;
+  mediaType: MediaType;
 }
 
 export interface SmartDeckSettings {
@@ -1841,13 +1877,18 @@ export interface StudyMoreParams {
 
 export interface StudyBatchResponse {
   sessionId: string;
-  cards: StudyCardDto[];
+  cards: StudyBatchCard[];
   newCardsRemaining: number;
   reviewsRemaining: number;
   newCardsToday: number;
   reviewsToday: number;
   serverTime: string;
+  /** Absent on word sessions. */
+  mode?: StudySessionMode;
 }
+
+/** Word items carry no cardType; tell them apart with isKanjiStudyCard. */
+export type StudyBatchCard = StudyCardDto | StudyKanjiCardDto;
 
 export interface StudyCardDto {
   cardId: number;
@@ -2015,6 +2056,11 @@ export interface StudyKeybinds {
 export interface StudySettingsDto {
   newCardsPerDay: number;
   maxReviewsPerDay: number;
+  kanjiNewCardsPerDay: number;
+  kanjiMaxReviewsPerDay: number;
+  kanjiStudyEnabled?: boolean;
+  kanjiCardLayout?: KanjiCardLayoutSettings;
+  kanjiReviewStyles?: KanjiReviewStyles;
   batchSize: number;
   pauseBetweenBatches: boolean;
   gradingButtons: number;
@@ -2177,6 +2223,13 @@ export interface DueSummaryDto {
   reviewBudgetLeft: number;
   nextReviewAt: string | null;
   hasStudyDecks: boolean;
+  /** Absent when false. */
+  hasKanji?: boolean;
+  /** The mode the counts cover; absent means Words. */
+  sessionMode?: StudySessionMode;
+  /** Interleaved only: each type's own counts. The totals sum them, but each type has its own review budget. */
+  words?: DueSummaryDto;
+  kanji?: DueSummaryDto;
 }
 
 export interface ReviewForecastDto {
@@ -2379,20 +2432,314 @@ export interface RecentReviewDto {
   cardState: FsrsState;
 }
 
+export type StudySessionMode = 'Words' | 'Kanji' | 'Interleaved';
+
+/** Back sections of the kanji study card; meanings always show. */
+export interface KanjiCardLayoutSettings {
+  showReadings: boolean;
+  showComponents: boolean;
+  showKnownWords: boolean;
+  showStrokeOrder: boolean;
+  showBadges: boolean;
+}
+
+export type KanjiDrawMode = 'Strict' | 'Permissive';
+export type KanjiDrawPrompt = 'Word' | 'Sentence';
+
+/** Review styles kanji cards rotate through; the write-in behaviour options are shared with words. */
+export interface KanjiReviewStyles {
+  standard: boolean;
+  meaning: boolean;
+  reading: boolean;
+  draw: boolean;
+  drawMode: KanjiDrawMode;
+  drawPrompt: KanjiDrawPrompt;
+}
+
+export interface KanjiCardComponentDto extends KanjiComponent {
+  /** The user knows the component kanji (linkCharacter); always false when linkCharacter is null. */
+  known: boolean;
+}
+
+/** The back of a kanji card. jlptLevel is the five-level value, 5 = N5. */
+export interface KanjiCardContentDto {
+  character: string;
+  meanings: string[];
+  onReadings: string[];
+  kunReadings: string[];
+  strokeCount: number;
+  grade: number | null;
+  jlptLevel: number | null;
+  components: KanjiCardComponentDto[];
+  nestedRadical: KanjiNestedRadical | null;
+  /** Words with this kanji the user has at Young or better, grouped by the kanji's reading; at most 5 per reading. */
+  knownWords: KanjiReadingWords[];
+  /** Frequent words with this kanji that the user has not learned, the anchor word first; at most 3. */
+  commonWords?: WordSummary[];
+}
+
+export interface StudyKanjiCardDto {
+  cardType: CardType.Kanji;
+  /** 0 for an unseen candidate, which becomes a card on its first review. */
+  cardId: number;
+  character: string;
+  state: number;
+  isNewCard: boolean;
+  due?: string | null;
+  lastReview?: string | null;
+  lapses: number;
+  isLeech: boolean;
+  kanji: KanjiCardContentDto;
+  intervalPreview?: IntervalPreviewDto;
+  sourceDeckName?: string | null;
+  dueAt?: number;
+}
+
+export interface CardStateDto {
+  state: FsrsState;
+  stability?: number | null;
+  difficulty?: number | null;
+  due: string;
+  lastReview?: string | null;
+  createdAt: string;
+  lapses: number;
+}
+
+export interface SrsReviewResult {
+  success: boolean;
+  nextDue: string;
+  newState: FsrsState;
+  stability: number;
+  difficulty: number | null;
+  leechDetected: boolean;
+  leechSuspended: boolean;
+  autoBuried: boolean;
+  isLeech: boolean;
+  lapses: number;
+  intervalPreview: IntervalPreviewDto;
+}
+
+export interface UndoReviewResult {
+  success: boolean;
+  /** True when the undone review was the card's only one. */
+  cardDeleted: boolean;
+}
+
+export type KanjiStateAction =
+  | 'neverForget-add'
+  | 'neverForget-remove'
+  | 'blacklist-add'
+  | 'blacklist-remove'
+  | 'suspend-add'
+  | 'suspend-remove'
+  | 'forget-add'
+  | 'bury-add'
+  | 'bury-remove'
+  | 'reset-schedule'
+  | 'clear-lapses';
+
+export type KanjiBulkStateAction = Exclude<KanjiStateAction, 'forget-add' | 'bury-add' | 'bury-remove'>;
+
+export interface SetKanjiStateResult {
+  success: boolean;
+}
+
+export interface BulkSetKanjiStateResult {
+  success: boolean;
+  affectedCount: number;
+  skippedUnknown: number;
+}
+
+export interface RecentKanjiReviewDto {
+  character: string;
+  rating: FsrsRating;
+  reviewDateTime: string;
+  reviewDuration?: number | null;
+  cardState: FsrsState;
+}
+
+export interface KanjiCardListItemDto {
+  cardId: number;
+  character: string;
+  state: FsrsState;
+  due: string;
+  lastReview: string | null;
+  /** Days until recall falls to 90%. */
+  stability: number | null;
+  difficulty: number | null;
+  lapses: number;
+  createdAt: string;
+  meaning: string | null;
+  grade: number | null;
+  jlptLevel: number | null;
+}
+
+export type KanjiCardDateType = 'created' | 'due' | 'lastReview';
+export type KanjiCardSortField = 'due' | 'lastReview' | 'stability' | 'difficulty' | 'lapses' | 'created' | 'state' | 'character';
+
+export interface KanjiCardFilter {
+  stateFilter?: FsrsState[];
+  dateType?: KanjiCardDateType;
+  /** yyyy-MM-dd, in the user's study timezone. */
+  dateFrom?: string;
+  dateTo?: string;
+  minLapses?: number;
+  maxLapses?: number;
+}
+
+export interface KanjiCardListQuery extends KanjiCardFilter {
+  sortBy?: KanjiCardSortField;
+  sortOrder?: SortOrder;
+  search?: string;
+  offset?: number;
+  limit?: number;
+}
+
+export type KanjiMassAction = 'change-state' | 'push-due' | 'reset-schedule' | 'restore-state' | 'clear-lapses';
+
+export interface KanjiMassActionRequest extends KanjiCardFilter {
+  action: KanjiMassAction;
+  /** change-state only: Learning, Blacklisted, Mastered or Suspended. */
+  targetState?: FsrsState;
+  /** push-due only, -365 to 365. */
+  pushDays?: number;
+  staggerBatchSize?: number;
+  offset?: number;
+  limit?: number;
+}
+
+export interface KanjiMassActionResult {
+  success: boolean;
+  affectedCount: number;
+}
+
+export interface KanjiLeechTopCardDto {
+  character: string;
+  lapses: number;
+  state: FsrsState;
+}
+
+export type KanjiCardStatsResponseDto = Omit<CardStatsResponseDto, 'leeches'> & {
+  leeches: Omit<LeechStatsDto, 'top'> & { top: KanjiLeechTopCardDto[] };
+  /** Matches the cards the due chip of the kanji card list shows. */
+  dueCount: number;
+};
+
+export interface ArchivedKanjiCardDto {
+  character: string;
+  meanings: string[];
+  archivedAt: string;
+  reason: CardArchiveReason;
+  state: FsrsState;
+  reviewCount: number;
+  firstReview: string | null;
+  lastReview: string | null;
+  lapses: number;
+  historyTruncated: boolean;
+}
+
+export type ArchivedKanjiLookupDto =
+  | { found: false }
+  | { found: true; character: string; archivedAt: string; reason: CardArchiveReason; reviewCount: number; state: FsrsState; historyTruncated: boolean };
+
+export interface KanjiRestoreOutcome {
+  character: string;
+  restored: boolean;
+  reviewsRestored: number;
+  historyTruncated: boolean;
+  error: string | null;
+}
+
+export interface RestoreArchivedKanjiRequest {
+  characters?: string[];
+  /** Restores every archived kanji (up to 2,000 per call), optionally narrowed by reason. */
+  all?: boolean;
+  reason?: CardArchiveReason;
+}
+
+export interface RestoreArchivedKanjiResult {
+  restored: number;
+  skipped: number;
+  /** Left over after an `all` restore hit the per-call cap. */
+  remaining: number;
+  results: KanjiRestoreOutcome[];
+}
+
+export interface ForgetArchivedKanjiRequest {
+  /** Empty means every archived kanji, optionally narrowed by reason. */
+  characters?: string[];
+  reason?: CardArchiveReason;
+}
+
+export interface DeckKanjiItemDto {
+  character: string;
+  meaning: string | null;
+  grade: number | null;
+  jlptLevel: number | null;
+  /** 1-based place in the deck's own order, whatever the sort. */
+  position: number;
+  frequencyRank: number | null;
+  /** Occurrences in the deck's media; null for every source but media. */
+  occurrences: number | null;
+  status: KanjiDeckStatus;
+  /** The user's kanji card state; null without a card. */
+  state: FsrsState | null;
+}
+
+export type KanjiDeckStatus = 'new' | 'learning' | 'young' | 'mature' | 'mastered' | 'suspended' | 'blacklisted';
+
+export interface DeckKanjiQuery {
+  offset?: number;
+  limit?: number;
+  search?: string;
+  sortBy?: string;
+  sortOrder?: SortOrder;
+  /** Comma-separated KanjiDeckStatus values. */
+  status?: string;
+  /** Comma-separated JLPT levels, 5 = N5. */
+  jlpt?: string;
+}
+
+export interface DeckKanjiPageDto {
+  /** Kanji matching the search and filters. */
+  total: number;
+  deckTotal: number;
+  offset: number;
+  kanji: DeckKanjiItemDto[];
+}
+
+export interface KanjiListDeckMembershipDto {
+  userStudyDeckId: number;
+  name: string;
+  contains: boolean;
+}
+
+export interface BatchAddDeckKanjiResult {
+  added: number;
+  skipped: number;
+  unknown: number;
+}
+
+export interface KanjiDeckPreviewCount {
+  total: number;
+  /** Kanji the deck would still offer as new. */
+  unlearned: number;
+}
+
 export interface AddStudyDeckRequest {
   deckType: StudyDeckType;
   name?: string;
   description?: string;
   deckId?: number;
-  downloadType: number;
-  order: number;
-  minFrequency: number;
-  maxFrequency: number;
+  downloadType?: number;
+  order?: number;
+  minFrequency?: number;
+  maxFrequency?: number;
   targetPercentage?: number;
   startFromKnown?: boolean;
   minOccurrences?: number;
   maxOccurrences?: number;
-  excludeKana: boolean;
+  excludeKana?: boolean;
   minGlobalFrequency?: number;
   maxGlobalFrequency?: number;
   posFilter?: string;
@@ -2402,6 +2749,16 @@ export interface AddStudyDeckRequest {
   groupId?: number;
   groupMediaTypes?: MediaType[];
   groupExcludedDeckIds?: number[];
+  kanjiOrder?: KanjiDeckOrder;
+  kanjiSource?: KanjiDeckSource;
+  kanjiRangeFrom?: number;
+  kanjiRangeTo?: number;
+  kanjiIncludeRare?: boolean;
+  kanjiSourceDeckIds?: number[];
+  /** List decks only: initial kanji, added like the batch-add endpoint. */
+  kanjiCharacters?: string[];
+  /** List decks only: every kanji in this text is added after kanjiCharacters. */
+  kanjiText?: string;
 }
 
 export interface BatchAddStudyDecksRequest {
@@ -2423,15 +2780,15 @@ export interface BatchAddStudyDecksResult {
 export interface UpdateStudyDeckRequest {
   name?: string;
   description?: string;
-  downloadType: number;
-  order: number;
-  minFrequency: number;
-  maxFrequency: number;
+  downloadType?: number;
+  order?: number;
+  minFrequency?: number;
+  maxFrequency?: number;
   targetPercentage?: number;
   startFromKnown?: boolean;
   minOccurrences?: number;
   maxOccurrences?: number;
-  excludeKana: boolean;
+  excludeKana?: boolean;
   minGlobalFrequency?: number;
   maxGlobalFrequency?: number;
   posFilter?: string;
@@ -2439,6 +2796,14 @@ export interface UpdateStudyDeckRequest {
   frequencyListId?: number;
   groupMediaTypes?: MediaType[];
   groupExcludedDeckIds?: number[];
+  /** Kanji decks: an omitted field keeps its stored value. */
+  kanjiOrder?: KanjiDeckOrder;
+  kanjiSource?: KanjiDeckSource;
+  kanjiRangeFrom?: number;
+  kanjiRangeTo?: number;
+  kanjiIncludeRare?: boolean;
+  /** Replaces the media decks; omitted keeps them. */
+  kanjiSourceDeckIds?: number[];
 }
 
 export interface CorpusSnippet {

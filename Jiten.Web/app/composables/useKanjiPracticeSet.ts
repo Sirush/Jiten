@@ -1,9 +1,11 @@
 import type { KanjiWritingPrompt, KanjiWritingWordPage } from '~/types';
+import { useKanjiPrompts } from '~/composables/useKanjiPrompts';
+import { recentMemo } from '~/utils/kanjiWriting/characterLoader';
 import { writingKanji, type WritingKanji } from '~/utils/kanjiWriting/reference';
-import { chunk, kanjiItem, pickCharacters, withRetry, wordItem, type PracticeOrder, type WritingItem } from '~/utils/kanjiWriting/session';
+import { kanjiItem, pickCharacters, withRetry, wordItem, type PracticeOrder, type WritingItem } from '~/utils/kanjiWriting/session';
 import { isLocalSource, isWordSource, localSourceCharacters, practiceGroupRange } from '~/utils/kanjiWriting/sources';
 
-const PROMPTS_PER_REQUEST = 40;
+const KEPT_KANJI = 16;
 const WORDS_PER_REQUEST = 50;
 const ITEMS_PER_LOAD = 20;
 const LOAD_AHEAD = 10;
@@ -13,6 +15,12 @@ const LOAD_ERROR = 'Could not load the set. Check the connection and try again.'
 interface PendingItem {
   characters: string[];
   build: () => WritingItem | null;
+}
+
+/** The kanji of a set with stroke data, built for writing when first asked for. */
+export interface WritingKanjiLookup {
+  get: (character: string) => WritingKanji | undefined;
+  has: (character: string) => boolean;
 }
 
 /** `remaining` is how many more items the source may still give; 0 ends it. */
@@ -34,8 +42,16 @@ interface SetSource {
 export function useKanjiPracticeSet() {
   const { $api } = useNuxtApp();
   const { setup } = useKanjiPracticeSetup();
+  const prompts = useKanjiPrompts();
 
-  const kanji = shallowRef(new Map<string, WritingKanji>());
+  const built = recentMemo<KanjiWritingPrompt, WritingKanji>(KEPT_KANJI);
+  const kanji = shallowRef<WritingKanjiLookup>({
+    get: (character) => {
+      const prompt = prompts.promptOf(character);
+      return prompt ? built(prompt, writingKanji) : undefined;
+    },
+    has: (character) => !!prompts.promptOf(character),
+  });
   const items = shallowRef<WritingItem[]>([]);
   const pending = shallowRef<PendingItem[]>([]);
   const unfetched = ref(0);
@@ -52,15 +68,8 @@ export function useKanjiPracticeSet() {
   const hasMore = () => pending.value.length > 0 || fetchMore !== null;
 
   const loadKanji = async (characters: string[]) => {
-    const missing = characters.filter((c) => !kanji.value.has(c));
-    if (missing.length === 0) return;
-
-    const loaded = await Promise.all(
-      chunk(missing, PROMPTS_PER_REQUEST).map((group) => $api<KanjiWritingPrompt[]>('kanji/writing/prompts', { query: { characters: group.join('') } }))
-    );
-    const next = new Map(kanji.value);
-    for (const prompt of loaded.flat()) next.set(prompt.character, writingKanji(prompt));
-    kanji.value = next;
+    await prompts.load(characters);
+    if (characters.some(prompts.hasFailed)) throw new Error('The kanji could not be loaded');
   };
 
   const loadNextItems = async (set: number) => {
@@ -156,7 +165,7 @@ export function useKanjiPracticeSet() {
 
       const entries = group
         .filter((character) => kanji.value.has(character))
-        .map((character) => ({ characters: [character], build: () => kanjiItem(kanji.value.get(character)!.prompt, promptKind) }));
+        .map((character) => ({ characters: [character], build: () => kanjiItem(prompts.promptOf(character)!, promptKind) }));
       wanted -= entries.length;
       return { entries, remaining: Math.min(wanted, candidates.length - next) };
     };

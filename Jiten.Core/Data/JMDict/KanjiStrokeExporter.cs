@@ -24,6 +24,7 @@ public static class KanjiStrokeExporter
 
         var strokes = await context.KanjiStrokes.AsNoTracking()
                                    .Where(s => wanted == null || wanted.Contains(s.Character))
+                                   .Select(s => new { s.Character, s.Paths, s.StrokeTypes })
                                    .ToListAsync();
         var variants = (await context.KanjiStrokeVariants.AsNoTracking()
                                      .Where(v => wanted == null || wanted.Contains(v.Character))

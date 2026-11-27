@@ -2,7 +2,8 @@ import { assignRows } from './assignment';
 import { distance, joinStrokes, reverseStroke, type Stroke } from './geometry';
 import { normaliseDrawing } from './normalise';
 import type { ConfusableReference, WritingReference } from './reference';
-import { acceptsTap, directionCosine, dotOffset, isDotInk, isTap, lineTotal, meanNearest } from './strokeDistance';
+import { refitDrawing } from './refit';
+import { acceptsTap, bestDirection, directionCosine, dotOffset, isDotInk, isTap, meanNearest } from './strokeDistance';
 import { WRITING_TOLERANCE } from './tolerance';
 
 /** How a finished drawing lines up with one reference, whatever the order and direction of its strokes. */
@@ -26,6 +27,8 @@ export interface DrawingMatch {
   distance: number;
   /** Distance summed over the covered strokes, a joined pair counting once. Noise on the strokes two look-alikes share cancels out when totals are compared. */
   totalFit: number;
+  /** The same over every stroke paired with ink, whether it passes or not. */
+  pairedFit: number;
 }
 
 export interface PermissiveVerdict {
@@ -55,9 +58,7 @@ export function matchErrors(match: DrawingMatch): number {
 /** The cheaper of the two directions; a cost above `ceiling` comes back as Infinity, since no caller tells such costs apart. */
 function lineCost(input: Stroke, target: Stroke, ceiling: number): LineCost {
   if (tolerance.nearestWeight * meanNearest(input, target) > tolerance.maxStrokeDistance) return NO_FIT;
-  const forwards = lineTotal(input, target, tolerance, ceiling, false);
-  const backwards = lineTotal(input, target, tolerance, Math.min(ceiling, forwards), true);
-  return backwards < forwards ? { cost: backwards, reversed: true } : { cost: forwards, reversed: false };
+  return bestDirection(input, target, tolerance, ceiling);
 }
 
 function strokeCost(input: Stroke, target: Stroke, dot: boolean, ceiling: number): LineCost {
@@ -99,8 +100,7 @@ function joinedTarget(reference: WritingReference, partner: number, j: number): 
   return both;
 }
 
-function matchDrawing(drawing: Stroke[], reference: WritingReference): DrawingMatch {
-  const inputs = normaliseDrawing(drawing, reference.strokes);
+function matchStrokes(inputs: Stroke[], reference: WritingReference): { match: DrawingMatch; paired: [input: number, target: number][] } {
   const targets = reference.strokes;
   const limit = tolerance.maxStrokeDistance;
   const unmatched = limit * tolerance.unmatchedCostFactor;
@@ -115,6 +115,7 @@ function matchDrawing(drawing: Stroke[], reference: WritingReference): DrawingMa
   );
   const assigned = size > 0 ? assignRows(matrix) : [];
 
+  const paired = inputs.flatMap((_, i): [number, number][] => (assigned[i]! < targets.length ? [[i, assigned[i]!]] : []));
   const covers = new Map<number, Cover>();
   const openInputs = new Set<number>();
   const openTargets = new Set<number>(targets.map((_, j) => j));
@@ -173,6 +174,12 @@ function matchDrawing(drawing: Stroke[], reference: WritingReference): DrawingMa
   for (const extraInput of [...openInputs]) {
     if (!openInputs.has(extraInput) || dotInk[extraInput]) continue;
     let best: { target: number; inputs: number[]; cost: number } | null = null;
+    const joinedInputs = new Map<number, Stroke | null>();
+    const joinedWith = (other: number) => {
+      let both = joinedInputs.get(other);
+      if (both === undefined) joinedInputs.set(other, (both = joinNearestEnds(inputs[other]!, inputs[extraInput]!)));
+      return both;
+    };
 
     for (let j = 0; j < targets.length; j++) {
       if (dots[j]) continue;
@@ -181,7 +188,7 @@ function matchDrawing(drawing: Stroke[], reference: WritingReference): DrawingMa
 
       for (const other of cover ? cover.inputs : openInputs) {
         if (other === extraInput || dotInk[other]) continue;
-        const both = joinNearestEnds(inputs[other]!, inputs[extraInput]!);
+        const both = joinedWith(other);
         if (!both) continue;
         const { cost } = lineCost(both, targets[j]!, Math.min(limit, cover?.cost ?? Infinity, best?.cost ?? Infinity));
         if (cost > limit || (cover && cost > cover.cost)) continue;
@@ -218,7 +225,7 @@ function matchDrawing(drawing: Stroke[], reference: WritingReference): DrawingMa
   const coverCosts = [...covers.values()].map((c) => c.cost);
   const totalFit = [...covers].reduce((sum, [j, cover]) => (sharedCover.has(j) ? sum : sum + cover.cost), 0);
 
-  return {
+  const match: DrawingMatch = {
     reference,
     missing: [...openTargets].sort((a, b) => a - b),
     misplaced: misplaced.sort((a, b) => a - b),
@@ -229,20 +236,63 @@ function matchDrawing(drawing: Stroke[], reference: WritingReference): DrawingMa
     outOfOrder,
     distance: coverCosts.length === 0 ? Infinity : coverCosts.reduce((sum, c) => sum + c, 0) / coverCosts.length,
     totalFit,
+    pairedFit: paired.reduce((sum, [i, j]) => sum + Math.min(costs[i]![j]!.cost, unmatched), 0),
   };
+  return { match, paired };
 }
+
+type Matched = ReturnType<typeof matchStrokes>;
+
+/** Matches one drawing against references, each reference at most once as drawn and once refitted. */
+function drawingMatcher(drawing: Stroke[]) {
+  const asDrawn = new Map<WritingReference, Matched & { inputs: Stroke[] }>();
+  const refitted = new Map<WritingReference, DrawingMatch>();
+
+  const matchedAsDrawn = (reference: WritingReference) => {
+    let found = asDrawn.get(reference);
+    if (!found) {
+      const inputs = normaliseDrawing(drawing, reference.strokes);
+      asDrawn.set(reference, (found = { inputs, ...matchStrokes(inputs, reference) }));
+    }
+    return found;
+  };
+
+  /** As drawn: only moved and scaled as a whole. */
+  const plain = (reference: WritingReference): DrawingMatch => matchedAsDrawn(reference).match;
+
+  /** A drawing that misses as drawn gets a second look with its proportions and slant taken onto the reference. */
+  const refit = (reference: WritingReference): DrawingMatch => {
+    let found = refitted.get(reference);
+    if (!found) refitted.set(reference, (found = refitOf(reference)));
+    return found;
+  };
+
+  const refitOf = (reference: WritingReference): DrawingMatch => {
+    const { inputs, match, paired } = matchedAsDrawn(reference);
+    if (matchErrors(match) === 0) return match;
+
+    const reshaped = refitDrawing(inputs, reference.strokes, paired);
+    if (!reshaped) return match;
+    const second = matchStrokes(reshaped, reference).match;
+    return matchErrors(second) < matchErrors(match) ? second : match;
+  };
+
+  return { plain, refit };
+}
+
+type DrawingMatcher = ReturnType<typeof drawingMatcher>;
 
 function rank(match: DrawingMatch): number {
   return match.distance + tolerance.orderNoteCost * (match.outOfOrder.length + match.backwards.length);
 }
 
 /** The look-alike the drawing fits clearly better than its target, e.g. 王 for a 玉 written without its dot. */
-function findConfusable(drawing: Stroke[], target: DrawingMatch, confusables: ConfusableReference[]): string | null {
+function findConfusable(matcher: DrawingMatcher, target: DrawingMatch, confusables: ConfusableReference[]): string | null {
   const targetErrors = matchErrors(target);
   let winner: { character: string; totalFit: number } | null = null;
 
   for (const confusable of confusables) {
-    const match = matchDrawing(drawing, confusable.reference);
+    const match = matcher.plain(confusable.reference);
     if (matchErrors(match) > 0) continue;
 
     if (targetErrors === 0 && target.totalFit - match.totalFit < tolerance.confusableMinGap) continue;
@@ -252,23 +302,44 @@ function findConfusable(drawing: Stroke[], target: DrawingMatch, confusables: Co
   return winner?.character ?? null;
 }
 
-/** Grades a finished drawing on its shape alone: every accepted form is tried and the closest one is reported. */
+/** Refitting takes away what sets a look-alike apart, so a drawing that needed it is read as a look-alike that fits it clearly better, as drawn or refitted too. */
+function findConfusableOfRefitted(matcher: DrawingMatcher, plain: DrawingMatch, refitted: DrawingMatch, confusables: ConfusableReference[]): string | null {
+  const closer = confusables.find(({ reference }) => {
+    const asDrawn = matcher.plain(reference);
+    if (matchErrors(asDrawn) === 0 && plain.pairedFit - asDrawn.pairedFit > tolerance.confusableMinGap) return true;
+    const match = matcher.refit(reference);
+    return matchErrors(match) === 0 && refitted.totalFit - match.totalFit > tolerance.confusableMinGap;
+  });
+  return closer?.character ?? null;
+}
+
+function closestMatch(references: WritingReference[], matchTo: (reference: WritingReference) => DrawingMatch): DrawingMatch {
+  return references.map(matchTo).reduce((best, match) => {
+    const errors = matchErrors(match) - matchErrors(best);
+    return errors < 0 || (errors === 0 && rank(match) < rank(best)) ? match : best;
+  });
+}
+
+/** Grades a finished drawing on its shape alone: every accepted form is tried, as drawn and then refitted, and the closest one is reported. */
 export function gradeDrawing(drawing: Stroke[], references: WritingReference[], confusables: ConfusableReference[] = []): PermissiveVerdict {
   if (references.length === 0) throw new Error('Grading needs at least one reference');
 
-  let best = matchDrawing(drawing, references[0]!);
-  for (const reference of references.slice(1)) {
-    const match = matchDrawing(drawing, reference);
-    const errors = matchErrors(match) - matchErrors(best);
-    if (errors < 0 || (errors === 0 && rank(match) < rank(best))) best = match;
-  }
+  const matcher = drawingMatcher(drawing);
+  const plain = closestMatch(references, matcher.plain);
+  if (matchErrors(plain) === 0) return verdictOf(plain, findConfusable(matcher, plain, confusables));
 
-  const confusable = findConfusable(drawing, best, confusables);
-  return { match: best, confusable, passed: matchErrors(best) === 0 && confusable === null };
+  const refitted = closestMatch(references, matcher.refit);
+  if (matchErrors(refitted) > 0) return verdictOf(refitted, findConfusable(matcher, plain, confusables));
+  return verdictOf(refitted, findConfusableOfRefitted(matcher, matcher.plain(refitted.reference), refitted, confusables));
+}
+
+function verdictOf(match: DrawingMatch, confusable: string | null): PermissiveVerdict {
+  return { match, confusable, passed: matchErrors(match) === 0 && confusable === null };
 }
 
 /** A stroke-by-stroke attempt is checked once more as a whole: accepted strokes can still add up to a look-alike. */
 export function confusableOfAccepted(ink: Stroke[], reference: WritingReference, confusables: ConfusableReference[]): string | null {
   if (confusables.length === 0) return null;
-  return findConfusable(ink, matchDrawing(ink, reference), confusables);
+  const matcher = drawingMatcher(ink);
+  return findConfusable(matcher, matcher.plain(reference), confusables);
 }

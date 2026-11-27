@@ -37,7 +37,7 @@ public static class KanjiAnchorWordGenerator
                                              p.StartsWith("v5", StringComparison.Ordinal)))
             cost -= 1;
 
-        var kanjiCount = candidate.Text.EnumerateRunes().Count(r => IsKanjiLike(r.Value));
+        var kanjiCount = candidate.Text.EnumerateRunes().Count(JapaneseTextHelper.IsKanjiOrIterationMark);
         if (kanjiCount > 1)
             return cost + (kanjiCount == 2 ? 1 : 2);
 
@@ -69,23 +69,23 @@ public static class KanjiAnchorWordGenerator
         candidate.FirstSensePartsOfSpeech.Any(AffixPartsOfSpeech.Contains) && !candidate.FirstSensePartsOfSpeech.Contains("n");
 
     public static Candidate? Pick(Kanji kanji, IEnumerable<Candidate> candidates) =>
-        candidates.Where(c => !c.PartsOfSpeech.Any(NameTypes.Contains) && c.Text.EnumerateRunes().All(r => IsJapanese(r.Value)))
+        candidates.Where(IsEligible)
                   .OrderBy(c => Cost(c, kanji))
                   .ThenBy(c => c.WordId)
                   .ThenBy(c => c.ReadingIndex)
                   .FirstOrDefault();
 
+    private static bool IsEligible(Candidate candidate) =>
+        !candidate.PartsOfSpeech.Any(NameTypes.Contains) && candidate.Text.EnumerateRunes().All(IsJapanese);
+
     private static bool IsKunReading(Kanji kanji, string reading) =>
-        kanji.KunReadings.Any(k => k.Trim('-').Split('.')[0] == reading);
+        kanji.KunReadings.Any(k => KanjiReadingDecomposer.KunStem(k) == reading);
 
     /// <summary>Neither this nor the kun check holds for a borrowed reading such as 漢 read おとこ.</summary>
     private static bool IsOnReading(Kanji kanji, string reading) =>
-        kanji.OnReadings.Any(on => string.Concat(on.Trim('-').Select(c => c is >= 'ァ' and <= 'ヶ' ? (char)(c - 0x60) : c)) == reading);
+        kanji.OnReadings.Any(on => KanjiReadingDecomposer.OnReadingAsHiragana(on) == reading);
 
-    private static bool IsJapanese(int codePoint) => codePoint is >= 0x3041 and <= 0x30FF || IsKanjiLike(codePoint);
-
-    private static bool IsKanjiLike(int codePoint) =>
-        codePoint is 0x3005 or >= 0x3400 and <= 0x4DBF or >= 0x4E00 and <= 0x9FFF or >= 0xF900 and <= 0xFAFF or >= 0x20000 and <= 0x3FFFF;
+    private static bool IsJapanese(Rune rune) => rune.Value is >= 0x3041 and <= 0x30FF || JapaneseTextHelper.IsKanjiOrIterationMark(rune);
 
     private static async Task WriteReviewCandidates(
         JitenDbContext context, string path,
@@ -187,7 +187,7 @@ public static class KanjiAnchorWordGenerator
                                                           .FirstOrDefault()
                                  }).ToListAsync();
 
-        var singleKanjiWordIds = rows.Where(r => r.Text.EnumerateRunes().Count(rune => IsKanjiLike(rune.Value)) == 1)
+        var singleKanjiWordIds = rows.Where(r => r.Text.EnumerateRunes().Count(JapaneseTextHelper.IsKanjiOrIterationMark) == 1)
                                      .Select(r => r.WordId)
                                      .Distinct()
                                      .ToList();
@@ -222,7 +222,7 @@ public static class KanjiAnchorWordGenerator
 
             if (candidatesPath != null)
             {
-                var eligible = candidates.Where(c => Pick(k, [c]) != null).DistinctBy(c => (c.WordId, c.ReadingIndex)).ToList();
+                var eligible = candidates.Where(IsEligible).DistinctBy(c => (c.WordId, c.ReadingIndex)).ToList();
                 var leading = eligible.OrderBy(c => Cost(c, k)).Take(ReviewCandidatesByCost)
                                       .Concat(eligible.Where(c => c.FrequencyRank > 0).OrderBy(c => c.FrequencyRank).Take(ReviewCandidatesByFrequency))
                                       .DistinctBy(c => (c.WordId, c.ReadingIndex))

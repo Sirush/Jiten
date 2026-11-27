@@ -1,5 +1,6 @@
 ﻿using System.ComponentModel.DataAnnotations;
 using Jiten.Core.Data;
+using Jiten.Core.Data.User;
 
 namespace Jiten.Api.Dtos.Requests;
 
@@ -41,4 +42,16 @@ public class AddStudyDeckRequest
     public List<int>? GroupMediaTypes { get; set; }
 
     public List<int>? GroupExcludedDeckIds { get; set; }
+
+    public KanjiDeckOrder? KanjiOrder { get; set; }
+    public KanjiDeckSource? KanjiSource { get; set; }
+    public short? KanjiRangeFrom { get; set; }
+    public short? KanjiRangeTo { get; set; }
+    public bool? KanjiIncludeRare { get; set; }
+    public List<int>? KanjiSourceDeckIds { get; set; }
+
+    /// <summary>Initial kanji of a list deck, added with the same rules as the batch-add endpoint, in the same save as the deck.</summary>
+    public List<string>? KanjiCharacters { get; set; }
+
+    public string? KanjiText { get; set; }
 }

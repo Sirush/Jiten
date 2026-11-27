@@ -1,5 +1,5 @@
 <script setup lang="ts">
-  import { dropTremor, formatPoint, WRITING_BOX, type Point, type Stroke } from '~/utils/kanjiWriting/geometry';
+  import { dropTremor, WRITING_BOX, type Point, type Stroke } from '~/utils/kanjiWriting/geometry';
 
   const props = defineProps<{
     acceptedPaths: string[];
@@ -9,6 +9,8 @@
     /** Strokes kept as drawn, for a kanji that is only checked once finished. */
     freeStrokes: Stroke[];
     disabled: boolean;
+    /** A refused stroke, shown for a moment so the learner sees what was read. */
+    rejected?: Stroke | null;
   }>();
 
   const emit = defineEmits<{ stroke: [points: Stroke] }>();
@@ -16,69 +18,66 @@
   const REJECTED_FADE_MS = 450;
 
   const svg = ref<SVGSVGElement | null>(null);
-  const rejected = shallowRef<Stroke[]>([]);
-  const livePoints = ref('');
-  const liveStart = shallowRef<Point | null>(null);
-  const liveCount = ref(0);
+  const live = ref<{ begin: (point: Point) => void; extend: (points: Point[]) => void; end: () => void } | null>(null);
+  const flashed = shallowRef<Stroke[]>([]);
   let ink: Stroke = [];
   let activePointer: number | null = null;
   let rejectedTimer: ReturnType<typeof setTimeout> | undefined;
+  let box: DOMRect | null = null;
 
   const strokeCount = computed(() => props.acceptedPaths.length + props.freeStrokes.length);
 
-  const locate = (event: PointerEvent): Point => {
-    const box = svg.value!.getBoundingClientRect();
-    return {
-      x: ((event.clientX - box.left) / box.width) * WRITING_BOX,
-      y: ((event.clientY - box.top) / box.height) * WRITING_BOX,
-    };
+  const locate = (event: PointerEvent, area: DOMRect): Point => ({
+    x: ((event.clientX - area.left) / area.width) * WRITING_BOX,
+    y: ((event.clientY - area.top) / area.height) * WRITING_BOX,
+  });
+
+  /** Preventing pointerdown keeps the focus on the last button used, which would then take the Enter meant to check the drawing. */
+  const releaseFocus = () => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   };
 
   const onPointerDown = (event: PointerEvent) => {
     if (props.disabled || activePointer !== null || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    releaseFocus();
     activePointer = event.pointerId;
-    const start = locate(event);
+    box = svg.value!.getBoundingClientRect();
+    const start = locate(event, box);
     ink = [start];
-    liveStart.value = start;
-    livePoints.value = formatPoint(start);
-    liveCount.value = 1;
+    live.value?.begin(start);
     svg.value?.setPointerCapture(event.pointerId);
   };
 
-  /** Appends to the polyline string, so a long stroke costs the same per move as a short one. */
   const onPointerMove = (event: PointerEvent) => {
-    if (event.pointerId !== activePointer) return;
+    if (event.pointerId !== activePointer || !box) return;
     const events = event.getCoalescedEvents?.() ?? [];
-    let added = '';
-    for (const moved of events.length > 0 ? events : [event]) {
-      const point = locate(moved);
-      ink.push(point);
-      added += ` ${formatPoint(point)}`;
-    }
-    livePoints.value += added;
-    liveCount.value = ink.length;
+    const area = box;
+    const added = (events.length > 0 ? events : [event]).map((moved) => locate(moved, area));
+    ink.push(...added);
+    live.value?.extend(added);
   };
 
   const release = (event: PointerEvent, drawn: boolean) => {
     if (event.pointerId !== activePointer) return;
     activePointer = null;
+    box = null;
     const points = dropTremor(ink);
     ink = [];
-    liveCount.value = 0;
-    livePoints.value = '';
+    live.value?.end();
     if (drawn && points.length > 0) emit('stroke', points);
   };
 
-  /** Shows a refused stroke for a moment so the learner sees what was read. */
-  const showRejected = (stroke: Stroke) => {
-    clearTimeout(rejectedTimer);
-    rejected.value = [stroke];
-    rejectedTimer = setTimeout(() => (rejected.value = []), REJECTED_FADE_MS);
-  };
+  watch(
+    () => props.rejected,
+    (stroke) => {
+      if (!stroke) return;
+      clearTimeout(rejectedTimer);
+      flashed.value = [stroke];
+      rejectedTimer = setTimeout(() => (flashed.value = []), REJECTED_FADE_MS);
+    }
+  );
 
   onBeforeUnmount(() => clearTimeout(rejectedTimer));
-
-  defineExpose({ showRejected });
 </script>
 
 <template>
@@ -108,12 +107,11 @@
     <g class="kanji-strokes text-surface-900 dark:text-surface-0">
       <path v-for="(d, i) in acceptedPaths" :key="i" :d="d" />
       <KanjiInk :strokes="freeStrokes" />
-      <polyline v-if="liveCount > 1" :points="livePoints" />
-      <circle v-else-if="liveCount === 1 && liveStart" :cx="liveStart.x" :cy="liveStart.y" r="1.75" fill="currentColor" stroke="none" />
+      <KanjiPracticeLiveStroke ref="live" />
     </g>
 
-    <g v-if="rejected.length" class="rejected kanji-strokes text-red-600 dark:text-red-400">
-      <KanjiInk :strokes="rejected" />
+    <g v-if="flashed.length" class="rejected kanji-strokes text-red-600 dark:text-red-400">
+      <KanjiInk :strokes="flashed" />
     </g>
   </svg>
 </template>

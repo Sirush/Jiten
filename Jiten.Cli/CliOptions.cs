@@ -159,6 +159,10 @@ public class CliOptions
     [Option(longName: "import-kanjidic", Required = false, HelpText = "Import KANJIDIC2 kanji dictionary from XML file.")]
     public string? ImportKanjidic { get; set; }
 
+    [Option(longName: "apply-kanji-jlpt-levels", Required = false,
+            HelpText = "Set every kanji's JLPT level to its modern N5-N1 level from Shared/resources/kanji_scale_groups.tsv. Also runs at the end of --import-kanjidic.")]
+    public bool ApplyKanjiJlptLevels { get; set; }
+
     [Option(longName: "populate-word-kanji", Required = false, HelpText = "Populate WordKanji junction table after kanji import.")]
     public bool PopulateWordKanji { get; set; }
 

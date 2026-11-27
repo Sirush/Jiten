@@ -19,8 +19,10 @@
     <template v-if="$slots.action" #action>
       <slot name="action" />
     </template>
-    <div class="flex flex-col gap-4">
-      <slot />
-    </div>
+    <template v-if="$slots.default" #default>
+      <div class="flex flex-col gap-4">
+        <slot />
+      </div>
+    </template>
   </SettingsListItem>
 </template>

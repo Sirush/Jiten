@@ -257,11 +257,11 @@ public class CurrentUserService(
     /// <summary>A null <paramref name="wordIds"/> loads every card of the user.</summary>
     private async Task<Dictionary<(int WordId, byte ReadingIndex), KnownCardSnapshot>> LoadCardSnapshots(List<int>? wordIds)
     {
-        var query = userContext.FsrsCards.AsNoTracking().Where(u => u.UserId == UserId);
+        var query = userContext.WordCards.AsNoTracking().Where(u => u.UserId == UserId);
         if (wordIds != null)
-            query = query.Where(u => wordIds.Contains(u.WordId));
+            query = query.Where(u => wordIds.Contains(u.WordId!.Value));
 
-        var cards = await query.Select(u => new { u.WordId, u.ReadingIndex, u.State, u.Due, u.LastReview })
+        var cards = await query.Select(u => new { WordId = u.WordId!.Value, u.ReadingIndex, u.State, u.Due, u.LastReview })
                                .ToListAsync();
 
         var result = new Dictionary<(int WordId, byte ReadingIndex), KnownCardSnapshot>();
@@ -403,13 +403,13 @@ public class CurrentUserService(
             return [];
 
         var wordIds = keysSet.Select(k => k.WordId).Distinct().ToList();
-        var candidates = await userContext.FsrsCards
+        var candidates = await userContext.WordCards
                                           .AsNoTracking()
-                                          .Where(c => c.UserId == UserId && wordIds.Contains(c.WordId) && c.Lapses >= threshold
+                                          .Where(c => c.UserId == UserId && wordIds.Contains(c.WordId!.Value) && c.Lapses >= threshold
                                                       && c.State != FsrsState.Mastered && c.State != FsrsState.Blacklisted)
                                           .Select(c => new
                                                        {
-                                                           c.WordId, c.ReadingIndex, c.State, c.Stability, c.Difficulty, c.StabilityFast,
+                                                           WordId = c.WordId!.Value, c.ReadingIndex, c.State, c.Stability, c.Difficulty, c.StabilityFast,
                                                            c.LastReview, c.Due, c.Lapses
                                                        })
                                           .ToListAsync();
@@ -479,11 +479,11 @@ public class CurrentUserService(
 
         DateTime now = DateTime.UtcNow;
         List<int> pairWordIds = pairs.Select(p => p.WordId).Distinct().ToList();
-        List<FsrsCard> existing = await userContext.FsrsCards
-                                                   .Where(uk => uk.UserId == UserId && pairWordIds.Contains(uk.WordId))
+        List<FsrsCard> existing = await userContext.WordCards
+                                                   .Where(uk => uk.UserId == UserId && pairWordIds.Contains(uk.WordId!.Value))
                                                    .ToListAsync();
-        var existingSet = existing.DistinctBy(e => (e.WordId, e.ReadingIndex))
-                                  .ToDictionary(e => (e.WordId, e.ReadingIndex));
+        var existingSet = existing.DistinctBy(e => e.WordKey())
+                                  .ToDictionary(e => e.WordKey());
 
         List<FsrsCard> toInsert = new();
         var updated = 0;
@@ -544,11 +544,11 @@ public class CurrentUserService(
                                              .Where(e => e.State == EntityState.Deleted))
                 entry.State = EntityState.Unchanged;
 
-            var retryExisting = await userContext.FsrsCards
-                .Where(uk => uk.UserId == UserId && pairWordIds.Contains(uk.WordId))
+            var retryExisting = await userContext.WordCards
+                .Where(uk => uk.UserId == UserId && pairWordIds.Contains(uk.WordId!.Value))
                 .ToListAsync();
-            var retrySet = retryExisting.DistinctBy(e => (e.WordId, e.ReadingIndex))
-                                        .ToDictionary(e => (e.WordId, e.ReadingIndex));
+            var retrySet = retryExisting.DistinctBy(e => e.WordKey())
+                                        .ToDictionary(e => e.WordKey());
 
             // The inserts were detached, so nothing was created on this path however the first attempt was counted.
             updated = 0;
@@ -581,7 +581,7 @@ public class CurrentUserService(
     {
         if (!IsAuthenticated) return;
 
-        var card = await userContext.FsrsCards.FirstOrDefaultAsync(u => u.UserId == UserId && u.WordId == wordId &&
+        var card = await userContext.WordCards.FirstOrDefaultAsync(u => u.UserId == UserId && u.WordId == wordId &&
                                                                         u.ReadingIndex == readingIndex);
         if (card == null) return;
 

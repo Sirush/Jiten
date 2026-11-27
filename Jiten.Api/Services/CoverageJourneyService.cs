@@ -251,10 +251,10 @@ public class CoverageJourneyService(
     /// </summary>
     private async Task<CardSegments> BuildCardSegmentsAsync(string userId, CancellationToken ct)
     {
-        var cards = await userContext.FsrsCards.AsNoTracking()
+        var cards = await userContext.WordCards.AsNoTracking()
                                      .Where(c => c.UserId == userId)
                                      .Select(c => new CardRow(
-                                                c.CardId, c.WordId, c.ReadingIndex, c.State, c.Due, c.LastReview, c.CreatedAt))
+                                                c.CardId, c.WordId!.Value, c.ReadingIndex, c.State, c.Due, c.LastReview, c.CreatedAt))
                                      .ToListAsync(ct);
 
         var byCard = new List<(int, byte, List<KnownSegment>)>(cards.Count);
@@ -494,7 +494,7 @@ public class CoverageJourneyService(
         var walkedAt = DateTime.UtcNow;
 
         var logs = (from log in userContext.FsrsReviewLogs.AsNoTracking()
-                    join card in userContext.FsrsCards.AsNoTracking() on log.CardId equals card.CardId
+                    join card in userContext.WordCards.AsNoTracking() on log.CardId equals card.CardId
                     where card.UserId == userId
                     orderby log.CardId, log.ReviewDateTime
                     select new { log.CardId, log.ReviewDateTime })

@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest';
+import type { DueSummaryDto, StudySessionMode } from '../app/types';
+import { studyEmptyReason, studyEmptyText, studyMoreReviewBudgetHit } from '../app/utils/srsStudyEmpty';
+
+function summary(reviewsDue: number, reviewBudgetLeft: number, reviewsToday = 0, extra: Partial<DueSummaryDto> = {}): DueSummaryDto {
+  return { reviewsDue, reviewBudgetLeft, newCardsAvailable: 0, reviewsToday, newCardsToday: 0, nextReviewAt: null, hasStudyDecks: true, ...extra };
+}
+
+const settings = { newCardsPerDay: 20, maxReviewsPerDay: 200, kanjiNewCardsPerDay: 1, kanjiMaxReviewsPerDay: 50 };
+const MODES: StudySessionMode[] = ['Words', 'Kanji', 'Interleaved'];
+
+const wordsCapped = summary(30, 0, 200);
+const kanjiCapped = summary(4, 0, 50);
+const open = summary(0, 10, 3);
+const both = (words: DueSummaryDto, kanji: DueSummaryDto) =>
+  summary(words.reviewsDue + kanji.reviewsDue, words.reviewBudgetLeft + kanji.reviewBudgetLeft, words.reviewsToday + kanji.reviewsToday, {
+    sessionMode: 'Interleaved',
+    words,
+    kanji,
+  });
+
+describe('empty study screen', () => {
+  it('names the reason the queue is empty', () => {
+    expect(studyEmptyReason(wordsCapped, 5)).toBe('reviewCap');
+    expect(studyEmptyReason(both(open, kanjiCapped), 5)).toBe('reviewCap');
+    expect(studyEmptyReason(both(open, open), 0)).toBe('newLimit');
+    expect(studyEmptyReason(open, 3)).toBe('caughtUp');
+    expect(studyEmptyReason(null, 3)).toBe('caughtUp');
+  });
+
+  it('keeps the wording of every mode', () => {
+    const texts = MODES.flatMap((mode) => [
+      studyEmptyText(mode, 'reviewCap', mode === 'Kanji' ? kanjiCapped : wordsCapped, settings, null),
+      studyEmptyText(mode, 'newLimit', open, settings, '3h'),
+      studyEmptyText(mode, 'newLimit', open, settings, null),
+      studyEmptyText(mode, 'caughtUp', open, settings, '3h'),
+      studyEmptyText(mode, 'caughtUp', open, settings, null),
+    ]);
+    texts.push(
+      studyEmptyText('Interleaved', 'reviewCap', both(wordsCapped, kanjiCapped), settings, null),
+      studyEmptyText('Interleaved', 'reviewCap', both(open, kanjiCapped), settings, null),
+      studyEmptyText('Interleaved', 'reviewCap', both(wordsCapped, open), settings, null),
+      studyEmptyText('Interleaved', 'newLimit', open, { ...settings, newCardsPerDay: 1 }, null),
+      studyEmptyText('Words', 'newLimit', open, { ...settings, newCardsPerDay: 1 }, null),
+      studyEmptyText('Words', 'reviewCap', summary(1, 0), settings, null),
+      studyEmptyText('Kanji', 'reviewCap', summary(1, 0), settings, null)
+    );
+    expect(texts).toMatchSnapshot();
+  });
+
+  it('offers more reviews once each type has reached its own cap', () => {
+    expect(studyMoreReviewBudgetHit('Words', 200, null, settings)).toBe(true);
+    expect(studyMoreReviewBudgetHit('Words', 199, null, settings)).toBe(false);
+    expect(studyMoreReviewBudgetHit('Kanji', 50, null, settings)).toBe(true);
+    expect(studyMoreReviewBudgetHit('Kanji', 49, null, settings)).toBe(false);
+    expect(studyMoreReviewBudgetHit('Interleaved', 0, both(open, kanjiCapped), settings)).toBe(true);
+    expect(studyMoreReviewBudgetHit('Interleaved', 0, both(open, open), settings)).toBe(false);
+    expect(studyMoreReviewBudgetHit('Interleaved', 250, null, settings)).toBe(true);
+    expect(studyMoreReviewBudgetHit('Interleaved', 249, open, settings)).toBe(false);
+  });
+});

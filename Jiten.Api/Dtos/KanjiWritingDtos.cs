@@ -39,7 +39,7 @@ public class KanjiWritingVariantDto : KanjiWritingStrokesDto
     public string Name { get; set; } = "";
 }
 
-public class KanjiWritingWordDto
+public record KanjiWritingWordDto
 {
     public int WordId { get; set; }
     public byte ReadingIndex { get; set; }
@@ -90,6 +90,15 @@ public class KanjiWritingSentenceDto
 
     /// <summary>That span in kana.</summary>
     public string Reading { get; set; } = "";
+}
+
+public class KanjiCardSentenceDto : KanjiWritingSentenceDto
+{
+    /// <summary>The dictionary form asked for, which for a saved sentence is the word it was saved under.</summary>
+    public KanjiWritingWordDto Word { get; set; } = new();
+
+    /// <summary>One of the user's own example sentences; SentenceId is then the negated UserExampleSentenceId.</summary>
+    public bool IsSaved { get; set; }
 }
 
 public class KanjiWritingDeckDto

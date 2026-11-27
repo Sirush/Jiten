@@ -360,6 +360,8 @@
 
   <SettingsSrsSection
     v-if="form.kanjiStudyEnabled"
+    id="study-settings-kanji"
+    class="scroll-mt-14"
     title="Kanji Cards"
     description="Choose what appears on the back of a kanji card."
     :inline="inline"

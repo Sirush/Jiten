@@ -22,10 +22,10 @@ public sealed class KnownWordAmountService(
 {
     public async Task<KnownWordAmountDto> ComputeAsync(string userId, bool includeDerivations = true)
     {
-        var fsrsCards = await userContext.FsrsCards
+        var fsrsCards = await userContext.WordCards
                                          .AsNoTracking()
                                          .Where(uk => uk.UserId == userId)
-                                         .Select(uk => new { uk.WordId, uk.ReadingIndex, uk.State, uk.Due, uk.LastReview })
+                                         .Select(uk => new { WordId = uk.WordId!.Value, uk.ReadingIndex, uk.State, uk.Due, uk.LastReview })
                                          .ToListAsync();
 
         // Same conductor set as new-card selection: every card plus Mastered/Blacklisted set members.

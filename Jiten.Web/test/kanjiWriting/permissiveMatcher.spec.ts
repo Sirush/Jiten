@@ -64,6 +64,35 @@ describe('permissive grading', () => {
     }
   });
 
+  describe('proportions', () => {
+    const line = (x1: number, y1: number, x2: number, y2: number): Stroke =>
+      Array.from({ length: 12 }, (_, i) => ({ x: x1 + ((x2 - x1) * i) / 11, y: y1 + ((y2 - y1) * i) / 11 }));
+    const tallShi = [line(27, 30, 83, 30), line(55, 14, 55, 88), line(36, 88, 73, 88)];
+    const tallTsuchi = [line(44, 40, 71, 40), line(57, 10, 57, 95), line(35, 95, 80, 95)];
+    const stretched = (strokes: Stroke[], sx: number, sy: number) => strokes.map((s) => s.map((p) => ({ x: 54.5 + (p.x - 54.5) * sx, y: 54.5 + (p.y - 54.5) * sy })));
+
+    it('passes a kanji drawn tall and plainly', () => {
+      expect(grade('士', tallShi).passed).toBe(true);
+      expect(grade('土', tallTsuchi).passed).toBe(true);
+    });
+
+    it('still tells look-alikes apart', () => {
+      expect(grade('土', tallShi).passed).toBe(false);
+      expect(grade('士', tallTsuchi).passed).toBe(false);
+    });
+
+    it('passes a narrow or flat copy of a kanji whose width is not what sets it apart, but not with a stroke missing', () => {
+      for (const k of fixtureKanji) {
+        for (const [sx, sy] of [[0.85, 1.1], [1.1, 0.85]] as const) {
+          const drawing = stretched(strokesOf(k.character), sx, sy);
+          if (drawing.length < 3 || '日曰'.includes(k.character)) continue;
+          expect(grade(k.character, drawing).passed, `${k.character} ${sx} ${sy}`).toBe(true);
+          expect(grade(k.character, drawing.slice(0, -1)).passed, `${k.character} ${sx} ${sy} short`).toBe(false);
+        }
+      }
+    });
+  });
+
   it('passes strokes drawn backwards and notes them', () => {
     const strokes = strokesOf('時');
     const verdict = grade(

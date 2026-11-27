@@ -14,8 +14,16 @@
   } from 'chart.js';
   import ChartDataLabels from 'chartjs-plugin-datalabels';
   import { FsrsState } from '~/types';
-  import type { CardStatsResponseDto, RetentionResponseDto, ReviewForecast30dDto, AnswerButtonsDto, HourlyReviewDto } from '~/types';
+  import type {
+    CardStatsResponseDto,
+    KanjiCardStatsResponseDto,
+    RetentionResponseDto,
+    ReviewForecast30dDto,
+    AnswerButtonsDto,
+    HourlyReviewDto,
+  } from '~/types';
   import { formatDayMonth, formatWeekdayDayMonth } from '~/utils/dateFormat';
+  import { leechChips } from '~/utils/srsKanjiStats';
 
   ChartJS.register(CategoryScale, LinearScale, BarElement, PointElement, LineElement, ChartTooltip, Legend);
 
@@ -23,34 +31,49 @@
   useHead({ title: 'SRS Stats' });
 
   const { $api } = useNuxtApp();
+  const { cardType, isKanji, cardTypeInfo, cardTypeQuery } = useSrsCardType();
 
   const loadingStats = ref(true);
   const loadingRetention = ref(true);
-  const cardStats = ref<CardStatsResponseDto | null>(null);
+  const cardStats = ref<CardStatsResponseDto | KanjiCardStatsResponseDto | null>(null);
   const retention = ref<RetentionResponseDto | null>(null);
 
-  onMounted(async () => {
+  let statsRequest = 0;
+
+  async function loadStats() {
+    const request = ++statsRequest;
+    loadingStats.value = true;
+    loadingRetention.value = true;
+    cardStats.value = null;
+    retention.value = null;
+    const query = { ...cardTypeQuery.value };
     await Promise.all([
       (async () => {
+        let result: CardStatsResponseDto | KanjiCardStatsResponseDto | null = null;
         try {
-          cardStats.value = await $api<CardStatsResponseDto>('srs/card-stats');
+          result = await $api<CardStatsResponseDto | KanjiCardStatsResponseDto>('srs/card-stats', { query });
         } catch {
-          cardStats.value = null;
-        } finally {
-          loadingStats.value = false;
+          result = null;
         }
+        if (request !== statsRequest) return;
+        cardStats.value = result;
+        loadingStats.value = false;
       })(),
       (async () => {
+        let result: RetentionResponseDto | null = null;
         try {
-          retention.value = await $api<RetentionResponseDto>('srs/retention');
+          result = await $api<RetentionResponseDto>('srs/retention', { query });
         } catch {
-          retention.value = null;
-        } finally {
-          loadingRetention.value = false;
+          result = null;
         }
+        if (request !== statsRequest) return;
+        retention.value = result;
+        loadingRetention.value = false;
       })(),
     ]);
-  });
+  }
+
+  onMounted(loadStats);
 
   // ── Today strip ───────────────────────────────────────────────────────────
   const today = computed(() => retention.value?.today ?? null);
@@ -95,6 +118,8 @@
     if (l.recovered > 0) tiles.push({ key: 'recovered', label: 'Recovered', count: l.recovered, color: 'text-green-600 dark:text-green-300' });
     return tiles;
   });
+
+  const topLeeches = computed(() => leechChips(leeches.value?.top));
 
   // Stacked horizontal bar segments for the active (non-suspended/blacklisted) breakdown.
   const stateBarSegments = computed(() => {
@@ -346,18 +371,29 @@
   const forecast = ref<ReviewForecast30dDto | null>(null);
   const loadingForecast = ref(true);
 
+  let forecastRequest = 0;
+
   async function loadForecast() {
+    const request = ++forecastRequest;
     loadingForecast.value = true;
+    forecast.value = null;
+    let result: ReviewForecast30dDto | null = null;
     try {
-      forecast.value = await $api<ReviewForecast30dDto>('srs/review-forecast-30d', { query: { days: forecastDays.value } });
+      result = await $api<ReviewForecast30dDto>('srs/review-forecast-30d', { query: { days: forecastDays.value, ...cardTypeQuery.value } });
     } catch {
-      forecast.value = null;
-    } finally {
-      loadingForecast.value = false;
+      result = null;
     }
+    if (request !== forecastRequest) return;
+    forecast.value = result;
+    loadingForecast.value = false;
   }
   onMounted(loadForecast);
   watch(forecastDays, loadForecast);
+
+  watch(cardType, () => {
+    loadStats();
+    loadForecast();
+  });
 
   const hasForecast = computed(() => (forecast.value?.days ?? []).some((d) => d.count > 0));
 
@@ -433,7 +469,10 @@
   <div class="container mx-auto p-2 md:p-4">
     <SrsSubNav />
 
-    <h1 class="text-2xl font-bold mb-4">SRS Stats</h1>
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-4 min-h-[2.5rem]">
+      <h1 class="text-xl sm:text-2xl font-bold">SRS Stats</h1>
+      <SrsCardTypeSwitch />
+    </div>
 
     <div class="flex flex-col gap-6">
       <!-- 1. Today strip -->
@@ -483,7 +522,9 @@
             </div>
           </div>
         </template>
-        <div v-else class="py-10 text-center text-sm text-gray-400 dark:text-gray-400">No cards yet.</div>
+        <div v-else class="py-10 text-center text-sm text-gray-400 dark:text-gray-400">
+          {{ cardTypeInfo.copy.noCards }}
+        </div>
       </div>
 
       <!-- 2b. Leeches -->
@@ -499,7 +540,10 @@
           </NuxtLink>
         </div>
         <template v-if="leeches!.active + leeches!.suspended > 0">
-          <p class="text-sm text-gray-500 dark:text-gray-400 mb-3">
+          <p v-if="isKanji" class="text-sm text-gray-500 dark:text-gray-400 mb-3">
+            Kanji that keep lapsing ({{ leeches!.threshold }}+ times). These cost the most review time, consider suspending them.
+          </p>
+          <p v-else class="text-sm text-gray-500 dark:text-gray-400 mb-3">
             Cards that keep lapsing ({{ leeches!.threshold }}+ times). These cost the most review time, consider suspending them or attaching a mnemonic or
             custom meaning.
           </p>
@@ -515,12 +559,12 @@
           </div>
           <div class="flex flex-wrap gap-2">
             <NuxtLink
-              v-for="leech in leeches!.top"
-              :key="`${leech.wordId}-${leech.readingIndex}`"
-              :to="`/vocabulary/${leech.wordId}/${leech.readingIndex}`"
+              v-for="leech in topLeeches"
+              :key="leech.key"
+              :to="leech.to"
               class="flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition-colors text-sm"
             >
-              <span class="font-medium text-gray-800 dark:text-gray-200" lang="ja">{{ leech.wordText }}</span>
+              <span class="font-medium text-gray-800 dark:text-gray-200" lang="ja">{{ leech.text }}</span>
               <span class="text-xs text-amber-700 dark:text-amber-300 tabular-nums">{{ leech.lapses }}</span>
               <span v-if="leech.state === FsrsState.Suspended" class="text-xs text-gray-500 dark:text-gray-400">(suspended)</span>
             </NuxtLink>
@@ -567,10 +611,11 @@
           <template #footer>
             <div>Average retrievability: {{ retrievability.averagePct != null ? `${Math.round(retrievability.averagePct)}%` : '—' }}</div>
             <div>
-              Estimated knowledge: {{ retrievability.estimatedKnowledge }} words
+              Estimated knowledge: {{ retrievability.estimatedKnowledge }} {{ cardTypeInfo.copy.knownUnit }}
               <span v-if="retrievability.masteredCount > 0">(+{{ retrievability.masteredCount }} mastered)</span>
             </div>
-            <div>Counts cards in review and relearning, weighted by today's recall chance, so it runs below your learned-word total.</div>
+            <div v-if="isKanji">Counts cards in review and relearning, weighted by today's recall chance, so it runs below your learned-kanji total.</div>
+            <div v-else>Counts cards in review and relearning, weighted by today's recall chance, so it runs below your learned-word total.</div>
           </template>
         </SrsStatsHistogram>
       </div>
@@ -720,7 +765,7 @@
         <div v-else class="py-10 text-center text-sm text-gray-400 dark:text-gray-400">Not enough data yet.</div>
       </div>
 
-      <LazySrsKnowledgeGrowthPanel hydrate-on-visible />
+      <LazySrsKnowledgeGrowthPanel v-if="!isKanji" hydrate-on-visible />
 
       <!-- 9. Forecast -->
       <div class="rounded-xl border border-surface-200 dark:border-surface-700 bg-surface-0 dark:bg-surface-900 shadow-sm p-4">

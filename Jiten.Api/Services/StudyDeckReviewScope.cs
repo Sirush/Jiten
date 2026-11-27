@@ -2,6 +2,7 @@ using Jiten.Api.Dtos;
 using Jiten.Api.Helpers;
 using Jiten.Core;
 using Jiten.Core.Data;
+using Jiten.Core.Data.FSRS;
 using Jiten.Core.Data.User;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -11,13 +12,13 @@ namespace Jiten.Api.Services;
 /// <summary>Which word keys a user's active study decks cover, for "review from study decks only".</summary>
 public interface IStudyDeckReviewScope
 {
-    Task<List<UserStudyDeck>> LoadActiveStudyDecks(string userId);
+    Task<List<UserStudyDeck>> LoadActiveStudyDecks(string userId, StudySettingsDto settings);
 
     /// <summary>Word keys of the active media, media group and static decks; global-dynamic membership is matched per caller.</summary>
     Task<HashSet<long>> GetStudyDeckBaseKeys(List<UserStudyDeck> activeStudyDecks);
 
-    /// <summary>Base keys plus the global-dynamic matches among <paramref name="cardKeys"/>.</summary>
-    Task<HashSet<long>> BuildDeckReviewFilter(string userId, List<(int WordId, byte ReadingIndex)>? cardKeys = null,
+    /// <summary>Base keys plus every anchor word of the anchor-word kanji decks and the global-dynamic matches among <paramref name="cardKeys"/>.</summary>
+    Task<HashSet<long>> BuildDeckReviewFilter(string userId, StudySettingsDto settings, List<(int WordId, byte ReadingIndex)>? cardKeys = null,
                                               List<UserStudyDeck>? activeStudyDecks = null, HashSet<long>? baseKeys = null);
 
     Task<HashSet<long>> GetFilteredMediaWordKeys(List<UserStudyDeck> mediaStudyDecks);
@@ -43,11 +44,27 @@ public class StudyDeckReviewScope(
     private const int MaxConcurrentDeckQueries = 6;
     private const int MaxHoistedFrequencyKeys = 400_000;
 
-    public Task<List<UserStudyDeck>> LoadActiveStudyDecks(string userId)
-        => userContext.UserStudyDecks
-                      .AsNoTracking()
-                      .Where(sd => sd.UserId == userId && sd.IsActive)
-                      .ToListAsync();
+    /// <summary>"Review from study decks only" limits word reviews to the words of the active study decks; kanji reviews are never filtered.</summary>
+    public static bool ReviewsLimitedToStudyDecks(StudySettingsDto settings, CardType cardType) => cardType switch
+    {
+        CardType.Word => settings.ReviewFrom == StudyReviewFrom.StudyDecksOnly,
+        CardType.Kanji => false,
+        _ => throw new ArgumentOutOfRangeException(nameof(cardType), cardType, "Unknown card type.")
+    };
+
+    /// <summary>Kanji decks stay out of every study surface while kanji study is off; switching it off hides them without deleting them.</summary>
+    public static int RemoveHiddenKanjiDecks(List<UserStudyDeck> decks, StudySettingsDto settings)
+        => settings.KanjiStudyEnabled == true ? 0 : decks.RemoveAll(sd => sd.DeckType == StudyDeckType.KanjiDynamic);
+
+    public async Task<List<UserStudyDeck>> LoadActiveStudyDecks(string userId, StudySettingsDto settings)
+    {
+        var decks = await userContext.UserStudyDecks
+                                     .AsNoTracking()
+                                     .Where(sd => sd.UserId == userId && sd.IsActive)
+                                     .ToListAsync();
+        RemoveHiddenKanjiDecks(decks, settings);
+        return decks;
+    }
 
     public async Task<HashSet<long>> GetStudyDeckBaseKeys(List<UserStudyDeck> activeStudyDecks)
     {
@@ -67,11 +84,12 @@ public class StudyDeckReviewScope(
 
     public async Task<HashSet<long>> BuildDeckReviewFilter(
         string userId,
+        StudySettingsDto settings,
         List<(int WordId, byte ReadingIndex)>? cardKeys = null,
         List<UserStudyDeck>? activeStudyDecks = null,
         HashSet<long>? baseKeys = null)
     {
-        var studyDecks = activeStudyDecks ?? await LoadActiveStudyDecks(userId);
+        var studyDecks = activeStudyDecks ?? await LoadActiveStudyDecks(userId, settings);
         var wordKeys = baseKeys != null ? new HashSet<long>(baseKeys) : await GetStudyDeckBaseKeys(studyDecks);
 
         if (cardKeys != null)

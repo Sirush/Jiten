@@ -19,4 +19,9 @@ public class UserReviewDailyExportDto
 
     [JsonPropertyName("ms")]
     public long TotalDurationMs { get; set; }
+
+    /// <summary>The kanji share of <see cref="ReviewCount"/>; omitted on days without kanji reviews.</summary>
+    [JsonPropertyName("kr")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int KanjiReviewCount { get; set; }
 }

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Jiten.Core.Data.FSRS;
 
 public class FsrsImportResultDto
@@ -11,4 +13,16 @@ public class FsrsImportResultDto
     public int CustomMeaningsImported { get; set; }
     public int CustomMeaningsSkipped { get; set; }
     public List<string> ValidationErrors { get; set; } = [];
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int KanjiCardsImported { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int KanjiCardsUpdated { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int KanjiCardsSkipped { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int KanjiReviewLogsImported { get; set; }
 }

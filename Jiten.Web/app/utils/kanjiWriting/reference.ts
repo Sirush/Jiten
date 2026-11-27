@@ -2,7 +2,7 @@ import type { KanjiStrokes, KanjiStrokeSource, KanjiWritingPrompt } from '~/type
 import { assignRows } from './assignment';
 import type { Stroke } from './geometry';
 import { sampleStrokePath } from './path';
-import { lineTotal } from './strokeDistance';
+import { bestDirection } from './strokeDistance';
 import { WRITING_TOLERANCE } from './tolerance';
 
 export interface WritingReference {
@@ -34,9 +34,7 @@ function modelStrokesOf(strokes: Stroke[], model: Stroke[]): number[] | null {
   if (strokes.length !== model.length) return null;
 
   const limit = WRITING_TOLERANCE.strict.maxStrokeDistance;
-  const costs = strokes.map((stroke) =>
-    model.map((target) => Math.min(lineTotal(stroke, target, WRITING_TOLERANCE.strict, limit), lineTotal(stroke, target, WRITING_TOLERANCE.strict, limit, true)))
-  );
+  const costs = strokes.map((stroke) => model.map((target) => bestDirection(stroke, target, WRITING_TOLERANCE.strict, limit).cost));
   const assigned = assignRows(costs.map((row) => row.map((cost) => Math.min(cost, limit * 2))));
   return assigned.every((j, i) => costs[i]![j]! <= limit) ? assigned : null;
 }
@@ -71,4 +69,16 @@ export function strokeNumberPositions(strokes: KanjiStrokes): { index: number; x
   return strokes.paths
     .map((_, index) => ({ index, x: strokes.numberPositions[index * 2], y: strokes.numberPositions[index * 2 + 1] }))
     .filter((p): p is { index: number; x: number; y: number } => p.x != null && p.y != null);
+}
+
+const NUMBER_HALF_DIGIT_WIDTH = 2.2;
+const NUMBER_HALF_HEIGHT = 2.9;
+
+/** Centre of each stroke number; KanjiVG anchors a number at the baseline-left of an 8-unit glyph. */
+export function strokeNumberCentres(strokes: KanjiStrokes): { index: number; x: number; y: number }[] {
+  return strokeNumberPositions(strokes).map((p) => ({
+    index: p.index,
+    x: p.x + NUMBER_HALF_DIGIT_WIDTH * String(p.index + 1).length,
+    y: p.y - NUMBER_HALF_HEIGHT,
+  }));
 }

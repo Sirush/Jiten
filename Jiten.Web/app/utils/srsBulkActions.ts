@@ -27,7 +27,11 @@ export interface BulkCardInfo {
   lapses?: number;
 }
 
-export const bulkActionEligibility: Record<BulkCardAction, (card: BulkCardInfo) => boolean> = {
+export type BulkEligibility = Pick<BulkCardInfo, 'status' | 'lapses'>;
+
+export type BulkKanjiInfo = BulkEligibility & { character: string };
+
+export const bulkActionEligibility: Record<BulkCardAction, (card: BulkEligibility) => boolean> = {
   'neverForget-add': (c) => c.status !== 'mastered',
   'neverForget-remove': (c) => c.status === 'mastered',
   'suspend-add': (c) => c.status !== 'suspended',

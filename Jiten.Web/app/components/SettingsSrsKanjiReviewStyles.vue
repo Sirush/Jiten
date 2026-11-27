@@ -1,5 +1,5 @@
 <script setup lang="ts">
-  import type { KanjiDrawMode, KanjiReviewStyles } from '~/types';
+  import type { KanjiDrawMode, KanjiDrawPrompt, KanjiReviewStyles } from '~/types';
   import { resolveKanjiReviewStyles } from '~/utils/srsKanjiStyles';
 
   const styles = defineModel<KanjiReviewStyles | undefined>('styles');
@@ -15,21 +15,30 @@
     {
       key: 'reading',
       label: 'Write-in reading',
-      description: 'See the kanji, then type one of its on or kun readings. Okurigana can be left out.',
+      description: 'See the kanji, then type one of its on or kun readings.',
       keywords: 'kanji type',
     },
     {
       key: 'meaning',
       label: 'Write-in meaning',
-      description: 'See the kanji, then type one of its meanings or a key word from one.',
+      description: 'See the kanji, then type one of its meanings.',
       keywords: 'kanji type',
     },
     {
       key: 'draw',
       label: 'Draw the kanji',
-      description: 'See the meanings, readings, and a word with the kanji blanked out, then draw it..',
+      description: 'See a word or a sentence with the kanji blanked out, then draw it.',
       keywords: 'handwriting stroke writing strict permissive',
     },
+  ];
+
+  const drawPromptOptions: { label: string; value: KanjiDrawPrompt; help: string }[] = [
+    {
+      label: 'Sentence',
+      value: 'Sentence',
+      help: 'a sentence with the word in kana.',
+    },
+    { label: 'Word', value: 'Word', help: 'the meanings, readings, and a word with the kanji blanked out.' },
   ];
 
   const drawModeOptions: { label: string; value: KanjiDrawMode; help: string }[] = [
@@ -51,6 +60,19 @@
       inline
     >
       <Checkbox :model-value="resolved[option.key]" :binary="true" :input-id="`kanjiStyle-${option.key}`" @update:model-value="set({ [option.key]: $event })" />
+    </SettingsRow>
+    <SettingsRow label="Drawing prompt" :choices="drawPromptOptions" :choice="resolved.drawPrompt" keywords="kanji draw sentence word example">
+      <SelectButton
+        :model-value="resolved.drawPrompt"
+        :options="drawPromptOptions"
+        option-label="label"
+        option-value="value"
+        :allow-empty="false"
+        :disabled="!resolved.draw"
+        size="small"
+        aria-label="Drawing prompt"
+        @update:model-value="set({ drawPrompt: $event })"
+      />
     </SettingsRow>
     <SettingsRow label="Drawing check" :choices="drawModeOptions" :choice="resolved.drawMode" keywords="kanji draw strict permissive stroke">
       <SelectButton

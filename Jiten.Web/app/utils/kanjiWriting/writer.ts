@@ -1,6 +1,6 @@
 import type { Point, Stroke } from './geometry';
 import { confusableOfAccepted, gradeDrawing, type PermissiveVerdict } from './permissiveMatcher';
-import type { WritingKanji } from './reference';
+import type { ConfusableReference, WritingKanji } from './reference';
 import { boxResult, permissiveOutcome, strictOutcome, type BoxResult } from './session';
 import { StrictAttempt, type StrokeVerdict } from './strictMatcher';
 import type { WritingMode } from './tolerance';
@@ -38,8 +38,10 @@ export interface KanjiWriter {
 
 export const EMPTY_VIEW: WritingView = { acceptedPaths: [], hint: null, freeStrokes: [], ownInk: [], strokeCount: 0 };
 
+const NOTHING_CARRIED: CarriedMistakes = { mistakes: 0, hintsUsed: 0 };
+
 function describeRefusal(verdict: Extract<StrokeVerdict, { accepted: false }>, hintVisible: boolean): string {
-  if (hintVisible) return 'The expected stroke is shown in grey. It starts at the dot.';
+  if (hintVisible) return 'The expected stroke is shown in grey, starting at the dot.';
   switch (verdict.mistake) {
     case 'backwards':
       return 'Wrong direction. Draw this stroke the other way.';
@@ -52,22 +54,30 @@ function describeRefusal(verdict: Extract<StrokeVerdict, { accepted: false }>, h
   }
 }
 
+/** Accepted strokes can still add up to a look-alike, so a finished attempt is checked once more as a whole. */
+export function strictResult(
+  attempt: StrictAttempt,
+  character: string,
+  confusables: ConfusableReference[],
+  carried: CarriedMistakes = NOTHING_CARRIED,
+  revealed: boolean = false
+): BoxResult {
+  const confusable = revealed ? null : confusableOfAccepted(attempt.ink, attempt.shown, confusables);
+  const mistakes = attempt.mistakes + carried.mistakes;
+  const hintsUsed = attempt.hintsUsed + carried.hintsUsed;
+  return boxResult(character, strictOutcome(mistakes, hintsUsed, revealed, confusable), {
+    mistakes,
+    hintsUsed,
+    revealed,
+    alternative: revealed ? null : attempt.alternative,
+    confusable,
+    ink: [...attempt.ink],
+  });
+}
+
 function strictWriter(kanji: WritingKanji, carried: CarriedMistakes): KanjiWriter {
   const attempt = new StrictAttempt(kanji.references);
-
-  const result = (revealed: boolean): BoxResult => {
-    const confusable = revealed ? null : confusableOfAccepted(attempt.ink, attempt.shown, kanji.confusables);
-    const mistakes = attempt.mistakes + carried.mistakes;
-    const hintsUsed = attempt.hintsUsed + carried.hintsUsed;
-    return boxResult(kanji.prompt.character, strictOutcome(mistakes, hintsUsed, revealed, confusable), {
-      mistakes,
-      hintsUsed,
-      revealed,
-      alternative: revealed ? null : attempt.alternative,
-      confusable,
-      ink: [...attempt.ink],
-    });
-  };
+  const result = (revealed: boolean) => strictResult(attempt, kanji.prompt.character, kanji.confusables, carried, revealed);
 
   return {
     submit(stroke) {
@@ -137,6 +147,6 @@ function permissiveWriter(kanji: WritingKanji): KanjiWriter {
   };
 }
 
-export function createWriter(mode: WritingMode, kanji: WritingKanji, carried: CarriedMistakes = { mistakes: 0, hintsUsed: 0 }): KanjiWriter {
+export function createWriter(mode: WritingMode, kanji: WritingKanji, carried: CarriedMistakes = NOTHING_CARRIED): KanjiWriter {
   return mode === 'strict' ? strictWriter(kanji, carried) : permissiveWriter(kanji);
 }

@@ -1,12 +1,20 @@
 namespace Jiten.Core.Data.FSRS;
 
 /// <summary>A card that was removed from the collection, with its schedule and packed review history.</summary>
-public class FsrsCardArchive
+public class FsrsCardArchive : ICardIdentity
 {
     public long ArchiveId { get; set; }
     public string UserId { get; set; } = default!;
-    public int WordId { get; set; }
+
+    string ICardIdentity.RowLabel => $"Archive {ArchiveId}";
+
+    public CardType CardType { get; set; }
+    /// <summary>Null on kanji cards.</summary>
+    public int? WordId { get; set; }
+    /// <summary>0 on kanji cards.</summary>
     public byte ReadingIndex { get; set; }
+    /// <summary>Null on word cards.</summary>
+    public string? KanjiCharacter { get; set; }
 
     public DateTime ArchivedAt { get; set; }
     public CardArchiveReason Reason { get; set; }

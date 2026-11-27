@@ -37,6 +37,13 @@ export interface WritingTolerance {
   /** Bounds on how much the strokes drawn so far may rescale the next one. */
   minFitScale: number;
   maxFitScale: number;
+  /** Pull towards leaving a finished drawing as it is, as a share of its spread. */
+  refitRidge: number;
+  /** Most a finished drawing may be widened or narrowed, per axis, to fit the model. */
+  refitMaxScale: number;
+  refitMaxShear: number;
+  /** Shear allowed per paired stroke beyond the first: three strokes say less about the slant of a kanji than ten. */
+  refitShearPerStroke: number;
 }
 
 export type WritingMode = 'strict' | 'permissive';
@@ -62,9 +69,13 @@ const strict: WritingTolerance = {
   orderNoteCost: 0.5,
   minFitScale: 0.6,
   maxFitScale: 1.7,
+  refitRidge: 0.05,
+  refitMaxScale: 1.45,
+  refitMaxShear: 0.3,
+  refitShearPerStroke: 0.05,
 };
 
 export const WRITING_TOLERANCE: Record<WritingMode, WritingTolerance> = {
   strict,
-  permissive: { ...strict, lengthWeight: 55, maxStrokeDistance: 34, tapMaxDistance: 16 },
+  permissive: { ...strict, lengthWeight: 55, lengthSlack: 15, maxStrokeDistance: 32, tapMaxDistance: 16 },
 };

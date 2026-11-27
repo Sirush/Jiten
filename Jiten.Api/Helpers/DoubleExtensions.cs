@@ -6,4 +6,6 @@ public static class DoubleExtensions
     {
         return double.IsNaN(value) ? 0 : value;
     }
+
+    public static double? FiniteOrNull(this double? value) => value is { } v && double.IsFinite(v) ? v : null;
 }

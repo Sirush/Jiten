@@ -1,7 +1,6 @@
 <script setup lang="ts">
   import type { KanjiWritingPrompt, KanjiWritingSentence } from '~/types';
   import type { Stroke } from '~/utils/kanjiWriting/geometry';
-  import { sentenceParts } from '~/utils/kanjiWriting/sentences';
   import { wordSegments, type WritingItem } from '~/utils/kanjiWriting/session';
 
   const props = defineProps<{
@@ -22,7 +21,6 @@
   const emit = defineEmits<{ reroll: []; reopen: [box: number] }>();
 
   const segments = computed(() => wordSegments(props.item));
-  const parts = computed(() => (props.sentence ? sentenceParts(props.sentence, props.answerShown) : null));
   const boxLabel = (box: number) => (props.answerShown ? props.item.boxes[box]!.character : box === props.activeBox ? 'Kanji to write now' : 'Kanji to write');
   const canReopen = (box: number) => !!props.inks[box] && box !== props.activeBox;
 </script>
@@ -30,37 +28,17 @@
 <template>
   <div class="flex flex-col items-center gap-1 text-center">
     <template v-if="item.word">
-      <div v-if="parts" class="mb-1 flex w-full items-start justify-center gap-1">
-        <p class="m-0 py-1 text-base leading-snug text-surface-800 sm:text-lg dark:text-surface-100" lang="ja">
-          {{ parts.before
-          }}<mark
-            class="rounded px-0.5"
-            :class="
-              answerShown
-                ? 'bg-transparent font-medium text-primary-600 dark:text-primary-400'
-                : 'bg-primary-100 text-surface-900 dark:bg-primary-900 dark:text-surface-0'
-            "
-            >{{ parts.word }}</mark
-          >{{ parts.after }}
-        </p>
-        <Tooltip v-if="canReroll" content="Show another sentence">
-          <Button
-            icon="pi pi-refresh"
-            severity="secondary"
-            text
-            rounded
-            size="small"
-            class="shrink-0 max-sm:min-h-11 max-sm:min-w-11"
-            :class="{ invisible: answerShown }"
-            :disabled="answerShown"
-            :loading="rerolling"
-            aria-label="Show another sentence"
-            @click="emit('reroll')"
-          />
-        </Tooltip>
-      </div>
+      <KanjiPracticeSentenceRow
+        v-if="sentence"
+        class="mb-1 items-start"
+        :sentence="sentence"
+        :answer-shown="answerShown"
+        :can-reroll="canReroll"
+        :rerolling="rerolling"
+        @reroll="emit('reroll')"
+      />
 
-      <p class="m-0 flex flex-wrap items-center justify-center font-medium leading-tight" :class="parts ? 'text-3xl' : 'text-4xl'" lang="ja">
+      <p class="m-0 flex flex-wrap items-center justify-center font-medium leading-tight" :class="sentence ? 'text-3xl' : 'text-4xl'" lang="ja">
         <template v-for="(segment, i) in segments" :key="i">
           <span v-if="'text' in segment">{{ segment.text }}</span>
           <span v-else-if="answerShown" class="text-primary-600 dark:text-primary-400">{{ item.boxes[segment.box]!.character }}</span>
@@ -82,7 +60,7 @@
         <span v-if="answerShown" class="mr-2 text-4xl text-primary-600 dark:text-primary-400 align-middle" lang="ja">{{ prompt.character }}</span>
         <span class="align-middle">{{ prompt.meanings.join(', ') || 'No meaning listed' }}</span>
       </p>
-      <KanjiPracticeReadings :prompt="prompt" class="flex flex-wrap justify-center gap-x-4 gap-y-0.5" />
+      <KanjiPracticeReadings :prompt="prompt" :max="4" class="flex flex-wrap justify-center gap-x-4 gap-y-0.5" />
     </template>
 
     <ol v-if="thumbnails && item.boxes.length > 1 && !answerShown" class="m-0 mt-1 flex list-none gap-1.5 p-0" aria-label="Kanji of this word">

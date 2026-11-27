@@ -1,18 +1,32 @@
 using System.Text.Json.Serialization;
 using Jiten.Core.Data;
 using Jiten.Core.Data.FSRS;
+using Jiten.Core.Data.User;
 
 namespace Jiten.Api.Dtos;
 
 public class StudyBatchResponse
 {
     public string SessionId { get; set; } = "";
-    public List<StudyCardDto> Cards { get; set; } = new();
+    /// <summary>Each item is a <see cref="StudyCardDto"/> or, in kanji and interleaved sessions, a <see cref="StudyKanjiCardDto"/>, told apart by its cardType (absent on word items).</summary>
+    public List<object> Cards { get; set; } = new();
     public int NewCardsRemaining { get; set; }
     public int ReviewsRemaining { get; set; }
     public int NewCardsToday { get; set; }
     public int ReviewsToday { get; set; }
     public DateTime ServerTime { get; set; }
+
+    /// <summary>The mode the batch was built for; absent on word sessions.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public StudySessionMode Mode { get; set; }
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<StudySessionMode>))]
+public enum StudySessionMode
+{
+    Words = 0,
+    Kanji = 1,
+    Interleaved = 2,
 }
 
 public class StudyCardDto
@@ -228,5 +242,37 @@ public class StudyDeckDto
 
     /// <summary>Up to three covers of the group's decks, front cover first.</summary>
     public List<string>? GroupCoverNames { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KanjiDeckOrder? KanjiOrder { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KanjiDeckSource? KanjiSource { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public short? KanjiRangeFrom { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public short? KanjiRangeTo { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? KanjiIncludeRare { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<int>? KanjiSourceDeckIds { get; set; }
+
+    /// <summary>The media decks of <see cref="KanjiSourceDeckIds"/> that still exist.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<KanjiSourceDeckDto>? KanjiSourceDecks { get; set; }
+}
+
+public class KanjiSourceDeckDto
+{
+    public int DeckId { get; set; }
+    public string OriginalTitle { get; set; } = "";
+    public string? RomajiTitle { get; set; }
+    public string? EnglishTitle { get; set; }
+    public string? CoverName { get; set; }
+    public int MediaType { get; set; }
 }
 

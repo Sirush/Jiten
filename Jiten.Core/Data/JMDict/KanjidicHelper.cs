@@ -35,8 +35,29 @@ public static class KanjidicHelper
         }
 
         Console.WriteLine("Kanji import complete.");
+        await ApplyJlptLevels(contextFactory);
         await KanjiOrderCalculator.Run(contextFactory);
         return true;
+    }
+
+    /// <summary>Sets every kanji's JlptLevel to its modern level from the JLPT scale list, null for kanji outside it; KANJIDIC2's own field is the obsolete four-level scale.</summary>
+    public static async Task ApplyJlptLevels(IDbContextFactory<JitenDbContext> contextFactory)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync();
+        await using var transaction = await context.Database.BeginTransactionAsync();
+
+        var cleared = await context.Kanjis.ExecuteUpdateAsync(s => s.SetProperty(k => k.JlptLevel, (short?)null));
+        var set = 0;
+        foreach (var level in KanjiScaleGroups.JlptLevels().GroupBy(l => l.Value, l => l.Key))
+        {
+            var characters = level.ToList();
+            var value = level.Key;
+            set += await context.Kanjis.Where(k => characters.Contains(k.Character))
+                                .ExecuteUpdateAsync(s => s.SetProperty(k => k.JlptLevel, (short?)value));
+        }
+
+        await transaction.CommitAsync();
+        Console.WriteLine($"Set the JLPT level of {set} of {cleared} kanji.");
     }
 
     /// <summary>
@@ -398,13 +419,6 @@ public static class KanjidicHelper
                         }
                         break;
 
-                    case "jlpt":
-                        var jlptStr = await reader.ReadElementContentAsStringAsync();
-                        if (short.TryParse(jlptStr, out short jlpt))
-                        {
-                            kanji.JlptLevel = jlpt;
-                        }
-                        break;
                 }
             }
 

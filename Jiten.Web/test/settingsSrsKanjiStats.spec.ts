@@ -11,7 +11,7 @@ describe('leechChips', () => {
     const [chip] = leechChips([{ character: '憂', lapses: 7, state: 1 }]);
     expect(chip?.to).toBe(`/kanji/${encodeURIComponent('憂')}`);
     expect(chip?.text).toBe('憂');
-    expect(chip?.key).toBe('k-憂');
+    expect(chip?.key).toBe('k:憂');
   });
 
   it('returns nothing without leeches', () => {

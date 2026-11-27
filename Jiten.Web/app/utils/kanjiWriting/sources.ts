@@ -1,45 +1,13 @@
 import { kanjiScaleGroups, type KanjiScale } from '~/data/kanjiGroupings';
-import { parseKanjiList, type PracticeMode, type PracticeOrder, type PromptKind } from './session';
+import type { KanjiPracticeSetup, PracticeSource } from './practiceSetup';
+import { parseKanjiList } from './session';
 
-export type PracticeSource = KanjiScale | 'known' | 'custom' | 'words' | 'deck';
+export { DEFAULT_KANJI_PRACTICE_SETUP, type KanjiPracticeSetup, type PracticeSource } from './practiceSetup';
+
 type ListedScale = Exclude<KanjiScale, 'grade'>;
-
-export interface KanjiPracticeSetup {
-  source: PracticeSource;
-  /** Group name inside the chosen scale, or the grade number as text. */
-  group: string;
-  groupTo: string;
-  customText: string;
-  deckId: number | null;
-  includeUnknown: boolean;
-  count: number;
-  order: PracticeOrder;
-  promptKind: PromptKind;
-  mode: PracticeMode;
-  learnFirst: boolean;
-  /** Keeps the learner's own ink visible under the model strokes while writing. */
-  showInk: boolean;
-  showPreview: boolean;
-}
 
 export const MAX_SET_COUNT = 9999;
 const GRADES = ['1', '2', '3', '4', '5', '6'];
-
-export const DEFAULT_KANJI_PRACTICE_SETUP: KanjiPracticeSetup = {
-  source: 'jlpt',
-  group: 'N5',
-  groupTo: 'N5',
-  customText: '',
-  deckId: null,
-  includeUnknown: false,
-  count: 10,
-  order: 'random',
-  promptKind: 'sentence',
-  mode: 'strict',
-  learnFirst: false,
-  showInk: false,
-  showPreview: false,
-};
 
 export const practiceSourceOptions: { label: string; value: PracticeSource; signedInOnly?: boolean }[] = [
   { label: 'JLPT', value: 'jlpt' },
@@ -78,7 +46,7 @@ export function practiceGroupOptions(source: PracticeSource): { label: string; v
 }
 
 /** Group values from `group` to `groupTo` inclusive; `group` alone when `groupTo` does not come after it. */
-export function practiceGroupRange(setup: KanjiPracticeSetup): string[] {
+export function practiceGroupRange(setup: Pick<KanjiPracticeSetup, 'source' | 'group' | 'groupTo'>): string[] {
   const values = practiceGroupOptions(setup.source).map((o) => o.value);
   const from = values.indexOf(setup.group);
   if (from < 0) return [];
@@ -86,7 +54,7 @@ export function practiceGroupRange(setup: KanjiPracticeSetup): string[] {
 }
 
 /** The kanji of a source that needs no request; null when the list lives on the server. */
-export function localSourceCharacters(setup: KanjiPracticeSetup): string[] | null {
+export function localSourceCharacters(setup: Pick<KanjiPracticeSetup, 'source' | 'group' | 'groupTo' | 'customText'>): string[] | null {
   if (setup.source === 'custom') return parseKanjiList(setup.customText);
   if (!isListedScale(setup.source)) return null;
   const range = new Set(practiceGroupRange(setup));

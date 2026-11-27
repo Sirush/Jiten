@@ -103,6 +103,10 @@ export interface StudyKeyboardCallbacks {
   onContinueBatch: () => void;
   onEndSession: () => void;
   suggestedRating?: () => FsrsRating | null | undefined;
+  /** Reveals the card; defaults to a plain flip. */
+  onReveal?: () => void;
+  /** Returns true when the key is taken by the card on screen and must not reach the study keys. */
+  onCardKey?: (e: KeyboardEvent) => boolean;
 }
 
 const RATINGS_4 = [FsrsRating.Again, FsrsRating.Hard, FsrsRating.Good, FsrsRating.Easy];
@@ -183,6 +187,8 @@ export function useStudyKeyboard(callbacks: StudyKeyboardCallbacks) {
       return;
     }
 
+    if (!isMouse(e) && callbacks.onCardKey?.(e)) return;
+
     if (key === 'Escape') {
       flashKey(kb.wrapUp);
       callbacks.onWrapUp();
@@ -203,7 +209,8 @@ export function useStudyKeyboard(callbacks: StudyKeyboardCallbacks) {
       e.preventDefault();
       if (!store.isFlipped) {
         flashKey(kb.flipCard);
-        store.revealCard();
+        if (callbacks.onReveal) callbacks.onReveal();
+        else store.revealCard();
         revealedAt = e.timeStamp;
       } else if (e.timeStamp - revealedAt >= REVEAL_DWELL_MS) {
         const suggested = callbacks.suggestedRating?.();

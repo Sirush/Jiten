@@ -1,11 +1,12 @@
-import { boundingBox, centroid, scaleAbout, strokeLength, translate, type Stroke } from './geometry';
+import { boundingBox, centroid, scaleAbout, translate, type Stroke } from './geometry';
+import { inkLength } from './strokeDistance';
 
 /** A bounding box says nothing reliable about the size of 一 or 乙, so shorter drawings are sized by how much ink they hold. */
 const MIN_STROKES_FOR_BOX = 3;
 const MIN_INK_SCALE = 0.5;
 const MAX_INK_SCALE = 2;
 
-const inkLength = (strokes: Stroke[]) => strokes.reduce((sum, stroke) => sum + strokeLength(stroke), 0);
+const totalInk = (strokes: Stroke[]) => strokes.reduce((sum, stroke) => sum + inkLength(stroke), 0);
 
 /** Fits the drawing as a whole, never stroke by stroke: where each stroke sits is what tells 土 from 士. */
 export function normaliseDrawing(drawing: Stroke[], reference: Stroke[]): Stroke[] {
@@ -14,8 +15,8 @@ export function normaliseDrawing(drawing: Stroke[], reference: Stroke[]): Stroke
   if (drawing.length < MIN_STROKES_FOR_BOX) {
     const from = centroid(drawing);
     const to = centroid(reference);
-    const ink = inkLength(drawing);
-    const factor = ink === 0 ? 1 : Math.min(MAX_INK_SCALE, Math.max(MIN_INK_SCALE, inkLength(reference) / ink));
+    const ink = totalInk(drawing);
+    const factor = ink === 0 ? 1 : Math.min(MAX_INK_SCALE, Math.max(MIN_INK_SCALE, totalInk(reference) / ink));
     return drawing.map((s) => translate(scaleAbout(s, from, factor), to.x - from.x, to.y - from.y));
   }
 

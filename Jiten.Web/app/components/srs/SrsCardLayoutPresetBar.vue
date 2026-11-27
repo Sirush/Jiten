@@ -6,7 +6,7 @@
   import { BUILT_IN_PRESETS, decodeLayoutShareCode, encodeLayoutShareCode, instantiatePreset, type DecodedShareLayout } from '~/utils/cardLayoutPresets';
   import { cardBlockRegistry } from '~/components/srs/card-blocks/cardBlockRegistry';
 
-  const props = defineProps<{ settings: StudySettingsDto }>();
+  const props = defineProps<{ settings: StudySettingsDto; compact?: boolean }>();
   const layout = defineModel<CardLayout | null | undefined>('layout');
   const presets = defineModel<CardLayoutPreset[] | undefined>('presets');
 
@@ -195,7 +195,8 @@
         option-label="label"
         option-group-label="label"
         option-group-children="items"
-        placeholder="Load a preset…"
+        placeholder="Load a preset"
+        aria-label="Card layout preset"
         class="w-full sm:w-56"
         @change="onSelectPreset($event.value)"
       >
@@ -218,10 +219,10 @@
         </template>
       </Select>
 
-      <Button type="button" size="small" severity="secondary" outlined icon="pi pi-save" label="Save as…" @click="openSaveDialog" />
+      <Button v-if="!compact" type="button" size="small" severity="secondary" outlined icon="pi pi-save" label="Save as…" @click="openSaveDialog" />
       <Button type="button" size="small" severity="secondary" outlined icon="pi pi-replay" label="Reset" @click="resetToDefault" />
-      <Button type="button" size="small" severity="secondary" outlined icon="pi pi-share-alt" label="Share" @click="openShareDialog" />
-      <Button type="button" size="small" severity="secondary" outlined icon="pi pi-download" label="Import" @click="openImportDialog" />
+      <Button v-if="!compact" type="button" size="small" severity="secondary" outlined icon="pi pi-share-alt" label="Share" @click="openShareDialog" />
+      <Button v-if="!compact" type="button" size="small" severity="secondary" outlined icon="pi pi-download" label="Import" @click="openImportDialog" />
     </div>
 
     <Dialog v-model:visible="saveDialog" modal header="Save layout preset" :style="{ width: '22rem' }" :dismissable-mask="true">

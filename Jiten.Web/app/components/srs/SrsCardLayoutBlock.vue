@@ -112,7 +112,7 @@
     <Popover ref="menu" :pt="{ content: { class: 'p-2' } }">
       <div class="flex w-64 flex-col gap-2">
         <div>
-          <p class="mb-1 text-xs font-semibold uppercase tracking-wide text-surface-400">Move</p>
+          <p class="mb-1 text-xs font-semibold text-surface-500 dark:text-surface-400">Move</p>
           <div class="grid grid-cols-2 gap-1">
             <button
               type="button"
@@ -144,7 +144,7 @@
         </div>
 
         <div v-if="schema.length" class="border-t border-surface-200 pt-2 dark:border-surface-700">
-          <p class="mb-1 text-xs font-semibold uppercase tracking-wide text-surface-400">Options</p>
+          <p class="mb-1 text-xs font-semibold text-surface-500 dark:text-surface-400">Options</p>
           <div class="flex flex-col gap-2">
             <div v-for="control in schema" :key="control.key" class="flex items-center justify-between gap-2">
               <label class="shrink-0 text-xs">{{ control.label }}</label>

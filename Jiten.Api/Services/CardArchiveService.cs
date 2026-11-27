@@ -65,13 +65,15 @@ public static class CardArchiveService
         CardArchiveReason reason, Func<FsrsCard, byte?>? coveringIndex)
     {
         var archivedAt = DateTime.UtcNow;
-        var existing = await LoadExistingAsync(ctx, userId, entries.Select(e => (e.Card.WordId, e.Card.ReadingIndex)));
+        var existing = await LoadExistingAsync(ctx, userId, entries.Select(e => CardKey.Of(e.Card)));
 
         foreach (var (card, logs) in entries)
         {
+            var key = CardKey.Of(card);
+
             // The unique key permits only one row per form, so a re-archived form unions its history into the
             // row already there rather than starting a second one.
-            if (existing.TryGetValue((card.WordId, card.ReadingIndex), out var row))
+            if (existing.TryGetValue(key, out var row))
                 MergeInto(row, logs, 0);
             else
             {
@@ -79,15 +81,17 @@ public static class CardArchiveService
                 row = new FsrsCardArchive
                       {
                           UserId = userId,
+                          CardType = card.CardType,
                           WordId = card.WordId,
                           ReadingIndex = card.ReadingIndex,
+                          KanjiCharacter = card.KanjiCharacter,
                           ReviewCount = packed.ReviewCount,
                           FirstReview = packed.FirstReview,
                           HistoryTruncated = packed.Truncated,
                           Logs = packed.Logs
                       };
                 await ctx.FsrsCardArchives.AddAsync(row);
-                existing[(card.WordId, card.ReadingIndex)] = row;
+                existing[key] = row;
             }
 
             row.ArchivedAt = archivedAt;
@@ -191,11 +195,15 @@ public static class CardArchiveService
     /// <summary>
     /// Every archived review for a user, each carrying a negative pseudo-card id derived from its archive row.
     /// </summary>
-    public static async Task<List<ArchivedReview>> LoadArchivedReviewsAsync(UserDbContext ctx, string userId)
+    /// <param name="cardType">Null reads every card type.</param>
+    public static async Task<List<ArchivedReview>> LoadArchivedReviewsAsync(UserDbContext ctx, string userId, CardType? cardType)
     {
-        var rows = await ctx.FsrsCardArchives
-                            .AsNoTracking()
-                            .Where(a => a.UserId == userId && a.ReviewCount > 0 && a.Logs != null && a.FirstReview != null)
+        var archives = ctx.FsrsCardArchives.AsNoTracking().Where(a => a.UserId == userId);
+        if (cardType is { } type)
+            archives = archives.Where(a => a.CardType == type);
+
+        var rows = await archives
+                            .Where(a => a.ReviewCount > 0 && a.Logs != null && a.FirstReview != null)
                             .Select(a => new { a.ArchiveId, a.FirstReview, a.Logs })
                             .ToListAsync();
 
@@ -214,16 +222,19 @@ public static class CardArchiveService
     /// <summary>
     /// A user's whole grading history
     /// </summary>
-    public static async Task<List<UserReview>> LoadAllReviewsAsync(UserDbContext ctx, string userId)
+    /// <param name="cardType">Null reads every card type, as streaks and the heatmap do; parameter fits and per-type figures pass their type.</param>
+    public static async Task<List<UserReview>> LoadAllReviewsAsync(UserDbContext ctx, string userId, CardType? cardType)
     {
-        var live = await ctx.FsrsReviewLogs
-                            .AsNoTracking()
-                            .Where(l => l.Card.UserId == userId
-                                        && l.Rating >= FsrsRating.Again && l.Rating <= FsrsRating.Easy)
+        var logs = ctx.FsrsReviewLogs.AsNoTracking().Where(l => l.Card.UserId == userId);
+        if (cardType is { } type)
+            logs = logs.Where(l => l.Card.CardType == type);
+
+        var live = await logs
+                            .Where(l => l.Rating >= FsrsRating.Again && l.Rating <= FsrsRating.Easy)
                             .Select(l => new { l.CardId, l.ReviewDateTime, l.Rating, l.ReviewDuration, l.State })
                             .ToListAsync();
 
-        var archived = await LoadArchivedReviewsAsync(ctx, userId);
+        var archived = await LoadArchivedReviewsAsync(ctx, userId, cardType);
 
         var all = new List<UserReview>(live.Count + archived.Count);
         foreach (var l in live)
@@ -253,7 +264,7 @@ public static class CardArchiveService
         foreach (var utc in dates)
             result.Add(ReviewRollupHelper.LocalDateOf(utc, timezone));
 
-        foreach (var review in await LoadArchivedReviewsAsync(ctx, userId))
+        foreach (var review in await LoadArchivedReviewsAsync(ctx, userId, null))
             result.Add(ReviewRollupHelper.LocalDateOf(review.ReviewUtc, timezone));
 
         return result;
@@ -270,9 +281,9 @@ public static class CardArchiveService
         if (cards.Count == 0)
             return 0;
 
-        var byKey = new Dictionary<(int WordId, byte ReadingIndex), FsrsCard>();
+        var byKey = new Dictionary<CardKey, FsrsCard>();
         foreach (var card in cards)
-            byKey.TryAdd((card.WordId, card.ReadingIndex), card);
+            byKey.TryAdd(CardKey.Of(card), card);
         var rows = await LoadExistingAsync(ctx, userId, byKey.Keys);
 
         var changed = 0;
@@ -327,27 +338,43 @@ public static class CardArchiveService
         }
     }
 
-    private static async Task<Dictionary<(int WordId, byte ReadingIndex), FsrsCardArchive>> LoadExistingAsync(
-        UserDbContext ctx, string userId, IEnumerable<(int WordId, byte ReadingIndex)> keys)
+    /// <summary>Tracked archive rows for the keys, including rows added earlier in this unit of work and not saved yet.</summary>
+    public static async Task<Dictionary<CardKey, FsrsCardArchive>> LoadExistingAsync(
+        UserDbContext ctx, string userId, IEnumerable<CardKey> keys)
     {
         var keySet = keys.ToHashSet();
+        var result = new Dictionary<CardKey, FsrsCardArchive>();
         if (keySet.Count == 0)
-            return new Dictionary<(int, byte), FsrsCardArchive>();
+            return result;
 
-        var wordIds = keySet.Select(k => k.WordId).Distinct().ToList();
-        var rows = await ctx.FsrsCardArchives
-                            .Where(a => a.UserId == userId && wordIds.Contains(a.WordId))
-                            .ToListAsync();
+        var wordIds = keySet.Where(k => k.Type == CardType.Word).Select(k => k.WordId).Distinct().ToList();
+        if (wordIds.Count > 0)
+        {
+            var rows = await ctx.WordCardArchives
+                                .Where(a => a.UserId == userId && wordIds.Contains(a.WordId!.Value))
+                                .ToListAsync();
 
-        var result = rows.Where(a => keySet.Contains((a.WordId, a.ReadingIndex)))
-                         .ToDictionary(a => (a.WordId, a.ReadingIndex));
+            foreach (var row in rows.Where(a => keySet.Contains(CardKey.Of(a))))
+                result[CardKey.Of(row)] = row;
+        }
+
+        var characters = keySet.Where(k => k.Type == CardType.Kanji).Select(k => k.KanjiCharacter).Distinct().ToList();
+        if (characters.Count > 0)
+        {
+            var rows = await ctx.KanjiCardArchives
+                                .Where(a => a.UserId == userId && characters.Contains(a.KanjiCharacter!))
+                                .ToListAsync();
+
+            foreach (var row in rows)
+                result[CardKey.Of(row)] = row;
+        }
 
         // Rows added earlier in the same unit of work are not in the database yet; missing them here would
         // produce a second row for the form and violate the unique index at save time.
         foreach (var local in ctx.FsrsCardArchives.Local)
-            if (local.UserId == userId && keySet.Contains((local.WordId, local.ReadingIndex))
-                && ctx.Entry(local).State == EntityState.Added)
-                result.TryAdd((local.WordId, local.ReadingIndex), local);
+            if (local.UserId == userId && ctx.Entry(local).State == EntityState.Added
+                && (local.CardType == CardType.Kanji || local.WordId != null) && keySet.Contains(CardKey.Of(local)))
+                result.TryAdd(CardKey.Of(local), local);
 
         return result;
     }

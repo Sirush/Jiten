@@ -151,26 +151,3 @@ export function dropTremor(points: Stroke, minGap = 0.5): Stroke {
   kept.push(last);
   return kept;
 }
-
-function distanceToSegment(point: Point, a: Point, b: Point): number {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const lengthSquared = dx * dx + dy * dy;
-  if (lengthSquared === 0) return distance(point, a);
-
-  const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSquared));
-  const px = point.x - (a.x + dx * t);
-  const py = point.y - (a.y + dy * t);
-  return Math.sqrt(px * px + py * py);
-}
-
-export function distanceToStroke(point: Point, stroke: Stroke): number {
-  if (stroke.length === 1) return distance(point, stroke[0]!);
-
-  let nearest = Infinity;
-  for (let i = 1; i < stroke.length; i++) {
-    const d = distanceToSegment(point, stroke[i - 1]!, stroke[i]!);
-    if (d < nearest) nearest = d;
-  }
-  return nearest;
-}

@@ -1,4 +1,5 @@
-import { resample, type Point, type Stroke } from './geometry';
+import type { Point, Stroke } from './geometry';
+import { samplesOf } from './strokeDistance';
 import { WRITING_TOLERANCE } from './tolerance';
 
 interface DrawingFit {
@@ -7,32 +8,41 @@ interface DrawingFit {
   to: Point;
 }
 
+function meanOf(samples: Float64Array[]): Point {
+  let x = 0;
+  let y = 0;
+  let count = 0;
+  for (const xy of samples) {
+    for (let i = 0; i < xy.length; i += 2) {
+      x += xy[i]!;
+      y += xy[i + 1]!;
+    }
+    count += xy.length / 2;
+  }
+  return { x: x / count, y: y / count };
+}
+
 /** Least-squares translation and uniform scale taking the strokes drawn so far onto the reference strokes they matched. */
 export function fitDrawing(drawn: Stroke[], reference: Stroke[]): DrawingFit | null {
   const count = Math.min(drawn.length, reference.length);
   if (count === 0) return null;
 
-  const from: Point[] = [];
-  const to: Point[] = [];
-  for (let i = 0; i < count; i++) {
-    from.push(...resample(drawn[i]!));
-    to.push(...resample(reference[i]!));
-  }
-
-  const mean = (points: Point[]): Point => ({
-    x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
-    y: points.reduce((sum, p) => sum + p.y, 0) / points.length,
-  });
-  const fromMean = mean(from);
-  const toMean = mean(to);
+  const from = drawn.slice(0, count).map(samplesOf);
+  const to = reference.slice(0, count).map(samplesOf);
+  const fromMean = meanOf(from);
+  const toMean = meanOf(to);
 
   let cross = 0;
   let spread = 0;
-  for (let i = 0; i < from.length; i++) {
-    const fx = from[i]!.x - fromMean.x;
-    const fy = from[i]!.y - fromMean.y;
-    cross += fx * (to[i]!.x - toMean.x) + fy * (to[i]!.y - toMean.y);
-    spread += fx * fx + fy * fy;
+  for (let k = 0; k < count; k++) {
+    const a = from[k]!;
+    const b = to[k]!;
+    for (let i = 0; i < a.length; i += 2) {
+      const fx = a[i]! - fromMean.x;
+      const fy = a[i + 1]! - fromMean.y;
+      cross += fx * (b[i]! - toMean.x) + fy * (b[i + 1]! - toMean.y);
+      spread += fx * fx + fy * fy;
+    }
   }
 
   const scale = spread < 1e-6 ? 1 : Math.min(WRITING_TOLERANCE.strict.maxFitScale, Math.max(WRITING_TOLERANCE.strict.minFitScale, cross / spread));

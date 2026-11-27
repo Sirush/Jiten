@@ -3,7 +3,7 @@
   import { useToast } from 'primevue/usetoast';
   import { hasKeybindConflict } from '~/utils/studyKeybindEntries';
 
-  const props = defineProps<{ inline?: boolean }>();
+  const props = defineProps<{ inline?: boolean; kanjiFirst?: boolean }>();
   const emit = defineEmits<{ ready: [] }>();
 
   const srsStore = useSrsStore();
@@ -24,7 +24,10 @@
     /** The hydration mutations must flush through the form watcher before loaded arms autosave. */
     await nextTick();
     loaded.value = true;
-    nextTick(() => emit('ready'));
+    nextTick(() => {
+      emit('ready');
+      if (props.kanjiFirst) document.getElementById('study-settings-kanji')?.scrollIntoView({ block: 'start' });
+    });
   });
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -40,7 +43,6 @@
         keybinds: { ...form.keybinds },
         timedReview: { ...form.timedReview },
         writeInReview: { ...form.writeInReview },
-        sessionMode: srsStore.studySettings.sessionMode,
       });
       saveState.value = 'saved';
       clearTimeout(savedClearTimer);
@@ -130,16 +132,17 @@
         <SettingsSrsDaily />
         <SettingsSrsReviewStyles />
         <SettingsSrsLearningSteps />
+        <SettingsSrsEasyDays />
+        <SettingsSrsLeeches />
       </SettingsGroup>
       <SettingsGroup id="srs-cards" title="Cards"><SettingsSrsCards /></SettingsGroup>
       <SettingsGroup id="srs-audio" title="Audio"><SettingsSrsAudio /></SettingsGroup>
       <SettingsGroup id="srs-study-screen" title="Study Screen"><SettingsSrsStudyScreen /></SettingsGroup>
-      <SettingsGroup id="srs-scheduling" title="Scheduling">
-        <SettingsFsrsParameters />
-        <SettingsSrsScheduling />
-      </SettingsGroup>
       <SettingsGroup id="srs-shortcuts" title="Shortcuts"><SettingsSrsShortcuts /></SettingsGroup>
       <SettingsGroup id="srs-deck-page" title="Study Deck Page"><SettingsSrsDeckPage /></SettingsGroup>
+      <SettingsGroup id="srs-scheduling" title="Scheduling">
+        <SettingsFsrsSection />
+      </SettingsGroup>
     </div>
   </div>
 </template>

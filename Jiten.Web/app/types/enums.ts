@@ -101,6 +101,37 @@ export enum StudyDeckType {
   StaticWordList = 2,
   Smart = 3,
   MediaGroup = 4,
+  KanjiDynamic = 5,
+}
+
+export enum CardType {
+  Word = 0,
+  Kanji = 1,
+}
+
+export enum KanjiDeckOrder {
+  ComponentOrder = 0,
+  Grade = 1,
+  FrequencyRank = 2,
+  Jlpt = 3,
+  ListOrder = 4,
+  Occurrences = 5,
+  Curriculum = 6,
+  StrokeCount = 7,
+}
+
+export enum KanjiDeckSource {
+  All = 0,
+  Jouyou = 1,
+  Jlpt = 2,
+  Grade = 3,
+  Media = 4,
+  List = 5,
+  Kanken = 6,
+  WaniKani = 7,
+  Rtk = 8,
+  Klc = 9,
+  Tmw = 10,
 }
 
 export enum SortOrder {

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Jiten.Core.Data.FSRS;
 
 namespace Jiten.Api.Services;
 
@@ -7,13 +8,13 @@ public class SrsDebounceService : ISrsDebounceService
     private static readonly TimeSpan DebounceWindow = TimeSpan.FromSeconds(1f);
     private static readonly TimeSpan CleanupInterval = TimeSpan.FromMinutes(5f);
 
-    private readonly ConcurrentDictionary<string, DebounceBucket> _buckets = new();
+    private readonly ConcurrentDictionary<(string Operation, string UserId, CardKey? Card), DebounceBucket> _buckets = new();
     private DateTime _lastCleanup = DateTime.UtcNow;
     private readonly Lock _cleanupLock = new();
 
-    public bool TryAcquire(string operation, string userId, int wordId, byte readingIndex)
+    public bool TryAcquire(string operation, string userId, CardKey? card)
     {
-        var key = $"{operation}:{userId}:{wordId}:{readingIndex}";
+        var key = (operation, userId, card);
         var now = DateTime.UtcNow;
 
         CleanupIfNeeded(now);

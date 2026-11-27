@@ -12,27 +12,31 @@ public partial class StudyController
         public double ForgottenFirstKey => HasMemory ? Retrievability : -DaysOverdue;
     }
 
-    /// <summary>
-    /// Cards past the due cutoff come before cards served early, then learning/relearning before reviews, in every
-    /// order; the user's review sort order only decides the order inside each tier.
-    /// </summary>
+    /// <summary>Overdue before early, then learning before reviews; the sort order only ranks inside each tier, and frequency orders rank kanji with the unranked words.</summary>
+    /// <param name="kanjiScheduler">Reads the retrievability of kanji cards, which follow their own parameters; defaults to <paramref name="scheduler"/>.</param>
     private async Task<List<FsrsCard>> OrderDueReviews(List<FsrsCard> cards, StudyReviewSortOrder order,
-                                                       FsrsScheduler scheduler, DateTime now, DateTime dueCutoff)
+                                                       FsrsScheduler scheduler, DateTime now, DateTime dueCutoff,
+                                                       FsrsScheduler? kanjiScheduler = null)
     {
         if (cards.Count <= 1) return cards;
 
         ScopedFormFrequencies? frequencies = order is StudyReviewSortOrder.FrequencyRankAscending or StudyReviewSortOrder.FrequencyRankDescending
-            ? await frequencySource.LoadFrequencies(context, cards.Select(c => c.WordId).Distinct().ToList())
+            ? await frequencySource.LoadFrequencies(context, cards.Where(c => c.CardType == CardType.Word).Select(c => c.RequireWordId()).Distinct().ToList())
             : null;
 
         var keyed = cards.Select(c =>
         {
+            var (cardScheduler, rank) = c.CardType switch
+            {
+                CardType.Word => (scheduler, frequencies?.Resolve(c.RequireWordId(), c.ReadingIndex).Rank ?? 0),
+                CardType.Kanji => (kanjiScheduler ?? scheduler, 0),
+                _ => throw new ArgumentOutOfRangeException(nameof(cards), c.CardType, "Unknown card type.")
+            };
             var hasMemory = c is { Stability: > 0, LastReview: not null };
-            var retrievability = hasMemory ? scheduler.GetCardRetrievability(c, now) : 0;
+            var retrievability = hasMemory ? cardScheduler.GetCardRetrievability(c, now) : 0;
             var tier = (c.Due <= dueCutoff ? 0 : 2) + (c.State is FsrsState.Learning or FsrsState.Relearning ? 0 : 1);
 
-            return new ReviewSortKey(c, tier, hasMemory, retrievability, (now - c.Due).TotalDays,
-                                     frequencies?.Resolve(c.WordId, c.ReadingIndex).Rank ?? 0);
+            return new ReviewSortKey(c, tier, hasMemory, retrievability, (now - c.Due).TotalDays, rank);
         }).ToList();
 
         var tiered = keyed.OrderBy(k => k.Tier);

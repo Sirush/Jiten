@@ -1,4 +1,5 @@
 ﻿using FluentAssertions;
+using Jiten.Core.Data;
 using Jiten.Core.Services.SmartDeck;
 
 namespace Jiten.Tests;
@@ -68,7 +69,7 @@ public class SmartDeckScorerTests
     [Fact]
     public void RestTargetZero_LeavesOnlyWindowWords_AndCardedWords()
     {
-        var cardKey = SmartDeckScorer.EncodeKey(100, 0);
+        var cardKey = WordFormKey.Encode(100, 0);
         var ranked = SmartDeckScorer.Score(
         [
             new SmartDeckTitleInput(1, 1.0,
@@ -149,7 +150,7 @@ public class SmartDeckScorerTests
     [Fact]
     public void ExcludedKeys_NeverAppear()
     {
-        var excludedKey = SmartDeckScorer.EncodeKey(100, 0);
+        var excludedKey = WordFormKey.Encode(100, 0);
         var ranked = SmartDeckScorer.Score(
             [new SmartDeckTitleInput(1, 1.0, [Part(1, 1.0, (100, 50), (200, 1))])],
             key => key == excludedKey, _ => 0, SmartDeckConstants.MaxWords);

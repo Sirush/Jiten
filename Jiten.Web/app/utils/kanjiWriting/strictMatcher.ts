@@ -1,5 +1,5 @@
 import { applyFit, fitDrawing } from './drift';
-import { distance, joinStrokes, reverseStroke, scaleAbout, translate, type Stroke } from './geometry';
+import { distance, joinStrokes, scaleAbout, translate, type Stroke } from './geometry';
 import type { WritingReference } from './reference';
 import { acceptsTap, centreOf, directionCosine, dotOffset, inkLength, isTap, lineTotal } from './strokeDistance';
 import { WRITING_TOLERANCE } from './tolerance';
@@ -26,6 +26,21 @@ const tolerance = WRITING_TOLERANCE.strict;
 const SMALLEST_FIRST_STROKE_SCALE = 0.75;
 
 const modelIndex = (reference: WritingReference, index: number) => reference.modelStrokes?.[index] ?? index;
+
+const joinedPairs = new WeakMap<WritingReference, Map<number, Stroke>>();
+
+/** Kept per reference: a stroke joined to the next depends on nothing the learner drew. */
+function joinedWithNext(reference: WritingReference, index: number): Stroke | null {
+  const current = reference.strokes[index];
+  const next = reference.strokes[index + 1];
+  if (!current || !next) return null;
+
+  let known = joinedPairs.get(reference);
+  if (!known) joinedPairs.set(reference, (known = new Map()));
+  let both = known.get(index);
+  if (!both) known.set(index, (both = joinStrokes(current, next)));
+  return both;
+}
 
 /** One kanji being written stroke by stroke against every accepted reference at once. */
 export class StrictAttempt {
@@ -150,17 +165,16 @@ export class StrictAttempt {
     const dot = acceptsTap(target, strokeType, tolerance);
     let best: number | null = null;
     for (const candidate of [...frames, ...this.unplaced(frames[0]!, target)]) {
-      const frame = reversed ? reverseStroke(candidate) : candidate;
-      const offset = dot ? dotOffset(frame, target, tolerance) : null;
-      const found = offset ?? (isTap(frame, tolerance) ? null : this.lineDistance(frame, target));
+      const offset = dot ? dotOffset(candidate, target, tolerance) : null;
+      const found = offset ?? (isTap(candidate, tolerance) ? null : this.lineDistance(candidate, target, reversed));
       if (found !== null && (best === null || found < best)) best = found;
     }
     return best;
   }
 
-  private lineDistance(input: Stroke, target: Stroke): number | null {
-    if (directionCosine(input, target) < tolerance.minDirectionCosine) return null;
-    const total = lineTotal(input, target, tolerance, tolerance.maxStrokeDistance);
+  private lineDistance(input: Stroke, target: Stroke, reversed: boolean): number | null {
+    if (directionCosine(input, target, reversed) < tolerance.minDirectionCosine) return null;
+    const total = lineTotal(input, target, tolerance, tolerance.maxStrokeDistance, reversed);
     return total <= tolerance.maxStrokeDistance ? total : null;
   }
 
@@ -175,9 +189,8 @@ export class StrictAttempt {
     let later: { reference: WritingReference; index: number; distance: number } | null = null;
 
     for (const reference of this.live) {
-      const current = reference.strokes[index];
-      const next = reference.strokes[index + 1];
-      const both = drawn && current && next ? this.fit(frames, joinStrokes(current, next)) : null;
+      const joined = drawn ? joinedWithNext(reference, index) : null;
+      const both = joined ? this.fit(frames, joined) : null;
       if (both !== null && (merged === null || both < merged)) merged = both;
 
       for (let candidate = index + 1; candidate < reference.strokes.length; candidate++) {

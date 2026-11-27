@@ -3,7 +3,7 @@
   import type { Kanji, KanjiWritingPrompt } from '~/types';
   import { useJitenStore } from '~/stores/jitenStore';
   import type { Stroke } from '~/utils/kanjiWriting/geometry';
-  import type { LearnStep } from '~/utils/kanjiWriting/session';
+  import { boxResult, type LearnStep } from '~/utils/kanjiWriting/session';
 
   const props = defineProps<{
     prompt: KanjiWritingPrompt;
@@ -21,15 +21,13 @@
     write: 'Write From Memory',
   };
 
-  const { $api } = useNuxtApp();
-  const convertToRuby = useConvertToRuby();
   const { kanjiStrokeSpeed } = storeToRefs(useJitenStore());
 
   const stepIndex = ref(0);
   const step = computed(() => props.steps[stepIndex.value]!);
   const last = computed(() => stepIndex.value === props.steps.length - 1);
 
-  const detail = ref<Kanji | null>(null);
+  const { data: detail } = useApiFetch<Kanji>(() => `kanji/${encodeURIComponent(props.prompt.character)}`, { immediate: props.steps.includes('meet') });
   const playKey = ref(1);
   const strokes = shallowRef<Stroke[]>([]);
   const compared = ref(false);
@@ -37,15 +35,7 @@
 
   const components = computed(() => detail.value?.components ?? []);
   const words = computed(() => (detail.value?.topWords ?? []).slice(0, MAX_WORDS));
-
-  onMounted(async () => {
-    if (!props.steps.includes('meet')) return;
-    try {
-      detail.value = await $api<Kanji>(`kanji/${encodeURIComponent(props.prompt.character)}`);
-    } catch {
-      detail.value = null;
-    }
-  });
+  const written = computed(() => boxResult(props.prompt.character, 'pass', { ink: strokes.value }));
 
   const go = (index: number) => {
     stepIndex.value = index;
@@ -99,22 +89,14 @@
 
         <div v-if="components.length" class="flex flex-col gap-1">
           <h3 class="m-0 text-sm font-medium">Components</h3>
-          <ul class="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0">
-            <li v-for="component in components" :key="component.character" class="flex items-baseline gap-1.5">
-              <span class="text-2xl" lang="ja">{{ component.character }}</span>
-              <span v-if="component.meaning" class="text-sm text-surface-700 dark:text-surface-200">{{ component.meaning }}</span>
-            </li>
-          </ul>
+          <KanjiComponentTiles :components="components" :nested-radical="null" new-tab />
         </div>
 
         <div v-if="words.length" class="flex flex-col gap-1">
           <h3 class="m-0 text-sm font-medium">Common words</h3>
-          <ul class="m-0 flex list-none flex-col gap-1 p-0">
-            <li v-for="word in words" :key="`${word.wordId}:${word.readingIndex}`" class="flex items-baseline gap-2">
-              <span class="shrink-0 text-xl" lang="ja" v-html="convertToRuby(word.readingFurigana)" />
-              <span v-if="word.mainDefinition" class="truncate text-sm text-surface-700 dark:text-surface-200">{{ word.mainDefinition }}</span>
-            </li>
-          </ul>
+          <div class="flex flex-col">
+            <KanjiWordRow v-for="word in words" :key="`${word.wordId}:${word.readingIndex}`" :word="word" compact new-tab />
+          </div>
         </div>
       </template>
 
@@ -136,16 +118,7 @@
       </template>
 
       <template v-else>
-        <div v-if="compared" class="grid grid-cols-2 gap-3">
-          <figure class="m-0">
-            <KanjiPracticeModel :label="`Your writing of ${prompt.character} over the model`" :ink="strokes" :underlay-paths="prompt.reference.paths" />
-            <figcaption class="mt-1 text-center text-xs text-surface-600 dark:text-surface-300">Your writing over the model</figcaption>
-          </figure>
-          <figure class="m-0">
-            <KanjiPracticeModel :label="`Model of ${prompt.character} with numbered strokes`" :reference="prompt.reference" />
-            <figcaption class="mt-1 text-center text-xs text-surface-600 dark:text-surface-300">Model</figcaption>
-          </figure>
-        </div>
+        <KanjiPracticeComparison v-if="compared" :box="written" :reference="prompt.reference" start-overlaid />
         <template v-else>
           <p class="m-0 text-sm text-surface-700 dark:text-surface-200">
             {{ prompt.meanings.join(', ') || prompt.character }}

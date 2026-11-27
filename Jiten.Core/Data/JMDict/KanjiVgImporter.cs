@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO.Compression;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
@@ -82,7 +83,7 @@ public static partial class KanjiVgImporter
             return null;
 
         var codePoint = int.Parse(match.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-        if (!IsIdeograph(codePoint))
+        if (!Rune.TryCreate(codePoint, out var rune) || !JapaneseTextHelper.IsKanji(rune))
             return null;
 
         return new KanjiVgFile(char.ConvertFromUtf32(codePoint), match.Groups[2].Success ? match.Groups[2].Value : null);
@@ -223,7 +224,4 @@ public static partial class KanjiVgImporter
 
     private static bool IsSingleCodePoint(string? value) =>
         value != null && (value.Length == 1 || (value.Length == 2 && char.IsSurrogatePair(value[0], value[1])));
-
-    private static bool IsIdeograph(int codePoint) =>
-        codePoint is >= 0x3400 and <= 0x4DBF or >= 0x4E00 and <= 0x9FFF or >= 0xF900 and <= 0xFAFF or >= 0x20000 and <= 0x3FFFF;
 }

@@ -4,19 +4,23 @@ export const SENTENCES_PER_REQUEST = 5;
 /** The server takes at most 100 excluded ids; past this the rotation only wraps. */
 export const MAX_ROTATION_SENTENCES = 50;
 
-export interface SentenceRotation {
-  list: KanjiWritingSentence[];
+export interface SentenceRotation<T extends KanjiWritingSentence = KanjiWritingSentence> {
+  list: T[];
   index: number;
   /** The server has no sentence left that is not in the list. */
   exhausted: boolean;
   loading: boolean;
 }
 
-export function startRotation(first: KanjiWritingSentence[]): SentenceRotation {
+export function startRotation<T extends KanjiWritingSentence>(first: T[]): SentenceRotation<T> {
   return { list: [...first], index: 0, exhausted: first.length < SENTENCES_PER_REQUEST, loading: false };
 }
 
-export function currentSentence(rotation: SentenceRotation | undefined): KanjiWritingSentence | null {
+export function pendingRotation<T extends KanjiWritingSentence>(): SentenceRotation<T> {
+  return { list: [], index: 0, exhausted: true, loading: true };
+}
+
+export function currentSentence<T extends KanjiWritingSentence>(rotation: SentenceRotation<T> | undefined): T | null {
   return rotation?.list[rotation.index] ?? null;
 }
 
@@ -39,7 +43,7 @@ export function showNextLoaded(rotation: SentenceRotation): boolean {
 }
 
 /** Appends freshly fetched sentences and shows the first of them, or wraps to the start when none came. */
-export function addFetched(rotation: SentenceRotation, fetched: KanjiWritingSentence[]): void {
+export function addFetched<T extends KanjiWritingSentence>(rotation: SentenceRotation<T>, fetched: T[]): void {
   const known = new Set(rotation.list.map((s) => s.sentenceId));
   const fresh = fetched.filter((s) => !known.has(s.sentenceId));
   if (fresh.length < SENTENCES_PER_REQUEST) rotation.exhausted = true;

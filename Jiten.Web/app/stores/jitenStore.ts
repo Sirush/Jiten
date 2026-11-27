@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { DEFAULT_KANJI_PRACTICE_SETUP, type KanjiPracticeSetup } from '~/utils/kanjiWriting/sources';
+import { DEFAULT_KANJI_PRACTICE_SETUP, type KanjiPracticeSetup } from '~/utils/kanjiWriting/practiceSetup';
 import {
   type DifficultyDisplayStyle,
   DifficultyValueDisplayStyle,
@@ -211,6 +211,7 @@ export const useJitenStore = defineStore('jiten', () => {
   const kanjiStrokeStepsOpen = createCookieState<boolean>('kanji-stroke-steps-open', false);
   const kanjiStrokeSpeed = createCookieState<number>('kanji-stroke-speed', 1);
   const kanjiStrokeOrderShown = createCookieState<boolean>('kanji-stroke-order-shown', false);
+  const kanjiStudyStrokeNumbers = createCookieState<boolean>('kanji-study-stroke-numbers', false);
   const kanjiStrokeStepsZoom = createCookieState<number>('kanji-stroke-steps-zoom', 0);
   const similarMediaPinnedType = createCookieState<number>('similar-media-pinned-type', 0);
   const preferredDictionaryId = createCookieState<string>('preferred-dictionary-id', '');
@@ -348,6 +349,7 @@ export const useJitenStore = defineStore('jiten', () => {
     kanjiStrokeStepsOpen,
     kanjiStrokeSpeed,
     kanjiStrokeOrderShown,
+    kanjiStudyStrokeNumbers,
     kanjiStrokeStepsZoom,
     kanjiPracticeSetup,
     similarMediaPinnedType,

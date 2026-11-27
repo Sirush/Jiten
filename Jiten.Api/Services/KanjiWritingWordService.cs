@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using Jiten.Api.Dtos;
 using Jiten.Api.Helpers;
@@ -5,6 +6,7 @@ using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Core.Data.JMDict;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace Jiten.Api.Services;
 
@@ -17,15 +19,30 @@ public interface IKanjiWritingWordService
     Task<List<KanjiWritingSentenceDto>> GetSentences(int wordId, byte readingIndex, IReadOnlyCollection<string> blankedKanji, int? deckId,
                                                      IReadOnlySet<long> excludedSentenceIds);
 
+    /// <summary>Sentences asking for one kanji: the user's saved sentences whose marked word holds it, then sentences with the given form, the preferred decks' first.</summary>
+    Task<List<KanjiCardSentenceDto>> GetCardSentences(string userId, string character, (int WordId, byte ReadingIndex)? form, int[] preferredDeckIds,
+                                                      IReadOnlySet<long> excludedSentenceIds);
+
     /// <summary>The media decks among the user's study decks, in the user's own order.</summary>
     Task<List<KanjiWritingDeckDto>> GetDecks(string userId);
+
+    /// <summary>The anchor word of each kanji, or its most frequent word; a word that is the kanji alone gives way to a common compound. Kanji without a usable word are absent.</summary>
+    Task<Dictionary<string, KanjiWritingWordDto>> GetExampleWords(IReadOnlyCollection<string> characters);
 }
 
-public class KanjiWritingWordService(JitenDbContext context, UserDbContext userContext, ICurrentUserService currentUser)
+public class KanjiWritingWordService(
+    JitenDbContext context,
+    UserDbContext userContext,
+    ICurrentUserService currentUser,
+    IKanjiKnowledgeService kanjiKnowledge,
+    IMemoryCache memoryCache)
     : IKanjiWritingWordService
 {
     public const int MaxWords = 50;
     public const int MaxSentences = 5;
+
+    /// <summary>Saved rows whose words fail the prompt checks are skipped, so a few more than MaxSentences are loaded.</summary>
+    private const int SavedRowsToTry = MaxSentences * 3;
 
     /// <summary>Two lines of prompt text at 375 px.</summary>
     public const int MaxSentenceLength = 36;
@@ -38,7 +55,15 @@ public class KanjiWritingWordService(JitenDbContext context, UserDbContext userC
     private const int DeckSentencePool = 40;
     private const int CorpusSentencePool = 48;
 
+    private const string ExampleWordsCacheKey = "kanji-writing:example-words";
+    private static readonly TimeSpan ExampleWordsLifetime = TimeSpan.FromHours(6);
+
     private record SentenceCandidate(long SentenceId, string Text, byte[] Tokens);
+
+    private sealed record SavedSentenceRow(long Id, int WordId, byte ReadingIndex, string Text);
+
+    /// <summary>Built from one anchor-word map, so reloading the anchor words starts it afresh; a null word means the kanji has none.</summary>
+    private sealed record ExampleWordCache(object Anchors, ConcurrentDictionary<string, KanjiWritingWordDto?> Words);
 
     public async Task<KanjiWritingWordPageDto> GetWords(int? deckId, int count, bool byFrequency, bool includeUnknown, int seed, int offset)
     {
@@ -151,28 +176,11 @@ public class KanjiWritingWordService(JitenDbContext context, UserDbContext userC
             .ToHashSet();
 
         var items = drafts.Where(d => d.Kanji.All(k => drawable.Contains(k.Character))).ToList();
-        var glosses = await LoadGlosses(context, items.Select(i => i.WordId).Distinct().ToList());
+        var glosses = await WordFormHelper.LoadFirstGlosses(context, items.Select(i => i.WordId).Distinct().ToList());
         foreach (var item in items)
             item.Gloss = glosses.GetValueOrDefault(item.WordId);
 
         return items;
-    }
-
-    /// <summary>The first meaning of each word's first sense.</summary>
-    public static async Task<Dictionary<int, string?>> LoadGlosses(JitenDbContext context, List<int> wordIds)
-    {
-        var glosses = new Dictionary<int, string?>();
-        if (wordIds.Count == 0)
-            return glosses;
-
-        var definitions = await context.Definitions.AsNoTracking()
-                                       .Where(d => wordIds.Contains(d.WordId))
-                                       .OrderBy(d => d.WordId).ThenBy(d => d.SenseIndex)
-                                       .Select(d => new { d.WordId, Meaning = d.EnglishMeanings.FirstOrDefault() })
-                                       .ToListAsync();
-        foreach (var definition in definitions)
-            glosses.TryAdd(definition.WordId, definition.Meaning);
-        return glosses;
     }
 
     private static List<KanjiWritingBoxDto> KanjiOf(string text)
@@ -199,26 +207,184 @@ public class KanjiWritingWordService(JitenDbContext context, UserDbContext userC
         if (rubyText == null)
             return [];
 
+        var deckIds = deckId is { } id
+            ? await context.Decks.AsNoTracking()
+                           .Where(d => d.DeckId == id || d.ParentDeckId == id)
+                           .Select(d => d.DeckId)
+                           .ToArrayAsync()
+            : [];
+
+        return (await StoredSentences(wordId, readingIndex, rubyText, blankedKanji, deckIds, excludedSentenceIds)).Take(MaxSentences).ToList();
+    }
+
+    public async Task<List<KanjiCardSentenceDto>> GetCardSentences(string userId, string character, (int WordId, byte ReadingIndex)? form,
+                                                                   int[] preferredDeckIds, IReadOnlySet<long> excludedSentenceIds)
+    {
+        var rows = await userContext.UserExampleSentences.AsNoTracking()
+                                    .Where(e => e.UserId == userId && e.Text.Contains(character))
+                                    .Select(e => new SavedSentenceRow(e.UserExampleSentenceId, e.WordId, e.ReadingIndex, e.Text))
+                                    .ToListAsync();
+        var savedTexts = rows.Select(r => MarkedSentence(r.Text, character)?.Text).OfType<string>().ToHashSet();
+        DeckWordResolver.ShuffleInPlace(rows);
+        rows = rows.Where(r => !excludedSentenceIds.Contains(-r.Id)).Take(SavedRowsToTry).ToList();
+
+        var wordIds = rows.Select(r => r.WordId).ToHashSet();
+        if (form is { } asked)
+            wordIds.Add(asked.WordId);
+        if (wordIds.Count == 0)
+            return [];
+
+        var forms = await WordFormHelper.LoadWordForms(context, [..wordIds]);
+        var glosses = await WordFormHelper.LoadFirstGlosses(context, [..wordIds]);
+
+        var picked = SavedSentences(rows, character, forms.Values.ToLookup(f => f.WordId), glosses).Take(MaxSentences).ToList();
+
+        if (picked.Count < MaxSentences && form is { } wanted
+            && forms.TryGetValue((wanted.WordId, wanted.ReadingIndex), out var wordForm)
+            && PromptWord(wanted.WordId, wanted.ReadingIndex, wordForm.Text, wordForm.RubyText, character) is { } word)
+        {
+            word.Gloss = glosses.GetValueOrDefault(wanted.WordId);
+            var stored = await StoredSentences(wanted.WordId, wanted.ReadingIndex, wordForm.RubyText, [character], preferredDeckIds,
+                                               excludedSentenceIds);
+            picked.AddRange(stored.Where(s => !savedTexts.Contains(s.Text))
+                                  .Take(MaxSentences - picked.Count)
+                                  .Select(s => CardSentence(s, word, isSaved: false)));
+        }
+
+        return picked;
+    }
+
+    /// <summary>In random order; a sentence of any length is kept, since the user chose it.</summary>
+    private static List<KanjiCardSentenceDto> SavedSentences(List<SavedSentenceRow> rows, string character, ILookup<int, JmDictWordForm> forms,
+                                                             Dictionary<int, string?> glosses)
+    {
+        var sentences = new List<KanjiCardSentenceDto>();
+        foreach (var row in rows)
+        {
+            if (MarkedSentence(row.Text, character) is not (var text, var before, var surface))
+                continue;
+
+            foreach (var form in forms[row.WordId].OrderBy(f => f.ReadingIndex != row.ReadingIndex).ThenBy(f => f.ReadingIndex))
+            {
+                if (PromptWord(form.WordId, form.ReadingIndex, form.Text, form.RubyText, character) is not { } word
+                    || PromptSentence(-row.Id, text, before.Length, surface.Length, form.RubyText, [character]) is not { } sentence)
+                    continue;
+
+                word.Gloss = glosses.GetValueOrDefault(row.WordId);
+                sentences.Add(CardSentence(sentence, word, isSaved: true));
+                break;
+            }
+        }
+
+        DeckWordResolver.ShuffleInPlace(sentences);
+        return sentences;
+    }
+
+    /// <summary>The saved sentence without its markers, around the first marked word that contains <paramref name="character"/>.</summary>
+    private static (string Text, string Before, string Surface)? MarkedSentence(string savedText, string character)
+    {
+        var marked = savedText.ReplaceLineEndings(" ");
+        var marker = SentenceMarkers.Marked().Matches(marked).FirstOrDefault(m => m.Groups[1].Value.Contains(character, StringComparison.Ordinal));
+        if (marker == null)
+            return null;
+
+        var before = SentenceMarkers.Remove(marked[..marker.Index]).TrimStart();
+        var surface = marker.Groups[1].Value;
+        return (before + surface + SentenceMarkers.Remove(marked[(marker.Index + marker.Length)..]).TrimEnd(), before, surface);
+    }
+
+    public async Task<Dictionary<string, KanjiWritingWordDto>> GetExampleWords(IReadOnlyCollection<string> characters)
+    {
+        var anchors = await kanjiKnowledge.GetAnchorWordsByKanji();
+        if (!memoryCache.TryGetValue(ExampleWordsCacheKey, out ExampleWordCache? cache) || cache == null || !ReferenceEquals(cache.Anchors, anchors))
+        {
+            cache = new ExampleWordCache(anchors, new ConcurrentDictionary<string, KanjiWritingWordDto?>(StringComparer.Ordinal));
+            memoryCache.Set(ExampleWordsCacheKey, cache, ExampleWordsLifetime);
+        }
+
+        var missing = characters.Where(c => !cache.Words.ContainsKey(c)).Distinct().ToList();
+        if (missing.Count > 0)
+        {
+            var built = await BuildExampleWords(anchors, missing);
+            foreach (var character in missing)
+                cache.Words[character] = built.GetValueOrDefault(character);
+        }
+
+        var words = new Dictionary<string, KanjiWritingWordDto>();
+        foreach (var character in characters)
+        {
+            if (cache.Words.TryGetValue(character, out var word) && word != null)
+                words[character] = word with { };
+        }
+
+        return words;
+    }
+
+    private async Task<Dictionary<string, KanjiWritingWordDto>> BuildExampleWords(IReadOnlyDictionary<string, (int WordId, byte ReadingIndex)> anchors,
+                                                                                 List<string> characters)
+    {
+        var picks = await KanjiWordRanking.AnchorOrTopWords(context, anchors, characters);
+        if (picks.Count == 0)
+            return [];
+
+        var forms = (await WordFormHelper.LoadWordForms(context, picks.Values.Select(p => p.WordId).Distinct().ToList()))
+                    .ToDictionary(f => f.Key, f => (f.Value.Text, f.Value.RubyText));
+        var bare = picks.Where(p => forms.TryGetValue(p.Value, out var form) && form.Text == p.Key).Select(p => p.Key).ToList();
+        foreach (var (character, compound) in await KanjiWordRanking.CommonCompounds(context, bare))
+        {
+            picks[character] = (compound.WordId, compound.ReadingIndex);
+            forms[(compound.WordId, compound.ReadingIndex)] = (compound.Text, compound.RubyText);
+        }
+
+        var glosses = await WordFormHelper.LoadFirstGlosses(context, picks.Values.Select(p => p.WordId).Distinct().ToList());
+
+        var words = new Dictionary<string, KanjiWritingWordDto>();
+        foreach (var (character, pick) in picks)
+        {
+            if (!forms.TryGetValue(pick, out var form) || PromptWord(pick.WordId, pick.ReadingIndex, form.Text, form.RubyText, character) is not { } word)
+                continue;
+
+            word.Gloss = glosses.GetValueOrDefault(pick.WordId);
+            words[character] = word;
+        }
+
+        return words;
+    }
+
+    /// <summary>Null when the form does not hold the kanji or has no kana reading.</summary>
+    private static KanjiWritingWordDto? PromptWord(int wordId, short readingIndex, string text, string rubyText, string character)
+    {
+        var kanjiStart = text.IndexOf(character, StringComparison.Ordinal);
+        var reading = RubyTextHelper.KanaFromRubyText(rubyText);
+        return kanjiStart < 0 || reading == null
+            ? null
+            : new KanjiWritingWordDto { WordId = wordId, ReadingIndex = (byte)readingIndex, Text = text, Reading = reading, KanjiStart = kanjiStart };
+    }
+
+    private static KanjiCardSentenceDto CardSentence(KanjiWritingSentenceDto sentence, KanjiWritingWordDto word, bool isSaved) =>
+        new()
+        {
+            SentenceId = sentence.SentenceId, Text = sentence.Text, WordStart = sentence.WordStart, WordLength = sentence.WordLength,
+            Reading = sentence.Reading, Word = word, IsSaved = isSaved
+        };
+
+    private async Task<List<KanjiWritingSentenceDto>> StoredSentences(int wordId, byte readingIndex, string rubyText,
+                                                                      IReadOnlyCollection<string> blankedKanji, int[] preferredDeckIds,
+                                                                      IReadOnlySet<long> excludedSentenceIds)
+    {
         var key = ExampleSentenceTokens.WordKey(wordId, readingIndex);
         var picked = new List<KanjiWritingSentenceDto>();
 
-        if (deckId is { } id)
+        var deckIds = await DecksHoldingWord(preferredDeckIds, wordId, readingIndex);
+        if (deckIds.Length > 0)
         {
-            var deckIds = await context.Decks.AsNoTracking()
-                                       .Where(d => d.DeckId == id || d.ParentDeckId == id)
-                                       .Select(d => d.DeckId)
-                                       .ToListAsync();
-
-            if (await DeckHoldsWord(deckIds, wordId, readingIndex))
-            {
-                var fromDeck = await context.ExampleSentences.AsNoTracking()
-                                            .Where(s => deckIds.Contains(s.DeckId) && s.WordKeys.Contains(key))
-                                            .OrderBy(_ => EF.Functions.Random())
-                                            .Take(DeckSentencePool)
-                                            .Select(s => new SentenceCandidate(s.SentenceId, s.Text, s.Tokens))
-                                            .ToListAsync();
-                picked.AddRange(Usable(fromDeck, wordId, readingIndex, rubyText, blankedKanji, excludedSentenceIds));
-            }
+            var fromDecks = await context.ExampleSentences.AsNoTracking()
+                                         .Where(s => deckIds.Contains(s.DeckId) && s.WordKeys.Contains(key))
+                                         .OrderBy(_ => EF.Functions.Random())
+                                         .Take(DeckSentencePool)
+                                         .Select(s => new SentenceCandidate(s.SentenceId, s.Text, s.Tokens))
+                                         .ToListAsync();
+            picked.AddRange(Usable(fromDecks, wordId, readingIndex, rubyText, blankedKanji, excludedSentenceIds));
         }
 
         if (picked.Count < MaxSentences)
@@ -235,12 +401,18 @@ public class KanjiWritingWordService(JitenDbContext context, UserDbContext userC
                                 .Where(s => !taken.Contains(s.SentenceId)));
         }
 
-        return picked.Take(MaxSentences).ToList();
+        return picked;
     }
 
-    /// <summary>Guards the deck sentence query, which otherwise probes every sentence of a common word the title never uses.</summary>
-    private Task<bool> DeckHoldsWord(List<int> deckIds, int wordId, byte readingIndex) =>
-        context.DeckWords.AsNoTracking().AnyAsync(dw => deckIds.Contains(dw.DeckId) && dw.WordId == wordId && dw.ReadingIndex == readingIndex);
+    /// <summary>Guards the deck sentence query, which otherwise probes every sentence of a common word the titles never use.</summary>
+    private async Task<int[]> DecksHoldingWord(int[] deckIds, int wordId, byte readingIndex) =>
+        deckIds.Length == 0
+            ? []
+            : await context.DeckWords.AsNoTracking()
+                           .Where(dw => deckIds.Contains(dw.DeckId) && dw.WordId == wordId && dw.ReadingIndex == readingIndex)
+                           .Select(dw => dw.DeckId)
+                           .Distinct()
+                           .ToArrayAsync();
 
     private static IEnumerable<KanjiWritingSentenceDto> Usable(IEnumerable<SentenceCandidate> candidates, int wordId, byte readingIndex,
                                                                string rubyText, IReadOnlyCollection<string> blankedKanji,
@@ -261,20 +433,24 @@ public class KanjiWritingWordService(JitenDbContext context, UserDbContext userC
             if (start < 0 || start + token.Length > text.Length || text.Length < token.Length + MinContextLength)
                 continue;
 
-            var surface = text.Substring(start, token.Length);
-            var around = string.Concat(text.AsSpan(0, start), text.AsSpan(start + token.Length));
-            if (blankedKanji.Any(k => !surface.Contains(k, StringComparison.Ordinal) || around.Contains(k, StringComparison.Ordinal)))
-                continue;
-
-            var reading = SurfaceReading(surface, rubyText, text.AsSpan(start + token.Length));
-            if (reading == null || !texts.Add(text))
-                continue;
-
-            yield return new KanjiWritingSentenceDto
-                         {
-                             SentenceId = candidate.SentenceId, Text = text, WordStart = start, WordLength = token.Length, Reading = reading
-                         };
+            if (PromptSentence(candidate.SentenceId, text, start, token.Length, rubyText, blankedKanji) is { } sentence && texts.Add(text))
+                yield return sentence;
         }
+    }
+
+    /// <summary>Null when the sentence shows a blanked kanji outside the word, or the word has no kana reading there.</summary>
+    private static KanjiWritingSentenceDto? PromptSentence(long sentenceId, string text, int start, int length, string rubyText,
+                                                           IReadOnlyCollection<string> blankedKanji)
+    {
+        var surface = text.Substring(start, length);
+        var around = string.Concat(text.AsSpan(0, start), text.AsSpan(start + length));
+        if (blankedKanji.Any(k => !surface.Contains(k, StringComparison.Ordinal) || around.Contains(k, StringComparison.Ordinal)))
+            return null;
+
+        var reading = SurfaceReading(surface, rubyText, text.AsSpan(start + length));
+        return reading == null
+            ? null
+            : new KanjiWritingSentenceDto { SentenceId = sentenceId, Text = text, WordStart = start, WordLength = length, Reading = reading };
     }
 
     /// <summary>The inflected surface in kana (食べた gives たべた); null when a kanji of it has no reading.</summary>

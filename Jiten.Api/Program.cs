@@ -492,8 +492,11 @@ builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
 builder.Services.AddScoped<ICardBatchService, CardBatchService>();
 builder.Services.AddScoped<IKnownWordAmountService, KnownWordAmountService>();
 builder.Services.AddScoped<IKanjiKnowledgeService, KanjiKnowledgeService>();
+builder.Services.AddScoped<ICardChangeNotifier, CardChangeNotifier>();
 builder.Services.AddSingleton<IKanjiConfusableService, KanjiConfusableService>();
 builder.Services.AddScoped<IKanjiWritingWordService, KanjiWritingWordService>();
+builder.Services.AddScoped<IKanjiCardContentService, KanjiCardContentService>();
+builder.Services.AddScoped<IKanjiDeckResolver, KanjiDeckResolver>();
 builder.Services.AddScoped<IOnboardingStore, OnboardingStore>();
 builder.Services.AddSingleton<Jiten.Api.Services.WordCheck.IWordCheckPool, Jiten.Api.Services.WordCheck.WordCheckPool>();
 builder.Services.AddSingleton<CheckSessionStore>();
@@ -1005,7 +1008,8 @@ builder.Services.AddCors(options =>
             })
             .AllowAnyHeader()
             .AllowAnyMethod()
-            .WithExposedHeaders("Retry-After", Jiten.Api.Controllers.StudyController.OverviewVersionHeader)
+            .WithExposedHeaders("Retry-After", Jiten.Api.Controllers.StudyController.OverviewVersionHeader,
+                                 Jiten.Api.Controllers.StudyController.HiddenStudyDecksHeader)
             // Chromium caps preflight caching at 2 hours; origin or header changes take up to this long to reach cached clients.
             .SetPreflightMaxAge(TimeSpan.FromHours(2));
     });

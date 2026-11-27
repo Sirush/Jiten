@@ -87,7 +87,9 @@
     { immediate: true }
   );
 
-  const localCharacters = computed(() => localSourceCharacters(setup.value));
+  const localCharacters = computed(() =>
+    localSourceCharacters({ source: source.value, group: group.value, groupTo: groupTo.value, customText: customText.value })
+  );
   const localCount = computed(() => localCharacters.value?.length ?? null);
   const customEmpty = computed(() => setup.value.source === 'custom' && localCount.value === 0);
 

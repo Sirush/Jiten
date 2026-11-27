@@ -1,24 +1,10 @@
 <script setup lang="ts">
   import { storeToRefs } from 'pinia';
   import type { Kanji, WordSummary } from '~/types';
-  import { type KanjiScale, kanjiScaleMembership } from '~/data/kanjiGroupings';
+  import type { KanjiScale } from '~/data/kanjiGroupings';
+  import { type KanjiScaleBadge, kanjiScaleBadge } from '~/utils/kanjiScaleBadge';
   import { useJitenStore } from '~/stores/jitenStore';
-
-  type BadgeSeverity = 'primary' | 'info' | 'secondary' | 'success' | 'warn' | 'danger' | 'contrast';
-
-  const scaleSeverities: Record<KanjiScale, BadgeSeverity> = {
-    jlpt: 'info',
-    grade: 'secondary',
-    kanken: 'success',
-    wanikani: 'warn',
-    rtk: 'danger',
-    klc: 'primary',
-    tmw: 'secondary',
-  };
-
-  const scaleClasses: Partial<Record<KanjiScale, string>> = {
-    tmw: 'p-tag-teal',
-  };
+  import { useAuthStore } from '~/stores/authStore';
 
   const allScales: KanjiScale[] = ['jlpt', 'grade', 'kanken', 'wanikani', 'rtk', 'klc', 'tmw'];
 
@@ -29,6 +15,8 @@
   });
 
   const route = useRoute();
+  const auth = useAuthStore();
+  const { hasKanji: kanjiStudyEnabled } = useSrsCardType();
   const { $api } = useNuxtApp();
 
   const character = computed(() => {
@@ -46,13 +34,7 @@
   }
 
   const scaleBadges = computed(() =>
-    allScales
-      .map((scale) => ({
-        severity: scaleSeverities[scale],
-        cls: scaleClasses[scale],
-        text: kanjiScaleMembership(character.value, scale, kanji.value?.grade),
-      }))
-      .filter((b): b is { severity: BadgeSeverity; cls?: string; text: string } => b.text != null)
+    allScales.map((scale) => kanjiScaleBadge(character.value, scale, kanji.value?.grade)).filter((b): b is KanjiScaleBadge => b != null)
   );
 
   // undefined = untouched, so the most-used reading renders expanded (server-side, and instead of an
@@ -133,6 +115,7 @@
 
   const showStrokeNumbers = ref(true);
   const strokePlayKey = ref(0);
+  const strokeZoomVisible = ref(false);
   const { kanjiStrokeSpeed: strokeSpeed, kanjiStrokeOrderShown: showStrokeOrder } = storeToRefs(useJitenStore());
 
   let speedReplayTimer: ReturnType<typeof setTimeout> | undefined;
@@ -196,46 +179,58 @@
         <h1>
           <span class="relative inline-block mb-2">
             <span class="block text-9xl font-bold" :class="{ invisible: strokeDiagramVisible }" lang="ja">{{ kanji.character }}</span>
-            <KanjiStrokeOrder
+            <button
               v-if="strokeDiagramVisible && kanji.strokes"
-              class="absolute inset-0 w-full h-full"
-              :strokes="kanji.strokes"
-              :character="kanji.character"
-              :show-numbers="showStrokeNumbers"
-              :speed="strokeSpeed"
-              :play-key="strokePlayKey"
-            />
+              type="button"
+              class="absolute inset-0 cursor-zoom-in rounded-lg border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+              aria-label="Enlarge stroke order"
+              title="Enlarge"
+              @click="strokeZoomVisible = true"
+            >
+              <KanjiStrokeOrder
+                class="w-full h-full"
+                :strokes="kanji.strokes"
+                :character="kanji.character"
+                :show-numbers="showStrokeNumbers"
+                :speed="strokeSpeed"
+                :play-key="strokePlayKey"
+              />
+              <i class="pi pi-search-plus pointer-events-none absolute bottom-0 right-0 text-xs text-surface-500 dark:text-surface-400" aria-hidden="true" />
+            </button>
           </span>
           <span v-if="headlineMeaning" class="block text-base font-normal mb-2 text-surface-600 dark:text-surface-400">
             Kanji meaning "{{ headlineMeaning }}"
           </span>
         </h1>
 
-        <div v-if="kanji.strokes?.paths.length" class="mb-3">
+        <div v-if="kanji.strokes?.paths.length || auth.isAuthenticated" class="mb-3">
           <div class="flex flex-wrap items-center justify-center gap-1">
-            <Button
-              label="Stroke order"
-              size="small"
-              text
-              :severity="showStrokeOrder ? 'primary' : 'secondary'"
-              :aria-pressed="showStrokeOrder"
-              @click="toggleStrokeOrder"
-            >
-              <template #icon>
-                <Icon name="mdi:gesture" size="1.1em" />
-              </template>
-            </Button>
-            <Button
-              as="router-link"
-              :to="{ path: '/kanji-practice', query: { characters: kanji.character } }"
-              label="Practice Writing"
-              icon="pi pi-pencil"
-              size="small"
-              severity="secondary"
-              text
-            />
+            <template v-if="kanji.strokes?.paths.length">
+              <Button
+                label="Stroke order"
+                size="small"
+                text
+                :severity="showStrokeOrder ? 'primary' : 'secondary'"
+                :aria-pressed="showStrokeOrder"
+                @click="toggleStrokeOrder"
+              >
+                <template #icon>
+                  <Icon name="mdi:gesture" size="1.1em" />
+                </template>
+              </Button>
+              <Button
+                as="router-link"
+                :to="{ path: '/kanji-practice', query: { characters: kanji.character } }"
+                label="Practice Writing"
+                icon="pi pi-pencil"
+                size="small"
+                severity="secondary"
+                text
+              />
+            </template>
+            <KanjiSrsControl v-if="auth.isAuthenticated && kanjiStudyEnabled" class="basis-full justify-center sm:basis-auto" :character="kanji.character" />
           </div>
-          <div v-if="showStrokeOrder" class="flex flex-wrap items-center justify-center gap-x-1">
+          <div v-if="showStrokeOrder && kanji.strokes?.paths.length" class="flex flex-wrap items-center justify-center gap-x-1">
             <Button icon="pi pi-replay" label="Replay" size="small" severity="secondary" text @click="strokePlayKey++" />
             <Button
               icon="pi pi-sort-numeric-down"
@@ -246,13 +241,13 @@
               :aria-pressed="showStrokeNumbers"
               @click="showStrokeNumbers = !showStrokeNumbers"
             />
-            <label class="flex items-center gap-2 px-2 py-1 text-sm text-surface-600 dark:text-surface-400">
+            <label class="flex items-center gap-3 px-2 py-1 text-sm text-surface-600 dark:text-surface-400">
               Speed
               <Slider v-model="strokeSpeed" :min="0.25" :max="3" :step="0.25" class="w-24" aria-label="Stroke animation speed" />
               <span class="w-9 text-left tabular-nums">{{ strokeSpeed }}×</span>
             </label>
           </div>
-          <p v-if="showStrokeOrder" class="mt-1 text-[11px] text-surface-500 dark:text-surface-400">
+          <p v-if="showStrokeOrder && kanji.strokes?.paths.length" class="mt-1 text-[11px] text-surface-500 dark:text-surface-400">
             Stroke data: <a href="https://kanjivg.tagaini.net" target="_blank" rel="noopener" class="underline">KanjiVG</a>
           </p>
         </div>
@@ -364,5 +359,12 @@
         </div>
       </div>
     </div>
+    <KanjiStrokeOrderDialog
+      v-if="kanji?.strokes?.paths.length"
+      v-model:visible="strokeZoomVisible"
+      v-model:show-numbers="showStrokeNumbers"
+      :strokes="kanji.strokes"
+      :character="kanji.character"
+    />
   </div>
 </template>

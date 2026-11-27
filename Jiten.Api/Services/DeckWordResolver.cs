@@ -1036,7 +1036,7 @@ public class DeckWordResolver(JitenDbContext context, UserDbContext userContext,
         var userId = currentUserService.UserId!;
         var excluded = new HashSet<long>();
 
-        IQueryable<FsrsCard> cardQuery = userContext.FsrsCards.AsNoTracking()
+        IQueryable<FsrsCard> cardQuery = userContext.WordCards.AsNoTracking()
             .Where(c => c.UserId == userId);
 
         if (excludeMatureMasteredBlacklisted && !excludeAllTrackedWords)
@@ -1048,7 +1048,7 @@ public class DeckWordResolver(JitenDbContext context, UserDbContext userContext,
         }
 
         var cards = await cardQuery
-            .Select(c => new { c.WordId, c.ReadingIndex })
+            .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex })
             .ToListAsync();
 
         foreach (var c in cards)

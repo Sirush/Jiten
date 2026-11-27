@@ -13,10 +13,34 @@ public static class FsrsSettingsHelper
     public static Task<UserFsrsSettings?> LoadAsync(UserDbContext userContext, string userId)
         => userContext.UserFsrsSettings.AsNoTracking().FirstOrDefaultAsync(s => s.UserId == userId);
 
-    public static double[] GetParameters(UserFsrsSettings? settings) => ResolveParameters(settings).Parameters;
+    public static Task<FsrsParameterBlock?> LoadParameterBlockAsync(UserDbContext userContext, string userId, CardType cardType)
+        => userContext.ParameterBlocks(cardType).AsNoTracking().FirstOrDefaultAsync(s => s.UserId == userId);
+
+    /// <param name="settings">The user's settings row, already loaded; it is the word block.</param>
+    public static Task<FsrsParameterBlock?> ParameterBlockFor(UserDbContext userContext, string userId, CardType cardType,
+                                                              UserFsrsSettings? settings) => cardType switch
+    {
+        CardType.Word => Task.FromResult<FsrsParameterBlock?>(settings),
+        CardType.Kanji => LoadParameterBlockAsync(userContext, userId, CardType.Kanji),
+        _ => throw new ArgumentOutOfRangeException(nameof(cardType), cardType, "Unknown card type.")
+    };
+
+    /// <summary>Tracked, for writes; null when the user has no row for this card type yet.</summary>
+    public static Task<FsrsParameterBlock?> FindParameterBlockAsync(UserDbContext userContext, string userId, CardType cardType)
+        => userContext.ParameterBlocks(cardType).FirstOrDefaultAsync(s => s.UserId == userId);
+
+    /// <summary>Adds an empty row for this card type to the context. Does not save.</summary>
+    public static FsrsParameterBlock AddParameterBlock(UserDbContext userContext, string userId, CardType cardType)
+    {
+        var block = FsrsParameterBlock.Create(userId, cardType);
+        userContext.Add(block);
+        return block;
+    }
+
+    public static double[] GetParameters(FsrsParameterBlock? settings) => ResolveParameters(settings).Parameters;
 
     /// <summary>Stored parameters carry their own version; empty, unoptimised-default or unusable ones follow the unoptimised version.</summary>
-    public static (double[] Parameters, FsrsVersion Version) ResolveParameters(UserFsrsSettings? settings)
+    public static (double[] Parameters, FsrsVersion Version) ResolveParameters(FsrsParameterBlock? settings)
     {
         if (TryGetStoredParameters(settings, out var parameters, out var version) && !FsrsVersions.FollowsUnoptimised(parameters))
             return (parameters, version);
@@ -24,7 +48,7 @@ public static class FsrsSettingsHelper
         return (FsrsVersions.DefaultParameters(FsrsVersions.Unoptimised), FsrsVersions.Unoptimised);
     }
 
-    public static double GetDesiredRetention(UserFsrsSettings? settings)
+    public static double GetDesiredRetention(FsrsParameterBlock? settings)
         => settings?.DesiredRetention is double retention && IsDesiredRetentionValid(retention)
             ? retention
             : FsrsConstants.DefaultDesiredRetention;
@@ -32,10 +56,10 @@ public static class FsrsSettingsHelper
     public static bool IsDesiredRetentionValid(double desiredRetention)
         => desiredRetention is > 0 and < 1 && !double.IsNaN(desiredRetention) && !double.IsInfinity(desiredRetention);
 
-    public static bool TryGetStoredParameters(UserFsrsSettings? settings, out double[] parameters)
+    public static bool TryGetStoredParameters(FsrsParameterBlock? settings, out double[] parameters)
         => TryGetStoredParameters(settings, out parameters, out _);
 
-    public static bool TryGetStoredParameters(UserFsrsSettings? settings, out double[] parameters, out FsrsVersion version)
+    public static bool TryGetStoredParameters(FsrsParameterBlock? settings, out double[] parameters, out FsrsVersion version)
     {
         parameters = [];
         version = FsrsVersions.Unoptimised;
@@ -66,11 +90,20 @@ public static class FsrsSettingsHelper
     {
         if (settings?.SettingsJson is { Length: > 2 } json)
         {
-            try { return FillStepDefaults(StudySettingsMigrator.Apply(JsonSerializer.Deserialize<StudySettingsDto>(json) ?? new StudySettingsDto())); }
+            try { return FillUnsetDefaults(StudySettingsMigrator.Apply(JsonSerializer.Deserialize<StudySettingsDto>(json) ?? new StudySettingsDto())); }
             catch (JsonException) { }
         }
 
-        return FillStepDefaults(StudySettingsMigrator.Apply(new StudySettingsDto()));
+        return FillUnsetDefaults(StudySettingsMigrator.Apply(new StudySettingsDto()));
+    }
+
+    /// <summary>Fields stored as null mean "never set"; readers see their defaults.</summary>
+    public static StudySettingsDto FillUnsetDefaults(StudySettingsDto settings)
+    {
+        settings.KanjiStudyEnabled ??= false;
+        settings.KanjiCardLayout ??= new KanjiCardLayoutDto();
+        settings.KanjiReviewStyles ??= new KanjiReviewStylesDto();
+        return FillStepDefaults(settings);
     }
 
     /// <summary>Null steps are stored as "never set"; readers see the defaults so clients never have to know that.</summary>
@@ -91,11 +124,17 @@ public static class FsrsSettingsHelper
     /// The only way the API should build a scheduler: a site constructing <see cref="FsrsScheduler"/> directly
     /// silently drops the user's steps, and replay or restore would then rewrite their due dates.
     /// </summary>
-    public static FsrsScheduler CreateScheduler(UserFsrsSettings? settings, bool enableFuzzing,
+    /// <param name="settings">Supplies the study settings (steps, day boundary) shared by every card type.</param>
+    /// <param name="parameterBlock">The block of the card type being scheduled: <paramref name="settings"/> itself for words, the kanji row for kanji.</param>
+    public static FsrsScheduler CreateScheduler(UserFsrsSettings? settings, FsrsParameterBlock? parameterBlock, bool enableFuzzing,
                                                 IFsrsLoadBalancer? loadBalancer = null, EasyDaysPolicy? easyDays = null,
                                                 double[]? parameters = null, double? desiredRetention = null)
-        => CreateScheduler(GetStudySettings(settings), parameters ?? GetParameters(settings),
-                           desiredRetention ?? GetDesiredRetention(settings), enableFuzzing, loadBalancer, easyDays);
+        => CreateScheduler(GetStudySettings(settings), parameters ?? GetParameters(parameterBlock),
+                           desiredRetention ?? GetDesiredRetention(parameterBlock), enableFuzzing, loadBalancer, easyDays);
+
+    /// <summary>Schedules word cards, whose parameters live on the settings row itself.</summary>
+    public static FsrsScheduler CreateScheduler(UserFsrsSettings? settings, bool enableFuzzing)
+        => CreateScheduler(settings, settings, enableFuzzing);
 
     public static FsrsScheduler CreateScheduler(StudySettingsDto studySettings, double[] parameters, double desiredRetention,
                                                 bool enableFuzzing, IFsrsLoadBalancer? loadBalancer = null,
@@ -110,8 +149,11 @@ public static class FsrsSettingsHelper
                minimumReviewIntervalDays: studySettings.DayBoundaryScheduling ? 1 : 0,
                fuzzCutoff: fuzzCutoff);
 
-    public static async Task<FsrsScheduler> CreateSchedulerAsync(UserDbContext userContext, string userId, bool enableFuzzing)
-        => CreateScheduler(await LoadAsync(userContext, userId), enableFuzzing);
+    public static async Task<FsrsScheduler> CreateSchedulerAsync(UserDbContext userContext, string userId, CardType cardType, bool enableFuzzing)
+    {
+        var settings = await LoadAsync(userContext, userId);
+        return CreateScheduler(settings, await ParameterBlockFor(userContext, userId, cardType, settings), enableFuzzing);
+    }
 
     /// <summary>Null when Easy Days is off or load balancing is disabled; Easy Days only refines load balancing.</summary>
     public static EasyDaysPolicy? BuildEasyDaysPolicy(StudySettingsDto studySettings, DateTime utcNow)

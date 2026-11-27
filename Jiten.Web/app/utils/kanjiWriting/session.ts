@@ -192,9 +192,3 @@ export function parseKanjiList(text: string): string[] {
 export function pickCharacters(source: string[], count: number, order: PracticeOrder): string[] {
   return (order === 'source' ? source : shuffleInPlace([...source])).slice(0, count);
 }
-
-export function chunk<T>(items: T[], size: number): T[][] {
-  const chunks: T[][] = [];
-  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
-  return chunks;
-}

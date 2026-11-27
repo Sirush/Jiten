@@ -63,7 +63,7 @@ public class KanjiWritingController(
                                  .Select(k => new { k.Character, k.Meanings, k.OnReadings, k.KunReadings })
                                  .ToDictionaryAsync(k => k.Character);
 
-        var exampleWords = await LoadExampleWords(found);
+        var exampleWords = await writingWords.GetExampleWords(found);
         var confusables = await LoadConfusables(found);
 
         var prompts = found.Select(character =>
@@ -73,7 +73,7 @@ public class KanjiWritingController(
             return new KanjiWritingPromptDto
                    {
                        Character = character,
-                       Meanings = info?.Meanings.Take(MaxMeanings).ToList() ?? [],
+                       Meanings = info == null ? [] : KanjiMeanings.WithoutNotes(info.Meanings).Take(MaxMeanings).ToList(),
                        OnReadings = info?.OnReadings ?? [],
                        KunReadings = info?.KunReadings ?? [],
                        Reference = new KanjiWritingReferenceDto
@@ -117,7 +117,7 @@ public class KanjiWritingController(
     [HttpGet("known")]
     [Authorize]
     [SwaggerOperation(Summary = "Get the kanji the current user knows",
-                      Description = "Returns the kanji the user knows through an anchor word or through known vocabulary, limited to those with KanjiVG data, in learning order.")]
+                      Description = "Returns the kanji the user knows through an anchor word, through known vocabulary or through a kanji card in review, limited to those with KanjiVG data, in learning order.")]
     [ProducesResponseType(typeof(List<string>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IResult> GetKnownKanji()
@@ -178,13 +178,9 @@ public class KanjiWritingController(
         if (blanked == null)
             return Results.BadRequest(new { message = $"List up to {MaxBlankedKanji} kanji." });
 
-        var excluded = new HashSet<long>();
-        foreach (var part in exclude.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (!long.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out var id) || excluded.Count >= MaxExcludedSentences)
-                return Results.BadRequest(new { message = $"Exclude takes up to {MaxExcludedSentences} sentence ids." });
-            excluded.Add(id);
-        }
+        var excluded = IdListParser.ParseCapped(exclude, NumberStyles.None, MaxExcludedSentences);
+        if (excluded == null)
+            return Results.BadRequest(new { message = $"Exclude takes up to {MaxExcludedSentences} sentence ids." });
 
         return Results.Ok(await writingWords.GetSentences(wordId, readingIndex, blanked.Distinct().ToList(), deckId, excluded));
     }
@@ -221,46 +217,5 @@ public class KanjiWritingController(
             pair => pair.Value.Where(strokes.ContainsKey)
                         .Select(c => new KanjiWritingConfusableDto { Character = c, Paths = strokes[c].Paths, StrokeTypes = strokes[c].StrokeTypes })
                         .ToList());
-    }
-
-    /// <summary>The anchor word of each kanji, or its most frequent word when it has none.</summary>
-    private async Task<Dictionary<string, KanjiWritingWordDto>> LoadExampleWords(List<string> characters)
-    {
-        var picks = (await context.KanjiAnchorWords.AsNoTracking()
-                                  .Where(a => characters.Contains(a.KanjiCharacter))
-                                  .Select(a => new { a.KanjiCharacter, a.WordId, a.ReadingIndex })
-                                  .ToListAsync())
-            .ToDictionary(a => a.KanjiCharacter, a => (a.WordId, ReadingIndex: (short)a.ReadingIndex));
-
-        var unanchored = characters.Where(c => !picks.ContainsKey(c)).ToList();
-        foreach (var (character, top) in await KanjiWordRanking.TopWords(context, unanchored))
-            picks[character] = top;
-
-        if (picks.Count == 0)
-            return [];
-
-        var wordIds = picks.Values.Select(p => p.WordId).Distinct().ToList();
-        var forms = await WordFormHelper.LoadWordForms(context, wordIds);
-        var glosses = await KanjiWritingWordService.LoadGlosses(context, wordIds);
-
-        var words = new Dictionary<string, KanjiWritingWordDto>();
-        foreach (var (character, pick) in picks)
-        {
-            if (!forms.TryGetValue((pick.WordId, pick.ReadingIndex), out var form))
-                continue;
-
-            var kanjiStart = form.Text.IndexOf(character, StringComparison.Ordinal);
-            var reading = RubyTextHelper.KanaFromRubyText(form.RubyText);
-            if (kanjiStart < 0 || reading == null)
-                continue;
-
-            words[character] = new KanjiWritingWordDto
-                               {
-                                   WordId = pick.WordId, ReadingIndex = (byte)pick.ReadingIndex, Text = form.Text, Reading = reading,
-                                   KanjiStart = kanjiStart, Gloss = glosses.GetValueOrDefault(pick.WordId)
-                               };
-        }
-
-        return words;
     }
 }

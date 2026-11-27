@@ -1,19 +1,6 @@
 import { centroid, COMPARISON_POINTS, distance, resample, strokeLength, type Point, type Stroke } from './geometry';
 import type { WritingTolerance } from './tolerance';
 
-interface StrokeDistance {
-  /** Mean distance from the drawn stroke to the reference line. */
-  nearest: number;
-  /** Mean of the start-to-start and end-to-end distances. */
-  endpoints: number;
-  /** Fréchet distance between the two curves once position and size are factored out. */
-  shape: number;
-  /** Mean distance from the reference line to the drawn stroke: what the ink leaves unwritten. */
-  coverage: number;
-  lengthRatio: number;
-  total: number;
-}
-
 interface StrokeProfile {
   length: number;
   centre: Point;
@@ -174,19 +161,6 @@ function frechetSquared(a: Float64Array, b: Float64Array, cos: number, sin: numb
   return previous[m - 1]!;
 }
 
-function flatten(stroke: Stroke): Float64Array {
-  const flat = new Float64Array(stroke.length * 2);
-  for (let i = 0; i < stroke.length; i++) {
-    flat[i * 2] = stroke[i]!.x;
-    flat[i * 2 + 1] = stroke[i]!.y;
-  }
-  return flat;
-}
-
-export function frechetDistance(a: Stroke, b: Stroke): number {
-  return Math.sqrt(frechetSquared(flatten(a), flatten(b), 1, 0, false, Infinity));
-}
-
 /** Infinity when no rotation brings the shapes within `ceiling`. */
 function shapeBetween(input: StrokeProfile, reference: StrokeProfile, reversed: boolean, ceiling: number): number {
   let best = ceiling * ceiling * CEILING_SLACK;
@@ -201,19 +175,10 @@ function shapeBetween(input: StrokeProfile, reference: StrokeProfile, reversed: 
   return Math.sqrt(found);
 }
 
-/** How far the drawn curve is from the reference curve in shape alone, tolerating a slight tilt. */
-export function shapeDistance(input: Stroke, reference: Stroke): number {
-  return shapeBetween(profileOf(input), profileOf(reference), false, Infinity);
-}
-
 function endpointDistance(input: StrokeProfile, reference: StrokeProfile, reversed: boolean): number {
   return reversed
     ? (distance(input.last, reference.first) + distance(input.first, reference.last)) / 2
     : (distance(input.first, reference.first) + distance(input.last, reference.last)) / 2;
-}
-
-function lengthRatio(input: StrokeProfile, reference: StrokeProfile): number {
-  return reference.length === 0 ? 1 : input.length / reference.length;
 }
 
 /** Everything but the shape, which costs the most to measure and so is added last. */
@@ -226,7 +191,7 @@ function placement(input: StrokeProfile, reference: StrokeProfile, nearest: numb
   );
 }
 
-/** The total of strokeDistance, or Infinity once it is certain to exceed `ceiling`; `reversed` reads the input from its end. */
+/** How far the drawn stroke is from the reference line, or Infinity once it is certain to exceed `ceiling`; `reversed` reads the input from its end. */
 export function lineTotal(input: Stroke, reference: Stroke, tolerance: WritingTolerance, ceiling: number = Infinity, reversed: boolean = false): number {
   const drawn = profileOf(input);
   const target = profileOf(reference);
@@ -241,33 +206,28 @@ export function lineTotal(input: Stroke, reference: Stroke, tolerance: WritingTo
   return shape === Infinity ? Infinity : placed + tolerance.shapeWeight * shape;
 }
 
-/** Both strokes must already share one frame: normalise the whole drawing first, never a single stroke. */
-export function strokeDistance(input: Stroke, reference: Stroke, tolerance: WritingTolerance): StrokeDistance {
-  const drawn = profileOf(input);
-  const target = profileOf(reference);
-  const nearest = meanNearest(input, reference);
-  const coverage = meanNearest(reference, input);
-  const endpoints = endpointDistance(drawn, target, false);
-  const shape = shapeBetween(drawn, target, false, Infinity);
-
-  return {
-    nearest,
-    endpoints,
-    shape,
-    coverage,
-    lengthRatio: lengthRatio(drawn, target),
-    total: placement(drawn, target, nearest, coverage, endpoints, tolerance) + tolerance.shapeWeight * shape,
-  };
+/** The cheaper of the two directions; a cost above `ceiling` comes back as Infinity. */
+export function bestDirection(input: Stroke, reference: Stroke, tolerance: WritingTolerance, ceiling: number): { cost: number; reversed: boolean } {
+  const forwards = lineTotal(input, reference, tolerance, ceiling, false);
+  const backwards = lineTotal(input, reference, tolerance, Math.min(ceiling, forwards), true);
+  return backwards < forwards ? { cost: backwards, reversed: true } : { cost: forwards, reversed: false };
 }
 
-/** 1 when both strokes run the same way, -1 when one is drawn backwards. A stroke that ends where it starts has no direction and returns 1. */
-export function directionCosine(input: Stroke, reference: Stroke): number {
+/** 1 when both strokes run the same way, -1 when one is drawn backwards; `reversed` reads the input from its end. A stroke that ends where it starts has no direction and returns 1. */
+export function directionCosine(input: Stroke, reference: Stroke, reversed: boolean = false): number {
   const ax = input[input.length - 1]!.x - input[0]!.x;
   const ay = input[input.length - 1]!.y - input[0]!.y;
   const bx = reference[reference.length - 1]!.x - reference[0]!.x;
   const by = reference[reference.length - 1]!.y - reference[0]!.y;
   const lengths = Math.sqrt(ax * ax + ay * ay) * Math.sqrt(bx * bx + by * by);
-  return lengths < 1e-6 ? 1 : (ax * bx + ay * by) / lengths;
+  if (lengths < 1e-6) return 1;
+  const cosine = (ax * bx + ay * by) / lengths;
+  return reversed ? -cosine : cosine;
+}
+
+/** COMPARISON_POINTS points evenly spaced along the stroke, as x, y pairs. */
+export function samplesOf(stroke: Stroke): Float64Array {
+  return profileOf(stroke).samples;
 }
 
 export function inkLength(stroke: Stroke): number {
@@ -286,11 +246,6 @@ export function acceptsTap(reference: Stroke, strokeType: string, tolerance: Wri
 export function tapOffset(input: Stroke, reference: Stroke): number {
   const centre = profileOf(input).centre;
   return Math.sqrt(nearestSquared(centre.x, centre.y, profileOf(reference)));
-}
-
-/** A tap has no shape or direction, so it is judged on where it lands. */
-export function tapMatches(input: Stroke, reference: Stroke, strokeType: string, tolerance: WritingTolerance): boolean {
-  return acceptsTap(reference, strokeType, tolerance) && tapOffset(input, reference) <= tolerance.tapMaxDistance;
 }
 
 export function centreOf(stroke: Stroke): Point {

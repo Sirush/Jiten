@@ -1,4 +1,5 @@
 using Jiten.Api.Services;
+using Jiten.Core.Data.FSRS;
 
 namespace Jiten.Parser.Tests.Integration.Infrastructure;
 
@@ -9,6 +10,6 @@ public class NoOpSrsDebounceService : ISrsDebounceService
 
     public bool Enabled { get; set; }
 
-    public bool TryAcquire(string operation, string userId, int wordId, byte readingIndex)
-        => !Enabled || _real.TryAcquire(operation, userId, wordId, readingIndex);
+    public bool TryAcquire(string operation, string userId, CardKey? card)
+        => !Enabled || _real.TryAcquire(operation, userId, card);
 }

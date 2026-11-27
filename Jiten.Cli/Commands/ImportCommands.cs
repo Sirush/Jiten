@@ -65,6 +65,8 @@ public class ImportCommands(CliContext context)
         Console.WriteLine($"Exported {count} kanji to {path}");
     }
 
+    public async Task ApplyKanjiJlptLevels() => await KanjidicHelper.ApplyJlptLevels(context.ContextFactory);
+
     public async Task PopulateWordKanji()
     {
         Console.WriteLine("Populating WordKanji junction table...");

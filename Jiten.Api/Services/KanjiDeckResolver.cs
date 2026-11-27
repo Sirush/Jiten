@@ -1,0 +1,310 @@
+using Jiten.Api.Helpers;
+using Jiten.Core;
+using Jiten.Core.Data.JMDict;
+using Jiten.Core.Data.User;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+using WanaKanaShaapu;
+
+namespace Jiten.Api.Services;
+
+/// <summary>Everything that decides a kanji deck's kanji; a list deck's characters come from its rows, never from the cache.</summary>
+public sealed record KanjiDeckSpec(
+    KanjiDeckSource Source,
+    KanjiDeckOrder Order,
+    short? RangeFrom,
+    short? RangeTo,
+    bool IncludeRare,
+    int MinOccurrences,
+    IReadOnlyList<int> MediaDeckIds,
+    IReadOnlyList<string> ListCharacters)
+{
+    public static KanjiDeckSpec Of(UserStudyDeck deck, IReadOnlyList<int> mediaDeckIds, IReadOnlyList<string> listCharacters)
+    {
+        var source = deck.KanjiSource ?? KanjiDeckSource.All;
+        return new KanjiDeckSpec(source, deck.KanjiOrder ?? KanjiDeckResolver.DefaultOrder(source), deck.KanjiRangeFrom, deck.KanjiRangeTo,
+                                 deck.KanjiIncludeRare, Math.Max(1, deck.MinOccurrences ?? 1), mediaDeckIds, listCharacters);
+    }
+}
+
+/// <summary>The list-row fields of one kanji, its meanings without KANJIDIC notes.</summary>
+public sealed record KanjiSummary(string Character, IReadOnlyList<string> Meanings, short? Grade, short? JlptLevel, int? FrequencyRank)
+{
+    public string? Meaning => Meanings.Count > 0 ? Meanings[0] : null;
+}
+
+public interface IKanjiDeckResolver
+{
+    /// <summary>Summaries of those characters that are in the dictionary; a missing key means the character is not a known kanji.</summary>
+    Task<Dictionary<string, KanjiSummary>> Describe(IEnumerable<string> characters);
+
+    Task<KanjiDeckSpec> SpecOf(UserStudyDeck deck);
+
+    /// <summary>Specs by study deck id, loading the list rows of all the decks at once.</summary>
+    Task<Dictionary<int, KanjiDeckSpec>> SpecsOf(IReadOnlyCollection<UserStudyDeck> decks);
+
+    /// <summary>The deck's kanji in teaching order, the same for every user.</summary>
+    Task<IReadOnlyList<string>> GetDeckKanji(KanjiDeckSpec spec);
+
+    Task<IReadOnlyList<string>> GetDeckKanji(UserStudyDeck deck);
+
+    /// <summary>How often each kanji appears in the deck's media; null for every source but media.</summary>
+    Task<IReadOnlyDictionary<string, long>?> GetOccurrences(KanjiDeckSpec spec);
+
+    /// <summary>Kanji the deck still has to teach: those without a kanji card, whatever vocabulary the user knows them through.</summary>
+    Task<List<string>> ResolveKanjiCandidates(KanjiDeckSpec spec, IReadOnlySet<string> trackedKanji);
+
+    /// <summary>Those of <paramref name="characters"/> with a meaning containing the text or, for Japanese text, an on or kun reading containing it as hiragana, okurigana dots ignored.</summary>
+    Task<List<string>> MatchText(IEnumerable<string> characters, string text);
+}
+
+public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext, IMemoryCache memoryCache)
+    : IKanjiDeckResolver
+{
+    public const short FirstGrade = 1;
+    public const short LastGrade = 6;
+
+    private const string CatalogCacheKey = "kanji-deck:catalog";
+    private static readonly TimeSpan CatalogLifetime = TimeSpan.FromHours(6);
+    private static readonly TimeSpan MediaLifetime = TimeSpan.FromHours(1);
+
+    private sealed record KanjiRow(string Character, int? ComponentOrder, short? Grade, int? FrequencyRank, short? JlptLevel,
+                                   short StrokeCount, List<string> Meanings, string[] Readings);
+
+    /// <summary>List rows by study deck id, read once per request: a batch and a due summary each ask for the same specs several times.</summary>
+    private readonly Dictionary<int, List<string>> _listCharacters = [];
+
+    public static KanjiDeckOrder DefaultOrder(KanjiDeckSource source)
+        => source == KanjiDeckSource.List ? KanjiDeckOrder.ListOrder : KanjiDeckOrder.ComponentOrder;
+
+    public static string? ScaleOf(KanjiDeckSource source) => source switch
+    {
+        KanjiDeckSource.Jlpt => KanjiScaleGroups.Jlpt,
+        KanjiDeckSource.Kanken => KanjiScaleGroups.Kanken,
+        KanjiDeckSource.WaniKani => KanjiScaleGroups.WaniKani,
+        KanjiDeckSource.Rtk => KanjiScaleGroups.Rtk,
+        KanjiDeckSource.Klc => KanjiScaleGroups.Klc,
+        KanjiDeckSource.Tmw => KanjiScaleGroups.Tmw,
+        _ => null
+    };
+
+    public static bool IsRanged(KanjiDeckSource source) => source == KanjiDeckSource.Grade || ScaleOf(source) != null;
+
+    /// <summary>What a range bound names for each group, in the practice page's group order: JLPT levels 5 to 1 (N5 first), grades 1 to 6, and for the other scales the group's position, 1 for the first.</summary>
+    public static List<short> GroupValues(KanjiDeckSource source)
+    {
+        if (source == KanjiDeckSource.Grade)
+            return Enumerable.Range(FirstGrade, LastGrade - FirstGrade + 1).Select(g => (short)g).ToList();
+        if (source == KanjiDeckSource.Jlpt)
+            return KanjiScaleGroups.Of(KanjiScaleGroups.Jlpt).Select(KanjiScaleGroups.JlptLevelOf).ToList();
+        return ScaleOf(source) is { } scale
+            ? Enumerable.Range(1, KanjiScaleGroups.Of(scale).Count).Select(i => (short)i).ToList()
+            : [];
+    }
+
+    /// <summary>Indexes of the groups a range covers, as the practice page reads it: from <paramref name="from"/> to <paramref name="to"/>, or <paramref name="from"/> alone when <paramref name="to"/> comes before it.</summary>
+    public static List<int> SelectedGroups(KanjiDeckSource source, short? from, short? to)
+    {
+        var values = GroupValues(source);
+        var start = from is { } first ? values.IndexOf(first) : -1;
+        if (start < 0)
+            return [];
+        var end = to is { } last && values.IndexOf(last) is var index && index > start ? index : start;
+        return Enumerable.Range(start, end - start + 1).ToList();
+    }
+
+    public async Task<KanjiDeckSpec> SpecOf(UserStudyDeck deck) => (await SpecsOf([deck]))[deck.UserStudyDeckId];
+
+    public async Task<Dictionary<int, KanjiDeckSpec>> SpecsOf(IReadOnlyCollection<UserStudyDeck> decks)
+    {
+        var listIds = decks.Where(d => d.KanjiSource == KanjiDeckSource.List && !_listCharacters.ContainsKey(d.UserStudyDeckId))
+                           .Select(d => d.UserStudyDeckId)
+                           .ToList();
+        if (listIds.Count > 0)
+        {
+            var rows = (await userContext.UserStudyDeckKanji.AsNoTracking()
+                                         .Where(k => listIds.Contains(k.UserStudyDeckId))
+                                         .OrderBy(k => k.SortOrder)
+                                         .Select(k => new { k.UserStudyDeckId, k.KanjiCharacter })
+                                         .ToListAsync())
+                       .ToLookup(k => k.UserStudyDeckId, k => k.KanjiCharacter);
+            foreach (var id in listIds)
+                _listCharacters[id] = rows[id].ToList();
+        }
+
+        var specs = new Dictionary<int, KanjiDeckSpec>();
+        foreach (var deck in decks)
+        {
+            specs[deck.UserStudyDeckId] = KanjiDeckSpec.Of(deck,
+                                                           deck.KanjiSource == KanjiDeckSource.Media
+                                                               ? StudyDeckGroupFilter.ParseIds(deck.KanjiSourceDeckIds) ?? []
+                                                               : [],
+                                                           deck.KanjiSource == KanjiDeckSource.List
+                                                               ? _listCharacters[deck.UserStudyDeckId]
+                                                               : []);
+        }
+
+        return specs;
+    }
+
+    public async Task<IReadOnlyList<string>> GetDeckKanji(UserStudyDeck deck) => await GetDeckKanji(await SpecOf(deck));
+
+    public async Task<IReadOnlyList<string>> GetDeckKanji(KanjiDeckSpec spec)
+    {
+        if (spec.Source == KanjiDeckSource.List)
+            return await Ordered(spec);
+
+        var key = $"kanji-deck:set:{(int)spec.Source}:{(int)spec.Order}:{spec.RangeFrom}:{spec.RangeTo}:{spec.IncludeRare}:{spec.MinOccurrences}:"
+                  + string.Join(',', spec.MediaDeckIds.Distinct().Order());
+        if (memoryCache.TryGetValue(key, out IReadOnlyList<string>? cached) && cached != null)
+            return cached;
+
+        var result = await Ordered(spec);
+        memoryCache.Set(key, result, spec.Source == KanjiDeckSource.Media ? MediaLifetime : CatalogLifetime);
+        return result;
+    }
+
+    public async Task<IReadOnlyDictionary<string, long>?> GetOccurrences(KanjiDeckSpec spec)
+        => spec.Source == KanjiDeckSource.Media ? await MediaOccurrences(spec.MediaDeckIds) : null;
+
+    public async Task<List<string>> ResolveKanjiCandidates(KanjiDeckSpec spec, IReadOnlySet<string> trackedKanji)
+        => (await GetDeckKanji(spec)).Where(k => !trackedKanji.Contains(k)).ToList();
+
+    public async Task<List<string>> MatchText(IEnumerable<string> characters, string text)
+    {
+        var catalog = await GetCatalog();
+        var japanese = WanaKana.IsJapanese(text);
+        var hiragana = japanese ? WanaKana.ToHiragana(text) : text;
+
+        return characters.Where(character => catalog.TryGetValue(character, out var row)
+                                             && (japanese
+                                                     ? row.Readings.Any(r => r.Contains(hiragana, StringComparison.Ordinal))
+                                                     : row.Meanings.Any(m => m.Contains(text, StringComparison.OrdinalIgnoreCase))))
+                         .ToList();
+    }
+
+    private async Task<IReadOnlyList<string>> Ordered(KanjiDeckSpec spec)
+    {
+        var catalog = await GetCatalog();
+        Dictionary<string, long>? occurrences = null;
+        Dictionary<string, int>? listPosition = null;
+        Dictionary<string, int>? sequence = null;
+        IEnumerable<KanjiRow> rows;
+
+        switch (spec.Source)
+        {
+            case KanjiDeckSource.Jouyou:
+                rows = catalog.Values.Where(k => k.Grade is >= 1 and <= 8);
+                break;
+            case KanjiDeckSource.Grade:
+            {
+                var values = GroupValues(spec.Source);
+                var grades = SelectedGroups(spec.Source, spec.RangeFrom, spec.RangeTo).Select(i => values[i]).ToHashSet();
+                rows = catalog.Values.Where(k => k.Grade is { } grade && grades.Contains(grade));
+                break;
+            }
+            case var source when ScaleOf(source) is { } scale:
+            {
+                var groups = KanjiScaleGroups.Of(scale);
+                sequence = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var index in SelectedGroups(source, spec.RangeFrom, spec.RangeTo))
+                foreach (var character in groups[index].Characters)
+                    sequence.TryAdd(character, sequence.Count);
+                rows = sequence.Keys.Where(catalog.ContainsKey).Select(k => catalog[k]);
+                break;
+            }
+            case KanjiDeckSource.Media:
+                occurrences = await MediaOccurrences(spec.MediaDeckIds);
+                rows = occurrences.Where(o => o.Value >= spec.MinOccurrences && catalog.ContainsKey(o.Key)).Select(o => catalog[o.Key]);
+                break;
+            case KanjiDeckSource.List:
+                listPosition = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var character in spec.ListCharacters)
+                    listPosition.TryAdd(character, listPosition.Count);
+                rows = listPosition.Keys.Where(catalog.ContainsKey).Select(k => catalog[k]);
+                break;
+            default:
+                rows = spec.IncludeRare
+                    ? catalog.Values
+                    : catalog.Values.Where(k => k.Grade != null || k.JlptLevel != null || k.FrequencyRank != null);
+                break;
+        }
+
+        var ordered = spec.Order switch
+        {
+            KanjiDeckOrder.Grade => rows.OrderBy(k => k.Grade ?? short.MaxValue),
+            KanjiDeckOrder.FrequencyRank => rows.OrderBy(k => k.FrequencyRank ?? int.MaxValue),
+            KanjiDeckOrder.Jlpt => rows.OrderByDescending(k => k.JlptLevel ?? 0),
+            KanjiDeckOrder.ListOrder when listPosition != null => rows.OrderBy(k => listPosition[k.Character]),
+            KanjiDeckOrder.Occurrences when occurrences != null => rows.OrderByDescending(k => occurrences[k.Character]),
+            KanjiDeckOrder.Curriculum when sequence != null => rows.OrderBy(k => sequence[k.Character]),
+            KanjiDeckOrder.StrokeCount => rows.OrderBy(k => k.StrokeCount > 0 ? k.StrokeCount : short.MaxValue),
+            _ => rows.OrderBy(_ => 0)
+        };
+
+        return ordered.ThenBy(k => k.ComponentOrder ?? int.MaxValue)
+                      .ThenBy(k => k.Character, StringComparer.Ordinal)
+                      .Select(k => k.Character)
+                      .ToList();
+    }
+
+    public async Task<Dictionary<string, KanjiSummary>> Describe(IEnumerable<string> characters)
+    {
+        var catalog = await GetCatalog();
+        var summaries = new Dictionary<string, KanjiSummary>(StringComparer.Ordinal);
+        foreach (var character in characters)
+        {
+            if (summaries.ContainsKey(character) || !catalog.TryGetValue(character, out var row))
+                continue;
+            summaries[character] = new KanjiSummary(character, KanjiMeanings.WithoutNotes(row.Meanings), row.Grade, row.JlptLevel,
+                                                   row.FrequencyRank is > 0 ? row.FrequencyRank : null);
+        }
+
+        return summaries;
+    }
+
+    private async Task<Dictionary<string, KanjiRow>> GetCatalog()
+    {
+        if (memoryCache.TryGetValue(CatalogCacheKey, out Dictionary<string, KanjiRow>? cached) && cached != null)
+            return cached;
+
+        var rows = await context.Kanjis.AsNoTracking()
+                                .Select(k => new { k.Character, k.ComponentOrder, k.Grade, k.FrequencyRank, k.JlptLevel, k.StrokeCount, k.Meanings, k.OnReadings, k.KunReadings })
+                                .ToListAsync();
+        var catalog = rows.ToDictionary(k => k.Character,
+                                        k => new KanjiRow(k.Character, k.ComponentOrder, k.Grade, k.FrequencyRank, k.JlptLevel, k.StrokeCount,
+                                                          k.Meanings, k.OnReadings.Concat(k.KunReadings).Select(SearchableReading).ToArray()),
+                                        StringComparer.Ordinal);
+        memoryCache.Set(CatalogCacheKey, catalog, CatalogLifetime);
+        return catalog;
+    }
+
+    private static string SearchableReading(string reading) => WanaKana.ToHiragana(reading.Replace(".", "").Replace("-", ""));
+
+    private async Task<Dictionary<string, long>> MediaOccurrences(IReadOnlyList<int> deckIds)
+    {
+        var ids = deckIds.Distinct().Order().ToList();
+        var key = "kanji-deck:media:" + string.Join(',', ids);
+        if (memoryCache.TryGetValue(key, out Dictionary<string, long>? cached) && cached != null)
+            return cached;
+
+        var words = from dw in context.DeckWords.AsNoTracking()
+                    where ids.Contains(dw.DeckId)
+                    group dw.Occurrences by new { dw.WordId, dw.ReadingIndex }
+                    into g
+                    select new { g.Key.WordId, g.Key.ReadingIndex, Occurrences = g.Sum(o => (long)o) };
+        var wordKanji = (from w in words
+                         join wk in context.WordKanjis.AsNoTracking()
+                             on new { w.WordId, ReadingIndex = (short)w.ReadingIndex } equals new { wk.WordId, wk.ReadingIndex }
+                         select new { w.WordId, w.ReadingIndex, wk.KanjiCharacter, w.Occurrences }).Distinct();
+        var rows = await (from wk in wordKanji
+                          group wk.Occurrences by wk.KanjiCharacter
+                          into g
+                          select new { Character = g.Key, Occurrences = g.Sum() })
+                         .ToListAsync();
+
+        var result = rows.ToDictionary(r => r.Character, r => r.Occurrences, StringComparer.Ordinal);
+        memoryCache.Set(key, result, MediaLifetime);
+        return result;
+    }
+}

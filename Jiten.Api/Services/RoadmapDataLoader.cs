@@ -86,9 +86,9 @@ public class RoadmapDataLoader(
         await using var userContext = await userFactory.CreateDbContextAsync(ct);
         await using var jiten = await jitenFactory.CreateDbContextAsync(ct);
 
-        var cards = await userContext.FsrsCards.AsNoTracking()
+        var cards = await userContext.WordCards.AsNoTracking()
                                      .Where(c => c.UserId == userId)
-                                     .Select(c => new { c.WordId, c.ReadingIndex, c.State, c.Due, c.LastReview })
+                                     .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex, c.State, c.Due, c.LastReview })
                                      .ToListAsync(ct);
 
         var direct = cards

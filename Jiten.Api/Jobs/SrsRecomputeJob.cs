@@ -21,8 +21,9 @@ public class SrsRecomputeJob(
         return FsrsSettingsHelper.ResolveOffsetHours(DateTime.UtcNow, studySettings.Timezone);
     }
 
+    /// <summary>Reschedules every card of one type with that type's parameters; cards of the other type are left alone.</summary>
     [Queue("default")]
-    public async Task RecomputeUserSrs(string userId, double[] parameters, double desiredRetention, bool loadBalance = true,
+    public async Task RecomputeUserSrs(string userId, CardType cardType, double[] parameters, double desiredRetention, bool loadBalance = true,
                                        EasyDaysPolicy? easyDays = null)
     {
         // Single-shot recompute: one in-memory balancer accumulates across all batches, so every card is
@@ -37,7 +38,7 @@ public class SrsRecomputeJob(
 
         while (true)
         {
-            var result = await RecomputeUserSrsBatch(userId, parameters, desiredRetention, lastCardId, BatchSize, loadBalance, balancer, easyDays);
+            var result = await RecomputeUserSrsBatch(userId, cardType, parameters, desiredRetention, lastCardId, BatchSize, loadBalance, balancer, easyDays);
             if (result.Processed == 0 || result.Done)
             {
                 break;
@@ -46,21 +47,21 @@ public class SrsRecomputeJob(
             lastCardId = result.LastCardId;
         }
 
-        logger.LogInformation("Recomputed FSRS scheduling for user {UserId}", userId);
+        logger.LogInformation("Recomputed FSRS scheduling of {CardType} cards for user {UserId}", cardType, userId);
     }
 
-    /// <summary>Rebuilds every card's and archive row's memory state from its log, keeping due dates; run whenever the user's FSRS version changes.</summary>
+    /// <summary>Rebuilds memory state from the log for one card type and keeps due dates; run whenever that type's parameters or FSRS version change.</summary>
     [Queue("default")]
-    public async Task RecomputeMemoryStates(string userId)
+    public async Task RecomputeMemoryStates(string userId, CardType cardType)
     {
         await using var userContext = await userContextFactory.CreateDbContextAsync();
-        var scheduler = FsrsSettingsHelper.CreateScheduler(await FsrsSettingsHelper.LoadAsync(userContext, userId), enableFuzzing: false);
+        var scheduler = await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, cardType, enableFuzzing: false);
 
         var lastCardId = 0L;
         var raced = new List<long>();
         while (true)
         {
-            var cards = await userContext.FsrsCards
+            var cards = await userContext.CardsOfType(cardType)
                                          .Where(card => card.UserId == userId && card.CardId > lastCardId)
                                          .OrderBy(card => card.CardId)
                                          .Take(BatchSize)
@@ -83,7 +84,7 @@ public class SrsRecomputeJob(
         var lastArchiveId = 0L;
         while (true)
         {
-            var rows = await userContext.FsrsCardArchives
+            var rows = await userContext.ArchivesOfType(cardType)
                                         .Where(a => a.UserId == userId && a.ArchiveId > lastArchiveId)
                                         .OrderBy(a => a.ArchiveId)
                                         .Take(BatchSize)
@@ -101,7 +102,7 @@ public class SrsRecomputeJob(
                     continue;
                 }
 
-                var probe = new FsrsCard(userId, row.WordId, row.ReadingIndex);
+                var probe = FsrsCard.For(userId, CardKey.Of(row));
                 var logs = reviews.Select(r => new FsrsReviewLog(0, r.Rating, r.ReviewDateTime, r.ReviewDuration)).ToList();
                 FsrsReplay.Recompute(probe, logs, scheduler, scheduler, preserveTerminalState: false);
                 row.Stability = probe.Stability;
@@ -114,7 +115,7 @@ public class SrsRecomputeJob(
             userContext.ChangeTracker.Clear();
         }
 
-        logger.LogInformation("Recomputed FSRS-{Version} memory states for user {UserId}", (int)scheduler.Version, userId);
+        logger.LogInformation("Recomputed FSRS-{Version} memory states of {CardType} cards for user {UserId}", (int)scheduler.Version, cardType, userId);
     }
 
     /// <summary>Replays and saves tracked cards, skipping any reviewed or removed meanwhile so a stale replay never overwrites a newer review.</summary>
@@ -161,9 +162,9 @@ public class SrsRecomputeJob(
         return raced;
     }
 
-    /// <summary>Due counts a reschedule would leave today and over the next week, without saving; the week is approximate when load balancing is off.</summary>
-    /// <param name="reviewScope">Filters to the cards the study page serves under "review from study decks only"; null counts every card.</param>
-    public async Task<ReschedulePreviewResponse> PreviewDueCounts(string userId, double[] parameters, IReadOnlyList<double> desiredRetentions,
+    /// <summary>Due counts a reschedule of one card type would leave today and over the next week, without saving; the week is approximate when load balancing is off.</summary>
+    /// <param name="reviewScope">Filters word cards to those the study page serves under "review from study decks only"; null counts every card.</param>
+    public async Task<ReschedulePreviewResponse> PreviewDueCounts(string userId, CardType cardType, double[] parameters, IReadOnlyList<double> desiredRetentions,
                                                                   Func<List<(int WordId, byte ReadingIndex)>, Task<HashSet<long>>>? reviewScope = null)
     {
         await using var userContext = await userContextFactory.CreateDbContextAsync();
@@ -183,18 +184,20 @@ public class SrsRecomputeJob(
         var replayScheduler = FsrsSettingsHelper.CreateScheduler(studySettings, parameters, desiredRetentions[0], enableFuzzing: false);
 
         // Bit 0: due now; bit i + 1: due after rescheduling at desiredRetentions[i]. The same layout shifted by UpcomingShift marks the following week.
-        var dueMasks = new Dictionary<(int WordId, byte ReadingIndex), int>();
+        var dueMasks = new Dictionary<long, int>();
+        var wordKeys = new Dictionary<long, (int WordId, byte ReadingIndex)>();
         var lastCardId = 0L;
+        var typedCards = userContext.CardsOfType(cardType);
 
         while (true)
         {
-            var cards = await userContext.FsrsCards
-                                         .AsNoTracking()
-                                         .Where(card => card.UserId == userId && card.CardId > lastCardId)
-                                         .OrderBy(card => card.CardId)
-                                         .Take(PreviewBatchSize)
-                                         .Select(card => new { card.CardId, card.WordId, card.ReadingIndex, card.State, card.Due, card.LastReview })
-                                         .ToListAsync();
+            var cards = await typedCards
+                              .AsNoTracking()
+                              .Where(card => card.UserId == userId && card.CardId > lastCardId)
+                              .OrderBy(card => card.CardId)
+                              .Take(PreviewBatchSize)
+                              .Select(card => new { card.CardId, card.WordId, card.ReadingIndex, card.State, card.Due, card.LastReview })
+                              .ToListAsync();
             if (cards.Count == 0)
                 break;
 
@@ -224,19 +227,22 @@ public class SrsRecomputeJob(
                     }
                 }
 
-                if (mask != 0)
-                    dueMasks[(card.WordId, card.ReadingIndex)] = mask;
+                if (mask == 0)
+                    continue;
+                dueMasks[card.CardId] = mask;
+                if (card.WordId is { } wordId)
+                    wordKeys[card.CardId] = (wordId, card.ReadingIndex);
             }
 
             lastCardId = cards[^1].CardId;
         }
 
-        var served = reviewScope == null ? null : await reviewScope(dueMasks.Keys.ToList());
+        var served = reviewScope == null ? null : await reviewScope(wordKeys.Values.ToList());
         var counts = new int[schedulers.Count + 1];
         var upcoming = new int[schedulers.Count + 1];
-        foreach (var (key, mask) in dueMasks)
+        foreach (var (cardId, mask) in dueMasks)
         {
-            if (served != null && !served.Contains(WordFormHelper.EncodeWordKey(key.WordId, key.ReadingIndex)))
+            if (served != null && !(wordKeys.TryGetValue(cardId, out var key) && served.Contains(WordFormHelper.EncodeWordKey(key.WordId, key.ReadingIndex))))
                 continue;
             for (var bit = 0; bit < counts.Length; bit++)
             {
@@ -294,7 +300,7 @@ public class SrsRecomputeJob(
     /// from the user's current schedule in the database — which already reflects prior batches' saved
     /// placements — so balancing still works across independent HTTP calls.
     /// </param>
-    public async Task<SrsRecomputeBatchResponse> RecomputeUserSrsBatch(string userId, double[] parameters, double desiredRetention,
+    public async Task<SrsRecomputeBatchResponse> RecomputeUserSrsBatch(string userId, CardType cardType, double[] parameters, double desiredRetention,
                                                                        long lastCardId, int batchSize, bool loadBalance = true,
                                                                        IFsrsLoadBalancer? sharedBalancer = null,
                                                                        EasyDaysPolicy? easyDays = null)
@@ -305,7 +311,7 @@ public class SrsRecomputeJob(
         if (loadBalance)
         {
             balancer = sharedBalancer
-                       ?? await FsrsLoadBalancerSeeder.SeedAsync(userContext, userId, await ResolveOffsetHours(userContext, userId));
+                       ?? await FsrsLoadBalancerSeeder.SeedAsync(userContext, userId, await ResolveOffsetHours(userContext, userId), cardType);
         }
 
         var studySettings = FsrsSettingsHelper.GetStudySettings(await FsrsSettingsHelper.LoadAsync(userContext, userId));
@@ -316,8 +322,8 @@ public class SrsRecomputeJob(
         // and makes the replay deterministic.
         var replayScheduler = FsrsSettingsHelper.CreateScheduler(studySettings, parameters, desiredRetention, enableFuzzing: false);
 
-        var total = await userContext.FsrsCards.CountAsync(card => card.UserId == userId);
-        var cards = await userContext.FsrsCards
+        var total = await userContext.CardsOfType(cardType).CountAsync(card => card.UserId == userId);
+        var cards = await userContext.CardsOfType(cardType)
                                      .Where(card => card.UserId == userId && card.CardId > lastCardId)
                                      .OrderBy(card => card.CardId)
                                      .Take(batchSize)

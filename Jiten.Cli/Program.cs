@@ -112,6 +112,11 @@ public class Program
             await importCommands.ImportKanjidic(options.ImportKanjidic);
         }
 
+        if (options.ApplyKanjiJlptLevels)
+        {
+            await importCommands.ApplyKanjiJlptLevels();
+        }
+
         if (options.PopulateWordKanji)
         {
             await importCommands.PopulateWordKanji();
@@ -680,15 +685,15 @@ public class Program
     {
         await using var jitenDb = await context.ContextFactory.CreateDbContextAsync();
 
-        var countSql = """SELECT COUNT(*)::int AS "Value" FROM "user"."FsrsCards" WHERE "State" = 0""";
+        var countSql = $$"""SELECT COUNT(*)::int AS "Value" FROM "user"."FsrsCards" WHERE "State" = 0 AND {{UserDbContext.WordCardSqlFilterOn(null)}}""";
         var count = await jitenDb.Database.SqlQueryRaw<int>(countSql).FirstAsync();
         Console.WriteLine($"Found {count} legacy FsrsCards with State=New.");
 
         if (count == 0) return;
 
-        var breakdownSql = """
+        var breakdownSql = $$"""
             SELECT "UserId"::text AS "Key", COUNT(*)::int AS "Value"
-            FROM "user"."FsrsCards" WHERE "State" = 0
+            FROM "user"."FsrsCards" WHERE "State" = 0 AND {{UserDbContext.WordCardSqlFilterOn(null)}}
             GROUP BY "UserId" ORDER BY COUNT(*) DESC LIMIT 20
             """;
         var breakdown = await jitenDb.Database.SqlQueryRaw<UserGhostCount>(breakdownSql).ToListAsync();
@@ -701,7 +706,7 @@ public class Program
             return;
         }
 
-        var deleteSql = """DELETE FROM "user"."FsrsCards" WHERE "State" = 0""";
+        var deleteSql = $$"""DELETE FROM "user"."FsrsCards" WHERE "State" = 0 AND {{UserDbContext.WordCardSqlFilterOn(null)}}""";
         var deleted = await jitenDb.Database.ExecuteSqlRawAsync(deleteSql);
         Console.WriteLine($"Done. Deleted {deleted} legacy New cards.");
     }

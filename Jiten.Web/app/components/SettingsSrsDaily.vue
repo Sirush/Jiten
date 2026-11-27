@@ -212,11 +212,21 @@
       >
         <ToggleSwitch v-model="form.countFailedReviews" input-id="countFailedReviews" />
       </SettingsRow>
-      <SettingsSrsKanjiLimits
-        v-model:enabled="form.kanjiStudyEnabled"
-        v-model:new-cards-per-day="form.kanjiNewCardsPerDay"
-        v-model:max-reviews-per-day="form.kanjiMaxReviewsPerDay"
-      />
+      <SettingsRow
+        label="Group reviews by day"
+        for="dayBoundaryScheduling"
+        description="When enabled, all reviews scheduled for today become available at the start of the day instead of at their exact time."
+        keywords="day boundary scheduling"
+        inline
+      >
+        <ToggleSwitch v-model="form.dayBoundaryScheduling" input-id="dayBoundaryScheduling" />
+      </SettingsRow>
     </div>
   </SettingsSrsSection>
+
+  <SettingsSrsKanjiLimits
+    v-model:enabled="form.kanjiStudyEnabled"
+    v-model:new-cards-per-day="form.kanjiNewCardsPerDay"
+    v-model:max-reviews-per-day="form.kanjiMaxReviewsPerDay"
+  />
 </template>

@@ -19,10 +19,6 @@ public static class KanjiAnchorWordFile
 
     public static string RepositoryPath => Path.Combine("Shared", "resources", FileName);
 
-    public static string? ResolvePath() =>
-        new[] { Path.Combine(AppContext.BaseDirectory, "resources", FileName), RepositoryPath, Path.Combine("..", RepositoryPath) }
-            .FirstOrDefault(File.Exists);
-
     public static List<Row> Read(string path)
     {
         using var reader = new StreamReader(path, Encoding.UTF8);
@@ -101,7 +97,7 @@ public static class KanjiAnchorWordFile
 
     public static async Task<int> Import(IDbContextFactory<JitenDbContext> contextFactory, string? path = null)
     {
-        path ??= ResolvePath();
+        path ??= SharedResources.Resolve(FileName);
         if (path == null || !File.Exists(path))
         {
             Console.WriteLine($"WARNING: {FileName} not found, anchor words left as they are.");

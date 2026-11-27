@@ -18,23 +18,6 @@ public class WordReplacementService(
     IWordSetMemberCache wordSetCache,
     ILogger<WordReplacementService> logger)
 {
-    private readonly IDatabase _redis = redis.GetDatabase();
-    private async Task QueueParentDeckRecalcIfNeeded(int parentDeckId)
-    {
-        var key = $"jiten:parent-deck-recalc-pending:{parentDeckId}";
-        var wasSet = await _redis.StringSetAsync(key, "1", TimeSpan.FromMinutes(120), When.NotExists);
-
-        if (wasSet)
-        {
-            backgroundJobs.Enqueue<WordReplacementService>(s => s.RecalculateParentDeck(parentDeckId));
-            logger.LogDebug("Queued recalculation for parent deck {DeckId}", parentDeckId);
-        }
-        else
-        {
-            logger.LogDebug("Skipping recalc queue for deck {DeckId} - job already pending", parentDeckId);
-        }
-    }
-
     private void QueueIncrementalParentUpdate(
         int parentDeckId,
         int oldWordId, byte oldReadingIndex,
@@ -247,7 +230,7 @@ public class WordReplacementService(
             await SentenceProfileService.RewriteWordAsync(context, affectedDeckIds, ExampleSentenceTokens.WordKey(oldWordId, oldReadingIndex),
                                                           [ExampleSentenceTokens.WordKey(newWordId, newReadingIndex)]);
 
-            var cardUserIds = await userContext.FsrsCards
+            var cardUserIds = await userContext.WordCards
                 .Where(c => c.WordId == oldWordId && c.ReadingIndex == oldReadingIndex)
                 .Select(c => c.UserId)
                 .Distinct()
@@ -291,14 +274,14 @@ public class WordReplacementService(
                 newWordId, newReadingIndex, oldWordId, oldReadingIndex);
 
             // Step 6d: users left with a row on both sides get them merged into one.
-            var staleArchives = await userContext.FsrsCardArchives
+            var staleArchives = await userContext.WordCardArchives
                 .Where(a => a.WordId == oldWordId && a.ReadingIndex == oldReadingIndex)
                 .ToListAsync();
 
             if (staleArchives.Count > 0)
             {
                 var archiveUserIds = staleArchives.Select(a => a.UserId).Distinct().ToList();
-                var targets = await userContext.FsrsCardArchives
+                var targets = await userContext.WordCardArchives
                     .Where(a => a.WordId == newWordId && a.ReadingIndex == newReadingIndex
                                 && archiveUserIds.Contains(a.UserId))
                     .ToDictionaryAsync(a => a.UserId);
@@ -429,14 +412,14 @@ public class WordReplacementService(
         int oldWordId, byte oldReadingIndex,
         int newWordId, byte newReadingIndex)
     {
-        var oldCards = await userContext.FsrsCards
+        var oldCards = await userContext.WordCards
             .Where(c => c.WordId == oldWordId && c.ReadingIndex == oldReadingIndex)
             .ToListAsync();
         if (oldCards.Count == 0)
             return 0;
 
         var userIds = oldCards.Select(c => c.UserId).ToList();
-        var newCards = await userContext.FsrsCards
+        var newCards = await userContext.WordCards
             .Where(c => c.WordId == newWordId && c.ReadingIndex == newReadingIndex && userIds.Contains(c.UserId))
             .ToDictionaryAsync(c => c.UserId);
         if (newCards.Count == 0)
@@ -584,16 +567,16 @@ public class WordReplacementService(
         result.ExampleSentenceWordsUpdated = await CountSentencesWithForm(context, oldWordId, oldReadingIndex);
 
         // Count FsrsCards - those that would be updated (user doesn't have new reading)
-        var usersWithOld = userContext.FsrsCards
+        var usersWithOld = userContext.WordCards
             .Where(c => c.WordId == oldWordId && c.ReadingIndex == oldReadingIndex)
             .Select(c => c.UserId);
 
-        var usersWithNew = userContext.FsrsCards
+        var usersWithNew = userContext.WordCards
             .Where(c => c.WordId == newWordId && c.ReadingIndex == newReadingIndex)
             .Select(c => c.UserId);
 
         var usersWithBoth = await usersWithOld.Intersect(usersWithNew).CountAsync();
-        var totalWithOld = await userContext.FsrsCards
+        var totalWithOld = await userContext.WordCards
             .CountAsync(c => c.WordId == oldWordId && c.ReadingIndex == oldReadingIndex);
 
         result.FsrsCardsUpdated = totalWithOld - usersWithBoth;

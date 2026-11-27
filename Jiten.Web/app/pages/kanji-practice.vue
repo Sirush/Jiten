@@ -1,7 +1,5 @@
 <script setup lang="ts">
   import type { KanjiWritingSentence } from '~/types';
-  import type { Stroke } from '~/utils/kanjiWriting/geometry';
-  import { addFetched, canReroll, currentSentence, showNextLoaded, startRotation, type SentenceRotation } from '~/utils/kanjiWriting/sentences';
   import {
     blankedKanji,
     boxResult,
@@ -38,7 +36,6 @@
   const set = useKanjiPracticeSet();
   const { kanji, items, upcomingCount } = set;
   const writing = useWritingAttempt();
-  const { view, feedback } = writing;
 
   const phase = ref<'setup' | 'test' | 'summary'>('setup');
   const advancing = ref(false);
@@ -49,13 +46,11 @@
   const boxResults = shallowRef<(BoxResult | undefined)[]>([]);
   const rewritten = new Map<number, CarriedMistakes>();
   const sentenceMode = ref(false);
-  const sentences = ref(new Map<string, SentenceRotation>());
   const mode = ref<PracticeMode>('strict');
   const paperRevealed = ref(false);
   const learning = ref<{ characters: string[]; index: number; steps: LearnStep[] } | null>(null);
   const learned = new Set<string>();
 
-  const canvas = ref<{ showRejected: (stroke: Stroke) => void } | null>(null);
   const nextButton = ref<{ $el: HTMLElement } | null>(null);
   const gotItButton = ref<{ $el: HTMLElement } | null>(null);
 
@@ -64,7 +59,21 @@
   const itemPrompt = computed(() => (item.value ? (kanji.value.get(item.value.boxes[0]!.character)?.prompt ?? null) : null));
   const currentResult = computed(() => results.value[itemIndex.value] ?? null);
   const resultShown = computed(() => currentResult.value !== null);
-  const rotation = computed(() => (item.value ? sentences.value.get(item.value.key) : undefined));
+  const sentenceTargets = new Map<string, WritingItem>();
+  const sentences = useSentenceRotations<KanjiWritingSentence>((key, exclude) => {
+    const target = sentenceTargets.get(key);
+    if (!target?.word) return Promise.resolve([]);
+    return $api<KanjiWritingSentence[]>('kanji/writing/sentences', {
+      query: {
+        wordId: target.word.wordId,
+        readingIndex: target.word.readingIndex,
+        kanji: blankedKanji(target),
+        deckId: set.deckId.value ?? undefined,
+        exclude: exclude.length ? exclude.join(',') : undefined,
+      },
+    });
+  });
+  const rotation = computed(() => (item.value ? sentences.stateOf(item.value.key) : null));
   const scored = computed(() => firstAttempts(results.value));
   const comesBack = computed(() => !!currentResult.value && !currentResult.value.item.retry && itemOutcome(currentResult.value) === 'fail');
   const learningPrompt = computed(() => (learning.value ? (kanji.value.get(learning.value.characters[learning.value.index]!)?.prompt ?? null) : null));
@@ -77,42 +86,14 @@
     writing.open(character ? kanji.value.get(character) : undefined, mode.value, rewritten.get(index));
   };
 
-  const fetchSentences = async (target: WritingItem, exclude: number[]): Promise<KanjiWritingSentence[]> => {
-    if (!target.word) return [];
-    try {
-      return await $api<KanjiWritingSentence[]>('kanji/writing/sentences', {
-        query: {
-          wordId: target.word.wordId,
-          readingIndex: target.word.readingIndex,
-          kanji: blankedKanji(target),
-          deckId: set.deckId.value ?? undefined,
-          exclude: exclude.length ? exclude.join(',') : undefined,
-        },
-      });
-    } catch {
-      return [];
-    }
-  };
-
   const loadSentences = async (target: WritingItem | undefined) => {
-    if (!sentenceMode.value || !target?.word || sentences.value.has(target.key)) return;
-    sentences.value.set(target.key, { list: [], index: 0, exhausted: true, loading: true });
-    sentences.value.set(target.key, startRotation(await fetchSentences(target, [])));
+    if (!sentenceMode.value || !target?.word || sentences.has(target.key)) return;
+    sentenceTargets.set(target.key, target);
+    await sentences.load(target.key);
   };
 
-  const reroll = async () => {
-    const target = item.value;
-    const current = rotation.value;
-    if (!target || !current || current.loading || resultShown.value || !canReroll(current)) return;
-    if (showNextLoaded(current)) return;
-
-    current.loading = true;
-    const fetched = await fetchSentences(
-      target,
-      current.list.map((s) => s.sentenceId)
-    );
-    current.loading = false;
-    addFetched(current, fetched);
+  const reroll = () => {
+    if (item.value && !resultShown.value) sentences.reroll(item.value.key);
   };
 
   const openItem = (index: number) => {
@@ -151,7 +132,8 @@
     advanceFailed.value = false;
     mode.value = setup.value.mode;
     sentenceMode.value = setup.value.promptKind === 'sentence';
-    sentences.value = new Map();
+    sentences.reset();
+    sentenceTargets.clear();
     await loadSentences(items.value[0]);
     openItem(0);
     phase.value = 'test';
@@ -209,7 +191,6 @@
     const finished = item.value.boxes.map((box, i) => boxes[i] ?? boxResult(box.character, 'fail', { revealed: true }));
     boxResults.value = finished;
     addResult(finished);
-    feedback.value = '';
     nextTick(() => nextButton.value?.$el.focus());
   };
 
@@ -219,17 +200,6 @@
     rewritten.set(index, { mistakes: written.mistakes, hintsUsed: written.hintsUsed });
     boxResults.value = boxResults.value.map((box, i) => (i === index ? undefined : box));
     openBox(index);
-  };
-
-  const onStroke = (stroke: Stroke) => {
-    if (resultShown.value) return;
-    const { result, refused } = writing.submit(stroke);
-    if (refused) canvas.value?.showRejected(stroke);
-    if (result) finishBox(result);
-  };
-
-  const undoStroke = () => {
-    if (!resultShown.value) writing.undo();
   };
 
   const clearStrokes = () => {
@@ -302,12 +272,7 @@
   const onKeydown = (event: KeyboardEvent) => {
     if (!shortcutsActive() || event.altKey || isTypingTarget(event.target)) return;
 
-    if (event.repeat && event.key === 'Enter') {
-      event.preventDefault();
-    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
-      event.preventDefault();
-      undoStroke();
-    }
+    if (event.repeat && event.key === 'Enter') event.preventDefault();
   };
 
   onMounted(async () => {
@@ -362,9 +327,9 @@
         :class="{ 'with-sentence': sentenceMode, 'with-boxes': severalBoxes }"
         :inks="boxInks"
         :answer-shown="resultShown || paperRevealed"
-        :sentence="currentSentence(rotation)"
-        :can-reroll="canReroll(rotation)"
-        :rerolling="rotation?.loading ?? false"
+        :sentence="rotation?.sentence ?? null"
+        :can-reroll="rotation?.canReroll ?? false"
+        :rerolling="rotation?.rerolling ?? false"
         @reroll="reroll"
         @reopen="reopenBox"
       />
@@ -407,22 +372,17 @@
         </template>
 
         <template v-else-if="activeCharacter">
-          <KanjiPracticeCanvas
-            ref="canvas"
-            :accepted-paths="view.acceptedPaths"
-            :hint="view.hint"
-            :own-ink="showInk ? view.ownInk : []"
-            :free-strokes="view.freeStrokes"
+          <KanjiWritingPad
+            :writing="writing"
+            :permissive="mode === 'permissive'"
             :disabled="resultShown"
-            @stroke="onStroke"
-          />
-          <Button v-if="mode === 'permissive'" label="Check" icon="pi pi-check" class="w-full" :disabled="view.strokeCount === 0" @click="checkDrawing" />
-          <p v-else class="feedback m-0 text-sm text-surface-700 dark:text-surface-200" role="status">{{ feedback }}</p>
-          <div class="controls flex flex-wrap gap-2">
-            <Button label="Undo" icon="pi pi-undo" severity="secondary" outlined class="compact" :disabled="view.strokeCount === 0" @click="undoStroke" />
-            <Button label="Clear" icon="pi pi-eraser" severity="secondary" outlined class="compact" :disabled="view.strokeCount === 0" @click="clearStrokes" />
-            <Button label="Show Answer" icon="pi pi-eye" severity="secondary" outlined class="ml-auto" @click="showAnswer" />
-          </div>
+            :show-own-ink="showInk"
+            @finish="finishBox"
+          >
+            <template #controls>
+              <Button label="Show Answer" icon="pi pi-eye" severity="secondary" outlined class="ml-auto" @click="showAnswer" />
+            </template>
+          </KanjiWritingPad>
           <div v-if="mode === 'strict'" class="flex min-h-11 items-center gap-2">
             <Checkbox v-model="showInk" input-id="practice-show-ink" binary />
             <label for="practice-show-ink" class="cursor-pointer text-sm">Show my strokes under the model</label>
@@ -463,10 +423,6 @@
     --prompt-boxes: 3.25rem;
   }
 
-  .feedback {
-    min-height: 1.25rem;
-  }
-
   .paper-model {
     width: calc(50% - 0.375rem);
   }
@@ -478,14 +434,6 @@
 
     .prompt.with-sentence {
       --prompt-sentence: 3.5rem;
-    }
-
-    .controls :deep(.compact) {
-      min-width: 2.75rem;
-    }
-
-    .controls :deep(.compact .p-button-label) {
-      display: none;
     }
   }
 </style>

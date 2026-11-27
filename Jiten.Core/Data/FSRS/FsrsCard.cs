@@ -3,7 +3,7 @@ namespace Jiten.Core.Data.FSRS;
 /// <summary>
 /// Represents a spaced repetition card with scheduling information
 /// </summary>
-public class FsrsCard
+public class FsrsCard : ICardIdentity
 {
     /// <summary>
     /// Unique identifier for the card
@@ -11,8 +11,13 @@ public class FsrsCard
     public long CardId { get; set; }
 
     public string UserId { get; set; } = default!;
-    public int WordId { get; set; }
+    public CardType CardType { get; set; }
+    /// <summary>Null on kanji cards.</summary>
+    public int? WordId { get; set; }
+    /// <summary>0 on kanji cards.</summary>
     public byte ReadingIndex { get; set; }
+    /// <summary>Null on word cards.</summary>
+    public string? KanjiCharacter { get; set; }
 
     /// <summary>
     /// Current learning state of the card
@@ -62,13 +67,12 @@ public class FsrsCard
     /// </summary>
     public ICollection<FsrsReviewLog> ReviewLogs { get; set; } = new List<FsrsReviewLog>();
 
+    string ICardIdentity.RowLabel => $"Card {CardId}";
+
     public FsrsCard()
     {
     }
 
-    /// <summary>
-    /// Creates a new card with default or specified values
-    /// </summary>
     public FsrsCard(
         string userId,
         int wordId,
@@ -80,11 +84,30 @@ public class FsrsCard
         double? difficulty = null,
         DateTime? due = null,
         DateTime? lastReview = null)
+        : this(userId, CardType.Word, wordId, readingIndex, null, cardId, state, step, stability, difficulty, due, lastReview)
+    {
+    }
+
+    private FsrsCard(
+        string userId,
+        CardType cardType,
+        int? wordId,
+        byte readingIndex,
+        string? kanjiCharacter,
+        long? cardId,
+        FsrsState state,
+        int? step,
+        double? stability,
+        double? difficulty,
+        DateTime? due,
+        DateTime? lastReview)
     {
         CardId = cardId ?? 0;
         UserId = userId;
+        CardType = cardType;
         WordId = wordId;
         ReadingIndex = readingIndex;
+        KanjiCharacter = kanjiCharacter;
         State = state;
         Step = state == FsrsState.Learning && step == null ? 0 : step;
         Stability = stability;
@@ -94,12 +117,33 @@ public class FsrsCard
         CreatedAt = DateTime.UtcNow;
     }
 
+    public static FsrsCard ForKanji(
+        string userId,
+        string kanjiCharacter,
+        FsrsState state = FsrsState.Learning,
+        DateTime? due = null,
+        DateTime? lastReview = null)
+        => new(userId, CardType.Kanji, null, 0, kanjiCharacter, null, state, null, null, null, due, lastReview);
+
+    /// <summary>A kanji card is never stored in state New, which only legacy word cards still carry; a New kanji starts in Learning.</summary>
+    public static FsrsCard For(string userId, CardKey key, FsrsState state = FsrsState.Learning)
+        => key.Type switch
+        {
+            CardType.Word => new FsrsCard(userId, key.WordId, key.ReadingIndex, state: state),
+            CardType.Kanji => ForKanji(userId, key.KanjiCharacter, state == FsrsState.New ? FsrsState.Learning : state),
+            _ => throw new ArgumentOutOfRangeException(nameof(key), key.Type, "Unknown card type.")
+        };
+
+    /// <summary>A card with the same identity and a fresh schedule, as the starting point of a replay.</summary>
+    public FsrsCard CloneUnreviewed()
+        => new(UserId, CardType, WordId, ReadingIndex, KanjiCharacter, null, FsrsState.Learning, null, null, null, null, null);
+
     /// <summary>
     /// Creates a deep copy of the card
     /// </summary>
     public FsrsCard Clone()
     {
-        return new FsrsCard(UserId, WordId, ReadingIndex, CardId, State, Step, Stability, Difficulty, Due, LastReview)
+        return new FsrsCard(UserId, CardType, WordId, ReadingIndex, KanjiCharacter, CardId, State, Step, Stability, Difficulty, Due, LastReview)
         {
             Lapses = Lapses,
             CreatedAt = CreatedAt,

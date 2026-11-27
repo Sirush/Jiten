@@ -121,6 +121,13 @@ public enum KanjiDrawMode
     Permissive
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<KanjiDrawPrompt>))]
+public enum KanjiDrawPrompt
+{
+    Word,
+    Sentence
+}
+
 [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
 public class StudySettingsDto
 {
@@ -140,11 +147,7 @@ public class StudySettingsDto
     [JsonPropertyName("kanjiStudyEnabled")]
     public bool? KanjiStudyEnabled { get; set; }
 
-    /// <summary>What a study session holds when the request names no mode. Null on a PUT means unchanged; readers see Words when unset.</summary>
-    [JsonPropertyName("sessionMode")]
-    public StudySessionMode? SessionMode { get; set; }
-
-    /// <summary>Which back sections a kanji card shows. Client-side only; null on a PUT means unchanged, readers see all sections when unset.</summary>
+    /// <summary>Which back sections a kanji card shows; study batches leave out the data of hidden sections. Null on a PUT means unchanged, readers see all sections when unset.</summary>
     [JsonPropertyName("kanjiCardLayout")]
     public KanjiCardLayoutDto? KanjiCardLayout { get; set; }
 
@@ -392,6 +395,7 @@ public class KanjiReviewStylesDto
     [JsonPropertyName("reading")] public bool Reading { get; set; }
     [JsonPropertyName("draw")] public bool Draw { get; set; }
     [JsonPropertyName("drawMode")] public KanjiDrawMode DrawMode { get; set; } = KanjiDrawMode.Strict;
+    [JsonPropertyName("drawPrompt")] public KanjiDrawPrompt DrawPrompt { get; set; } = KanjiDrawPrompt.Word;
 }
 
 [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]

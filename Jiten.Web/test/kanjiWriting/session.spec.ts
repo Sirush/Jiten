@@ -3,7 +3,6 @@ import type { KanjiWritingPrompt } from '../../app/types';
 import {
   blankedKanji,
   boxResult,
-  chunk,
   countOutcomes,
   firstAttempts,
   itemOutcome,
@@ -139,11 +138,6 @@ describe('kanji sources', () => {
     expect(new Set(picked).size).toBe(3);
     expect(picked.every((c) => source.includes(c))).toBe(true);
     expect(source).toEqual(['一', '二', '三', '四', '五']);
-  });
-
-  it('splits a list into chunks no longer than the cap', () => {
-    expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
-    expect(chunk([], 2)).toEqual([]);
   });
 });
 
