@@ -40,13 +40,16 @@
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
 
-      const extras = (data.customSentences?.length ?? 0) + (data.customMeanings?.length ?? 0);
+      const kanjiNotes = data.kanjiNotes?.length ?? 0;
+      const extras = (data.customSentences?.length ?? 0) + (data.customMeanings?.length ?? 0) + kanjiNotes;
       toast.add({
         severity: 'success',
         summary: 'Export Successful',
         detail:
           `Exported ${data.totalCards} cards with ${data.totalReviews} review logs` +
-          (extras > 0 ? `, ${data.customSentences?.length ?? 0} custom sentences and ${data.customMeanings?.length ?? 0} notes.` : '.'),
+          (extras > 0
+            ? `, ${data.customSentences?.length ?? 0} custom sentences, ${data.customMeanings?.length ?? 0} word notes, and ${kanjiNotes} kanji notes.`
+            : '.'),
         life: 5000,
       });
     } catch (error) {
@@ -81,7 +84,7 @@
         const importData: FsrsExportDto = JSON.parse(text);
 
         const hasCards = Array.isArray(importData.cards);
-        const hasExtras = Array.isArray(importData.customSentences) || Array.isArray(importData.customMeanings);
+        const hasExtras = Array.isArray(importData.customSentences) || Array.isArray(importData.customMeanings) || Array.isArray(importData.kanjiNotes);
         if (!hasCards && !hasExtras) {
           throw new Error('Invalid file format: missing or invalid cards array');
         }
@@ -103,13 +106,16 @@
           });
         } else {
           const totalProcessed = result.cardsImported + result.cardsUpdated + result.cardsSkipped;
-          const extras = result.customSentencesImported + result.customMeaningsImported;
+          const kanjiNotes = result.kanjiNotesImported ?? 0;
+          const extras = result.customSentencesImported + result.customMeaningsImported + kanjiNotes;
           toast.add({
             severity: 'success',
             summary: 'Import Successful',
             detail:
               `Processed ${totalProcessed} cards: ${result.cardsImported} imported, ${result.cardsUpdated} updated, ${result.cardsSkipped} skipped.` +
-              (extras > 0 ? ` Also restored ${result.customSentencesImported} custom sentences and ${result.customMeaningsImported} notes.` : ''),
+              (extras > 0
+                ? ` Also restored ${result.customSentencesImported} custom sentences, ${result.customMeaningsImported} word notes, and ${kanjiNotes} kanji notes.`
+                : ''),
             life: 6000,
           });
         }
@@ -228,6 +234,13 @@
               <strong class="text-green-600">{{ fsrsImportResult.customMeaningsImported }}</strong>
               <span v-if="fsrsImportResult.customMeaningsSkipped" class="text-gray-600 dark:text-gray-400">
                 ({{ fsrsImportResult.customMeaningsSkipped }} skipped)
+              </span>
+            </div>
+            <div v-if="fsrsImportResult.kanjiNotesImported || fsrsImportResult.kanjiNotesSkipped">
+              Kanji notes restored:
+              <strong class="text-green-600">{{ fsrsImportResult.kanjiNotesImported ?? 0 }}</strong>
+              <span v-if="fsrsImportResult.kanjiNotesSkipped" class="text-gray-600 dark:text-gray-400">
+                ({{ fsrsImportResult.kanjiNotesSkipped }} skipped)
               </span>
             </div>
             <div v-if="fsrsImportResult.validationErrors && fsrsImportResult.validationErrors.length > 0">

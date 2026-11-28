@@ -240,7 +240,12 @@
   });
 
   // Write-in review: per-card modality, input/reveal phase, suggested grade and auto-advance.
-  const writeIn = useWriteInReview({ commitGrade: handleGrade, reveal: handleFlip, isDrawable: useKanjiDrawReferences().isDrawable });
+  const writeIn = useWriteInReview({
+    commitGrade: handleGrade,
+    reveal: handleFlip,
+    isDrawable: useKanjiDrawReferences().isDrawable,
+    kanjiKeyword: useKanjiKeywords().keywordOf,
+  });
   const {
     currentMode: cardMode,
     modeFor: cardModeFor,

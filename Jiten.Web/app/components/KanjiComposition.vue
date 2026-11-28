@@ -10,6 +10,7 @@
   }>();
 
   const { $api } = useNuxtApp();
+  const { meaningOf } = useKanjiKeywords();
 
   const allUsedIn = ref<KanjiUsedIn[] | null>(null);
   const loadingUsedIn = ref(false);
@@ -38,7 +39,7 @@
       <span class="ml-1 text-sm font-normal text-surface-500 dark:text-surface-400">({{ usedInTotal }})</span>
     </h2>
     <div class="flex flex-wrap gap-1.5">
-      <Tooltip v-for="kanji in visibleUsedIn" :key="kanji.character" :content="kanji.meaning ?? ''">
+      <Tooltip v-for="kanji in visibleUsedIn" :key="kanji.character" :content="meaningOf(kanji.character, kanji.meaning) ?? ''">
         <NuxtLink
           :to="`/kanji/${kanji.character}`"
           class="inline-flex items-center justify-center w-11 h-11 rounded-lg border border-surface-200 dark:border-surface-700 text-2xl hover:border-primary-500 dark:hover:border-primary-400 hover:bg-surface-50 dark:hover:bg-surface-800 transition-colors"

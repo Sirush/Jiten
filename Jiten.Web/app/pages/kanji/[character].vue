@@ -266,6 +266,7 @@
         <p class="text-surface-700 dark:text-surface-300">
           {{ kanji.meanings.join(', ') }}
         </p>
+        <KanjiNote class="mt-3" :character="kanji.character" :dictionary-meaning="kanji.meanings[0]" editable />
       </div>
 
       <!-- On'yomi / Kun'yomi -->

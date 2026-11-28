@@ -81,6 +81,7 @@ public class UserDbContext : IdentityDbContext<User>
     public DbSet<UserStudyDeckKanji> UserStudyDeckKanji { get; set; }
     public DbSet<UserExampleSentence> UserExampleSentences { get; set; }
     public DbSet<UserCustomMeaning> UserCustomMeanings { get; set; }
+    public DbSet<UserKanjiNote> UserKanjiNotes { get; set; }
     public DbSet<UserHiddenDefinition> UserHiddenDefinitions { get; set; }
 
     public DbSet<PromoCode> PromoCodes { get; set; }
@@ -696,6 +697,27 @@ public class UserDbContext : IdentityDbContext<User>
             entity.HasIndex(e => new { e.UserId, e.WordId })
                   .IsUnique()
                   .HasDatabaseName("IX_UserCustomMeaning_UserId_WordId");
+        });
+
+        modelBuilder.Entity<UserKanjiNote>(entity =>
+        {
+            entity.HasKey(e => e.UserKanjiNoteId);
+            if (isNpgsql)
+                entity.Property(e => e.UserId).HasConversion(guidToString).HasColumnType("uuid").IsRequired();
+            entity.Property(e => e.KanjiCharacter).HasMaxLength(2).IsRequired();
+            entity.Property(e => e.Keyword).HasMaxLength(UserKanjiNote.KeywordMaxLength);
+            entity.Property(e => e.Text).HasMaxLength(UserKanjiNote.TextMaxLength);
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql(isNpgsql ? "now() at time zone 'utc'" : "datetime('now')");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql(isNpgsql ? "now() at time zone 'utc'" : "datetime('now')");
+
+            entity.HasOne<User>()
+                  .WithMany()
+                  .HasForeignKey(e => e.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(e => new { e.UserId, e.KanjiCharacter })
+                  .IsUnique()
+                  .HasDatabaseName("IX_UserKanjiNote_UserId_KanjiCharacter");
         });
 
         modelBuilder.Entity<UserHiddenDefinition>(entity =>

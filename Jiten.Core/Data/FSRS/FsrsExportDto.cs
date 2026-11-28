@@ -38,4 +38,8 @@ public class FsrsExportDto
 
     /// <summary>Per-word notes the user wrote, carried for every word regardless of card state.</summary>
     public List<UserCustomMeaningExportDto>? CustomMeanings { get; set; }
+
+    /// <summary>Per-kanji keywords and notes, carried for every kanji regardless of card state. Written only when there are any.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<UserKanjiNoteExportDto>? KanjiNotes { get; set; }
 }

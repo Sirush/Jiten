@@ -84,6 +84,13 @@ describe('checkKanjiMeaning', () => {
     expect(checkKanjiMeaning('to eat', card({ meanings: ['eat', 'food'] })).matched).toEqual(['eat']);
   });
 
+  it("accepts the user's keyword beside the dictionary meanings", () => {
+    const kanji = card({ meanings: ['inspection', 'regard as'] });
+    expect(checkKanjiMeaning('Watchtower', kanji, 'watchtower')).toMatchObject({ ok: true, matched: ['watchtower'], expected: 'watchtower' });
+    expect(checkKanjiMeaning('inspection', kanji, 'watchtower')).toMatchObject({ ok: true, matched: ['inspection'] });
+    expect(checkKanjiMeaning('watchtower', kanji).ok).toBe(false);
+  });
+
   it('allows one typo in a word of six letters or more', () => {
     const kanji = card({ meanings: ['powder', 'mouth', 'mountain pass'] });
     for (const typed of ['powdr', 'powdder', 'powter', 'pwoder', 'mountan pass']) expect(checkKanjiMeaning(typed, kanji).ok, typed).toBe(true);

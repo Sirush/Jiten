@@ -25,6 +25,8 @@
   const { kanjiStrokeSpeed } = storeToRefs(useJitenStore());
 
   const prompt = computed(() => props.kanji.prompt);
+  const { meaningsOf } = useKanjiKeywords();
+  const meanings = computed(() => meaningsOf(prompt.value.character, prompt.value.meanings).join(', '));
   const writing = useWritingAttempt();
 
   const stepIndex = ref(0);
@@ -91,10 +93,12 @@
         <div class="flex items-center gap-4">
           <p class="m-0 text-7xl leading-none" lang="ja">{{ prompt.character }}</p>
           <div class="flex min-w-0 flex-col gap-1">
-            <p class="m-0 text-lg font-medium">{{ prompt.meanings.join(', ') || 'No meaning listed' }}</p>
+            <p class="m-0 text-lg font-medium">{{ meanings || 'No meaning listed' }}</p>
             <KanjiPracticeReadings :prompt="prompt" aligned class="flex flex-col gap-0.5" />
           </div>
         </div>
+
+        <KanjiNote :character="prompt.character" :dictionary-meaning="prompt.meanings[0]" editable hide-keyword />
 
         <div v-if="components.length" class="flex flex-col gap-1">
           <h3 class="m-0 text-sm font-medium">Components</h3>
@@ -145,7 +149,7 @@
         </template>
         <template v-else>
           <p class="m-0 text-sm text-surface-700 dark:text-surface-200">
-            {{ prompt.meanings.join(', ') || prompt.character }}
+            {{ meanings || prompt.character }}
           </p>
           <KanjiWritingPad :writing="writing" :permissive="false" :disabled="false" @finish="finish" />
         </template>

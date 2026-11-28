@@ -13,6 +13,9 @@
   const NuxtLink = resolveComponent('NuxtLink');
   const target = computed(() => (props.newTab ? '_blank' : undefined));
 
+  const { meaningOf } = useKanjiKeywords();
+  const tileMeaning = (component: TileComponent) => meaningOf(component.linkCharacter ?? component.character, component.meaning);
+
   const isKnown = (component: TileComponent) => props.highlightKnown && !!component.known;
 
   const roles = (component: TileComponent) => [component.isRadical ? 'radical' : null, component.isPhonetic ? 'phonetic' : null].filter(Boolean).join(', ');
@@ -39,8 +42,8 @@
         ]"
       >
         <span class="text-2xl font-medium" :class="isKnown(component) ? 'text-green-600 dark:text-green-300' : undefined" lang="ja">{{ component.character }}</span>
-        <span v-if="component.meaning || roles(component) || isKnown(component)" class="flex min-w-0 flex-col">
-          <span v-if="component.meaning" class="text-sm text-surface-700 dark:text-surface-300 max-w-[10rem] truncate">{{ component.meaning }}</span>
+        <span v-if="tileMeaning(component) || roles(component) || isKnown(component)" class="flex min-w-0 flex-col">
+          <span v-if="tileMeaning(component)" class="text-sm text-surface-700 dark:text-surface-300 max-w-[10rem] truncate">{{ tileMeaning(component) }}</span>
           <span v-if="roles(component) || isKnown(component)" class="flex flex-wrap gap-x-1.5 text-[11px]">
             <span v-if="roles(component)" class="text-primary-600 dark:text-primary-400">{{ roles(component) }}</span>
             <span v-if="isKnown(component)" class="text-green-700 dark:text-green-300">known</span>

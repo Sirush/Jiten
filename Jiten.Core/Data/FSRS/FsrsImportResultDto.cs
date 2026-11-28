@@ -25,4 +25,10 @@ public class FsrsImportResultDto
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int KanjiReviewLogsImported { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int KanjiNotesImported { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int KanjiNotesSkipped { get; set; }
 }

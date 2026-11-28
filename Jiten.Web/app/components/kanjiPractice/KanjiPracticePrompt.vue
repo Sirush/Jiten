@@ -20,6 +20,7 @@
 
   const emit = defineEmits<{ reroll: []; reopen: [box: number] }>();
 
+  const { meaningsOf } = useKanjiKeywords();
   const segments = computed(() => wordSegments(props.item));
   const boxLabel = (box: number) => (props.answerShown ? props.item.boxes[box]!.character : box === props.activeBox ? 'Kanji to write now' : 'Kanji to write');
   const canReopen = (box: number) => !!props.inks[box] && box !== props.activeBox;
@@ -68,7 +69,7 @@
     <template v-else>
       <p class="m-0 text-xl font-medium">
         <span v-if="answerShown" class="mr-2 text-4xl text-primary-600 dark:text-primary-400 align-middle" lang="ja">{{ prompt.character }}</span>
-        <span class="align-middle">{{ prompt.meanings.join(', ') || 'No meaning listed' }}</span>
+        <span class="align-middle">{{ meaningsOf(prompt.character, prompt.meanings).join(', ') || 'No meaning listed' }}</span>
       </p>
       <KanjiPracticeReadings :prompt="prompt" :max="4" class="flex flex-wrap justify-center gap-x-4 gap-y-0.5" />
     </template>

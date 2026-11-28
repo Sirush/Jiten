@@ -65,9 +65,9 @@ function namesMeaning(typed: string[], meaning: string): boolean {
   return named.length * 2 > words.length;
 }
 
-/** A whole listed meaning, or most of its content words; digits and one-letter meanings ("10,000", "I") only match whole. */
-export function checkKanjiMeaning(input: string, card: StudyKanjiCardDto): WriteInResult {
-  const { meanings } = card.kanji;
+/** A whole listed meaning or the user's keyword, or most of its content words; digits and one-letter meanings ("10,000", "I") only match whole. */
+export function checkKanjiMeaning(input: string, card: StudyKanjiCardDto, keyword: string | null = null): WriteInResult {
+  const meanings = keyword ? [keyword, ...card.kanji.meanings] : card.kanji.meanings;
   const normalized = plainMeaning(input);
   const expected = meanings[0] ?? '';
   const whole = normalized ? meanings.filter((m) => plainMeaning(m) === normalized) : [];

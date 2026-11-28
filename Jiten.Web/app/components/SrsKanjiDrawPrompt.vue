@@ -18,7 +18,8 @@
 
   const MAX_MEANINGS = 4;
   const MAX_READINGS = 4;
-  const meanings = computed(() => props.kanji.meanings.slice(0, MAX_MEANINGS));
+  const { meaningsOf } = useKanjiKeywords();
+  const meanings = computed(() => meaningsOf(props.kanji.character, props.kanji.meanings).slice(0, MAX_MEANINGS));
   const sentence = computed(() => props.drawSentence?.sentence ?? null);
   const word = computed(() => sentence.value?.word ?? props.exampleWord);
   const segments = computed(() => (word.value ? blankedWord(word.value.text, props.kanji.character) : []));

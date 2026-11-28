@@ -1149,6 +1149,49 @@ namespace Jiten.Core.Migrations.UserDb
                     b.ToTable("UserKanjiFsrsSettings", "user");
                 });
 
+            modelBuilder.Entity("Jiten.Core.Data.User.UserKanjiNote", b =>
+                {
+                    b.Property<int>("UserKanjiNoteId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("UserKanjiNoteId"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now() at time zone 'utc'");
+
+                    b.Property<string>("KanjiCharacter")
+                        .IsRequired()
+                        .HasMaxLength(2)
+                        .HasColumnType("character varying(2)");
+
+                    b.Property<string>("Keyword")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Text")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now() at time zone 'utc'");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("UserKanjiNoteId");
+
+                    b.HasIndex("UserId", "KanjiCharacter")
+                        .IsUnique()
+                        .HasDatabaseName("IX_UserKanjiNote_UserId_KanjiCharacter");
+
+                    b.ToTable("UserKanjiNotes", "user");
+                });
+
             modelBuilder.Entity("Jiten.Core.Data.User.UserStudyDeck", b =>
                 {
                     b.Property<int>("UserStudyDeckId")
@@ -2091,6 +2134,15 @@ namespace Jiten.Core.Migrations.UserDb
                     b.HasOne("Jiten.Core.Data.Authentication.User", null)
                         .WithOne()
                         .HasForeignKey("Jiten.Core.Data.User.UserKanjiFsrsSettings", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.User.UserKanjiNote", b =>
+                {
+                    b.HasOne("Jiten.Core.Data.Authentication.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

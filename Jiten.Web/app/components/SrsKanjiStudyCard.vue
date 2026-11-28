@@ -3,6 +3,7 @@
   import type { KanjiDrawSentenceState, StudyKanjiCardDto } from '~/types';
   import { useJitenStore } from '~/stores/jitenStore';
   import { useSrsStore } from '~/stores/srsStore';
+  import { useKanjiNoteStore } from '~/stores/kanjiNoteStore';
   import { kanjiCardKey, kanjiPageLink, type StudyCardHandle } from '~/utils/studyCard';
   import type { KanjiScale } from '~/data/kanjiGroupings';
   import { type KanjiScaleBadge, kanjiScaleBadge } from '~/utils/kanjiScaleBadge';
@@ -54,6 +55,8 @@
   const srsStore = useSrsStore();
   const { kanjiStudyStrokeNumbers: showStrokeNumbers, kanjiScale, kanjiStrokeSpeed, ttsVolume } = storeToRefs(useJitenStore());
   const kanjiStrokes = useKanjiStrokes();
+  const { meaningsOf } = useKanjiKeywords();
+  const kanjiNotes = useKanjiNoteStore();
 
   const inputPhase = computed(() => props.mode !== 'srs' && !props.isFlipped);
   const canTapToReveal = computed(() => !props.isFlipped && !inputPhase.value);
@@ -107,6 +110,12 @@
 
   const layout = computed(() => srsStore.kanjiCardLayout);
   const kanji = computed(() => props.card.kanji);
+  const meanings = computed(() => meaningsOf(props.card.character, kanji.value.meanings));
+
+  onMounted(() => watch(() => props.card.character, (character) => void kanjiNotes.loadNote(character), { immediate: true }));
+  onBeforeUnmount(() => {
+    srsStore.isNoteEditorOpen = false;
+  });
 
   const cardKey = computed(() => kanjiCardKey(props.card.character));
 
@@ -318,8 +327,17 @@
           </p>
 
           <p class="m-0 text-center text-xl md:text-2xl font-medium text-surface-800 dark:text-surface-100 break-words">
-            <template v-for="(meaning, i) in kanji.meanings" :key="i"><span :class="isMatchedMeaning(meaning) ? 'text-green-700 dark:text-green-400' : undefined">{{ meaning }}</span>{{ i < kanji.meanings.length - 1 ? ', ' : '' }}</template>
+            <template v-for="(meaning, i) in meanings" :key="i"><span :class="isMatchedMeaning(meaning) ? 'text-green-700 dark:text-green-400' : undefined">{{ meaning }}</span>{{ i < meanings.length - 1 ? ', ' : '' }}</template>
           </p>
+
+          <KanjiNote
+            class="mt-4"
+            :character="card.character"
+            :dictionary-meaning="kanji.meanings[0]"
+            editable
+            hide-keyword
+            @editing-change="srsStore.isNoteEditorOpen = $event"
+          />
 
           <div v-if="answerSentence" class="mt-5 flex flex-col items-center gap-1 text-center">
             <div class="flex items-center justify-center gap-1.5">

@@ -907,6 +907,12 @@ export interface UserExampleSentenceExportDto {
   ca: number;
 }
 
+export interface UserKanjiNoteDto {
+  character: string;
+  keyword: string | null;
+  text: string | null;
+}
+
 export interface UserCustomMeaningExportDto {
   w: number;
   m: string;
@@ -922,6 +928,7 @@ export interface FsrsExportDto {
   cards: FsrsCardExportDto[];
   customSentences?: UserExampleSentenceExportDto[];
   customMeanings?: UserCustomMeaningExportDto[];
+  kanjiNotes?: { c: string; k?: string; m?: string; ca: number; ua: number }[];
 }
 
 export interface FsrsCardWithWordDto {
@@ -951,6 +958,8 @@ export interface FsrsImportResultDto {
   customSentencesSkipped: number;
   customMeaningsImported: number;
   customMeaningsSkipped: number;
+  kanjiNotesImported?: number;
+  kanjiNotesSkipped?: number;
   validationErrors: string[];
 }
 

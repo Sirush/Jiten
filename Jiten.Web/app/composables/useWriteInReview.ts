@@ -27,6 +27,7 @@ export function useWriteInReview(opts: {
   reveal: () => void;
   /** False once a kanji is known to have no stroke data, so it is never asked to be drawn. */
   isDrawable?: (character: string) => boolean;
+  kanjiKeyword?: (character: string) => string | null;
 }) {
   const srsStore = useSrsStore();
   const settings = computed(() => srsStore.studySettings.writeInReview);
@@ -162,7 +163,9 @@ export function useWriteInReview(opts: {
     if (!card || !isInputPhase.value || currentMode.value === 'draw') return;
     const meaning = currentMode.value === 'meaning';
     const res = isKanjiStudyCard(card)
-      ? (meaning ? checkKanjiMeaning : checkKanjiReading)(value, card)
+      ? meaning
+        ? checkKanjiMeaning(value, card, opts.kanjiKeyword?.(card.character))
+        : checkKanjiReading(value, card)
       : (meaning ? checkMeaning : checkReading)(value, card);
 
     // Filler-only meaning answer (e.g. "to"): not a real attempt — prompt for a content word and

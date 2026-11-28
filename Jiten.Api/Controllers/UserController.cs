@@ -2693,6 +2693,12 @@ public partial class UserController(
                                            .OrderBy(m => m.WordId)
                                            .ToListAsync();
 
+        var kanjiNoteRows = await userContext.UserKanjiNotes
+                                             .AsNoTracking()
+                                             .Where(n => n.UserId == userId)
+                                             .OrderBy(n => n.KanjiCharacter)
+                                             .ToListAsync();
+
         var batchRows = await userContext.CardBatches
                                          .AsNoTracking()
                                          .Where(b => b.UserId == userId)
@@ -2771,6 +2777,14 @@ public partial class UserController(
                                                                          WordText = FormText(m.WordId, 0),
                                                                          WordReading = FormReading(m.WordId, 0)
                                                                      }).ToList(),
+                            KanjiNotes = kanjiNoteRows.Count == 0
+                                ? null
+                                : kanjiNoteRows.Select(n => new UserKanjiNoteExportDto
+                                                            {
+                                                                Character = n.KanjiCharacter, Keyword = n.Keyword, Text = n.Text,
+                                                                CreatedAt = new DateTimeOffset(n.CreatedAt).ToUnixTimeSeconds(),
+                                                                UpdatedAt = new DateTimeOffset(n.UpdatedAt).ToUnixTimeSeconds()
+                                                            }).ToList(),
                             KanjiCards = kanjiCards.Count == 0
                                 ? null
                                 : kanjiCards.Select(c => new FsrsKanjiCardExportDto { Character = c.KanjiCharacter! }.WithSchedule(c)).ToList(),
@@ -2965,7 +2979,7 @@ public partial class UserController(
         if (exportDto == null
             || (exportDto.Cards is not { Count: > 0 } && exportDto.CustomSentences is not { Count: > 0 }
                 && exportDto.CustomMeanings is not { Count: > 0 } && exportDto.KanjiCards is not { Count: > 0 }
-                && exportDto.KanjiArchive is not { Count: > 0 }))
+                && exportDto.KanjiArchive is not { Count: > 0 } && exportDto.KanjiNotes is not { Count: > 0 }))
             return Results.BadRequest("Invalid export data");
 
         exportDto.Cards ??= [];
@@ -3088,6 +3102,8 @@ public partial class UserController(
         var (meaningsImported, meaningsSkipped) = await ImportCustomMeaningsSection(userId, exportDto.CustomMeanings, overwrite);
         result.CustomMeaningsImported = meaningsImported;
         result.CustomMeaningsSkipped = meaningsSkipped;
+
+        (result.KanjiNotesImported, result.KanjiNotesSkipped) = await ImportKanjiNotesSection(userId, exportDto.KanjiNotes, overwrite);
 
         if (validCards.Count == 0)
         {
