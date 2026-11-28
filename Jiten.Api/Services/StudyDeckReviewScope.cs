@@ -274,7 +274,7 @@ public class StudyDeckReviewScope(
 
         foreach (var sd in studyDecks.Where(sd => sd.DeckType == StudyDeckType.GlobalDynamic))
             candidateKeys.UnionWith(await deckWordResolver.GetGlobalDynamicWordKeys(sd.MinGlobalFrequency, sd.MaxGlobalFrequency, sd.PosFilter,
-                                                                                    FrequencyScope.From(sd)));
+                                                                                    sd.ExcludeKana, FrequencyScope.From(sd)));
         return candidateKeys;
     }
 

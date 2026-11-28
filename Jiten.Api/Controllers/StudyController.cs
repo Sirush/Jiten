@@ -2751,8 +2751,7 @@ public partial class StudyController(
         {
             newCardsAvailable = cardType switch
             {
-                CardType.Word => await CountNewWords(userId, settings, await activeStudyDecks(), studyDeckBaseKeys, budget.NewCardBudget,
-                                                     kanaRedundancyFromAllCards: true, null),
+                CardType.Word => await CountNewWords(userId, settings, await activeStudyDecks(), studyDeckBaseKeys, budget.NewCardBudget),
                 CardType.Kanji => await CountKanjiCandidates(userId, await activeStudyDecks(), budget.NewCardBudget, gate),
                 _ => throw new ArgumentOutOfRangeException(nameof(cardType), cardType, "Unknown card type.")
             };
@@ -2809,14 +2808,25 @@ public partial class StudyController(
         };
     }
 
-    /// <summary>New words still to study. The due summary counts kana siblings of every card as known, the same known set as the selection path; the study-more dialog counts only those of reviewed cards.</summary>
+    /// <summary>Runs the batch's own selection, so the count never promises a word the batch would skip.</summary>
+    private async Task<int> CountServableNewWords(string userId, StudySettingsDto settings, List<UserStudyDeck> activeDecks, int budget,
+                                                  GateOverview? gate)
+    {
+        var tracked = gate?.Tracked ?? await LoadTrackedWords(userId, settings);
+        var cursorDeckId = (await FsrsSettingsHelper.LoadAsync(userContext, userId))?.NewCardCursorStudyDeckId;
+        var selection = await SelectNewWords(await LoadNewWordSources(userId, activeDecks), tracked, gate?.Gates, settings, cursorDeckId, activeDecks,
+                                             budget);
+        return Math.Min(selection.Candidates.Count, budget);
+    }
+
+    /// <summary>New words still to study while both gates are off, counted in no order against the same known set as the selection path.</summary>
     private async Task<int> CountNewWords(string userId, StudySettingsDto settings, List<UserStudyDeck> studyDecks, HashSet<long>? studyDeckBaseKeys,
-                                          int budget, bool kanaRedundancyFromAllCards, NewWordGates? gates)
+                                          int budget)
     {
         var existingKeys = new HashSet<long>();
         var cards = await userContext.WordCards.AsNoTracking()
             .Where(c => c.UserId == userId)
-            .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex, c.State })
+            .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex })
             .ToListAsync();
         foreach (var c in cards)
             existingKeys.Add(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex));
@@ -2824,13 +2834,10 @@ public partial class StudyController(
         var derivationKnownKeys = cards.Select(c => (c.WordId, c.ReadingIndex)).ToList();
 
         var derivationCategories = DerivationSettingsHelper.Parse(settings.DerivationalRedundancyCategories);
-        var wordSets = await wordSetCache.LoadForUserAsync(userContext, userId, withKanaRedundancy: kanaRedundancyFromAllCards,
+        var wordSets = await wordSetCache.LoadForUserAsync(userContext, userId, withKanaRedundancy: true,
                                                            derivationCategories: derivationCategories);
 
-        var kanaKnownKeys = kanaRedundancyFromAllCards
-            ? derivationKnownKeys
-            : cards.Where(c => c.State != FsrsState.New).Select(c => (c.WordId, c.ReadingIndex));
-        WordFormHelper.ExpandKanaRedundancyKeys(wordFormCache, kanaKnownKeys, existingKeys);
+        WordFormHelper.ExpandKanaRedundancyKeys(wordFormCache, derivationKnownKeys, existingKeys);
         WordFormHelper.ExpandDerivationRedundancyKeys(derivationCache, derivationCategories, derivationKnownKeys, existingKeys);
 
         var candidateKeys = await NewWordCandidateKeys(studyDecks, studyDeckBaseKeys);
@@ -2838,10 +2845,7 @@ public partial class StudyController(
         candidateKeys.ExceptWith(existingKeys);
         if (!wordSets.IsEmpty)
             candidateKeys.RemoveWhere(wordSets.Covers);
-        var available = gates == null
-            ? candidateKeys.Count
-            : CountOpenWords(candidateKeys, gates, key => existingKeys.Contains(key) || wordSets.Covers(key));
-        return Math.Min(available, budget);
+        return Math.Min(candidateKeys.Count, budget);
     }
 
     [HttpGet("study-more-count")]
@@ -2884,7 +2888,7 @@ public partial class StudyController(
                 var gate = await LoadGateOverview(userId, settings, () => Task.FromResult(decks));
                 count = cardType switch
                 {
-                    CardType.Word => await CountNewWords(userId, settings, decks, null, budget, kanaRedundancyFromAllCards: false, gate?.Gates),
+                    CardType.Word => budget > 0 ? await CountServableNewWords(userId, settings, decks, budget, gate) : 0,
                     CardType.Kanji => budget > 0 ? await CountKanjiCandidates(userId, decks, budget, gate) : 0,
                     _ => throw new ArgumentOutOfRangeException(nameof(cardType), cardType, "Unknown card type.")
                 };

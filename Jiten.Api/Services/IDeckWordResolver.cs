@@ -100,7 +100,7 @@ public interface IDeckWordResolver
         int? minOccurrences = null, int? maxOccurrences = null,
         float? targetPercentage = null, bool startFromKnown = false,
         FrequencyScope orderSource = default);
-    Task<HashSet<long>> GetGlobalDynamicWordKeys(int? minFreq, int? maxFreq, string? posFilter,
+    Task<HashSet<long>> GetGlobalDynamicWordKeys(int? minFreq, int? maxFreq, string? posFilter, bool excludeKana = false,
         FrequencyScope scope = default);
     Task<HashSet<long>> GetGlobalDynamicWordKeysForWordIds(int? minFreq, int? maxFreq, string? posFilter, List<int> wordIds,
         bool excludeKana = false, FrequencyScope scope = default);

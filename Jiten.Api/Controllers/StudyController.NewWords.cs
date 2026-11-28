@@ -471,29 +471,6 @@ public partial class StudyController
     private Task<HashSet<long>> NewWordCandidateKeys(List<UserStudyDeck> studyDecks, HashSet<long>? studyDeckBaseKeys)
         => studyDeckReviewScope.GetNewWordCandidateKeys(studyDecks, studyDeckBaseKeys);
 
-    /// <summary>How many of the candidates can be served: a held word counts through its missing components the kanji gate lets through.</summary>
-    private static int CountOpenWords(HashSet<long> candidateKeys, NewWordGates gates, Func<long, bool> isTracked)
-    {
-        var open = new HashSet<long>();
-        var unpassed = new List<long>();
-        foreach (var key in candidateKeys)
-        {
-            gates.Components?.Unpassed(key, unpassed);
-            if (unpassed.Count > 0)
-            {
-                foreach (var component in unpassed)
-                    if (!isTracked(component) && (gates.Kanji == null || !gates.Kanji.Locks(component)))
-                        open.Add(component);
-            }
-            else if (gates.Kanji == null || !gates.Kanji.Locks(key))
-            {
-                open.Add(key);
-            }
-        }
-
-        return open.Count;
-    }
-
     [HttpGet("component-gate")]
     [SwaggerOperation(Summary = "List the component words that lock new words",
                       Description = "Only when the component gate is on. Components come in the order their words would be studied, each with up to three of the words waiting for it. A component in state 'learning' is already tracked below the gate's tier; one in state 'new' has no card and is added to the new words. The list stops at 300 components; totalComponents counts all of them.")]

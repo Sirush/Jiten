@@ -682,14 +682,18 @@ public class DeckWordResolver(JitenDbContext context, UserDbContext userContext,
         return FilterExcludedWords(words, await BuildExcludedWordKeys(excludeMatureMasteredBlacklisted, excludeAllTrackedWords));
     }
 
-    public async Task<HashSet<long>> GetGlobalDynamicWordKeys(int? minFreq, int? maxFreq, string? posFilter,
+    public async Task<HashSet<long>> GetGlobalDynamicWordKeys(int? minFreq, int? maxFreq, string? posFilter, bool excludeKana = false,
         FrequencyScope scope = default)
     {
         if (scope.FrequencyListId.HasValue)
             return FrequencyListBlobPacker.ToKeySet(
-                await ResolveListWords(scope.FrequencyListId.Value, minFreq, maxFreq, posFilter, false));
+                await ResolveListWords(scope.FrequencyListId.Value, minFreq, maxFreq, posFilter, excludeKana));
 
         var query = BuildGlobalFrequencyQuery(minFreq, maxFreq, posFilter, scope.MediaType);
+
+        if (excludeKana)
+            query = query.Where(wff => context.WordForms
+                .Any(wf => wf.WordId == wff.WordId && wf.ReadingIndex == wff.ReadingIndex && wf.FormType != JmDictFormType.KanaForm));
 
         var keys = await query
             .Select(wff => ((long)wff.WordId << 8) | (byte)wff.ReadingIndex)
