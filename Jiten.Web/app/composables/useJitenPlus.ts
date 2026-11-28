@@ -156,6 +156,12 @@ export function useJitenPlus() {
     return p;
   }
 
+  function setStatusFromServer(serverStatus: JitenPlusStatus) {
+    status.value = serverStatus;
+    fetched.value = true;
+    fetchedAt.value = Date.now();
+  }
+
   async function refresh() {
     await (inflight ?? startFetch());
   }
@@ -191,8 +197,11 @@ export function useJitenPlus() {
     });
   }
 
-  // Kick off the lazy first fetch on first use.
-  if (import.meta.client) ensure();
+  if (import.meta.client) {
+    /** A status rendered by the server still has to refetch on focus once stale. */
+    if (status.value) attempted = true;
+    ensure();
+  }
 
   function tierSatisfies(required: 'trial' | 'full'): boolean {
     return required === 'full' ? isFull.value : isPlus.value;
@@ -202,5 +211,5 @@ export function useJitenPlus() {
     return tierSatisfies(FEATURE_TIERS[feature]);
   }
 
-  return { tier, isFull, isTrial, isPlus, sources, quota, limits, loading, fetched, refresh, reset, hasFeature, tierSatisfies };
+  return { tier, isFull, isTrial, isPlus, sources, quota, limits, loading, fetched, refresh, reset, setStatusFromServer, hasFeature, tierSatisfies };
 }

@@ -2,14 +2,14 @@ import type { NotificationDto, PaginatedResponse } from '~/types/types';
 
 let sharedPollInterval: ReturnType<typeof setInterval> | null = null;
 let pollRefCount = 0;
-const sharedUnreadCount = ref(0);
 
 export function useNotifications() {
   const { $api } = useNuxtApp();
 
   const notifications = ref<NotificationDto[]>([]);
   const totalCount = ref(0);
-  const unreadCount = sharedUnreadCount;
+  const unreadCount = useState<number>('notifications-unread-count', () => 0);
+  const unreadCountFromServer = useState<boolean>('notifications-unread-from-server', () => false);
   const isLoading = ref(true);
   const error = ref<Error | null>(null);
 
@@ -115,8 +115,14 @@ export function useNotifications() {
     if (import.meta.server) return;
     pollRefCount++;
     if (sharedPollInterval) return;
-    fetchUnreadCount();
+    if (unreadCountFromServer.value) unreadCountFromServer.value = false;
+    else fetchUnreadCount();
     sharedPollInterval = setInterval(fetchUnreadCount, 600_000);
+  };
+
+  const setUnreadCountFromServer = (count: number) => {
+    unreadCount.value = count;
+    unreadCountFromServer.value = true;
   };
 
   const stopPolling = () => {
@@ -141,5 +147,6 @@ export function useNotifications() {
     deleteNotification,
     startPolling,
     stopPolling,
+    setUnreadCountFromServer,
   };
 }

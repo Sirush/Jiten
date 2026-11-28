@@ -1,7 +1,16 @@
+import type { JitenPlusStatus } from '~/composables/useJitenPlus';
+
+/** Header data is optional for the render, so a slow API must not hold the page. */
+const HEADER_DATA_TIMEOUT_MS = 2000;
+
 export default defineNuxtPlugin(async (nuxtApp) => {
   const authStore = useAuthStore();
 
   if (import.meta.server) {
+    /** Resolved before the first await: the server loses the Nuxt context after one. */
+    const { setStatusFromServer } = useJitenPlus();
+    const { setUnreadCountFromServer } = useNotifications();
+
     authStore.syncTokensFromCookies();
 
     if (authStore.isAuthenticated) {
@@ -10,6 +19,11 @@ export default defineNuxtPlugin(async (nuxtApp) => {
       }
 
       if (authStore.isAuthenticated && !authStore.isTokenExpired(authStore.accessToken!)) {
+        const headerData = Promise.allSettled([
+          nuxtApp.$api<JitenPlusStatus>('/jiten-plus/status', { timeout: HEADER_DATA_TIMEOUT_MS }),
+          nuxtApp.$api<{ count: number }>('notifications/unread-count', { timeout: HEADER_DATA_TIMEOUT_MS }),
+        ]);
+
         try {
           await authStore.fetchCurrentUser();
         } catch (error: any) {
@@ -22,6 +36,12 @@ export default defineNuxtPlugin(async (nuxtApp) => {
               } catch {}
             }
           }
+        }
+
+        const [plusStatus, unread] = await headerData;
+        if (authStore.user) {
+          if (plusStatus.status === 'fulfilled' && plusStatus.value) setStatusFromServer(plusStatus.value);
+          if (unread.status === 'fulfilled' && typeof unread.value?.count === 'number') setUnreadCountFromServer(unread.value.count);
         }
       }
     }
