@@ -8,7 +8,6 @@
   import { kanjiPageLink } from '~/utils/studyCard';
 
   const kanjiApi = useKanjiSrsApi();
-  const { meaningOf } = useKanjiKeywords();
   const { kanjiList } = useAddToListTargets();
   const { $api } = useNuxtApp();
 
@@ -50,7 +49,11 @@
         {{ card.character }}
       </NuxtLink>
 
-      <span class="col-start-2 row-start-1 min-w-0 truncate text-sm sm:flex-1">{{ meaningOf(card.character, card.meaning) || '-' }}</span>
+      <KanjiMeaningLine class="col-start-2 row-start-1 min-w-0 text-sm sm:flex-1" :character="card.character" :meanings="card.meanings" empty-text="-" />
+    </template>
+
+    <template #details="{ card }">
+      <KanjiNote class="mb-2 sm:pl-9" :character="card.character" :dictionary-meaning="card.meanings[0]" editable />
     </template>
   </SrsCardsList>
 </template>

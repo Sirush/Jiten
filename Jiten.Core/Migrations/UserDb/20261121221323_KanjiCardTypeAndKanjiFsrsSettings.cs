@@ -11,6 +11,8 @@ namespace Jiten.Core.Migrations.UserDb
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.Sql("SET LOCAL lock_timeout = '5s';");
+
             migrationBuilder.AddColumn<int>(
                 name: "KanjiReviewCount",
                 schema: "user",
@@ -192,6 +194,8 @@ namespace Jiten.Core.Migrations.UserDb
                                  ON "user"."FsrsCardArchives" ("UserId", "KanjiCharacter")
                                  WHERE "CardType" = 1;
                                  """, suppressTransaction: true);
+
+            migrationBuilder.Sql("SET LOCAL lock_timeout = '5s';");
 
             migrationBuilder.Sql("""
                                  ALTER TABLE "user"."FsrsCards" ADD CONSTRAINT "CK_FsrsCard_CardKey"

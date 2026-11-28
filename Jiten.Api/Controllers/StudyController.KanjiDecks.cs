@@ -142,7 +142,7 @@ public partial class StudyController
             var typed = KanjiCharacters.In(search).ToHashSet(StringComparer.Ordinal);
             matching = typed.Count > 0
                 ? deckKanji.Where(typed.Contains)
-                : await kanjiDeckResolver.MatchText(deckKanji, search.Trim());
+                : await kanjiDeckResolver.MatchText(deckKanji, search.Trim(), userId);
         }
 
         var wantedStatuses = (status ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
@@ -188,7 +188,7 @@ public partial class StudyController
                    {
                        character = c,
                        position = position[c],
-                       meaning = detail?.Meaning,
+                       meanings = detail?.RowMeanings ?? [],
                        grade = detail?.Grade,
                        jlptLevel = detail?.JlptLevel,
                        frequencyRank = detail?.FrequencyRank,

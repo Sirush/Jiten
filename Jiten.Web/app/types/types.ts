@@ -2614,7 +2614,7 @@ export interface KanjiCardListItemDto {
   difficulty: number | null;
   lapses: number;
   createdAt: string;
-  meaning: string | null;
+  meanings: string[];
   grade: number | null;
   jlptLevel: number | null;
 }
@@ -2718,7 +2718,7 @@ export interface ForgetArchivedKanjiRequest {
 
 export interface DeckKanjiItemDto {
   character: string;
-  meaning: string | null;
+  meanings: string[];
   grade: number | null;
   jlptLevel: number | null;
   /** 1-based place in the deck's own order, whatever the sort. */

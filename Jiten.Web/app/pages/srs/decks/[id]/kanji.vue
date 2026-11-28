@@ -26,7 +26,6 @@
   definePageMeta({ middleware: ['auth'] });
 
   const route = useRoute();
-  const { meaningOf } = useKanjiKeywords();
   const router = useRouter();
   const srsStore = useSrsStore();
   const kanjiApi = useKanjiSrsApi();
@@ -282,7 +281,7 @@
           >
             <span class="w-11 shrink-0 text-center text-3xl leading-none" v-bind="japaneseTextAttrs(item.character)">{{ item.character }}</span>
             <span class="flex min-w-0 flex-1 flex-col gap-1">
-              <span class="truncate text-sm font-medium">{{ meaningOf(item.character, item.meaning) ?? 'No meaning' }}</span>
+              <KanjiMeaningLine class="text-sm font-medium" :character="item.character" :meanings="item.meanings" empty-text="No meaning" />
               <span class="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <Tag v-if="gradeLabel(item)" severity="secondary" :value="gradeLabel(item)!" />
                 <Tag v-if="jlptLabel(item)" severity="info" :value="`JLPT ${jlptLabel(item)}`" />

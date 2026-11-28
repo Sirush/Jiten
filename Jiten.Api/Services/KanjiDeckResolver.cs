@@ -36,7 +36,9 @@ public sealed record KanjiCandidates(List<string> Kanji, IReadOnlyDictionary<str
 /// <summary>The list-row fields of one kanji, its meanings without KANJIDIC notes.</summary>
 public sealed record KanjiSummary(string Character, IReadOnlyList<string> Meanings, short? Grade, short? JlptLevel, int? FrequencyRank)
 {
-    public string? Meaning => Meanings.Count > 0 ? Meanings[0] : null;
+    private const int MaxRowMeanings = 4;
+
+    public IReadOnlyList<string> RowMeanings => Meanings.Count > MaxRowMeanings ? Meanings.Take(MaxRowMeanings).ToList() : Meanings;
 }
 
 public interface IKanjiDeckResolver
@@ -64,7 +66,8 @@ public interface IKanjiDeckResolver
     Task<KanjiCandidates> ResolveKanjiCandidates(KanjiDeckSpec spec, IReadOnlySet<string> trackedKanji, IReadOnlySet<string> knownKanji);
 
     /// <summary>Those of <paramref name="characters"/> with a meaning containing the text or, for Japanese text, an on or kun reading containing it as hiragana, okurigana dots ignored.</summary>
-    Task<List<string>> MatchText(IEnumerable<string> characters, string text);
+    /// <summary>Matches readings or meanings, and the keywords of <paramref name="userId"/> when one is given.</summary>
+    Task<List<string>> MatchText(IEnumerable<string> characters, string text, string? userId = null);
 }
 
 public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext, IMemoryCache memoryCache)
@@ -231,13 +234,22 @@ public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext
         }
     }
 
-    public async Task<List<string>> MatchText(IEnumerable<string> characters, string text)
+    public async Task<List<string>> MatchText(IEnumerable<string> characters, string text, string? userId = null)
     {
         var catalog = await GetCatalog();
         var japanese = WanaKana.IsJapanese(text);
         var hiragana = japanese ? WanaKana.ToHiragana(text) : text;
 
-        return characters.Where(character => catalog.TryGetValue(character, out var row)
+        var lowered = text.ToLower();
+        HashSet<string> keyworded = userId == null
+            ? []
+            : (await userContext.UserKanjiNotes.AsNoTracking()
+                                .Where(n => n.UserId == userId && n.Keyword != null && n.Keyword.ToLower().Contains(lowered))
+                                .Select(n => n.KanjiCharacter)
+                                .ToListAsync()).ToHashSet();
+
+        return characters.Where(character => keyworded.Contains(character)
+                                             || catalog.TryGetValue(character, out var row)
                                              && (japanese
                                                      ? row.Readings.Any(r => r.Contains(hiragana, StringComparison.Ordinal))
                                                      : row.Meanings.Any(m => m.Contains(text, StringComparison.OrdinalIgnoreCase))))

@@ -16,7 +16,7 @@ public class KanjiCardListItemDto
     public int Lapses { get; set; }
     public DateTime CreatedAt { get; set; }
 
-    public string? Meaning { get; set; }
+    public IReadOnlyList<string> Meanings { get; set; } = [];
     public short? Grade { get; set; }
     /// <summary>Modern JLPT level, 5 = N5; the kanji dictionary endpoints still return KANJIDIC2's four-level value.</summary>
     public short? JlptLevel { get; set; }

@@ -208,7 +208,7 @@ public class KanjiCardManagementTests(JitenWebApplicationFactory factory)
 
         var rows = (await List("?sortBy=created")).GetProperty("data").EnumerateArray().ToList();
         var gloom = rows.Single(r => r.GetProperty("character").GetString() == Characters[0]);
-        gloom.GetProperty("meaning").GetString().Should().Be("gloom");
+        gloom.GetProperty("meanings")[0].GetString().Should().Be("gloom");
         gloom.GetProperty("grade").GetInt32().Should().Be(6);
         gloom.GetProperty("jlptLevel").ValueKind.Should().Be(JsonValueKind.Null, "鬱 is in no JLPT level");
         gloom.GetProperty("state").GetInt32().Should().Be((int)FsrsState.Review);
@@ -219,7 +219,7 @@ public class KanjiCardManagementTests(JitenWebApplicationFactory factory)
         gloom.TryGetProperty("wordId", out _).Should().BeFalse();
 
         var fresh = rows.Single(r => r.GetProperty("character").GetString() == Characters[3]);
-        fresh.GetProperty("meaning").GetString().Should().Be("rare");
+        fresh.GetProperty("meanings")[0].GetString().Should().Be("rare");
         fresh.GetProperty("grade").ValueKind.Should().Be(JsonValueKind.Null);
         fresh.GetProperty("stability").ValueKind.Should().Be(JsonValueKind.Null);
         fresh.GetProperty("lastReview").ValueKind.Should().Be(JsonValueKind.Null);
@@ -437,7 +437,7 @@ public class KanjiCardManagementTests(JitenWebApplicationFactory factory)
         page.GetProperty("totalItems").GetInt32().Should().Be(2);
         page.GetProperty("pageSize").GetInt32().Should().Be(1);
         CharactersOf(page).Should().Equal(Characters[1]);
-        page.GetProperty("data")[0].GetProperty("meaning").GetString().Should().Be("rare");
+        page.GetProperty("data")[0].GetProperty("meanings")[0].GetString().Should().Be("rare");
     }
 
     [Fact]

@@ -34,7 +34,7 @@ function card(overrides: Partial<KanjiCardListItemDto> = {}): KanjiCardListItemD
     difficulty: 4,
     lapses: 0,
     createdAt: '2026-10-01T10:00:00Z',
-    meaning: 'day',
+    meanings: ['day'],
     grade: 1,
     jlptLevel: 5,
     ...overrides,

@@ -1026,6 +1026,10 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
             (await Search("いつつ")).Should().Equal([Go], "okurigana dots are ignored");
             (await Search("nothing")).Should().BeEmpty();
             (await Get("/api/srs/kanji/cards?search=five")).GetProperty("totalItems").GetInt32().Should().Be(1);
+
+            await Json(await Send(HttpMethod.Put, $"/api/user/kanji-notes/{Uri.EscapeDataString(Ni)}", new { keyword = "Twin Peaks" }));
+            (await Search("twin")).Should().Equal([Ni], "the user's keyword is searched too");
+            (await Search("five")).Should().Equal(Go);
         }
         finally
         {
@@ -1036,6 +1040,7 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
             go.OnReadings = ["イチ"];
             go.KunReadings = ["ひと"];
             await db.SaveChangesAsync();
+            await scope.ServiceProvider.GetRequiredService<UserDbContext>().UserKanjiNotes.ExecuteDeleteAsync();
         }
     }
 

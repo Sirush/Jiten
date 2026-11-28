@@ -30,7 +30,7 @@ public partial class SrsController
 
         var query = await BuildKanjiCardQuery(userId, request);
         if (!string.IsNullOrWhiteSpace(request.Search))
-            query = await ApplyKanjiCardSearch(query, request.Search.Trim());
+            query = await ApplyKanjiCardSearch(userId, query, request.Search.Trim());
         var ordered = OrderKanjiCards(query, request.SortBy, request.SortOrder == SortOrder.Descending);
         if (ordered == null) return Results.BadRequest($"Invalid sort field: {request.SortBy}");
 
@@ -176,14 +176,14 @@ public partial class SrsController
     private Task<IQueryable<FsrsCard>> BuildKanjiCardQuery(string userId, CardFilter filter)
         => FilterCards(userContext.KanjiCards.Where(c => c.UserId == userId), userId, CardQueryFilter.Of(filter));
 
-    private async Task<IQueryable<FsrsCard>> ApplyKanjiCardSearch(IQueryable<FsrsCard> query, string search)
+    private async Task<IQueryable<FsrsCard>> ApplyKanjiCardSearch(string userId, IQueryable<FsrsCard> query, string search)
     {
         var typed = KanjiCharacters.In(search).ToList();
         if (typed.Count > 0)
             return query.Where(c => typed.Contains(c.KanjiCharacter!));
 
         var carded = await query.Select(c => c.KanjiCharacter!).ToListAsync();
-        var matched = await kanjiDeckResolver.MatchText(carded, search);
+        var matched = await kanjiDeckResolver.MatchText(carded, search, userId);
         return query.Where(c => matched.Contains(c.KanjiCharacter!));
     }
 
@@ -233,7 +233,7 @@ public partial class SrsController
                        CardId = c.CardId, Character = c.Character, State = c.State, Due = c.Due, LastReview = c.LastReview,
                        Stability = DoubleExtensions.FiniteOrNull(c.Stability != null ? scheduler.GetStabilityDays(memory) : null),
                        Difficulty = c.Difficulty.FiniteOrNull(), Lapses = c.Lapses, CreatedAt = c.CreatedAt,
-                       Meaning = kanji?.Meaning, Grade = kanji?.Grade, JlptLevel = kanji?.JlptLevel
+                       Meanings = kanji?.RowMeanings ?? [], Grade = kanji?.Grade, JlptLevel = kanji?.JlptLevel
                    };
         }).ToList();
     }
