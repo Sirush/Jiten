@@ -2056,12 +2056,30 @@ export interface StudyKeybinds {
   dictNext: string;
 }
 
+/** The tier a kanji card must reach before words written with that kanji are offered as new cards. */
+export type KanjiGate = 'Off' | 'Young' | 'Mature';
+
+export interface KanjiGateEntryDto {
+  character: string;
+  state: 'new' | 'learning';
+  wordCount: number;
+  words: string[];
+}
+
+export interface KanjiGateListDto {
+  gate: KanjiGate;
+  lockedWords: number;
+  totalKanji: number;
+  kanji: KanjiGateEntryDto[];
+}
+
 export interface StudySettingsDto {
   newCardsPerDay: number;
   maxReviewsPerDay: number;
   kanjiNewCardsPerDay: number;
   kanjiMaxReviewsPerDay: number;
   kanjiStudyEnabled?: boolean;
+  kanjiGate?: KanjiGate;
   kanjiCardLayout?: KanjiCardLayoutSettings;
   kanjiReviewStyles?: KanjiReviewStyles;
   batchSize: number;
@@ -2226,6 +2244,14 @@ export interface DueSummaryDto {
   reviewBudgetLeft: number;
   nextReviewAt: string | null;
   hasStudyDecks: boolean;
+  /** New words the kanji gate locks; absent when none. */
+  lockedWords?: number;
+  /** Kanji those locked words wait for. */
+  lockedBehindKanji?: number;
+  /** Kanji without a card that the gate adds to the new kanji. */
+  gateKanji?: number;
+  /** The decks today's new cards come from; only sent while the kanji gate is on. */
+  newCardDeckIds?: number[];
   /** Absent when false. */
   hasKanji?: boolean;
   /** The mode the counts cover; absent means Words. */
@@ -2497,6 +2523,8 @@ export interface StudyKanjiCardDto {
   sourceDeckName?: string | null;
   /** The deck kanji a new card was added for as a component. */
   componentOf?: string | null;
+  /** A new word the kanji gate locks until this kanji is learned. */
+  neededFor?: string | null;
   dueAt?: number;
 }
 

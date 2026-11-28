@@ -396,7 +396,13 @@
           <KanjiVgCredit v-if="showCredit" />
 
           <div
-            v-if="card.isNewCard && card.sourceDeckName"
+            v-if="card.isNewCard && card.neededFor"
+            class="mt-4 pt-3 border-t border-surface-200 dark:border-surface-700 text-xs text-surface-400 dark:text-surface-400"
+          >
+            Needed for <span v-bind="japaneseTextAttrs(card.neededFor)">{{ card.neededFor }}</span>
+          </div>
+          <div
+            v-else-if="card.isNewCard && card.sourceDeckName"
             class="mt-4 pt-3 border-t border-surface-200 dark:border-surface-700 text-xs text-surface-400 dark:text-surface-400"
           >
             <span v-bind="japaneseTextAttrs(card.sourceDeckName)">{{ card.sourceDeckName }}</span>

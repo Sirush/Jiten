@@ -497,6 +497,7 @@ builder.Services.AddSingleton<IKanjiConfusableService, KanjiConfusableService>()
 builder.Services.AddScoped<IKanjiWritingWordService, KanjiWritingWordService>();
 builder.Services.AddScoped<IKanjiCardContentService, KanjiCardContentService>();
 builder.Services.AddScoped<IKanjiDeckResolver, KanjiDeckResolver>();
+builder.Services.AddScoped<IKanjiGateService, KanjiGateService>();
 builder.Services.AddScoped<IOnboardingStore, OnboardingStore>();
 builder.Services.AddSingleton<Jiten.Api.Services.WordCheck.IWordCheckPool, Jiten.Api.Services.WordCheck.WordCheckPool>();
 builder.Services.AddSingleton<CheckSessionStore>();
@@ -539,6 +540,7 @@ builder.Services.AddSingleton<Jiten.Api.Services.Stripe.IStripeGateway, Jiten.Ap
 builder.Services.AddScoped<Jiten.Api.Services.Stripe.StripeService>();
 builder.Services.AddSingleton<IWordFormSiblingCache, WordFormSiblingCache>();
 builder.Services.AddSingleton<IDerivationLinkCache, DerivationLinkCache>();
+builder.Services.AddSingleton<IWordKanjiCache, WordKanjiCache>();
 builder.Services.AddSingleton<IWordSetMemberCache, WordSetMemberCache>();
 builder.Services.AddSingleton<Jiten.Api.Services.SmartDeck.IWordReferenceCache, Jiten.Api.Services.SmartDeck.WordReferenceCache>();
 builder.Services.AddScoped<Jiten.Api.Services.SmartDeck.ISmartDeckBuilder, Jiten.Api.Services.SmartDeck.SmartDeckBuilder>();

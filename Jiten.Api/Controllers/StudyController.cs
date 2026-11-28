@@ -60,6 +60,7 @@ public partial class StudyController(
     ICardBatchService cardBatches,
     IKanjiCardContentService kanjiCardContent,
     IKanjiDeckResolver kanjiDeckResolver,
+    IKanjiGateService kanjiGate,
     ILogger<StudyController> logger) : ControllerBase
 {
     private static readonly Regex SentenceMarkerRegex = SentenceMarkers.Marked();
@@ -2061,38 +2062,9 @@ public partial class StudyController(
             .ToDictionary(type => type, type => BudgetFor(settings, type, todayByType[type], extraNewCards, extraReviews, studyMore));
         var newCardBudget = budgets.GetValueOrDefault(CardType.Word).NewCardBudget;
 
-        // ── Phase 1: Build the known-key set that makes deck forms redundant ──
-        HashSet<long>? existingKeys = newCardBudget > 0 ? new HashSet<long>() : null;
-        var setCoveredKeys = UserWordSets.Empty;
-        var derivationCategories = DerivationSettingsHelper.Parse(settings.DerivationalRedundancyCategories);
-        var derivationKnownKeys = new List<(int WordId, byte ReadingIndex)>();
-
-        // Both collections are only consumed during new-card selection (Phase 4, gated on
-        // newCardBudget > 0), so skip the full-table scan + word-set query on pure-review fetches.
-        if (newCardBudget > 0)
-        {
-            await foreach (var c in userContext.WordCards
-                .AsNoTracking()
-                .Where(c => c.UserId == userId)
-                .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex })
-                .AsAsyncEnumerable())
-            {
-                existingKeys?.Add(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex));
-                derivationKnownKeys.Add((c.WordId, c.ReadingIndex));
-            }
-
-            setCoveredKeys = await wordSetCache.LoadForUserAsync(userContext, userId, withKanaRedundancy: true,
-                                                                 derivationCategories: derivationCategories);
-
-            if (existingKeys != null)
-            {
-                // Pair-level covers only: a form is skipped when one of its own covering siblings is known,
-                // which is the same rule the deck counter and vocabulary page apply.
-                WordFormHelper.ExpandKanaRedundancyKeys(wordFormCache, derivationKnownKeys, existingKeys);
-                WordFormHelper.ExpandDerivationRedundancyKeys(derivationCache, derivationCategories,
-                                                              derivationKnownKeys, existingKeys);
-            }
-        }
+        var gate = await kanjiGate.ForUser(userId, settings);
+        var gateFeedsKanji = gate != null && budgets.TryGetValue(CardType.Kanji, out var kanjiNewBudget) && kanjiNewBudget.NewCardBudget > 0;
+        var trackedWords = newCardBudget > 0 || gateFeedsKanji ? await LoadTrackedWords(userId, settings) : null;
 
         // ── Load study decks (used by both review filtering and new card selection) ──
         var studyDecks = await userContext.UserStudyDecks
@@ -2118,164 +2090,34 @@ public partial class StudyController(
         // ── Phase 4: Resolve new word candidates from study decks ──
         var sourceDeckNames = new Dictionary<long, string>();
         var smartDeckKeys = new HashSet<long>();
+        var newWordSources = trackedWords != null ? await LoadNewWordSources(userId, studyDecks.Where(sd => sd.IsActive).ToList()) : null;
         if (newCardBudget > 0)
         {
-            var activeDecks = studyDecks.Where(sd => sd.IsActive).ToList();
-            var deckSources = await wordSources.ResolveAsync(activeDecks);
-            var sourceDeckIds = deckSources.Values.SelectMany(src => src.DeckIds).Distinct().ToList();
-            var frequencyOrderSource = await frequencySource.Resolve(userId);
+            var selection = await SelectNewWords(newWordSources!, trackedWords!, gate, settings, userSettingsRow?.NewCardCursorStudyDeckId,
+                                                 studyDecks, newCardBudget);
+            sourceDeckNames = selection.SourceDeckNames;
+            smartDeckKeys = selection.SmartDeckKeys;
+            var lanes = selection.Lanes;
 
-            var isCrossDeck = settings.NewCardGathering == StudyNewCardGathering.CrossDeckFrequency;
-            var isRoundRobin = settings.NewCardGathering == StudyNewCardGathering.RoundRobin;
-            var lanes = new List<NewCardLane<(int WordId, byte ReadingIndex)>>();
-            var laneSources = new Dictionary<int, (string Name, bool IsSmart)>();
-            var totalCandidates = 0;
-            var allEligibleMediaKeys = isCrossDeck ? new HashSet<long>() : null;
-
-            foreach (var studyDeck in activeDecks)
-            {
-                List<(int WordId, byte ReadingIndex)>? wordPairs = null;
-
-                if (studyDeck.DeckType.DrawsFromDecks())
-                {
-                    if (!deckSources.TryGetValue(studyDeck.UserStudyDeckId, out var source)) continue;
-
-                    var (words, error) = await deckWordResolver.ResolveDeckWords(
-                        DeckWordResolveRequest.ForStudyDeck(studyDeck, source, frequencyOrderSource));
-
-                    if (error != null || words == null) continue;
-                    wordPairs = words.Select(w => (w.WordId, w.ReadingIndex)).ToList();
-                    if (studyDeck.Order == (int)DeckOrder.SentenceUnlock && studyDeck.DeckId.HasValue)
-                        wordPairs = await sentenceUnlockOrder.OrderAsync(studyDeck.DeckId.Value, wordPairs, w => w);
-                }
-                else if (studyDeck.DeckType == StudyDeckType.GlobalDynamic)
-                {
-                    var gdResult = await deckWordResolver.ResolveGlobalDynamicWords(
-                        studyDeck.MinGlobalFrequency, studyDeck.MaxGlobalFrequency, studyDeck.PosFilter,
-                        studyDeck.ExcludeKana, false, false, FrequencyScope.From(studyDeck));
-                    wordPairs = gdResult.Words.Select(w => (w.WordId, w.ReadingIndex)).ToList();
-                    if (studyDeck.Order == (int)DeckOrder.Random)
-                        DeckWordResolver.ShuffleInPlace(wordPairs);
-                }
-                else if (studyDeck.DeckType.HasMaterialisedWords())
-                {
-                    var resolved = await deckWordResolver.ResolveStaticDeckWords(studyDeck.UserStudyDeckId, studyDeck.Order,
-                        orderSource: StaticOrderSource(studyDeck, frequencyOrderSource));
-                    wordPairs = resolved.Select(w => (w.WordId, w.ReadingIndex)).ToList();
-                }
-
-                if (wordPairs == null) continue;
-
-                // Filter candidates inline: exclude tracked, redundant kana
-                IEnumerable<(int WordId, byte ReadingIndex)> filtered = wordPairs;
-
-                if (studyDeck.ExcludeKana)
-                {
-                    var kanaFormKeys = await WordFormHelper.GetKanaFormKeys(context, wordPairs.Select(w => w.WordId).Distinct());
-                    if (kanaFormKeys.Count > 0)
-                        filtered = wordPairs.Where(w => !kanaFormKeys.Contains(WordFormHelper.EncodeWordKey(w.WordId, w.ReadingIndex)));
-                }
-
-                var deckName = deckSources.GetValueOrDefault(studyDeck.UserStudyDeckId)?.Title ?? studyDeck.Name;
-
-                var claimsOnScan = !isRoundRobin && !isCrossDeck;
-                var namesOnScan = claimsOnScan || (isCrossDeck && studyDeck.DeckType.DrawsFromDecks());
-                var deckCandidates = new List<(int WordId, byte ReadingIndex)>();
-                foreach (var word in filtered)
-                {
-                    var key = WordFormHelper.EncodeWordKey(word.WordId, word.ReadingIndex);
-                    if (existingKeys!.Contains(key) || setCoveredKeys.Covers(key)) continue;
-                    if (claimsOnScan)
-                        existingKeys!.Add(key);
-                    deckCandidates.Add((word.WordId, word.ReadingIndex));
-                    if (namesOnScan && sourceDeckNames.TryAdd(key, deckName) && studyDeck.DeckType == StudyDeckType.Smart)
-                        smartDeckKeys.Add(key);
-                }
-                if (!namesOnScan)
-                    laneSources[studyDeck.UserStudyDeckId] = (deckName, studyDeck.DeckType == StudyDeckType.Smart);
-
-                if (isCrossDeck && studyDeck.DeckType.DrawsFromDecks())
-                {
-                    foreach (var c in deckCandidates)
-                        allEligibleMediaKeys!.Add(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex));
-                    continue;
-                }
-
-                if (deckCandidates.Count > 0)
-                    lanes.Add(new NewCardLane<(int WordId, byte ReadingIndex)>(studyDeck.UserStudyDeckId, studyDeck.SortOrder, deckCandidates));
-
-                totalCandidates += deckCandidates.Count;
-
-                if (!isRoundRobin && !isCrossDeck && totalCandidates >= newCardBudget)
-                    break;
-            }
-
-            if (isCrossDeck && allEligibleMediaKeys!.Count > 0)
-            {
-                var crossDeckOccurrences = await context.DeckWords
-                    .AsNoTracking()
-                    .Where(dw => sourceDeckIds.Contains(dw.DeckId))
-                    .GroupBy(dw => new { dw.WordId, dw.ReadingIndex })
-                    .Select(g => new
-                    {
-                        g.Key.WordId,
-                        g.Key.ReadingIndex,
-                        TotalOccurrences = g.Sum(x => x.Occurrences)
-                    })
-                    .OrderByDescending(x => x.TotalOccurrences)
-                    .ToListAsync();
-
-                var ranked = new List<(int WordId, byte ReadingIndex)>();
-                foreach (var item in crossDeckOccurrences)
-                {
-                    var key = WordFormHelper.EncodeWordKey(item.WordId, (byte)item.ReadingIndex);
-                    if (allEligibleMediaKeys.Contains(key))
-                        ranked.Add((item.WordId, (byte)item.ReadingIndex));
-                }
-
-                // Every media and media group deck shares one ranked lane; the first of them by sort order identifies it for the cursor.
-                var firstMedia = activeDecks.First(sd => sd.DeckType.DrawsFromDecks() && deckSources.ContainsKey(sd.UserStudyDeckId));
-                lanes.Insert(0, new NewCardLane<(int WordId, byte ReadingIndex)>(firstMedia.UserStudyDeckId, firstMedia.SortOrder, ranked));
-            }
-
-            var rotates = (isRoundRobin || isCrossDeck) && lanes.Count > 1;
-            List<(int WordId, byte ReadingIndex, int Lane)> candidates;
-            if (rotates)
-            {
-                var startLane = ResolveCursorLane(lanes, userSettingsRow?.NewCardCursorStudyDeckId, studyDecks);
-                candidates = InterleaveLanes(lanes, startLane, existingKeys!, c => WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex))
-                             .Select(c => (c.Item.WordId, c.Item.ReadingIndex, c.Lane))
-                             .ToList();
-            }
-            else if (isRoundRobin || isCrossDeck)
-            {
-                candidates = lanes.SelectMany((lane, i) => lane.Candidates.Select(c => (c.WordId, c.ReadingIndex, i)))
-                    .Where(c => existingKeys!.Add(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex)))
-                    .ToList();
-            }
-            else
-            {
-                candidates = lanes.SelectMany((lane, i) => lane.Candidates.Select(c => (c.WordId, c.ReadingIndex, i))).ToList();
-            }
-
-            if (rotates) cursorHintByKey = new Dictionary<long, int>();
-            foreach (var c in candidates.Take(newCardBudget))
+            if (selection.Rotates) cursorHintByKey = new Dictionary<long, int>();
+            foreach (var c in selection.Candidates.Take(newCardBudget))
             {
                 batch.Add(BatchEntry.NewWord(c.WordId, c.ReadingIndex));
                 var key = WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex);
-                if (laneSources.TryGetValue(lanes[c.Lane].UserStudyDeckId, out var source))
+                if (selection.LaneSources.TryGetValue(lanes[c.Lane].UserStudyDeckId, out var source))
                 {
                     sourceDeckNames[key] = source.Name;
                     if (source.IsSmart) smartDeckKeys.Add(key);
                 }
-                if (rotates)
+                if (selection.Rotates)
                     cursorHintByKey![CardKey.ForWord(c.WordId, c.ReadingIndex).CursorHint] = lanes[(c.Lane + 1) % lanes.Count].UserStudyDeckId;
             }
         }
 
+        GateKanjiSource? gateKanji = gateFeedsKanji ? limit => GateKanjiLane(newWordSources!, trackedWords!, gate!, limit) : null;
         KanjiBatchSelection? kanjiBatch = budgets.TryGetValue(CardType.Kanji, out var kanjiBudget)
             ? await SelectKanjiBatch(userId, userSettingsRow, settings, studyDecks, kanjiBudget, now, todayStart, dueCutoff, learnAheadCutoff,
-                                     mistakeDays, reviewedBefore)
+                                     mistakeDays, reviewedBefore, gateKanji)
             : null;
         totalDueCount += kanjiBatch?.TotalDue ?? 0;
         batch = await MergeCardTypes([..wordDueCards, ..kanjiBatch?.DueCards ?? []], batch, kanjiBatch?.NewCards ?? [], settings, memoryScheduler,
@@ -2612,6 +2454,7 @@ public partial class StudyController(
         request.LearningSteps ??= stored?.LearningSteps;
         request.RelearningSteps ??= stored?.RelearningSteps;
         request.KanjiStudyEnabled ??= stored?.KanjiStudyEnabled;
+        request.KanjiGate ??= stored?.KanjiGate;
         request.KanjiCardLayout ??= stored?.KanjiCardLayout;
         request.KanjiReviewStyles ??= stored?.KanjiReviewStyles;
 
@@ -2869,15 +2712,39 @@ public partial class StudyController(
 
         var (reviewsDue, deckFilter) = await CountInReviewScope(userId, cardType, settings, dueNowQuery, scopeDecks, studyDeckBaseKeys);
 
-        var newCardsAvailable = budget.NewCardBudget <= 0
-            ? 0
-            : cardType switch
+        var gate = await LoadGateOverview(userId, settings, activeStudyDecks);
+        List<int>? newCardDeckIds = null;
+        int newCardsAvailable;
+        if (budget.NewCardBudget <= 0)
+        {
+            newCardsAvailable = 0;
+        }
+        else if (cardType == CardType.Word && gate != null && settings.NewCardGathering != StudyNewCardGathering.TopDeck)
+        {
+            newCardsAvailable = Math.Min(gate.OpenWords, budget.NewCardBudget);
+            newCardDeckIds = gate.OpenDeckIds;
+        }
+        else if (cardType == CardType.Word && gate != null)
+        {
+            var decks = await activeStudyDecks();
+            var cursorDeckId = (await FsrsSettingsHelper.LoadAsync(userContext, userId))?.NewCardCursorStudyDeckId;
+            var selection = await SelectNewWords(await LoadNewWordSources(userId, decks), gate.Tracked, gate.Gate, settings, cursorDeckId, decks,
+                                                 budget.NewCardBudget);
+            newCardsAvailable = Math.Min(selection.Candidates.Count, budget.NewCardBudget);
+            newCardDeckIds = selection.FeedingDeckIds(budget.NewCardBudget).ToList();
+        }
+        else
+        {
+            newCardsAvailable = cardType switch
             {
                 CardType.Word => await CountNewWords(userId, settings, await activeStudyDecks(), studyDeckBaseKeys, budget.NewCardBudget,
-                                                kanaRedundancyFromAllCards: true),
-                CardType.Kanji => await CountKanjiCandidates(userId, await activeStudyDecks(), budget.NewCardBudget),
+                                                     kanaRedundancyFromAllCards: true, null),
+                CardType.Kanji => await CountKanjiCandidates(userId, await activeStudyDecks(), budget.NewCardBudget, gate),
                 _ => throw new ArgumentOutOfRangeException(nameof(cardType), cardType, "Unknown card type.")
             };
+            if (cardType == CardType.Kanji && gate != null && gate.MissingKanji.Count >= budget.NewCardBudget)
+                newCardDeckIds = [];
+        }
 
         DateTime? nextReviewAt = null;
         if (reviewsDue == 0)
@@ -2920,12 +2787,16 @@ public partial class StudyController(
             NewCardsToday = budget.NewCardsToday,
             ReviewBudgetLeft = budget.ReviewBudgetLeft,
             NextReviewAt = nextReviewAt,
+            LockedWords = cardType == CardType.Word ? gate?.LockedWords ?? 0 : 0,
+            LockedBehindKanji = cardType == CardType.Word ? gate?.BlockingKanji ?? 0 : 0,
+            GateKanji = cardType == CardType.Kanji ? gate?.MissingKanji.Count ?? 0 : 0,
+            NewCardDeckIds = newCardDeckIds,
         };
     }
 
     /// <summary>New words still to study. The due summary counts kana siblings of every card as known, the same known set as the selection path; the study-more dialog counts only those of reviewed cards.</summary>
     private async Task<int> CountNewWords(string userId, StudySettingsDto settings, List<UserStudyDeck> studyDecks, HashSet<long>? studyDeckBaseKeys,
-                                          int budget, bool kanaRedundancyFromAllCards)
+                                          int budget, bool kanaRedundancyFromAllCards, KanjiGateFilter? gate)
     {
         var existingKeys = new HashSet<long>();
         var cards = await userContext.WordCards.AsNoTracking()
@@ -2947,15 +2818,13 @@ public partial class StudyController(
         WordFormHelper.ExpandKanaRedundancyKeys(wordFormCache, kanaKnownKeys, existingKeys);
         WordFormHelper.ExpandDerivationRedundancyKeys(derivationCache, derivationCategories, derivationKnownKeys, existingKeys);
 
-        var candidateKeys = new HashSet<long>(studyDeckBaseKeys ?? await GetStudyDeckBaseKeys(studyDecks));
-
-        foreach (var sd in studyDecks.Where(sd => sd.DeckType == StudyDeckType.GlobalDynamic))
-            candidateKeys.UnionWith(await deckWordResolver.GetGlobalDynamicWordKeys(sd.MinGlobalFrequency, sd.MaxGlobalFrequency, sd.PosFilter,
-                                                                FrequencyScope.From(sd)));
+        var candidateKeys = await NewWordCandidateKeys(studyDecks, studyDeckBaseKeys);
 
         candidateKeys.ExceptWith(existingKeys);
         if (!wordSets.IsEmpty)
             candidateKeys.RemoveWhere(wordSets.Covers);
+        if (gate != null)
+            candidateKeys.RemoveWhere(gate.Locks);
         return Math.Min(candidateKeys.Count, budget);
     }
 
@@ -2995,11 +2864,12 @@ public partial class StudyController(
             case "extraNew":
             {
                 var budget = BudgetFor(settings, cardType, await LoadTodayStats(userId, todayStart, cardType), extraNewCards).NewCardBudget;
+                var decks = await LoadActiveStudyDecks(userId, settings);
+                var gate = await LoadGateOverview(userId, settings, () => Task.FromResult(decks));
                 count = cardType switch
                 {
-                    CardType.Word => await CountNewWords(userId, settings, await LoadActiveStudyDecks(userId, settings), null, budget,
-                                                        kanaRedundancyFromAllCards: false),
-                    CardType.Kanji => budget > 0 ? await CountKanjiCandidates(userId, await LoadActiveStudyDecks(userId, settings), budget) : 0,
+                    CardType.Word => await CountNewWords(userId, settings, decks, null, budget, kanaRedundancyFromAllCards: false, gate?.Gate),
+                    CardType.Kanji => budget > 0 ? await CountKanjiCandidates(userId, decks, budget, gate) : 0,
                     _ => throw new ArgumentOutOfRangeException(nameof(cardType), cardType, "Unknown card type.")
                 };
                 break;

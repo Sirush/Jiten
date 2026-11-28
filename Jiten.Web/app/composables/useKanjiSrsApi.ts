@@ -12,6 +12,7 @@ import type {
   KanjiCardListItemDto,
   KanjiCardListQuery,
   KanjiDeckPreviewCount,
+  KanjiGateListDto,
   KanjiListDeckMembershipDto,
   KanjiMassActionRequest,
   KanjiMassActionResult,
@@ -42,6 +43,8 @@ export function useKanjiSrsApi() {
     mutate($api<BulkSetKanjiStateResult>('srs/kanji/set-state-bulk', { method: 'POST', body: { characters, state } }));
 
   return {
+    getKanjiGate: () => $api<KanjiGateListDto>('srs/kanji-gate'),
+
     getKanjiReviewHistory: (character: string) => $api<ReviewHistoryDto>(`srs/kanji/review-history/${path(character)}`),
 
     getKanjiCardState: (character: string) => $api<{ card: CardStateDto | null }>(`srs/kanji/state/${path(character)}`),

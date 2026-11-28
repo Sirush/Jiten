@@ -101,6 +101,7 @@ public static class FsrsSettingsHelper
     public static StudySettingsDto FillUnsetDefaults(StudySettingsDto settings)
     {
         settings.KanjiStudyEnabled ??= false;
+        settings.KanjiGate ??= KanjiGate.Off;
         settings.KanjiCardLayout ??= new KanjiCardLayoutDto();
         settings.KanjiReviewStyles ??= new KanjiReviewStylesDto();
         return FillStepDefaults(settings);

@@ -566,6 +566,7 @@
   // Why is the queue empty? The batch returned nothing, so disambiguate the cause
   // using the due summary (raw due/budget counts) rather than just the new-card budget.
   const emptyReason = computed(() => studyEmptyReason(modeSummary.value, srsStore.newCardsRemaining));
+  const emptyWaiting = computed(() => emptyReason.value === 'reviewCap' || emptyReason.value === 'locked');
   const emptyText = computed(() => studyEmptyText(currentMode.value, emptyReason.value, modeSummary.value, srsStore.studySettings, nextReviewText.value));
   const studyMoreBudgetHit = computed(() => studyMoreReviewBudgetHit(currentMode.value, srsStore.reviewsToday, modeSummary.value, srsStore.studySettings));
 </script>
@@ -998,10 +999,10 @@
     <div v-else class="flex-1 flex items-center justify-center px-2">
       <div class="text-center py-16">
         <Icon
-          :name="emptyReason === 'reviewCap' ? 'material-symbols:hourglass-top' : 'material-symbols:check-circle'"
+          :name="emptyWaiting ? 'material-symbols:hourglass-top' : 'material-symbols:check-circle'"
           size="3rem"
           class="mb-4"
-          :class="emptyReason === 'reviewCap' ? 'text-amber-400 dark:text-amber-500' : 'text-gray-300 dark:text-gray-400'"
+          :class="emptyWaiting ? 'text-amber-400 dark:text-amber-500' : 'text-gray-300 dark:text-gray-400'"
         />
         <div class="text-gray-400 text-lg mb-4">{{ emptyText.title }}</div>
         <p class="text-gray-500 dark:text-gray-400 mb-6">{{ emptyText.body }}</p>

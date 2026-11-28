@@ -133,7 +133,12 @@
     if (!ds) return ids;
 
     for (const mode of singleTypeModes(srsStore.sessionMode)) {
-      if ((summaryForMode(ds, mode)?.newCardsAvailable ?? 0) <= 0) continue;
+      const summary = summaryForMode(ds, mode);
+      if ((summary?.newCardsAvailable ?? 0) <= 0) continue;
+      if (summary?.newCardDeckIds) {
+        for (const id of summary.newCardDeckIds) ids.add(id);
+        continue;
+      }
       const feeding = srsStore.activeDecks.filter((d) => deckFeedsMode(d, mode) && d.unseenCount > 0);
       const gathered = srsStore.studySettings.newCardGathering === 'TopDeck' ? feeding.slice(0, 1) : feeding;
       for (const d of gathered) ids.add(d.userStudyDeckId);

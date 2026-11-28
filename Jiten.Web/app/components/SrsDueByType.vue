@@ -2,6 +2,7 @@
   import { useSrsStore } from '~/stores/srsStore';
   import type { DueSummaryDto, StudySessionMode } from '~/types';
   import { formatNextReview } from '~/utils/nextReview';
+  import { lockedWordsText } from '~/utils/srsStudyEmpty';
 
   const srsStore = useSrsStore();
   const { startStudy } = useStudySummary();
@@ -26,6 +27,9 @@
   function accessibleName(row: DueRow, summary: DueSummaryDto) {
     return `Study ${row.unit} only. Reviews: ${summary.reviewsDue}. New: ${summary.newCardsAvailable}.`;
   }
+
+  const locked = computed(() => lockedWordsText(srsStore.dueSummary));
+  const gateDialogVisible = ref(false);
 
   const gridClass = 'grid grid-cols-[minmax(4rem,1.2fr)_1fr_1fr_1.2fr_2.75rem] items-center gap-1 px-3 md:px-4';
 </script>
@@ -78,5 +82,16 @@
         </template>
       </div>
     </div>
+    <div
+      v-if="locked"
+      class="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-surface-200 px-3 py-2 text-xs text-gray-600 dark:border-surface-700 dark:text-gray-300 md:px-4"
+    >
+      <span class="flex items-center gap-1.5">
+        <Icon name="material-symbols:lock-outline" size="1rem" class="shrink-0 text-amber-500 dark:text-amber-400" />
+        {{ locked }}
+      </span>
+      <Button label="View List" size="small" text class="!px-2 !py-1" @click="gateDialogVisible = true" />
+    </div>
+    <SrsKanjiGateDialog v-model:visible="gateDialogVisible" />
   </div>
 </template>

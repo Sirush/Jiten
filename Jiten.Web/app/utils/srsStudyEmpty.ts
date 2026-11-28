@@ -3,7 +3,7 @@ import { CARD_TYPES } from '~/utils/cardTypes';
 import { pluralise } from '~/utils/pluralise';
 import { sessionModeCardTypes, summaryParts } from '~/utils/srsSessionMode';
 
-export type StudyEmptyReason = 'reviewCap' | 'newLimit' | 'caughtUp';
+export type StudyEmptyReason = 'reviewCap' | 'newLimit' | 'locked' | 'caughtUp';
 
 type LimitSettings = Pick<StudySettingsDto, 'newCardsPerDay' | 'maxReviewsPerDay' | 'kanjiNewCardsPerDay' | 'kanjiMaxReviewsPerDay'>;
 
@@ -22,7 +22,17 @@ export function studyEmptyReason(summary: DueSummaryDto | null | undefined, newC
   const capped = parts ? parts.some(({ part }) => capHit(part)) : capHit(summary);
   if (capped) return 'reviewCap';
   if (newCardsRemaining <= 0) return 'newLimit';
+  if (lockedWordsText(summary)) return 'locked';
   return 'caughtUp';
+}
+
+/** Null when the kanji gate locks nothing; a summary for kanji alone carries no locked words. */
+export function lockedWordsText(summary: DueSummaryDto | null | undefined): string | null {
+  const words = summary?.words ?? summary;
+  const locked = words?.lockedWords ?? 0;
+  if (locked <= 0) return null;
+  const kanji = words?.lockedBehindKanji ?? 0;
+  return `${locked} new ${pluralise(locked, 'word is', 'words are')} locked behind ${kanji} kanji.`;
 }
 
 const reviewsWaiting = (n: number, type: CardType | null) =>
@@ -81,6 +91,8 @@ export function studyEmptyText(
       title: sessionModeCardTypes(mode).includes(CardType.Word) ? 'Daily new cards done' : 'Daily new kanji done',
       body: newLimitBody(mode, settings, nextReviewText),
     };
+  if (reason === 'locked')
+    return { title: 'Words Locked Behind Kanji', body: `${lockedWordsText(summary)} Each one unlocks once its kanji are learned.` };
   return { title: 'All caught up!', body: caughtUpBody(mode, nextReviewText) };
 }
 

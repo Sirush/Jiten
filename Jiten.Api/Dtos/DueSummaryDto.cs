@@ -12,6 +12,22 @@ public class DueSummaryDto
     public DateTime? NextReviewAt { get; set; }
     public bool HasStudyDecks { get; set; }
 
+    /// <summary>New words the kanji gate locks, over every active deck; absent when none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int LockedWords { get; set; }
+
+    /// <summary>Kanji those locked words wait for, whether or not they have a card yet.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int LockedBehindKanji { get; set; }
+
+    /// <summary>Kanji without a card that the gate adds to the new kanji, before any daily limit.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int GateKanji { get; set; }
+
+    /// <summary>The decks today's new cards come from, set only while the kanji gate is on: a deck with unlearned words can then feed none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<int>? NewCardDeckIds { get; set; }
+
     /// <summary>Kanji study is turned on in the study settings; absent when false.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool HasKanji { get; set; }

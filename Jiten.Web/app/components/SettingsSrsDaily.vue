@@ -228,5 +228,6 @@
     v-model:enabled="form.kanjiStudyEnabled"
     v-model:new-cards-per-day="form.kanjiNewCardsPerDay"
     v-model:max-reviews-per-day="form.kanjiMaxReviewsPerDay"
+    v-model:gate="form.kanjiGate"
   />
 </template>

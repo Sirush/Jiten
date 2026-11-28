@@ -128,6 +128,15 @@ public enum KanjiDrawPrompt
     Sentence
 }
 
+/// <summary>The tier a kanji card must reach before the words written with that kanji are offered as new cards.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<KanjiGate>))]
+public enum KanjiGate
+{
+    Off,
+    Young,
+    Mature
+}
+
 [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
 public class StudySettingsDto
 {
@@ -146,6 +155,10 @@ public class StudySettingsDto
     /// <summary>Off hides kanji decks and keeps kanji cards out of sessions and counts; adding a kanji deck turns it on. Null on a PUT means unchanged; readers see false when unset.</summary>
     [JsonPropertyName("kanjiStudyEnabled")]
     public bool? KanjiStudyEnabled { get; set; }
+
+    /// <summary>Only applies while kanji study is on. Null on a PUT means unchanged; readers see Off when unset.</summary>
+    [JsonPropertyName("kanjiGate")]
+    public KanjiGate? KanjiGate { get; set; }
 
     /// <summary>Which back sections a kanji card shows; study batches leave out the data of hidden sections. Null on a PUT means unchanged, readers see all sections when unset.</summary>
     [JsonPropertyName("kanjiCardLayout")]

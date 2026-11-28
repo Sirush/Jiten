@@ -61,6 +61,7 @@ public class StudyDeckReviewScope(
         var decks = await userContext.UserStudyDecks
                                      .AsNoTracking()
                                      .Where(sd => sd.UserId == userId && sd.IsActive)
+                                     .OrderBy(sd => sd.SortOrder)
                                      .ToListAsync();
         RemoveHiddenKanjiDecks(decks, settings);
         return decks;

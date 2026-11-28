@@ -52,6 +52,28 @@ public class StudyKanjiCardDto
 
     /// <summary>The deck kanji this new card was added for as a component; null for a kanji of the deck's own source.</summary>
     public string? ComponentOf { get; set; }
+
+    /// <summary>A new word locked by the kanji gate until this kanji is learned; null for a kanji that comes from a deck.</summary>
+    public string? NeededFor { get; set; }
+}
+
+public class KanjiGateListDto
+{
+    public KanjiGate Gate { get; set; }
+    public int LockedWords { get; set; }
+    public int TotalKanji { get; set; }
+    public List<KanjiGateEntryDto> Kanji { get; set; } = [];
+}
+
+public class KanjiGateEntryDto
+{
+    public string Character { get; set; } = "";
+
+    /// <summary>"new" for a kanji without a card, "learning" for one whose card is below the gate's tier.</summary>
+    public string State { get; set; } = "";
+
+    public int WordCount { get; set; }
+    public List<string> Words { get; set; } = [];
 }
 
 public class RecentKanjiReviewDto

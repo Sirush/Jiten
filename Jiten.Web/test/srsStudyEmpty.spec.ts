@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DueSummaryDto, StudySessionMode } from '../app/types';
-import { studyEmptyReason, studyEmptyText, studyMoreReviewBudgetHit } from '../app/utils/srsStudyEmpty';
+import { lockedWordsText, studyEmptyReason, studyEmptyText, studyMoreReviewBudgetHit } from '../app/utils/srsStudyEmpty';
 
 function summary(reviewsDue: number, reviewBudgetLeft: number, reviewsToday = 0, extra: Partial<DueSummaryDto> = {}): DueSummaryDto {
   return { reviewsDue, reviewBudgetLeft, newCardsAvailable: 0, reviewsToday, newCardsToday: 0, nextReviewAt: null, hasStudyDecks: true, ...extra };
@@ -26,6 +26,20 @@ describe('empty study screen', () => {
     expect(studyEmptyReason(both(open, open), 0)).toBe('newLimit');
     expect(studyEmptyReason(open, 3)).toBe('caughtUp');
     expect(studyEmptyReason(null, 3)).toBe('caughtUp');
+  });
+
+  it('says words are locked by the kanji gate when new cards are left but none can be served', () => {
+    const locked = summary(0, 10, 3, { lockedWords: 17, lockedBehindKanji: 9 });
+    expect(studyEmptyReason(locked, 5)).toBe('locked');
+    expect(studyEmptyReason(both(locked, open), 5)).toBe('locked');
+    expect(studyEmptyReason(locked, 0)).toBe('newLimit');
+    expect(studyEmptyReason(both(summary(30, 0, 200, { lockedWords: 17 }), open), 5)).toBe('reviewCap');
+    expect(studyEmptyText('Words', 'locked', locked, settings, null)).toEqual({
+      title: 'Words Locked Behind Kanji',
+      body: '17 new words are locked behind 9 kanji. Each one unlocks once its kanji are learned.',
+    });
+    expect(lockedWordsText(summary(0, 10, 3, { lockedWords: 1, lockedBehindKanji: 2 }))).toBe('1 new word is locked behind 2 kanji.');
+    expect(lockedWordsText(open)).toBeNull();
   });
 
   it('keeps the wording of every mode', () => {

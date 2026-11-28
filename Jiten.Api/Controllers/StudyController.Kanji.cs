@@ -18,55 +18,76 @@ public partial class StudyController
     private const int MaxExcludedDrawSentences = 100;
 
     /// <param name="NextDeckId">The kanji deck the round-robin cursor moves to once this kanji is first reviewed; null outside rotation.</param>
+    /// <param name="DeckName">Null for a kanji the gate added, which no deck offers.</param>
     /// <param name="ComponentOf">The deck kanji this one was added for as a component; null for a kanji of the deck's own source.</param>
-    private sealed record KanjiCandidate(string Character, string DeckName, int? NextDeckId, string? ComponentOf);
+    /// <param name="NeededFor">The first locked word that waits for this kanji; null for a kanji that comes from a deck.</param>
+    private sealed record KanjiCandidate(string Character, string? DeckName, int? NextDeckId, string? ComponentOf, string? NeededFor = null);
+
+    /// <summary>The kanji the gate adds, in the order to teach them, at most <paramref name="limit"/> of them.</summary>
+    private delegate Task<List<(string Character, string? NeededFor)>> GateKanjiSource(int limit);
 
     private sealed record KanjiBatchSelection(List<FsrsCard> DueCards, List<KanjiCandidate> NewCards, int TotalDue, FsrsScheduler Scheduler);
 
     /// <summary>"Study decks only" never filters kanji reviews; new kanji are candidates from the active isolated-card kanji decks, made into cards by their first review.</summary>
     private async Task<KanjiBatchSelection> SelectKanjiBatch(string userId, UserFsrsSettings? userSettingsRow, StudySettingsDto settings,
                                                              List<UserStudyDeck> studyDecks, StudyBudget budget, DateTime now, DateTime todayStart,
-                                                             DateTime dueCutoff, DateTime learnAheadCutoff, int? mistakeDays, DateTimeOffset? reviewedBefore)
+                                                             DateTime dueCutoff, DateTime learnAheadCutoff, int? mistakeDays, DateTimeOffset? reviewedBefore,
+                                                             GateKanjiSource? gateKanji)
     {
         var scheduler = FsrsSettingsHelper.CreateScheduler(userSettingsRow, await FsrsSettingsHelper.LoadParameterBlockAsync(userContext, userId, CardType.Kanji),
                                                            enableFuzzing: false);
         var (totalDue, dueCards) = await SelectReviews(userId, CardType.Kanji, settings, budget.ReviewBudget, mistakeDays, reviewedBefore, now,
                                                        todayStart, dueCutoff, learnAheadCutoff, null);
         var newCards = await GatherKanjiCandidates(userId, studyDecks, settings.NewCardGathering, budget.NewCardBudget,
-                                                   userSettingsRow?.KanjiNewCardCursorStudyDeckId);
+                                                   userSettingsRow?.KanjiNewCardCursorStudyDeckId, gateKanji);
         return new KanjiBatchSelection(dueCards, newCards, totalDue, scheduler);
     }
 
-    /// <summary>Top deck fills from the first kanji deck by sort order. The rotating settings alternate kanji decks from the stored kanji cursor, which a candidate's first review moves to the deck after its own, since kanji have no occurrences to rank one merged lane by.</summary>
+    /// <summary>Gate kanji come first, since they are what releases locked words. Then top deck fills from the first kanji deck by sort order, and the rotating settings alternate kanji decks from the stored kanji cursor, which a candidate's first review moves to the deck after its own, since kanji have no occurrences to rank one merged lane by.</summary>
     private async Task<List<KanjiCandidate>> GatherKanjiCandidates(string userId, List<UserStudyDeck> studyDecks,
-                                                                   StudyNewCardGathering gathering, int budget, int? cursorDeckId)
+                                                                   StudyNewCardGathering gathering, int budget, int? cursorDeckId,
+                                                                   GateKanjiSource? gateKanji)
     {
         if (budget <= 0)
             return [];
 
+        var gathered = gateKanji == null
+            ? []
+            : (await gateKanji(budget)).Take(budget).Select(k => new KanjiCandidate(k.Character, null, null, null, k.NeededFor)).ToList();
+        var left = budget - gathered.Count;
+        if (left <= 0)
+            return gathered;
+
+        var taken = gathered.Select(k => k.Character).ToHashSet(StringComparer.Ordinal);
         var topDeck = gathering == StudyNewCardGathering.TopDeck;
         var lanes = await ResolveKanjiLanes(userId, studyDecks, topDeck ? budget : null);
 
         if (topDeck || lanes.Count <= 1)
         {
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            return lanes.SelectMany(l => l.Candidates.Kanji.Select(character => (Character: character, Lane: l)))
-                        .Where(c => seen.Add(c.Character))
-                        .Take(budget)
-                        .Select(c => new KanjiCandidate(c.Character, c.Lane.Deck.Name, null, c.Lane.Candidates.ComponentOf.GetValueOrDefault(c.Character)))
-                        .ToList();
+            gathered.AddRange(lanes.SelectMany(l => l.Candidates.Kanji.Select(character => (Character: character, Lane: l)))
+                                   .Where(c => taken.Add(c.Character))
+                                   .Take(left)
+                                   .Select(c => new KanjiCandidate(c.Character, c.Lane.Deck.Name, null,
+                                                                   c.Lane.Candidates.ComponentOf.GetValueOrDefault(c.Character))));
+            return gathered;
         }
 
         var cardLanes = lanes.Select(l => new NewCardLane<string>(l.Deck.UserStudyDeckId, l.Deck.SortOrder, l.Candidates.Kanji)).ToList();
         var start = ResolveCursorLane(cardLanes, cursorDeckId, studyDecks);
-        return InterleaveLanes(cardLanes, start, new HashSet<string>(StringComparer.Ordinal), k => k, budget)
-               .Select(c => new KanjiCandidate(c.Item, lanes[c.Lane].Deck.Name, lanes[(c.Lane + 1) % lanes.Count].Deck.UserStudyDeckId,
-                                               lanes[c.Lane].Candidates.ComponentOf.GetValueOrDefault(c.Item)))
-               .ToList();
+        gathered.AddRange(InterleaveLanes(cardLanes, start, taken, k => k, left)
+                              .Select(c => new KanjiCandidate(c.Item, lanes[c.Lane].Deck.Name, lanes[(c.Lane + 1) % lanes.Count].Deck.UserStudyDeckId,
+                                                              lanes[c.Lane].Candidates.ComponentOf.GetValueOrDefault(c.Item))));
+        return gathered;
     }
 
-    private async Task<int> CountKanjiCandidates(string userId, List<UserStudyDeck> studyDecks, int budget)
-        => (await GatherKanjiCandidates(userId, studyDecks, StudyNewCardGathering.TopDeck, budget, null)).Count;
+    /// <summary>Counts in no particular order: the gate's kanji, then the kanji decks up to the budget.</summary>
+    private async Task<int> CountKanjiCandidates(string userId, List<UserStudyDeck> studyDecks, int budget, GateOverview? gate)
+    {
+        GateKanjiSource? gateKanji = gate == null
+            ? null
+            : limit => Task.FromResult(gate.MissingKanji.Take(limit).Select(c => (c, (string?)null)).ToList());
+        return (await GatherKanjiCandidates(userId, studyDecks, StudyNewCardGathering.TopDeck, budget, null, gateKanji)).Count;
+    }
 
     /// <param name="stopAt">Stops resolving decks once this many kanji are gathered, repeats included; null resolves every deck.</param>
     private async Task<List<(UserStudyDeck Deck, KanjiCandidates Candidates)>> ResolveKanjiLanes(string userId, List<UserStudyDeck> studyDecks, int? stopAt)
@@ -130,6 +151,7 @@ public partial class StudyController
                                      Kanji = ContentOf(c.Character),
                                      SourceDeckName = c.DeckName,
                                      ComponentOf = c.ComponentOf,
+                                     NeededFor = c.NeededFor,
                                      IntervalPreview = IntervalPreviewDto.From(kanji.Scheduler.PreviewOutcomes(FsrsCard.ForKanji(userId, c.Character), now))
                                  };
         }
@@ -316,6 +338,9 @@ public partial class StudyController
                    ReviewsToday = words.ReviewsToday + kanji.ReviewsToday,
                    NewCardsToday = words.NewCardsToday + kanji.NewCardsToday,
                    ReviewBudgetLeft = words.ReviewBudgetLeft + kanji.ReviewBudgetLeft,
+                   LockedWords = words.LockedWords,
+                   LockedBehindKanji = words.LockedBehindKanji,
+                   GateKanji = kanji.GateKanji,
                    NextReviewAt = reviewsDue > 0
                        ? null
                        : new[] { words.NextReviewAt, kanji.NextReviewAt }.Where(d => d != null).Min(),
