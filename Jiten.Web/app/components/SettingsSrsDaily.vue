@@ -1,5 +1,5 @@
 <script setup lang="ts">
-  import type { StudyReviewSortOrder } from '~/types';
+  import type { ComponentGate, StudyReviewSortOrder } from '~/types';
 
   const { form, inline, gridClass } = useSrsSettingsForm();
 
@@ -15,7 +15,17 @@
 
   const reviewFromOptions = [
     { label: 'All tracked', value: 'AllTracked', help: "reviews every word you've ever studied, even if it's no longer in an active deck." },
-    { label: 'Study decks only', value: 'StudyDecksOnly', help: 'reviews words from your active study decks only.' },
+    {
+      label: 'Study decks only',
+      value: 'StudyDecksOnly',
+      help: 'reviews words and kanji from your active study decks only. A word or kanji added to unlock a deck word is reviewed until it unlocks that word.',
+    },
+  ];
+
+  const componentGateOptions: { label: string; value: ComponentGate; help: string }[] = [
+    { label: 'Off', value: 'Off', help: 'new words are offered whatever words they are built from.' },
+    { label: 'Young', value: 'Young', help: 'a new word stays locked until each of its component words has left its learning steps.' },
+    { label: 'Mature', value: 'Mature', help: 'a new word stays locked until each of its component words has become mature.' },
   ];
 
   const interleavingOptions = [
@@ -89,7 +99,7 @@
 </script>
 
 <template>
-  <SettingsSrsSection :inline="inline">
+  <SettingsSrsSection title="Daily Limits" :inline="inline">
     <div :class="gridClass">
       <SettingsRow
         label="New cards per day"
@@ -135,6 +145,39 @@
         />
       </SettingsRow>
       <SettingsRow
+        label="Timezone"
+        for="timezone"
+        description="Your daily card limits and streaks reset at midnight in this timezone."
+        keywords="timezone day boundary reset midnight"
+      >
+        <div class="flex flex-col gap-2 sm:flex-row">
+          <Select
+            v-model="form.timezone"
+            input-id="timezone"
+            :options="timezoneOptions"
+            option-label="label"
+            option-value="value"
+            filter
+            class="min-w-0 flex-1"
+          />
+          <Button type="button" severity="secondary" size="small" label="Detect my timezone" class="shrink-0" @click="applyDetectedTimezone" />
+        </div>
+      </SettingsRow>
+      <SettingsRow
+        label="Count failed reviews toward daily limit"
+        for="countFailedReviews"
+        description="When enabled, every review of a card you already knew counts toward the daily review limit, including repeats after you got it wrong. When disabled, only unique cards count, so failing a card multiple times won't eat into your daily budget."
+        keywords="again daily limit"
+        inline
+      >
+        <ToggleSwitch v-model="form.countFailedReviews" input-id="countFailedReviews" />
+      </SettingsRow>
+    </div>
+  </SettingsSrsSection>
+
+  <SettingsSrsSection title="Session" :inline="inline">
+    <div :class="gridClass">
+      <SettingsRow
         label="New and review cards"
         :choices="interleavingOptions"
         :choice="form.interleaving"
@@ -176,25 +219,6 @@
         <InputNumber v-model="form.batchSize" input-id="batchSize" :min="1" :max="999" show-buttons class="w-full [&_input]:w-full" />
       </SettingsRow>
       <SettingsRow
-        label="Timezone"
-        for="timezone"
-        description="Your daily card limits and streaks reset at midnight in this timezone."
-        keywords="timezone day boundary reset midnight"
-      >
-        <div class="flex flex-col gap-2 sm:flex-row">
-          <Select
-            v-model="form.timezone"
-            input-id="timezone"
-            :options="timezoneOptions"
-            option-label="label"
-            option-value="value"
-            filter
-            class="min-w-0 flex-1"
-          />
-          <Button type="button" severity="secondary" size="small" label="Detect my timezone" class="shrink-0" @click="applyDetectedTimezone" />
-        </div>
-      </SettingsRow>
-      <SettingsRow
         label="Pause at the end of each batch"
         for="pauseBetweenBatches"
         description="When enabled, finishing a full batch shows a checkpoint so you can stop or keep going, instead of loading the next batch automatically."
@@ -204,15 +228,6 @@
         <ToggleSwitch v-model="form.pauseBetweenBatches" input-id="pauseBetweenBatches" />
       </SettingsRow>
       <SettingsRow
-        label="Count failed reviews toward daily limit"
-        for="countFailedReviews"
-        description="When enabled, every review of a card you already knew counts toward the daily review limit, including repeats after you got it wrong. When disabled, only unique cards count, so failing a card multiple times won't eat into your daily budget."
-        keywords="again daily limit"
-        inline
-      >
-        <ToggleSwitch v-model="form.countFailedReviews" input-id="countFailedReviews" />
-      </SettingsRow>
-      <SettingsRow
         label="Group reviews by day"
         for="dayBoundaryScheduling"
         description="When enabled, all reviews scheduled for today become available at the start of the day instead of at their exact time."
@@ -220,6 +235,52 @@
         inline
       >
         <ToggleSwitch v-model="form.dayBoundaryScheduling" input-id="dayBoundaryScheduling" />
+      </SettingsRow>
+    </div>
+  </SettingsSrsSection>
+
+  <SettingsSrsSection
+    title="Lock New Words"
+    description="Words that are Composed Of smaller component words will be locked until you have learned the components."
+    keywords="component gate composed of compound prerequisite"
+    :inline="inline"
+  >
+    <div :class="gridClass">
+      <SettingsRow
+        label="Until their component words are learned"
+        :choices="componentGateOptions"
+        :choice="form.componentGate ?? 'Off'"
+        keywords="component gate composed of compound prerequisite hold wait unlock subword"
+      >
+        <SelectButton
+          :model-value="form.componentGate ?? 'Off'"
+          :options="componentGateOptions"
+          option-label="label"
+          option-value="value"
+          :allow-empty="false"
+          aria-label="Lock new words until their component words are learned"
+          class="flex-wrap"
+          @update:model-value="form.componentGate = $event"
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="Skip components rarer than rank"
+        for="componentGateMaxRank"
+        keywords="component gate frequency rank rare common twice limit threshold"
+      >
+        <InputNumber
+          v-model="form.componentGateMaxRank"
+          input-id="componentGateMaxRank"
+          :min="0"
+          :max="1000000"
+          :step="1000"
+          :disabled="(form.componentGate ?? 'Off') === 'Off'"
+          show-buttons
+          class="w-full [&_input]:w-full"
+        />
+        <p class="text-xs text-surface-600 dark:text-surface-400">
+          Limit how rare components can be to be learned, if they are rarer than the word itself. Set to 0 to count every component.
+        </p>
       </SettingsRow>
     </div>
   </SettingsSrsSection>

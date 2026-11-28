@@ -2,7 +2,7 @@
   import { useSrsStore } from '~/stores/srsStore';
   import type { DueSummaryDto, StudySessionMode } from '~/types';
   import { formatNextReview } from '~/utils/nextReview';
-  import { lockedWordsText } from '~/utils/srsStudyEmpty';
+  import { componentLockedText, lockedWordsText } from '~/utils/srsStudyEmpty';
 
   const srsStore = useSrsStore();
   const { startStudy } = useStudySummary();
@@ -28,8 +28,19 @@
     return `Study ${row.unit} only. Reviews: ${summary.reviewsDue}. New: ${summary.newCardsAvailable}.`;
   }
 
-  const locked = computed(() => lockedWordsText(srsStore.dueSummary));
   const gateDialogVisible = ref(false);
+  const componentGateDialogVisible = ref(false);
+  const lockedRows = computed(() =>
+    [
+      { key: 'kanji', text: lockedWordsText(srsStore.dueSummary), name: 'View the kanji of locked words', open: () => (gateDialogVisible.value = true) },
+      {
+        key: 'components',
+        text: componentLockedText(srsStore.dueSummary),
+        name: 'View the component words of locked words',
+        open: () => (componentGateDialogVisible.value = true),
+      },
+    ].filter((row) => row.text)
+  );
 
   const gridClass = 'grid grid-cols-[minmax(4rem,1.2fr)_1fr_1fr_1.2fr_2.75rem] items-center gap-1 px-3 md:px-4';
 </script>
@@ -83,15 +94,17 @@
       </div>
     </div>
     <div
-      v-if="locked"
+      v-for="row in lockedRows"
+      :key="row.key"
       class="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-surface-200 px-3 py-2 text-xs text-gray-600 dark:border-surface-700 dark:text-gray-300 md:px-4"
     >
       <span class="flex items-center gap-1.5">
         <Icon name="material-symbols:lock-outline" size="1rem" class="shrink-0 text-amber-500 dark:text-amber-400" />
-        {{ locked }}
+        {{ row.text }}
       </span>
-      <Button label="View List" size="small" text class="!px-2 !py-1" @click="gateDialogVisible = true" />
+      <Button label="View List" :aria-label="row.name" size="small" text class="!px-2 !py-1" @click="row.open()" />
     </div>
     <SrsKanjiGateDialog v-model:visible="gateDialogVisible" />
+    <SrsComponentGateDialog v-model:visible="componentGateDialogVisible" />
   </div>
 </template>

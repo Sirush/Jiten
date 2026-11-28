@@ -76,6 +76,27 @@ public class KanjiGateEntryDto
     public List<string> Words { get; set; } = [];
 }
 
+public class ComponentGateListDto
+{
+    public ComponentGate Gate { get; set; }
+    public int LockedWords { get; set; }
+    public int TotalComponents { get; set; }
+    public List<ComponentGateEntryDto> Components { get; set; } = [];
+}
+
+public class ComponentGateEntryDto
+{
+    public int WordId { get; set; }
+    public byte ReadingIndex { get; set; }
+    public string Text { get; set; } = "";
+
+    /// <summary>"new" for a word without a card, "learning" for one that is tracked below the gate's tier.</summary>
+    public string State { get; set; } = "";
+
+    public int WordCount { get; set; }
+    public List<string> Words { get; set; } = [];
+}
+
 public class RecentKanjiReviewDto
 {
     public string Character { get; set; } = "";

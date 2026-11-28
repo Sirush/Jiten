@@ -163,9 +163,9 @@ public class SrsRecomputeJob(
     }
 
     /// <summary>Due counts a reschedule of one card type would leave today and over the next week, without saving; the week is approximate when load balancing is off.</summary>
-    /// <param name="reviewScope">Filters word cards to those the study page serves under "review from study decks only"; null counts every card.</param>
+    /// <param name="reviewScope">Given the word cards, filters to the cards the study page serves under "review from study decks only"; null counts every card.</param>
     public async Task<ReschedulePreviewResponse> PreviewDueCounts(string userId, CardType cardType, double[] parameters, IReadOnlyList<double> desiredRetentions,
-                                                                  Func<List<(int WordId, byte ReadingIndex)>, Task<HashSet<long>>>? reviewScope = null)
+                                                                  Func<List<(int WordId, byte ReadingIndex)>, Task<ReviewScopeFilter>>? reviewScope = null)
     {
         await using var userContext = await userContextFactory.CreateDbContextAsync();
         var studySettings = FsrsSettingsHelper.GetStudySettings(await FsrsSettingsHelper.LoadAsync(userContext, userId));
@@ -185,7 +185,7 @@ public class SrsRecomputeJob(
 
         // Bit 0: due now; bit i + 1: due after rescheduling at desiredRetentions[i]. The same layout shifted by UpcomingShift marks the following week.
         var dueMasks = new Dictionary<long, int>();
-        var wordKeys = new Dictionary<long, (int WordId, byte ReadingIndex)>();
+        var scopeKeys = new Dictionary<long, (int? WordId, byte ReadingIndex, string? KanjiCharacter)>();
         var lastCardId = 0L;
         var typedCards = userContext.CardsOfType(cardType);
 
@@ -196,7 +196,7 @@ public class SrsRecomputeJob(
                               .Where(card => card.UserId == userId && card.CardId > lastCardId)
                               .OrderBy(card => card.CardId)
                               .Take(PreviewBatchSize)
-                              .Select(card => new { card.CardId, card.WordId, card.ReadingIndex, card.State, card.Due, card.LastReview })
+                              .Select(card => new { card.CardId, card.WordId, card.ReadingIndex, card.KanjiCharacter, card.State, card.Due, card.LastReview })
                               .ToListAsync();
             if (cards.Count == 0)
                 break;
@@ -230,19 +230,21 @@ public class SrsRecomputeJob(
                 if (mask == 0)
                     continue;
                 dueMasks[card.CardId] = mask;
-                if (card.WordId is { } wordId)
-                    wordKeys[card.CardId] = (wordId, card.ReadingIndex);
+                if (reviewScope != null)
+                    scopeKeys[card.CardId] = (card.WordId, card.ReadingIndex, card.KanjiCharacter);
             }
 
             lastCardId = cards[^1].CardId;
         }
 
-        var served = reviewScope == null ? null : await reviewScope(wordKeys.Values.ToList());
+        var served = reviewScope == null
+            ? null
+            : await reviewScope(scopeKeys.Values.Where(k => k.WordId != null).Select(k => (k.WordId!.Value, k.ReadingIndex)).ToList());
         var counts = new int[schedulers.Count + 1];
         var upcoming = new int[schedulers.Count + 1];
         foreach (var (cardId, mask) in dueMasks)
         {
-            if (served != null && !(wordKeys.TryGetValue(cardId, out var key) && served.Contains(WordFormHelper.EncodeWordKey(key.WordId, key.ReadingIndex))))
+            if (served != null && !(scopeKeys.TryGetValue(cardId, out var key) && served.Contains(key.WordId, key.ReadingIndex, key.KanjiCharacter)))
                 continue;
             for (var bit = 0; bit < counts.Length; bit++)
             {

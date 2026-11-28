@@ -984,11 +984,11 @@ public partial class SrsController(
         return Results.Ok(response);
     }
 
-    private Func<List<(int WordId, byte ReadingIndex)>, Task<HashSet<long>>>? ReviewScopeFor(string userId, UserFsrsSettings? settings, CardType cardType)
+    private Func<List<(int WordId, byte ReadingIndex)>, Task<ReviewScopeFilter>>? ReviewScopeFor(string userId, UserFsrsSettings? settings, CardType cardType)
     {
         var studySettings = GetStudySettings(settings);
-        return StudyDeckReviewScope.ReviewsLimitedToStudyDecks(studySettings, cardType)
-            ? keys => studyDeckReviewScope.BuildDeckReviewFilter(userId, studySettings, keys)
+        return StudyDeckReviewScope.ReviewsLimitedToStudyDecks(studySettings)
+            ? wordCards => studyDeckReviewScope.BuildReviewFilter(userId, studySettings, cardType, wordCards)
             : null;
     }
 

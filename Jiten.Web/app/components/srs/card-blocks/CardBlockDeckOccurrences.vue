@@ -27,6 +27,7 @@
 
   const occurrences = computed(() => (isPreview ? (sample?.deckOccurrences ?? []) : (card.value?.deckOccurrences ?? [])));
   const sourceDeckName = computed(() => (isPreview ? '' : (card.value?.sourceDeckName ?? '')));
+  const neededFor = computed(() => (isPreview || !card.value?.isNewCard ? '' : (card.value.neededFor ?? '')));
   const smartReason = computed(() => (isPreview ? null : (card.value?.smartReason ?? null)));
   const smartReasonText = computed(() => {
     const r = smartReason.value;
@@ -36,7 +37,7 @@
       : '';
     return `Smart Deck: ${r.occurrences}× in ${localiseTitle(r)}${unit}`;
   });
-  const visible = computed(() => occurrences.value.length > 0 || !!sourceDeckName.value);
+  const visible = computed(() => occurrences.value.length > 0 || !!sourceDeckName.value || !!neededFor.value);
 </script>
 
 <template>
@@ -65,6 +66,9 @@
           </span>
         </template>
         <span v-else-if="sourceDeckName">{{ sourceDeckName }}</span>
+      </div>
+      <div v-if="neededFor" class="text-xs text-surface-400 dark:text-surface-400" :class="{ 'mt-1': occurrences.length > 0 || opts.collapsed }">
+        Needed for <span v-bind="japaneseTextAttrs(neededFor)">{{ neededFor }}</span>
       </div>
       <div v-if="smartReasonText" class="text-xs text-primary-600 dark:text-primary-300 mt-1">{{ smartReasonText }}</div>
       <button

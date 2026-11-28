@@ -20,11 +20,19 @@ public class DueSummaryDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int LockedBehindKanji { get; set; }
 
+    /// <summary>New words the component gate locks, over every active deck; absent when none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int ComponentLockedWords { get; set; }
+
+    /// <summary>Component words those locked words wait for, whether or not they have a card yet.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int LockedBehindWords { get; set; }
+
     /// <summary>Kanji without a card that the gate adds to the new kanji, before any daily limit.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int GateKanji { get; set; }
 
-    /// <summary>The decks today's new cards come from, set only while the kanji gate is on: a deck with unlearned words can then feed none.</summary>
+    /// <summary>The decks today's new cards come from, set only while a gate is on: a deck with unlearned words can then feed none.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<int>? NewCardDeckIds { get; set; }
 

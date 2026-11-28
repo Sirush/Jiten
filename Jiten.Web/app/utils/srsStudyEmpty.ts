@@ -22,7 +22,7 @@ export function studyEmptyReason(summary: DueSummaryDto | null | undefined, newC
   const capped = parts ? parts.some(({ part }) => capHit(part)) : capHit(summary);
   if (capped) return 'reviewCap';
   if (newCardsRemaining <= 0) return 'newLimit';
-  if (lockedWordsText(summary)) return 'locked';
+  if (lockedWordsText(summary) || componentLockedText(summary)) return 'locked';
   return 'caughtUp';
 }
 
@@ -33,6 +33,23 @@ export function lockedWordsText(summary: DueSummaryDto | null | undefined): stri
   if (locked <= 0) return null;
   const kanji = words?.lockedBehindKanji ?? 0;
   return `${locked} new ${pluralise(locked, 'word is', 'words are')} locked behind ${kanji} kanji.`;
+}
+
+/** Null when the component gate locks nothing. */
+export function componentLockedText(summary: DueSummaryDto | null | undefined): string | null {
+  const words = summary?.words ?? summary;
+  const locked = words?.componentLockedWords ?? 0;
+  if (locked <= 0) return null;
+  const components = words?.lockedBehindWords ?? 0;
+  return `${locked} new ${pluralise(locked, 'word is', 'words are')} locked behind ${components} component ${pluralise(components, 'word', 'words')}.`;
+}
+
+function lockedText(summary: DueSummaryDto | null | undefined): { title: string; body: string } {
+  const kanji = lockedWordsText(summary);
+  const components = componentLockedText(summary);
+  if (kanji && components) return { title: 'New Words Locked', body: `${kanji} ${components} Each one unlocks once what it is built from is learned.` };
+  if (components) return { title: 'Words Locked Behind Component Words', body: `${components} Each one unlocks once its component words are learned.` };
+  return { title: 'Words Locked Behind Kanji', body: `${kanji} Each one unlocks once its kanji are learned.` };
 }
 
 const reviewsWaiting = (n: number, type: CardType | null) =>
@@ -91,8 +108,7 @@ export function studyEmptyText(
       title: sessionModeCardTypes(mode).includes(CardType.Word) ? 'Daily new cards done' : 'Daily new kanji done',
       body: newLimitBody(mode, settings, nextReviewText),
     };
-  if (reason === 'locked')
-    return { title: 'Words Locked Behind Kanji', body: `${lockedWordsText(summary)} Each one unlocks once its kanji are learned.` };
+  if (reason === 'locked') return lockedText(summary);
   return { title: 'All caught up!', body: caughtUpBody(mode, nextReviewText) };
 }
 

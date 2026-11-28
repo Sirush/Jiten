@@ -67,6 +67,9 @@ public sealed class KanjiGateFilter
 
     public bool Tracked(ushort kanjiId) => _tracked[kanjiId];
 
+    /// <summary>The kanji has a card that has not reached the gate's tier.</summary>
+    public bool Learning(ushort kanjiId) => _tracked[kanjiId] && !_passed[kanjiId];
+
     public bool Locks(long wordKey)
     {
         foreach (var id in Map.KanjiOf(wordKey))

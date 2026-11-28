@@ -50,6 +50,8 @@ export const DEFAULT_STUDY_SETTINGS: Omit<StudySettingsDto, 'keybinds'> = {
   kanjiMaxReviewsPerDay: 100,
   kanjiStudyEnabled: false,
   kanjiGate: 'Off',
+  componentGate: 'Off',
+  componentGateMaxRank: 20000,
   kanjiCardLayout: { ...DEFAULT_KANJI_CARD_LAYOUT },
   kanjiReviewStyles: { ...DEFAULT_KANJI_REVIEW_STYLES },
   batchSize: 100,

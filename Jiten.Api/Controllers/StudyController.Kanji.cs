@@ -28,7 +28,7 @@ public partial class StudyController
 
     private sealed record KanjiBatchSelection(List<FsrsCard> DueCards, List<KanjiCandidate> NewCards, int TotalDue, FsrsScheduler Scheduler);
 
-    /// <summary>"Study decks only" never filters kanji reviews; new kanji are candidates from the active isolated-card kanji decks, made into cards by their first review.</summary>
+    /// <summary>New kanji are candidates from the active isolated-card kanji decks, made into cards by their first review.</summary>
     private async Task<KanjiBatchSelection> SelectKanjiBatch(string userId, UserFsrsSettings? userSettingsRow, StudySettingsDto settings,
                                                              List<UserStudyDeck> studyDecks, StudyBudget budget, DateTime now, DateTime todayStart,
                                                              DateTime dueCutoff, DateTime learnAheadCutoff, int? mistakeDays, DateTimeOffset? reviewedBefore,
@@ -37,7 +37,7 @@ public partial class StudyController
         var scheduler = FsrsSettingsHelper.CreateScheduler(userSettingsRow, await FsrsSettingsHelper.LoadParameterBlockAsync(userContext, userId, CardType.Kanji),
                                                            enableFuzzing: false);
         var (totalDue, dueCards) = await SelectReviews(userId, CardType.Kanji, settings, budget.ReviewBudget, mistakeDays, reviewedBefore, now,
-                                                       todayStart, dueCutoff, learnAheadCutoff, null);
+                                                       todayStart, dueCutoff, learnAheadCutoff, studyDecks.Where(sd => sd.IsActive).ToList());
         var newCards = await GatherKanjiCandidates(userId, studyDecks, settings.NewCardGathering, budget.NewCardBudget,
                                                    userSettingsRow?.KanjiNewCardCursorStudyDeckId, gateKanji);
         return new KanjiBatchSelection(dueCards, newCards, totalDue, scheduler);
@@ -340,6 +340,8 @@ public partial class StudyController
                    ReviewBudgetLeft = words.ReviewBudgetLeft + kanji.ReviewBudgetLeft,
                    LockedWords = words.LockedWords,
                    LockedBehindKanji = words.LockedBehindKanji,
+                   ComponentLockedWords = words.ComponentLockedWords,
+                   LockedBehindWords = words.LockedBehindWords,
                    GateKanji = kanji.GateKanji,
                    NextReviewAt = reviewsDue > 0
                        ? null

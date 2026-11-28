@@ -5,6 +5,7 @@ import type {
   BulkSetKanjiStateResult,
   CardArchiveReason,
   CardStateDto,
+  ComponentGateListDto,
   DeckKanjiPageDto,
   DeckKanjiQuery,
   ForgetArchivedKanjiRequest,
@@ -44,6 +45,7 @@ export function useKanjiSrsApi() {
 
   return {
     getKanjiGate: () => $api<KanjiGateListDto>('srs/kanji-gate'),
+    getComponentGate: () => $api<ComponentGateListDto>('srs/component-gate'),
 
     getKanjiReviewHistory: (character: string) => $api<ReviewHistoryDto>(`srs/kanji/review-history/${path(character)}`),
 

@@ -53,6 +53,10 @@ public class StudyCardDto
     public IntervalPreviewDto? IntervalPreview { get; set; }
     public List<StudyDeckOccurrenceDto>? DeckOccurrences { get; set; }
     public string? SourceDeckName { get; set; }
+
+    /// <summary>A new word locked by the component gate until this word is learned; null for a word that comes from a deck.</summary>
+    public string? NeededFor { get; set; }
+
     public SmartDeckReasonDto? SmartReason { get; set; }
     public List<string>? ConfusableReadings { get; set; }
 }

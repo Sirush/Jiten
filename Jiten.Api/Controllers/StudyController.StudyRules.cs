@@ -92,19 +92,17 @@ public partial class StudyController
                          .Where(c => mistakeCardIds.Contains(c.CardId) && c.State == FsrsState.Review && c.Due > now);
     }
 
-    /// <returns>The filter applied, or null when the type's reviews are not limited.</returns>
-    private async Task<(int Count, HashSet<long>? Filter)> CountInReviewScope(string userId, CardType cardType, StudySettingsDto settings,
+    /// <returns>The filter applied, or null when reviews are not limited.</returns>
+    private async Task<(int Count, ReviewScopeFilter? Filter)> CountInReviewScope(string userId, CardType cardType, StudySettingsDto settings,
                                                                               IQueryable<FsrsCard> cards, List<UserStudyDeck>? activeStudyDecks = null,
                                                                               HashSet<long>? baseKeys = null)
     {
-        if (!StudyDeckReviewScope.ReviewsLimitedToStudyDecks(settings, cardType))
+        if (!StudyDeckReviewScope.ReviewsLimitedToStudyDecks(settings))
             return (await cards.CountAsync(), null);
 
-        var keys = (await cards.Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex }).ToListAsync())
-                   .Select(c => (c.WordId, c.ReadingIndex))
-                   .ToList();
-        var filter = await BuildDeckReviewFilter(userId, settings, keys, activeStudyDecks, baseKeys);
-        return (keys.Count(k => filter.Contains(WordFormHelper.EncodeWordKey(k.WordId, k.ReadingIndex))), filter);
+        var keys = await cards.Select(c => new { c.WordId, c.ReadingIndex, c.KanjiCharacter }).ToListAsync();
+        var filter = await BuildReviewFilter(userId, cardType, settings, keys.Select(c => (c.WordId, c.ReadingIndex)), activeStudyDecks, baseKeys);
+        return (keys.Count(k => filter.Contains(k.WordId, k.ReadingIndex, k.KanjiCharacter)), filter);
     }
 
     /// <summary>The due cards a review budget keeps, in due-tier order, and how many were due in all; recent mistakes when <paramref name="mistakeDays"/> is set. <see cref="MergeCardTypes"/> applies the review sort order.</summary>
@@ -132,12 +130,12 @@ public partial class StudyController
         }
 
         var dueQuery = DueQuery(userId, cardType, now, todayStart, dueCutoff, learnAheadCutoff);
-        if (!StudyDeckReviewScope.ReviewsLimitedToStudyDecks(settings, cardType))
+        if (!StudyDeckReviewScope.ReviewsLimitedToStudyDecks(settings))
             return (await dueQuery.CountAsync(), await InDueTierOrder(dueQuery, dueCutoff).Take(reviewBudget).ToListAsync());
 
-        var allDue = await dueQuery.Select(c => new { c.CardId, WordId = c.WordId!.Value, c.ReadingIndex, c.Due, c.State }).ToListAsync();
-        var filter = await BuildDeckReviewFilter(userId, settings, allDue.Select(c => (c.WordId, c.ReadingIndex)).ToList(), activeStudyDecks);
-        var inScope = allDue.Where(c => filter.Contains(WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex))).ToList();
+        var allDue = await dueQuery.Select(c => new { c.CardId, c.WordId, c.ReadingIndex, c.KanjiCharacter, c.Due, c.State }).ToListAsync();
+        var filter = await BuildReviewFilter(userId, cardType, settings, allDue.Select(c => (c.WordId, c.ReadingIndex)), activeStudyDecks);
+        var inScope = allDue.Where(c => filter.Contains(c.WordId, c.ReadingIndex, c.KanjiCharacter)).ToList();
         var keptIds = inScope.OrderBy(c => DueTier(c.Due, c.State, dueCutoff)).Take(reviewBudget).Select(c => c.CardId).ToList();
 
         var kept = await userContext.FsrsCards.AsNoTracking().Where(c => keptIds.Contains(c.CardId)).ToDictionaryAsync(c => c.CardId);

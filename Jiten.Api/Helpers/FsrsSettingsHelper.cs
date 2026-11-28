@@ -102,6 +102,8 @@ public static class FsrsSettingsHelper
     {
         settings.KanjiStudyEnabled ??= false;
         settings.KanjiGate ??= KanjiGate.Off;
+        settings.ComponentGate ??= ComponentGate.Off;
+        settings.ComponentGateMaxRank ??= Jiten.Api.Services.WordComponentMap.DefaultMaxComponentRank;
         settings.KanjiCardLayout ??= new KanjiCardLayoutDto();
         settings.KanjiReviewStyles ??= new KanjiReviewStylesDto();
         return FillStepDefaults(settings);

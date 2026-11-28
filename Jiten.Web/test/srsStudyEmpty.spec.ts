@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DueSummaryDto, StudySessionMode } from '../app/types';
-import { lockedWordsText, studyEmptyReason, studyEmptyText, studyMoreReviewBudgetHit } from '../app/utils/srsStudyEmpty';
+import { componentLockedText, lockedWordsText, studyEmptyReason, studyEmptyText, studyMoreReviewBudgetHit } from '../app/utils/srsStudyEmpty';
 
 function summary(reviewsDue: number, reviewBudgetLeft: number, reviewsToday = 0, extra: Partial<DueSummaryDto> = {}): DueSummaryDto {
   return { reviewsDue, reviewBudgetLeft, newCardsAvailable: 0, reviewsToday, newCardsToday: 0, nextReviewAt: null, hasStudyDecks: true, ...extra };
@@ -40,6 +40,24 @@ describe('empty study screen', () => {
     });
     expect(lockedWordsText(summary(0, 10, 3, { lockedWords: 1, lockedBehindKanji: 2 }))).toBe('1 new word is locked behind 2 kanji.');
     expect(lockedWordsText(open)).toBeNull();
+  });
+
+  it('says words are locked by the component gate, alone or with the kanji gate', () => {
+    const byComponents = summary(0, 10, 3, { componentLockedWords: 4, lockedBehindWords: 1 });
+    expect(studyEmptyReason(byComponents, 5)).toBe('locked');
+    expect(componentLockedText(byComponents)).toBe('4 new words are locked behind 1 component word.');
+    expect(componentLockedText(open)).toBeNull();
+    expect(lockedWordsText(byComponents)).toBeNull();
+    expect(studyEmptyText('Words', 'locked', byComponents, settings, null)).toEqual({
+      title: 'Words Locked Behind Component Words',
+      body: '4 new words are locked behind 1 component word. Each one unlocks once its component words are learned.',
+    });
+
+    const byBoth = summary(0, 10, 3, { lockedWords: 17, lockedBehindKanji: 9, componentLockedWords: 1, lockedBehindWords: 2 });
+    expect(studyEmptyText('Words', 'locked', byBoth, settings, null)).toEqual({
+      title: 'New Words Locked',
+      body: '17 new words are locked behind 9 kanji. 1 new word is locked behind 2 component words. Each one unlocks once what it is built from is learned.',
+    });
   });
 
   it('keeps the wording of every mode', () => {

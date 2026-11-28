@@ -1924,6 +1924,8 @@ export interface StudyCardDto {
   intervalPreview?: IntervalPreviewDto;
   deckOccurrences?: StudyDeckOccurrenceDto[];
   sourceDeckName?: string;
+  /** A new word the component gate locks until this word is learned. */
+  neededFor?: string | null;
   smartReason?: SmartDeckReasonDto;
   confusableReadings?: string[];
   dueAt?: number;
@@ -2082,6 +2084,25 @@ export interface KanjiGateListDto {
   kanji: KanjiGateEntryDto[];
 }
 
+/** The tier a component word must reach before the compounds built from it are offered as new cards. */
+export type ComponentGate = 'Off' | 'Young' | 'Mature';
+
+export interface ComponentGateEntryDto {
+  wordId: number;
+  readingIndex: number;
+  text: string;
+  state: 'new' | 'learning';
+  wordCount: number;
+  words: string[];
+}
+
+export interface ComponentGateListDto {
+  gate: ComponentGate;
+  lockedWords: number;
+  totalComponents: number;
+  components: ComponentGateEntryDto[];
+}
+
 export interface StudySettingsDto {
   newCardsPerDay: number;
   maxReviewsPerDay: number;
@@ -2089,6 +2110,9 @@ export interface StudySettingsDto {
   kanjiMaxReviewsPerDay: number;
   kanjiStudyEnabled?: boolean;
   kanjiGate?: KanjiGate;
+  componentGate?: ComponentGate;
+  /** A component word past this frequency rank does not lock a word; 0 lifts the limit. */
+  componentGateMaxRank?: number;
   kanjiCardLayout?: KanjiCardLayoutSettings;
   kanjiReviewStyles?: KanjiReviewStyles;
   batchSize: number;
@@ -2257,9 +2281,13 @@ export interface DueSummaryDto {
   lockedWords?: number;
   /** Kanji those locked words wait for. */
   lockedBehindKanji?: number;
+  /** New words the component gate locks; absent when none. */
+  componentLockedWords?: number;
+  /** Component words those locked words wait for. */
+  lockedBehindWords?: number;
   /** Kanji without a card that the gate adds to the new kanji. */
   gateKanji?: number;
-  /** The decks today's new cards come from; only sent while the kanji gate is on. */
+  /** The decks today's new cards come from; only sent while a gate is on. */
   newCardDeckIds?: number[];
   /** Absent when false. */
   hasKanji?: boolean;

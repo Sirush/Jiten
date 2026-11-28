@@ -138,6 +138,15 @@ public enum KanjiGate
     Mature
 }
 
+/// <summary>The tier a component word must reach before the compounds built from it are offered as new cards.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ComponentGate>))]
+public enum ComponentGate
+{
+    Off,
+    Young,
+    Mature
+}
+
 [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
 public class StudySettingsDto
 {
@@ -160,6 +169,14 @@ public class StudySettingsDto
     /// <summary>Only applies while kanji study is on. Null on a PUT means unchanged; readers see Off when unset.</summary>
     [JsonPropertyName("kanjiGate")]
     public KanjiGate? KanjiGate { get; set; }
+
+    /// <summary>Null on a PUT means unchanged; readers see Off when unset.</summary>
+    [JsonPropertyName("componentGate")]
+    public ComponentGate? ComponentGate { get; set; }
+
+    /// <summary>A component word past this frequency rank does not lock a word unless it is within twice the word's own rank; 0 lifts the limit. Null on a PUT means unchanged; readers see 20,000 when unset.</summary>
+    [JsonPropertyName("componentGateMaxRank")]
+    public int? ComponentGateMaxRank { get; set; }
 
     /// <summary>Which back sections a kanji card shows; study batches leave out the data of hidden sections. Null on a PUT means unchanged, readers see all sections when unset.</summary>
     [JsonPropertyName("kanjiCardLayout")]
