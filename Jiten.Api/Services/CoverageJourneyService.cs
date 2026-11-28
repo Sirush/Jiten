@@ -29,6 +29,8 @@ public class CoverageJourneyService(
     UserDbContext userContext,
     IConnectionMultiplexer redis,
     IMemoryCache memoryCache,
+    IWordFormSiblingCache siblingCache,
+    IDerivationLinkCache derivationCache,
     ILogger<CoverageJourneyService> logger) : ICoverageJourneyService
 {
     public const string MeterName = "Jiten.Api.CoverageJourney";
@@ -117,7 +119,7 @@ public class CoverageJourneyService(
             return null;
 
         var stamp = await GetCoverageStampAsync(userId, ct);
-        var cacheKey = $"journey:deck:v2:{userId}:{deckId}:{StampKey(stamp)}";
+        var cacheKey = $"journey:deck:v3:{userId}:{deckId}:{StampKey(stamp)}";
 
         var cached = await ReadJsonAsync<JourneyDto>(cacheKey);
         if (cached != null)
@@ -228,7 +230,7 @@ public class CoverageJourneyService(
     }
 
     /// <summary>
-    /// Expands the per-card segments across each word's kana forms and folds in word sets, which is what
+    /// Expands the per-card segments across the forms each card covers and folds in word sets, which is what
     /// coverage against a deck's (WordId, ReadingIndex) pairs needs and a card count does not.
     /// </summary>
     private async Task<Dictionary<(int WordId, byte ReadingIndex), List<KnownSegment>>> GetPairMapAsync(
@@ -240,34 +242,26 @@ public class CoverageJourneyService(
 
         var byPair = new Dictionary<(int WordId, byte ReadingIndex), List<KnownSegment>>();
 
-        if (cards.ByCard.Count > 0)
+        var derivationCategoryIds = await CoverageComputeService.LoadDerivationCategoryIds(userContext, userId);
+        var expansion = await KnownFormExpansion.LoadAsync(
+                            context, siblingCache, derivationCache, cards.ByCard.Select(c => c.WordId).Distinct().ToList(), derivationCategoryIds, ct);
+
+        foreach (var (wordId, readingIndex, segments) in cards.ByCard)
         {
-            var wordIds = cards.ByCard.Select(c => c.WordId).Distinct().ToList();
-            var forms = await context.WordForms.AsNoTracking()
-                                     .Where(f => wordIds.Contains(f.WordId))
-                                     .Select(f => new { f.WordId, f.ReadingIndex, f.FormType })
-                                     .ToListAsync(ct);
-
-            var kanjiPairs = forms.Where(f => f.FormType == JmDictFormType.KanjiForm)
-                                  .Select(f => (f.WordId, ReadingIndex: (byte)f.ReadingIndex))
-                                  .ToHashSet();
-            var kanaFormsByWord = forms.Where(f => f.FormType == JmDictFormType.KanaForm)
-                                       .GroupBy(f => f.WordId)
-                                       .ToDictionary(g => g.Key, g => g.Select(f => (byte)f.ReadingIndex).Distinct().ToList());
-
-            foreach (var (wordId, readingIndex, segments) in cards.ByCard)
-            {
-                Append((wordId, readingIndex), segments);
-
-                if (!kanjiPairs.Contains((wordId, readingIndex)) || !kanaFormsByWord.TryGetValue(wordId, out var kanaIndices))
-                    continue;
-
-                foreach (var kanaIndex in kanaIndices)
-                    Append((wordId, kanaIndex), segments);
-            }
+            Append((wordId, readingIndex), segments);
+            foreach (var sibling in expansion.SiblingsCoveredBy((wordId, readingIndex), cards.DirectPairs))
+                Append(sibling, segments);
         }
 
         await AddWordSetSegmentsAsync(userId, byPair, cards.DirectPairs, ct);
+
+        if (expansion.HasDerivations)
+        {
+            var held = byPair.Select(kv => (Pair: kv.Key, Segments: kv.Value.ToArray())).ToList();
+            foreach (var (pair, segments) in held)
+            foreach (var derived in expansion.DerivationsCoveredBy(pair, cards.DirectPairs))
+                Append(derived, segments);
+        }
 
         foreach (var pair in byPair.Keys.ToArray())
             byPair[pair] = CoverageJourneyBuilder.MergePairSegments(byPair[pair]);
@@ -275,7 +269,7 @@ public class CoverageJourneyService(
         memoryCache.Set(l1Key, byPair, SegmentsL1Ttl);
         return byPair;
 
-        void Append((int WordId, byte ReadingIndex) pair, List<KnownSegment> segments)
+        void Append((int WordId, byte ReadingIndex) pair, IReadOnlyCollection<KnownSegment> segments)
         {
             if (!byPair.TryGetValue(pair, out var list))
             {

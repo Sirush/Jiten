@@ -9,6 +9,7 @@ using Jiten.Core.Data;
 using Jiten.Core.Data.Billing;
 using Jiten.Core.Data.FSRS;
 using Jiten.Core.Data.JMDict;
+using Jiten.Core.Data.User;
 using Jiten.Parser.Tests.Integration.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -41,6 +42,8 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
         await ResetBilling();
         await ResetSrs();
         await SeedDeck();
+        factory.Services.GetRequiredService<IWordFormSiblingCache>().Reload();
+        factory.Services.GetRequiredService<IDerivationLinkCache>().Reload();
         // Every Redis key carries the coverage stamp, so a distinct one per test keeps the shared
         // in-memory Redis from serving one test's learned map to the next.
         _stamp = Now.AddSeconds(Interlocked.Increment(ref _stampSeed));
@@ -85,10 +88,12 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
         await userDb.UserWordSetStates.ExecuteDeleteAsync();
         await userDb.UserMetadatas.ExecuteDeleteAsync();
         await userDb.UserCoverageChunks.ExecuteDeleteAsync();
+        await userDb.UserFsrsSettings.ExecuteDeleteAsync();
 
         var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
         await jitenDb.WordSetMembers.ExecuteDeleteAsync();
         await jitenDb.WordSets.ExecuteDeleteAsync();
+        await jitenDb.WordDerivations.ExecuteDeleteAsync();
 
         // The growth series, the transition dates and the in-process segment map carry no rotating stamp,
         // so they have to be cleared explicitly between tests.
@@ -248,6 +253,18 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
         foreach (var review in reviews)
             userDb.FsrsReviewLogs.Add(new FsrsReviewLog(cardId, FsrsRating.Good, review));
 
+        await userDb.SaveChangesAsync();
+    }
+
+    private async Task AddNewCard(int wordId, byte readingIndex)
+    {
+        using var scope = factory.Services.CreateScope();
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        userDb.FsrsCards.Add(new FsrsCard
+        {
+            CardId = _nextCardId++, UserId = TestUsers.UserA, WordId = wordId, ReadingIndex = readingIndex,
+            State = FsrsState.New, Due = Now, CreatedAt = Now
+        });
         await userDb.SaveChangesAsync();
     }
 
@@ -504,6 +521,78 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
         journey.Points[^1].KnownWords.Should().Be(1);
         // Held from the earlier of the two cards, and never counted twice in between.
         journey.Points.Select(p => p.Coverage).Should().AllBeEquivalentTo(30f);
+    }
+
+    [Fact]
+    public async Task Journey_CountsAScriptVariantOfACardedFormUnlessItHasItsOwnCard()
+    {
+        await MakeTrial(TestUsers.UserA);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            foreach (var wordId in new[] { 2, 3 })
+            {
+                jitenDb.WordForms.Add(new JmDictWordForm
+                {
+                    WordId = wordId, ReadingIndex = 2, Text = $"カンジ{wordId}", RubyText = $"カンジ{wordId}", FormType = JmDictFormType.KanaForm
+                });
+                var deckWord = await jitenDb.DeckWords.FirstAsync(dw => dw.DeckId == _deckId && dw.WordId == wordId);
+                deckWord.ReadingIndex = 2;
+            }
+
+            await jitenDb.SaveChangesAsync();
+        }
+
+        factory.Services.GetRequiredService<IWordFormSiblingCache>().Reload();
+
+        await AddCard(2, 1, Now.AddDays(-100), mature: true);
+        await AddCard(3, 1, Now.AddDays(-100), mature: true);
+        // Word 3's katakana form has a never-reviewed card, so that card decides and the sibling does not cover it.
+        await AddNewCard(3, 2);
+
+        var journey = await ReadJourney(await GetJourney(TestUsers.UserA));
+
+        journey.CurrentCoverage.Should().BeApproximately(30f, 0.01f);
+    }
+
+    [Fact]
+    public async Task Journey_CountsFormsCoveredThroughAnEnabledDerivation()
+    {
+        await MakeTrial(TestUsers.UserA);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            jitenDb.WordDerivations.AddRange(
+                new JmDictWordDerivation
+                {
+                    BaseWordId = 1, BaseReadingIndex = 0, DerivedWordId = 2, DerivedReadingIndex = 0,
+                    Category = DerivationCategory.SaNominal, Direction = DerivationDirection.BaseToDerivedOnly
+                },
+                new JmDictWordDerivation
+                {
+                    BaseWordId = 1, BaseReadingIndex = 0, DerivedWordId = 3, DerivedReadingIndex = 0,
+                    Category = DerivationCategory.Potential, Direction = DerivationDirection.BaseToDerivedOnly
+                });
+            await jitenDb.SaveChangesAsync();
+
+            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+            userDb.UserFsrsSettings.Add(new UserFsrsSettings
+            {
+                UserId = TestUsers.UserA,
+                SettingsJson = """{"derivationalRedundancyCategories":["sa_i_adj"]}"""
+            });
+            await userDb.SaveChangesAsync();
+        }
+
+        factory.Services.GetRequiredService<IDerivationLinkCache>().Reload();
+
+        await AddCard(1, 0, Now.AddDays(-100), mature: true);
+
+        var journey = await ReadJourney(await GetJourney(TestUsers.UserA));
+
+        journey.CurrentCoverage.Should().BeApproximately(70f, 0.01f);
     }
 
     [Fact]

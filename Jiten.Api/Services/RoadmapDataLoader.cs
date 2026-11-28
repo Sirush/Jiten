@@ -63,6 +63,8 @@ public class RoadmapDataLoader(
     IDbContextFactory<JitenDbContext> jitenFactory,
     IDbContextFactory<UserDbContext> userFactory,
     DeckVectorService vectorService,
+    IWordFormSiblingCache siblingCache,
+    IDerivationLinkCache derivationCache,
     ILogger<RoadmapDataLoader> logger) : IRoadmapDataLoader
 {
     /// <summary>Stub decks' tiny denominators make the gap walk report absurdly cheap unlocks; excludes ~1% of parent decks.</summary>
@@ -79,7 +81,7 @@ public class RoadmapDataLoader(
     public static DifficultyFamily FamilyOf(MediaType mediaType) =>
         NovelFamilyTypes.Contains(mediaType) ? DifficultyFamily.Novels : DifficultyFamily.Shows;
 
-    /// <summary>Must mirror <c>CoverageComputeService.CreateKnownWordsTempTablesAsync</c> (mature + optional young, kana- and sibling-expanded, word sets) so roadmap figures match deck-page coverage; LINQ because it must also run on SQLite.</summary>
+    /// <summary>Must mirror <c>CoverageComputeService.CreateKnownWordsTempTablesAsync</c> (mature + optional young, kana- and sibling-expanded, word sets) so roadmap figures match deck-page coverage; in process because it must also run on SQLite.</summary>
     public async Task<HashSet<long>> LoadKnownWordsAsync(string userId, bool includeLearningWords,
                                                          CancellationToken ct = default)
     {
@@ -98,58 +100,19 @@ public class RoadmapDataLoader(
                          KnownState.Young => includeLearningWords,
                          _ => false
                      })
-                     .Select(c => (WordId: c.WordId, ReadingIndex: (int)c.ReadingIndex))
+                     .Select(c => (c.WordId, c.ReadingIndex))
                      .ToList();
 
-        var known = new HashSet<long>(direct.Count * 2);
-        foreach (var (wordId, readingIndex) in direct)
-            known.Add(RoadmapEngine.PackKey(wordId, readingIndex));
+        var cardedForms = cards.Select(c => (c.WordId, c.ReadingIndex)).ToHashSet();
+        var derivationCategoryIds = await CoverageComputeService.LoadDerivationCategoryIds(userContext, userId);
+        var expansion = await KnownFormExpansion.LoadAsync(
+                            jiten, siblingCache, derivationCache, direct.Select(d => d.WordId).Distinct().ToList(), derivationCategoryIds, ct);
 
-        // Knowing a kanji form implies knowing its kana reading, matching the coverage service's expansion.
-        var kanjiFormWordIds = direct.Select(d => d.WordId).Distinct().ToList();
-        if (kanjiFormWordIds.Count > 0)
+        var known = new HashSet<(int WordId, byte ReadingIndex)>(direct.Count * 2);
+        foreach (var form in direct)
         {
-            var forms = await jiten.WordForms.AsNoTracking()
-                                   .Where(f => kanjiFormWordIds.Contains(f.WordId))
-                                   .Select(f => new { f.WordId, f.ReadingIndex, f.FormType })
-                                   .ToListAsync(ct);
-
-            var kanjiForms = forms.Where(f => f.FormType == JmDictFormType.KanjiForm)
-                                  .Select(f => (f.WordId, ReadingIndex: (int)f.ReadingIndex))
-                                  .ToHashSet();
-
-            var hasMatureKanji = direct.Where(d => kanjiForms.Contains((d.WordId, d.ReadingIndex)))
-                                       .Select(d => d.WordId)
-                                       .ToHashSet();
-
-            foreach (var form in forms)
-            {
-                if (form.FormType == JmDictFormType.KanaForm && hasMatureKanji.Contains(form.WordId))
-                    known.Add(RoadmapEngine.PackKey(form.WordId, form.ReadingIndex));
-            }
-        }
-
-        // Mirrors the coverage service's NOT EXISTS: a carded form counts by its own card, never by a set it
-        // belongs to, a sibling form, or a derivation family it sits in.
-        var cardedKeys = new HashSet<long>(cards.Count);
-        foreach (var c in cards)
-            cardedKeys.Add(RoadmapEngine.PackKey(c.WordId, (int)c.ReadingIndex));
-
-        if (kanjiFormWordIds.Count > 0)
-        {
-            var directKeys = direct.Select(d => RoadmapEngine.PackKey(d.WordId, d.ReadingIndex)).ToHashSet();
-            var redundancies = await jiten.WordFormRedundancies.AsNoTracking()
-                                          .Where(r => kanjiFormWordIds.Contains(r.WordId))
-                                          .Select(r => new { r.WordId, r.SourceReadingIndex, r.TargetReadingIndex })
-                                          .ToListAsync(ct);
-
-            foreach (var edge in redundancies)
-            {
-                if (!directKeys.Contains(RoadmapEngine.PackKey(edge.WordId, edge.SourceReadingIndex))) continue;
-                var target = RoadmapEngine.PackKey(edge.WordId, edge.TargetReadingIndex);
-                if (!cardedKeys.Contains(target))
-                    known.Add(target);
-            }
+            known.Add(form);
+            known.UnionWith(expansion.SiblingsCoveredBy(form, cardedForms));
         }
 
         var setIds = await userContext.UserWordSetStates.AsNoTracking()
@@ -166,83 +129,17 @@ public class RoadmapDataLoader(
 
             foreach (var member in members)
             {
-                var key = RoadmapEngine.PackKey(member.WordId, member.ReadingIndex);
-                if (!cardedKeys.Contains(key))
-                    known.Add(key);
+                var form = (member.WordId, (byte)member.ReadingIndex);
+                if (!cardedForms.Contains(form))
+                    known.Add(form);
             }
         }
 
-        var derivationCategoryIds = await CoverageComputeService.LoadDerivationCategoryIds(userContext, userId);
-        await ExpandThroughDerivations(jiten, known, cardedKeys, derivationCategoryIds, ct);
+        if (expansion.HasDerivations)
+            foreach (var form in known.ToArray())
+                known.UnionWith(expansion.DerivationsCoveredBy(form, cardedForms));
 
-        return known;
-    }
-
-    /// <summary>Mirrors <c>CoverageComputeService.ExpandThroughDerivations</c>: conducts to a fixpoint over the
-    /// enabled categories, refuses the reverse hop on one-way and kanji-base/kana-derived rows, and only then
-    /// drops the forms whose own card decides their tier.</summary>
-    private static async Task ExpandThroughDerivations(JitenDbContext jiten, HashSet<long> known,
-                                                        HashSet<long> cardedKeys, short[] categoryIds,
-                                                        CancellationToken ct)
-    {
-        if (categoryIds.Length == 0 || known.Count == 0) return;
-
-        var categories = categoryIds.Select(id => (DerivationCategory)id).ToList();
-        var rows = await jiten.WordDerivations.AsNoTracking()
-                              .Where(d => categories.Contains(d.Category))
-                              .Select(d => new
-                              {
-                                  d.BaseWordId, d.BaseReadingIndex, d.DerivedWordId, d.DerivedReadingIndex, d.Direction
-                              })
-                              .ToListAsync(ct);
-
-        if (rows.Count == 0) return;
-
-        var wordIds = rows.Select(r => r.BaseWordId).Concat(rows.Select(r => r.DerivedWordId)).Distinct().ToList();
-        var kanaForms = await jiten.WordForms.AsNoTracking()
-                                   .Where(f => wordIds.Contains(f.WordId) && f.FormType == JmDictFormType.KanaForm)
-                                   .Select(f => new { f.WordId, f.ReadingIndex })
-                                   .ToListAsync(ct);
-
-        var kanaKeys = kanaForms.Select(f => RoadmapEngine.PackKey(f.WordId, f.ReadingIndex)).ToHashSet();
-        var neighbours = new Dictionary<long, List<long>>();
-
-        foreach (var row in rows)
-        {
-            var baseKey = RoadmapEngine.PackKey(row.BaseWordId, row.BaseReadingIndex);
-            var derivedKey = RoadmapEngine.PackKey(row.DerivedWordId, row.DerivedReadingIndex);
-            Link(baseKey, derivedKey);
-
-            if (row.Direction == DerivationDirection.Bidirectional &&
-                !(!kanaKeys.Contains(baseKey) && kanaKeys.Contains(derivedKey)))
-                Link(derivedKey, baseKey);
-        }
-
-        var queue = new Queue<long>(known);
-        var expanded = new HashSet<long>();
-
-        while (queue.Count > 0)
-        {
-            if (!neighbours.TryGetValue(queue.Dequeue(), out var next)) continue;
-
-            foreach (var key in next)
-            {
-                if (!known.Add(key)) continue;
-                expanded.Add(key);
-                queue.Enqueue(key);
-            }
-        }
-
-        foreach (var key in expanded)
-            if (cardedKeys.Contains(key))
-                known.Remove(key);
-
-        void Link(long from, long to)
-        {
-            if (!neighbours.TryGetValue(from, out var list))
-                neighbours[from] = list = [];
-            list.Add(to);
-        }
+        return known.Select(k => RoadmapEngine.PackKey(k.WordId, k.ReadingIndex)).ToHashSet();
     }
 
     public async Task<RoadmapCandidateSet> LoadCandidatesAsync(string userId, RoadmapDefinition definition,
