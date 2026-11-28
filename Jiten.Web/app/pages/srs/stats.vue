@@ -14,24 +14,18 @@
   } from 'chart.js';
   import ChartDataLabels from 'chartjs-plugin-datalabels';
   import { FsrsState } from '~/types';
-  import type {
-    CardStatsResponseDto,
-    KanjiCardStatsResponseDto,
-    RetentionResponseDto,
-    ReviewForecast30dDto,
-    AnswerButtonsDto,
-    HourlyReviewDto,
-  } from '~/types';
+  import type { CardStatsResponseDto, KanjiCardStatsResponseDto, RetentionResponseDto, ReviewForecast30dDto, AnswerButtonsDto, HourlyReviewDto } from '~/types';
   import { formatDayMonth, formatWeekdayDayMonth } from '~/utils/dateFormat';
   import { leechChips } from '~/utils/srsKanjiStats';
 
   ChartJS.register(CategoryScale, LinearScale, BarElement, PointElement, LineElement, ChartTooltip, Legend);
 
   definePageMeta({ middleware: ['auth'] });
-  useHead({ title: 'SRS Stats' });
-
   const { $api } = useNuxtApp();
-  const { cardType, isKanji, cardTypeInfo, cardTypeQuery } = useSrsCardType();
+  const { cardType, isKanji, cardTypeInfo, cardTypeQuery, typeTitle } = useSrsCardType();
+
+  const pageTitle = computed(() => typeTitle((type) => `${type} SRS Stats`, 'SRS Stats'));
+  useHead({ title: pageTitle });
 
   const loadingStats = ref(true);
   const loadingRetention = ref(true);
@@ -470,7 +464,7 @@
     <SrsSubNav />
 
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4 min-h-[2.5rem]">
-      <h1 class="text-xl sm:text-2xl font-bold">SRS Stats</h1>
+      <h1 class="text-xl sm:text-2xl font-bold">{{ pageTitle }}</h1>
       <SrsCardTypeSwitch />
     </div>
 

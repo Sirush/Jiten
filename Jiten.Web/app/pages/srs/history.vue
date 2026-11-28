@@ -4,11 +4,12 @@
   import { cardRefOfRow, kanjiPageLink } from '~/utils/studyCard';
 
   definePageMeta({ middleware: ['auth'] });
-  useHead({ title: 'Review History' });
-
   const route = useRoute();
   const router = useRouter();
-  const { isKanji, cardTypeQuery } = useSrsCardType();
+  const { isKanji, cardTypeQuery, typeTitle } = useSrsCardType();
+
+  const pageTitle = computed(() => typeTitle((type) => `${type} Review History`, 'Review History'));
+  useHead({ title: pageTitle });
 
   const offset = computed(() => (route.query.offset ? Number(route.query.offset) : 0));
   const limit = computed(() => (route.query.limit ? Number(route.query.limit) : undefined));
@@ -40,7 +41,7 @@
   <div class="container mx-auto p-2 md:p-4">
     <SrsSubNav />
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4 min-h-[2.5rem]">
-      <h1 class="text-xl sm:text-2xl font-bold">Review History</h1>
+      <h1 class="text-xl sm:text-2xl font-bold">{{ pageTitle }}</h1>
       <SrsCardTypeSwitch />
     </div>
 

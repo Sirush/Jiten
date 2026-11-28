@@ -3,9 +3,9 @@
     middleware: ['auth'],
   });
 
-  useHead({ title: 'Cards - Settings' });
+  const { isKanji, typeTitle } = useSrsCardType();
 
-  const { isKanji } = useSrsCardType();
+  useHead({ title: () => typeTitle((type) => `${type} Cards - Settings`, 'Cards - Settings') });
 </script>
 
 <template>

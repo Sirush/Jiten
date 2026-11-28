@@ -20,5 +20,7 @@ export function useSrsCardType() {
   const cardTypeInfo = computed(() => CARD_TYPES[cardType.value]);
   const cardTypeQuery = computed(() => cardTypeInfo.value.query);
 
-  return { cardType, isKanji, hasKanji, cardTypeInfo, cardTypeQuery };
+  const typeTitle = (withType: (typeWord: string) => string, plain: string) => (hasKanji.value ? withType(cardTypeInfo.value.copy.titleWord) : plain);
+
+  return { cardType, isKanji, hasKanji, cardTypeInfo, cardTypeQuery, typeTitle };
 }

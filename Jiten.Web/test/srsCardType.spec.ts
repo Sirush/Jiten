@@ -59,6 +59,18 @@ describe('useSrsCardType', () => {
     expect(cookies.get('jiten-srs-card-type')!.value).toBe(CardType.Kanji);
   });
 
+  it('names the card type in titles only when it can be switched', async () => {
+    const title = () => useSrsCardType().typeTitle((type) => `${type} SRS Stats`, 'SRS Stats');
+
+    await loadSummary(false);
+    expect(title()).toBe('SRS Stats');
+
+    await loadSummary(true);
+    expect(title()).toBe('Word SRS Stats');
+    useSrsCardType().cardType.value = CardType.Kanji;
+    expect(title()).toBe('Kanji SRS Stats');
+  });
+
   it('remembers whether the user has kanji for the next page load', async () => {
     const { hasKanji } = useSrsCardType();
     expect(hasKanji.value).toBe(false);

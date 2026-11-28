@@ -21,6 +21,7 @@ interface CardTypeInfo {
   };
   endpoints: { review: string; undoReview: string; setState: string };
   copy: {
+    titleWord: string;
     cards: string;
     reviews: string;
     knownUnit: string;
@@ -43,6 +44,7 @@ export const CARD_TYPES: Readonly<Record<CardType, CardTypeInfo>> = {
     limits: { newCards: 'newCardsPerDay', reviews: 'maxReviewsPerDay' },
     endpoints: { review: 'srs/review', undoReview: 'srs/undo-review', setState: 'srs/set-vocabulary-state' },
     copy: {
+      titleWord: 'Word',
       cards: 'cards',
       reviews: 'reviews',
       knownUnit: 'words',
@@ -65,6 +67,7 @@ export const CARD_TYPES: Readonly<Record<CardType, CardTypeInfo>> = {
     limits: { newCards: 'kanjiNewCardsPerDay', reviews: 'kanjiMaxReviewsPerDay' },
     endpoints: { review: 'srs/kanji/review', undoReview: 'srs/kanji/undo-review', setState: 'srs/kanji/set-state' },
     copy: {
+      titleWord: 'Kanji',
       cards: 'kanji cards',
       reviews: 'kanji reviews',
       knownUnit: 'kanji',

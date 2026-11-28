@@ -203,8 +203,8 @@
         :style="{ width: '800px', maxWidth: '95vw' }"
       >
         <p class="text-sm text-muted-color mb-3">
-          Every {{ noun.one }} here kept the review history it had when it left your collection, and restoring one brings its schedule and reviews back with
-          it. Newest first.
+          Every {{ noun.one }} here kept the review history it had when it left your collection, and restoring one brings its schedule and reviews back with it.
+          Newest first.
           <strong>Forgetting</strong>
           an entry deletes those reviews and cannot be undone.
         </p>
@@ -319,6 +319,7 @@
           <div class="flex flex-wrap justify-end gap-2">
             <Button label="Close" severity="secondary" @click="showDialog = false" />
             <Button
+              v-if="rows.length > 0"
               :label="actionCount === 0 ? 'Forget for good' : `Forget ${formatNumber(actionCount)} for good`"
               icon="pi pi-trash"
               severity="danger"
@@ -327,6 +328,7 @@
               @click="confirmForget()"
             />
             <Button
+              v-if="rows.length > 0"
               :label="actionCount === 0 ? 'Restore' : `Restore ${formatNumber(actionCount)}`"
               icon="pi pi-replay"
               :disabled="actionCount === 0 || busy"

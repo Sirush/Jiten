@@ -20,5 +20,6 @@
         <KanjiGrid v-if="handle" :username="handle" />
       </template>
     </Card>
+    <KanjiScaleCredit />
   </div>
 </template>

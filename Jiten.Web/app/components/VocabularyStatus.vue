@@ -259,6 +259,8 @@
       message: `Forget "${plainText.value}"? It leaves your vocabulary and its status resets to new. Your review history is kept — restore it any time from Recently Removed in vocabulary settings, or delete it for good there.`,
       header: 'Forget Word',
       icon: 'pi pi-exclamation-triangle',
+      acceptLabel: 'Forget',
+      rejectLabel: 'Cancel',
       acceptClass: 'p-button-danger',
       accept: removeWord,
     });

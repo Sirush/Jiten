@@ -15,6 +15,8 @@
 
   const props = defineProps<{ adapter: CardListAdapter<T> }>();
 
+  const { typeTitle } = useSrsCardType();
+
   defineSlots<{
     notice?: (props: { loading: boolean }) => unknown;
     'no-cards'?: () => unknown;
@@ -284,7 +286,7 @@
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4 min-h-[2.5rem]">
       <div class="flex items-center gap-2">
         <SettingsBackLink />
-        <h1 class="text-2xl font-bold">My Cards</h1>
+        <h1 class="text-2xl font-bold">{{ typeTitle((type) => `My ${type} Cards`, 'My Cards') }}</h1>
         <span v-if="!loading && titleTotal !== null" class="text-surface-500 dark:text-surface-400 text-sm">({{ formatNumber(titleTotal) }})</span>
       </div>
       <div class="flex items-center gap-2">

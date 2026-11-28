@@ -62,6 +62,8 @@ export function resetScheduleConfirm(label: string, accept: () => void): Confirm
     message: `Reset "${label}"? This clears its scheduling (stability, difficulty, lapses) and puts it back into Learning. Review history is kept.`,
     header: 'Reset Schedule',
     icon: 'pi pi-history',
+    acceptLabel: 'Reset',
+    rejectLabel: 'Cancel',
     accept,
   };
 }
@@ -71,6 +73,8 @@ export function forgetCardConfirm(label: string, recentlyRemoved: string, accept
     message: `Forget "${label}"? The card leaves your collection but your review history is kept and you can restore it or delete it completely at any time from ${recentlyRemoved}.`,
     header: 'Forget Card',
     icon: 'pi pi-exclamation-triangle',
+    acceptLabel: 'Forget',
+    rejectLabel: 'Cancel',
     acceptClass: 'p-button-danger',
     accept,
   };
