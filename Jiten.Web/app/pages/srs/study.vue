@@ -8,6 +8,7 @@
   import { useSrsSessionCache } from '~/composables/useSrsSessionCache';
   import { useToast } from 'primevue/usetoast';
   import type { WriteInMode } from '~/utils/srsWriteIn';
+  import type { WritingKanji } from '~/utils/kanjiWriting/reference';
   import { CARD_TYPES } from '~/utils/cardTypes';
   import { formatNextReview } from '~/utils/nextReview';
   import { parseSessionMode, summaryForMode } from '~/utils/srsSessionMode';
@@ -105,9 +106,13 @@
   const wordCard = computed(() => (isWordStudyCard(srsStore.currentCard) ? srsStore.currentCard : null));
   const currentCardType = computed(() => studyCardType(srsStore.currentCard));
   const kanjiHistoryOpen = ref(false);
-  const timerSuspended = computed(() => showSettingsDialog.value || kanjiHistoryOpen.value);
+  const practiceKanji = shallowRef<WritingKanji | null>(null);
+  const timerSuspended = computed(
+    () => showSettingsDialog.value || kanjiHistoryOpen.value || learnKanji.value !== null || practiceKanji.value !== null
+  );
 
   watch(cardKey, () => {
+    practiceKanji.value = null;
     const wasDismissing = swipe.isDismissing.value;
     swipe.resetInstant();
     if (wasDismissing) {
@@ -258,12 +263,26 @@
   } = writeIn;
 
   const writeInMode = computed<WriteInMode>(() => (cardMode.value === 'draw' ? 'srs' : cardMode.value));
-  const { kanjiCard, drawPhase, drawReference, drawLoadFailed, drawSentence, rerollDrawSentence, retryDrawLoad } = useKanjiStudySession({
+  const { kanjiCard, drawPhase, drawReference, drawLoadFailed, drawSentence, rerollDrawSentence, retryDrawLoad, learnKanji, finishLearning } = useKanjiStudySession({
     modeFor: cardModeFor,
     currentMode: cardMode,
     inputPhase: writeInInputPhase,
   });
   const typedPhase = computed(() => writeInInputPhase.value && cardMode.value !== 'draw');
+
+  function handleKanjiLearned() {
+    if (practiceKanji.value) {
+      practiceKanji.value = null;
+      return;
+    }
+    finishLearning();
+    nextTick(() => writeInInputRef.value?.focus());
+  }
+
+  function startKanjiPractice() {
+    cancelWriteInAuto();
+    practiceKanji.value = drawReference.value ?? null;
+  }
   const kanjiTypedAnswer = computed(() => (writeInResult.value ? { ok: writeInResult.value.ok, text: writeInTypedText.value, matched: writeInResult.value.matched ?? [] } : null));
 
   const writeInInputRef = ref<{ focus: () => void } | null>(null);
@@ -826,6 +845,7 @@
               @finish-drawing="finishDrawing"
               @input-change="clearWriteInMessage"
               @retry-draw="retryDrawLoad"
+              @practice="startKanjiPractice"
               @flip="handleReveal"
             >
               <template v-if="typedPhase && writeInPlacement === 'inline'" #input>
@@ -1016,6 +1036,14 @@
         </div>
       </div>
     </div>
+
+    <LazySrsKanjiLearnDialog
+      v-if="srsStore.kanjiReviewStyles.learnNew || srsStore.kanjiReviewStyles.draw"
+      :kanji="practiceKanji ?? learnKanji"
+      :practice="practiceKanji !== null"
+      :with-writing="srsStore.kanjiReviewStyles.draw && srsStore.kanjiReviewStyles.drawMode !== 'Paper'"
+      @done="handleKanjiLearned"
+    />
 
     <Dialog v-model:visible="showSettingsDialog" header="Study Settings" :modal="true" class="w-full md:w-[36rem]" @after-hide="writeInInputRef?.focus()">
       <SettingsSrsStudy v-if="showSettingsDialog" ref="settingsRef" inline :kanji-first="!!kanjiCard" />

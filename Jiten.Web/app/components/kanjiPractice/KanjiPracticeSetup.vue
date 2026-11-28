@@ -231,10 +231,10 @@
         <div class="flex flex-col gap-1">
           <div class="flex min-h-11 items-center gap-2">
             <Checkbox v-model="learnFirst" input-id="practice-learn-first" binary />
-            <label for="practice-learn-first" class="cursor-pointer text-sm font-medium">Learn each kanji before its test</label>
+            <label for="practice-learn-first" class="cursor-pointer text-sm font-medium">Learn each kanji first</label>
           </div>
           <p class="m-0 text-sm text-surface-600 dark:text-surface-300">
-            Preview the kanji with its stroke order, and draw it freely.
+            Preview the kanji with its stroke order before you start writing it.
           </p>
         </div>
       </div>

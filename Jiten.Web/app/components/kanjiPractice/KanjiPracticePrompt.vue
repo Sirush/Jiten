@@ -51,7 +51,17 @@
           />
         </template>
       </p>
-      <p class="m-0 text-lg text-surface-700 dark:text-surface-200" lang="ja">{{ item.word.reading }}</p>
+      <div class="flex items-center justify-center gap-2">
+        <p class="m-0 text-lg text-surface-700 dark:text-surface-200" lang="ja">{{ item.word.reading }}</p>
+        <TtsButton
+          :text="item.word.text"
+          :word-id="item.word.wordId"
+          :reading-index="item.word.readingIndex"
+          size="md"
+          class="-mx-2.5 -my-1.5 shrink-0 p-3.5"
+          aria-label="Play word audio"
+        />
+      </div>
       <p v-if="item.word.gloss" class="m-0 text-sm text-surface-600 dark:text-surface-300">{{ item.word.gloss }}</p>
     </template>
 

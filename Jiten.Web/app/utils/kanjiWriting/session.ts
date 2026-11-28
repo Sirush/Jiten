@@ -9,10 +9,10 @@ export type PromptKind = 'sentence' | 'word' | 'meaning';
 export type PracticeOrder = 'random' | 'source';
 /** Paper is graded by the learner, so it has no tolerance column of its own. */
 export type PracticeMode = WritingMode | 'paper';
-export type LearnStep = 'meet' | 'watch' | 'write';
+export type LearnStep = 'meet' | 'watch' | 'trace' | 'write';
 
-export const FULL_LEARN_STEPS: LearnStep[] = ['meet', 'watch', 'write'];
-export const PRACTICE_STEPS: LearnStep[] = ['watch', 'write'];
+export const FULL_LEARN_STEPS: LearnStep[] = ['meet', 'watch', 'trace', 'write'];
+export const PRACTICE_STEPS: LearnStep[] = ['trace', 'write'];
 /** Other items shown before a missed one comes back. */
 export const RETRY_GAP = 4;
 
@@ -46,7 +46,18 @@ export interface WritingItem {
 }
 
 /** What a finished drawing got right and wrong. Strokes are numbered as on the model when `numbered`, otherwise as in the form the drawing matched. */
-type ShapeNotes = Pick<DrawingMatch, 'missing' | 'misplaced' | 'extra' | 'joined' | 'split' | 'backwards' | 'outOfOrder'> & { numbered: boolean };
+type ShapeNotes = Pick<DrawingMatch, 'missing' | 'misplaced' | 'extra' | 'misplacedInk' | 'imperfectInk' | 'joined' | 'split' | 'backwards' | 'outOfOrder'> & {
+  numbered: boolean;
+};
+
+/** Model strokes that gave trouble while a kanji was written stroke by stroke. */
+export interface Stumbles {
+  retried: number[];
+  hinted: number[];
+  /** The same strokes as indexes into the ink. */
+  retriedInk: number[];
+  hintedInk: number[];
+}
 
 export interface BoxResult {
   character: string;
@@ -60,6 +71,8 @@ export interface BoxResult {
   confusable: string | null;
   /** Set when the finished shape was graded; null for a stroke-by-stroke attempt or a revealed answer. */
   shape: ShapeNotes | null;
+  /** Null when the kanji was not written stroke by stroke, or in a form that does not line up with the model. */
+  stumbles: Stumbles | null;
   ink: Stroke[];
 }
 
@@ -106,7 +119,7 @@ export function firstAttempts(results: ItemResult[]): ItemResult[] {
 
 /** A result with nothing to note; `details` holds what the attempt adds. */
 export function boxResult(character: string, outcome: WritingOutcome, details: Partial<Omit<BoxResult, 'character' | 'outcome'>> = {}): BoxResult {
-  return { character, outcome, mistakes: 0, hintsUsed: 0, revealed: false, alternative: null, confusable: null, shape: null, ink: [], ...details };
+  return { character, outcome, mistakes: 0, hintsUsed: 0, revealed: false, alternative: null, confusable: null, shape: null, stumbles: null, ink: [], ...details };
 }
 
 export function kanjiToLearn(item: WritingItem, learned: ReadonlySet<string>): string[] {

@@ -48,6 +48,8 @@ const verdict = (match: Partial<DrawingMatch>, confusable: string | null = null)
     split: [],
     backwards: [],
     outOfOrder: [],
+    misplacedInk: [],
+    imperfectInk: [],
     distance: 0,
     totalFit: 0,
     ...match,
@@ -245,6 +247,7 @@ describe('set flow', () => {
       alternative: null,
       confusable: null,
       shape: null,
+      stumbles: null,
       ink: [],
     });
     expect(boxResult('一', 'fail', { revealed: true, mistakes: 2 })).toMatchObject({ outcome: 'fail', revealed: true, mistakes: 2, hintsUsed: 0 });

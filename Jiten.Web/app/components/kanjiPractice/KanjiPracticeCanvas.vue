@@ -1,9 +1,11 @@
 <script setup lang="ts">
   import { dropTremor, WRITING_BOX, type Point, type Stroke } from '~/utils/kanjiWriting/geometry';
+  import { notePenActivity, touchYieldsToPen } from '~/utils/kanjiWriting/penPriority';
 
   const props = defineProps<{
     acceptedPaths: string[];
     hint: { path: string; start: Point } | null;
+    guidePaths?: string[];
     /** The learner's ink for the accepted strokes, drawn faintly under them; empty to hide it. */
     ownInk: Stroke[];
     /** Strokes kept as drawn, for a kanji that is only checked once finished. */
@@ -22,6 +24,7 @@
   const flashed = shallowRef<Stroke[]>([]);
   let ink: Stroke = [];
   let activePointer: number | null = null;
+  let activePointerType = '';
   let rejectedTimer: ReturnType<typeof setTimeout> | undefined;
   let box: DOMRect | null = null;
 
@@ -38,9 +41,18 @@
   };
 
   const onPointerDown = (event: PointerEvent) => {
-    if (props.disabled || activePointer !== null || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    if (props.disabled || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    const pen = event.pointerType === 'pen';
+    if (pen) notePenActivity(event.timeStamp);
+    else if (event.pointerType === 'touch' && touchYieldsToPen(event.timeStamp)) return;
+    if (activePointer !== null) {
+      if (!pen || activePointerType !== 'touch') return;
+      if (svg.value?.hasPointerCapture(activePointer)) svg.value.releasePointerCapture(activePointer);
+      live.value?.end();
+    }
     releaseFocus();
     activePointer = event.pointerId;
+    activePointerType = event.pointerType;
     box = svg.value!.getBoundingClientRect();
     const start = locate(event, box);
     ink = [start];
@@ -49,6 +61,7 @@
   };
 
   const onPointerMove = (event: PointerEvent) => {
+    if (event.pointerType === 'pen') notePenActivity(event.timeStamp);
     if (event.pointerId !== activePointer || !box) return;
     const events = event.getCoalescedEvents?.() ?? [];
     const area = box;
@@ -94,6 +107,10 @@
     @pointercancel="release($event, false)"
   >
     <KanjiStrokeGrid />
+
+    <g v-if="guidePaths?.length" class="kanji-strokes text-surface-300 dark:text-surface-700">
+      <path v-for="(d, i) in guidePaths" :key="i" :d="d" />
+    </g>
 
     <g v-if="hint" class="kanji-strokes text-surface-400 dark:text-surface-500">
       <path :d="hint.path" />

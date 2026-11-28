@@ -1,6 +1,7 @@
 import { useSrsStore } from '~/stores/srsStore';
 import { FsrsRating } from '~/types';
 import type { StudyBatchCard, StudyKanjiCardDto } from '~/types';
+import { retryNote } from '~/utils/kanjiWriting/notes';
 import type { BoxResult } from '~/utils/kanjiWriting/session';
 import { checkKanjiMeaning, checkKanjiReading, drawingRating, fittingKanjiMode, kanjiModes as kanjiModesOf } from '~/utils/srsKanjiStyles';
 import {
@@ -76,6 +77,8 @@ export function useWriteInReview(opts: {
   const isWriteInCard = computed(() => currentMode.value !== 'srs');
   // Input phase: a write-in card that hasn't been revealed yet.
   const isInputPhase = computed(() => isWriteInCard.value && !srsStore.isFlipped);
+  /** A kanji written on paper is graded by the learner, so showing its answer is not giving up. */
+  const isPaperDraw = computed(() => currentMode.value === 'draw' && srsStore.kanjiReviewStyles.drawMode === 'Paper');
 
   const result = ref<WriteInResult | null>(null);
   const typedText = ref('');
@@ -199,7 +202,7 @@ export function useWriteInReview(opts: {
 
     if (failed && settings.value.wrongBehavior === 'Retry' && srsStore.kanjiReviewStyles.drawMode === 'Permissive') {
       missed.value = true;
-      message.value = 'Not a match. Fix the drawing and check again.';
+      message.value = retryNote(drawn);
       triggerShake();
       return;
     }
@@ -220,6 +223,10 @@ export function useWriteInReview(opts: {
   // suggest Again, and auto-advance if the user enabled it for wrong answers.
   function giveUp(unfinished: BoxResult | null = null) {
     if (!isInputPhase.value) return;
+    if (isPaperDraw.value) {
+      opts.reveal();
+      return;
+    }
     result.value = null;
     gaveUp.value = true;
     drawing.value = unfinished;

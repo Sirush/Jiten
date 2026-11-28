@@ -1154,6 +1154,11 @@ export const useSrsStore = defineStore('srs', () => {
     sessionStats.value.activeMs += Math.min(Date.now() - cardShownAt.value, SESSION_CARD_CAP_MS);
   }
 
+  /** Time spent away from the card, in a lesson shown over it, is not thinking time. */
+  function restartCardClock(): void {
+    if (cardShownAt.value) cardShownAt.value = Date.now();
+  }
+
   function currentCardActiveMs(): number {
     if (!cardShownAt.value || isSessionComplete.value || !currentCard.value) return 0;
     return Math.min(Date.now() - cardShownAt.value, SESSION_CARD_CAP_MS);
@@ -1916,6 +1921,7 @@ export const useSrsStore = defineStore('srs', () => {
     studySettings,
     sessionStats,
     sessionActiveMs,
+    restartCardClock,
     newCardsRemaining,
     reviewsRemaining,
     newCardsToday,

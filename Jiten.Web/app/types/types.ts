@@ -2472,7 +2472,7 @@ export interface KanjiCardLayoutSettings {
   showBadges: boolean;
 }
 
-export type KanjiDrawMode = 'Strict' | 'Permissive';
+export type KanjiDrawMode = 'Strict' | 'Permissive' | 'Paper';
 export type KanjiDrawPrompt = 'Word' | 'Sentence';
 
 /** Review styles kanji cards rotate through; the write-in behaviour options are shared with words. */
@@ -2483,6 +2483,9 @@ export interface KanjiReviewStyles {
   draw: boolean;
   drawMode: KanjiDrawMode;
   drawPrompt: KanjiDrawPrompt;
+  drawShowInk: boolean;
+  /** A new kanji is introduced before its first review. */
+  learnNew: boolean;
 }
 
 export interface KanjiCardComponentDto extends KanjiComponent {

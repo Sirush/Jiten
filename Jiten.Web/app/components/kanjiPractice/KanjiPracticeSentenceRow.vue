@@ -18,6 +18,7 @@
       <i class="pi pi-star-fill shrink-0 text-sm text-yellow-600 dark:text-yellow-500" role="img" aria-label="Custom sentence" />
     </Tooltip>
     <KanjiPracticeSentence :sentence="sentence" :answer-shown="answerShown" class="py-1" />
+    <KanjiSentenceAudioButton :sentence="sentence" />
     <Tooltip v-if="canReroll" :content="rerollTooltip ?? 'Show another sentence'">
       <Button
         icon="pi pi-refresh"

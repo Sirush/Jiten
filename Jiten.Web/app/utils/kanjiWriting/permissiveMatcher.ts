@@ -15,6 +15,10 @@ export interface DrawingMatch {
   misplaced: number[];
   /** Drawn strokes that belong to no reference stroke. */
   extra: number[];
+  /** Drawn strokes paired with a misplaced reference stroke. */
+  misplacedInk: number[];
+  /** Drawn strokes that were joined, split or drawn backwards. */
+  imperfectInk: number[];
   /** Reference strokes written in one movement with a neighbour. */
   joined: number[];
   /** Reference strokes written in two movements. */
@@ -204,9 +208,11 @@ function matchStrokes(inputs: Stroke[], reference: WritingReference): { match: D
   }
 
   const misplaced: number[] = [];
+  const misplacedInk: number[] = [];
   for (const [input, target] of failedPairs) {
     if (!openInputs.has(input) || !openTargets.has(target)) continue;
     misplaced.push(target);
+    misplacedInk.push(input);
     openInputs.delete(input);
     openTargets.delete(target);
   }
@@ -217,6 +223,8 @@ function matchStrokes(inputs: Stroke[], reference: WritingReference): { match: D
     const input = inputs[cover.inputs[0]!]!;
     if (costs[cover.inputs[0]!]![j]!.reversed && directionCosine(input, targets[j]!) < tolerance.minDirectionCosine) backwards.push(j);
   }
+
+  const imperfectInk = new Set([...joined, ...split, ...backwards].flatMap((j) => covers.get(j)!.inputs));
 
   const written = [...covers].map(([j, cover]) => ({ j, input: Math.min(...cover.inputs) })).sort((a, b) => a.input - b.input || a.j - b.j);
   const standard = written.map((w) => w.j).sort((a, b) => a - b);
@@ -230,6 +238,8 @@ function matchStrokes(inputs: Stroke[], reference: WritingReference): { match: D
     missing: [...openTargets].sort((a, b) => a - b),
     misplaced: misplaced.sort((a, b) => a - b),
     extra: [...openInputs].sort((a, b) => a - b),
+    misplacedInk: misplacedInk.sort((a, b) => a - b),
+    imperfectInk: [...imperfectInk].sort((a, b) => a - b),
     joined: [...joined].sort((a, b) => a - b),
     split: [...split].sort((a, b) => a - b),
     backwards: backwards.sort((a, b) => a - b),

@@ -9,6 +9,7 @@
     kanji: WritingKanji | null | undefined;
     loadFailed: boolean;
     mode: KanjiDrawMode;
+    showOwnInk: boolean;
     shake: boolean;
     message: string | null;
     disabled: boolean;
@@ -46,6 +47,7 @@
       v-if="kanji"
       :writing="writing"
       :permissive="permissive"
+      :show-own-ink="showOwnInk"
       :disabled="disabled"
       :message="message"
       :shake="shake"

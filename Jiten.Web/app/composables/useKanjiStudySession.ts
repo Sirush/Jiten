@@ -48,6 +48,45 @@ export function useKanjiStudySession(opts: { modeFor: (card: StudyBatchCard) => 
     { immediate: true }
   );
 
+  const learned = ref<ReadonlySet<string>>(new Set());
+  const markLearned = (character: string) => {
+    if (!learned.value.has(character)) learned.value = new Set([...learned.value, character]);
+  };
+  const awaitsLearning = (card: StudyBatchCard) => isKanjiStudyCard(card) && card.isNewCard && !learned.value.has(card.character);
+
+  /** A kanji that was reviewed without its lesson is not taught when it comes back in the same session. */
+  watch(kanjiCard, (current, previous) => {
+    if (previous && previous.character !== current?.character) markLearned(previous.character);
+  });
+
+  watch(
+    () => [cardKey.value, srsStore.kanjiReviewStyles.learnNew] as const,
+    ([, learns]) => {
+      if (!learns) return;
+      const ahead = (count: number) =>
+        srsStore.currentBatch
+          .slice(srsStore.currentCardIndex, srsStore.currentCardIndex + count)
+          .filter(isKanjiStudyCard)
+          .filter(awaitsLearning)
+          .map((c) => c.character);
+      if (ahead(PREFETCH_TRIGGER).some((c) => drawReferences.promptOf(c) === undefined)) void drawReferences.load(ahead(PREFETCH_AHEAD));
+    },
+    { immediate: true }
+  );
+
+  /** The new kanji to teach before its first review; null once the answer is showing, or for a kanji without stroke data. */
+  const learnKanji = computed(() => {
+    const card = kanjiCard.value;
+    if (!card || !srsStore.kanjiReviewStyles.learnNew || srsStore.isFlipped || !awaitsLearning(card)) return null;
+    return drawReferences.referenceOf(card.character) ?? null;
+  });
+
+  function finishLearning() {
+    if (!kanjiCard.value) return;
+    markLearned(kanjiCard.value.character);
+    srsStore.restartCardClock();
+  }
+
   const drawsFromSentences = computed(() => srsStore.kanjiReviewStyles.draw && srsStore.kanjiReviewStyles.drawPrompt === 'Sentence');
   watch(
     () => (drawsFromSentences.value ? kanjiAhead(SENTENCES_AHEAD, true) : []),
@@ -73,5 +112,5 @@ export function useKanjiStudySession(opts: { modeFor: (card: StudyBatchCard) => 
     if (kanjiCard.value) void drawReferences.load([kanjiCard.value.character]);
   }
 
-  return { kanjiCard, drawPhase, drawReference, drawLoadFailed, drawSentence, rerollDrawSentence, retryDrawLoad };
+  return { kanjiCard, drawPhase, drawReference, drawLoadFailed, drawSentence, rerollDrawSentence, retryDrawLoad, learnKanji, finishLearning };
 }

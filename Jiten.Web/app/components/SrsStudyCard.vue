@@ -290,29 +290,6 @@
     });
   }
 
-  // Resolves once the current word audio (TTS or custom clip) has finished. Waits briefly for playback
-  // to start first, since server-side TTS fetches its audio before the playing state flips on.
-  function afterWordAudio(): Promise<void> {
-    return new Promise((resolve) => {
-      let started = false;
-      const stopWatch = watch(wordAudio.isWordPlaying, (playing) => {
-        if (playing) {
-          started = true;
-        } else if (started) {
-          stopWatch();
-          clearTimeout(timer);
-          resolve();
-        }
-      });
-      const timer = setTimeout(() => {
-        if (!started) {
-          stopWatch();
-          resolve();
-        }
-      }, 1500);
-    });
-  }
-
   function wait(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
@@ -354,7 +331,7 @@
         if (!current()) return;
       } else if (slot === 'headword') {
         playHeadwordAudio();
-        await afterWordAudio();
+        await afterPlayback(wordAudio.isWordPlaying);
         if (!current()) return;
       } else {
         playExample(example!);

@@ -11,6 +11,8 @@
     speed: number;
     playKey: number;
     enlarged?: boolean;
+    /** The last stroke shown, which is the one being drawn; unset shows the whole kanji. */
+    step?: number | null;
   }>();
 
   const STROKE_SECONDS = 0.55;
@@ -19,6 +21,8 @@
   const playing = ref(false);
 
   const numbers = computed(() => (props.enlarged ? strokeNumberCentres(props.strokes) : strokeNumberPositions(props.strokes)));
+  const stepping = computed(() => props.step != null);
+  const reached = (index: number) => props.step == null || index <= props.step;
   const numbered = computed(() => props.showNumbers && !playing.value);
   const coloured = computed(() => numbered.value && !!props.enlarged);
 
@@ -37,6 +41,15 @@
     }
   );
 
+  watch(stepping, (on) => {
+    if (on) playing.value = false;
+  });
+
+  const drawStyle = (index: number) => {
+    if (playing.value) return { animationDelay: `${(index * STROKE_SECONDS) / props.speed}s`, animationDuration: `${DRAW_SECONDS / props.speed}s` };
+    return index === props.step ? { animationDuration: `${DRAW_SECONDS / props.speed}s` } : undefined;
+  };
+
   const onStrokeDrawn = (index: number) => {
     if (index === props.strokes.paths.length - 1) playing.value = false;
   };
@@ -46,7 +59,7 @@
   <svg :viewBox="`0 0 ${WRITING_BOX} ${WRITING_BOX}`" role="img" :aria-label="`Stroke order for ${character}, ${strokes.paths.length} strokes`">
     <KanjiStrokeGrid />
 
-    <g v-if="playing" class="kanji-strokes text-surface-200 dark:text-surface-700">
+    <g v-if="playing || stepping" class="kanji-strokes text-surface-200 dark:text-surface-700">
       <path v-for="(d, i) in strokes.paths" :key="i" :d="d" />
     </g>
 
@@ -57,11 +70,12 @@
     >
       <path
         v-for="(d, i) in strokes.paths"
+        v-show="reached(i)"
         :key="i"
         :d="d"
         pathLength="1"
-        :class="[{ 'stroke-draw': playing }, coloured ? strokeColourClass(i) : undefined]"
-        :style="playing ? { animationDelay: `${(i * STROKE_SECONDS) / speed}s`, animationDuration: `${DRAW_SECONDS / speed}s` } : undefined"
+        :class="[{ 'stroke-draw': playing || i === step }, coloured ? strokeColourClass(i) : undefined]"
+        :style="drawStyle(i)"
         @animationend="onStrokeDrawn(i)"
       />
     </g>
@@ -72,7 +86,7 @@
       :class="enlarged ? 'enlarged stroke-surface-0 dark:stroke-surface-900' : 'text-primary-700 dark:text-primary-300'"
       fill="currentColor"
     >
-      <text v-for="p in numbers" :key="p.index" :x="p.x" :y="p.y" :class="enlarged ? strokeColourClass(p.index) : undefined">{{ p.index + 1 }}</text>
+      <text v-for="p in numbers" v-show="reached(p.index)" :key="p.index" :x="p.x" :y="p.y" :class="enlarged ? strokeColourClass(p.index) : undefined">{{ p.index + 1 }}</text>
     </g>
   </svg>
 </template>

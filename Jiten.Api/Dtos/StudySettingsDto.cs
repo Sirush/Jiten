@@ -118,7 +118,8 @@ public enum WriteInWrongBehavior
 public enum KanjiDrawMode
 {
     Strict,
-    Permissive
+    Permissive,
+    Paper
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<KanjiDrawPrompt>))]
@@ -409,6 +410,8 @@ public class KanjiReviewStylesDto
     [JsonPropertyName("draw")] public bool Draw { get; set; }
     [JsonPropertyName("drawMode")] public KanjiDrawMode DrawMode { get; set; } = KanjiDrawMode.Strict;
     [JsonPropertyName("drawPrompt")] public KanjiDrawPrompt DrawPrompt { get; set; } = KanjiDrawPrompt.Word;
+    [JsonPropertyName("drawShowInk")] public bool DrawShowInk { get; set; }
+    [JsonPropertyName("learnNew")] public bool LearnNew { get; set; } = true;
 }
 
 [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]

@@ -69,6 +69,14 @@
             </template>
           </span>
           <span class="shrink-0 text-base" lang="ja">{{ word.reading }}</span>
+          <TtsButton
+            :text="word.text"
+            :word-id="word.wordId"
+            :reading-index="word.readingIndex"
+            size="md"
+            class="-mx-2.5 -my-1.5 shrink-0 p-3.5"
+            aria-label="Play word audio"
+          />
           <span v-if="word.gloss" class="min-w-0 truncate text-sm text-surface-600 dark:text-surface-300">{{ word.gloss }}</span>
         </template>
       </div>

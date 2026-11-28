@@ -971,9 +971,11 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
             styles.GetProperty(key).GetBoolean().Should().BeFalse(key);
         styles.GetProperty("drawMode").GetString().Should().Be("Strict");
         styles.GetProperty("drawPrompt").GetString().Should().Be("Word");
+        styles.GetProperty("drawShowInk").GetBoolean().Should().BeFalse();
+        styles.GetProperty("learnNew").GetBoolean().Should().BeTrue();
 
         var body = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>((await Get("/api/srs/study-settings")).GetRawText())!;
-        body["kanjiReviewStyles"] = JsonSerializer.SerializeToElement(new { standard = false, draw = true, drawMode = "Permissive", drawPrompt = "Sentence" });
+        body["kanjiReviewStyles"] = JsonSerializer.SerializeToElement(new { standard = false, draw = true, drawMode = "Permissive", drawPrompt = "Sentence", drawShowInk = true, learnNew = false });
         await Json(await Send(HttpMethod.Put, "/api/srs/study-settings", body));
 
         body.Remove("kanjiReviewStyles");
@@ -983,6 +985,12 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
         kept.GetProperty("draw").GetBoolean().Should().BeTrue();
         kept.GetProperty("drawMode").GetString().Should().Be("Permissive");
         kept.GetProperty("drawPrompt").GetString().Should().Be("Sentence");
+        kept.GetProperty("drawShowInk").GetBoolean().Should().BeTrue();
+        kept.GetProperty("learnNew").GetBoolean().Should().BeFalse();
+
+        body["kanjiReviewStyles"] = JsonSerializer.SerializeToElement(new { standard = false, draw = true, drawMode = "Paper" });
+        await Json(await Send(HttpMethod.Put, "/api/srs/study-settings", body));
+        (await Get("/api/srs/study-settings")).GetProperty("kanjiReviewStyles").GetProperty("drawMode").GetString().Should().Be("Paper");
 
         body["kanjiReviewStyles"] = JsonSerializer.SerializeToElement(new { standard = false, meaning = false, reading = false, draw = false });
         var reset = (await Json(await Send(HttpMethod.Put, "/api/srs/study-settings", body))).GetProperty("kanjiReviewStyles");

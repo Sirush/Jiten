@@ -14,8 +14,10 @@
     underlayPaths?: string[];
     /** Model strokes to single out; the others are dimmed. */
     emphasisedPaths?: number[];
-    /** Ink strokes that belong to no stroke of the model, drawn in red. */
+    /** Ink strokes that are wrong, drawn in red. */
     flaggedInk?: number[];
+    /** Ink strokes that are right but not as the model writes them, drawn in amber. */
+    cautionedInk?: number[];
   }>();
 
   const numbers = computed(() => (props.reference ? strokeNumberPositions(props.reference) : []));
@@ -52,7 +54,7 @@
       :class="underlayPaths ? 'text-primary-600 dark:text-primary-400' : 'text-surface-900 dark:text-surface-0'"
       :opacity="underlayPaths ? 0.8 : 1"
     >
-      <KanjiInk :strokes="ink" :flagged="flaggedInk" />
+      <KanjiInk :strokes="ink" :flagged="flaggedInk" :cautioned="cautionedInk" />
     </g>
   </svg>
 </template>

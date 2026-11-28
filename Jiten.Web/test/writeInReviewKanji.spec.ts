@@ -36,7 +36,7 @@ function setUp(cards: StudyBatchCard[], styles: Partial<KanjiReviewStyles>, isDr
   const store = useSrsStore();
   store.currentBatch = cards;
   store.currentCardIndex = 0;
-  store.studySettings.kanjiReviewStyles = { standard: false, meaning: false, reading: false, draw: false, drawMode: 'Strict', drawPrompt: 'Word', ...styles };
+  store.studySettings.kanjiReviewStyles = { standard: false, meaning: false, reading: false, draw: false, drawMode: 'Strict', drawPrompt: 'Word', drawShowInk: false, learnNew: true, ...styles };
   const graded: FsrsRating[] = [];
   const review = useWriteInReview({ commitGrade: (r) => graded.push(r), reveal: () => store.revealCard(), isDrawable });
   return { store, review, graded };
@@ -102,6 +102,14 @@ describe('kanji styles in a study session', () => {
     review.finishDrawing(boxResult('一', 'perfect'));
     expect(store.isFlipped).toBe(true);
     expect(review.suggestedRating.value).toBe(FsrsRating.Again);
+  });
+
+  it('shows the answer of a kanji written on paper without counting it as given up', () => {
+    const { store, review } = setUp([kanji('一')], { draw: true, drawMode: 'Paper' });
+    review.giveUp();
+    expect(store.isFlipped).toBe(true);
+    expect(review.gaveUp.value).toBe(false);
+    expect(review.suggestedRating.value).toBeNull();
   });
 
   it('suggests Again for a typed answer that was right only after a retry', () => {

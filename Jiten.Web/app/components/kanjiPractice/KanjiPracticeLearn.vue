@@ -1,12 +1,12 @@
 <script setup lang="ts">
   import { storeToRefs } from 'pinia';
-  import type { Kanji, KanjiWritingPrompt } from '~/types';
+  import type { Kanji } from '~/types';
   import { useJitenStore } from '~/stores/jitenStore';
-  import type { Stroke } from '~/utils/kanjiWriting/geometry';
-  import { boxResult, type LearnStep } from '~/utils/kanjiWriting/session';
+  import type { WritingKanji } from '~/utils/kanjiWriting/reference';
+  import type { BoxResult, LearnStep } from '~/utils/kanjiWriting/session';
 
   const props = defineProps<{
-    prompt: KanjiWritingPrompt;
+    kanji: WritingKanji;
     steps: LearnStep[];
     /** "Kanji 1 of 2" when several kanji are learned in a row. */
     position: string | null;
@@ -16,55 +16,61 @@
 
   const MAX_WORDS = 3;
   const TITLES: Record<LearnStep, string> = {
-    meet: 'Meet the Kanji',
-    watch: 'Watch the Strokes',
-    write: 'Write From Memory',
+    meet: 'Learn the kanji',
+    watch: 'Follow the stroke order',
+    trace: 'Trace it',
+    write: 'Write it from memory',
   };
 
   const { kanjiStrokeSpeed } = storeToRefs(useJitenStore());
+
+  const prompt = computed(() => props.kanji.prompt);
+  const writing = useWritingAttempt();
 
   const stepIndex = ref(0);
   const step = computed(() => props.steps[stepIndex.value]!);
   const last = computed(() => stepIndex.value === props.steps.length - 1);
 
-  const { data: detail } = useApiFetch<Kanji>(() => `kanji/${encodeURIComponent(props.prompt.character)}`, { immediate: props.steps.includes('meet') });
+  const { data: detail } = useApiFetch<Kanji>(() => `kanji/${encodeURIComponent(prompt.value.character)}`, { immediate: props.steps.includes('meet') });
   const playKey = ref(1);
-  const strokes = shallowRef<Stroke[]>([]);
-  const compared = ref(false);
+  const finished = shallowRef<BoxResult | null>(null);
   const primary = ref<{ $el: HTMLElement } | null>(null);
 
   const components = computed(() => detail.value?.components ?? []);
   const words = computed(() => (detail.value?.topWords ?? []).slice(0, MAX_WORDS));
-  const written = computed(() => boxResult(props.prompt.character, 'pass', { ink: strokes.value }));
+
+  const focusForward = () => nextTick(() => primary.value?.$el.focus());
+
+  const openStep = () => {
+    finished.value = null;
+    if (step.value === 'trace') writing.openTrace(props.kanji);
+    else if (step.value === 'write') writing.open(props.kanji, 'strict');
+    else writing.close();
+  };
+  openStep();
+
+  const finish = (result: BoxResult) => {
+    finished.value = result;
+    focusForward();
+  };
 
   const go = (index: number) => {
     stepIndex.value = index;
-    strokes.value = [];
-    compared.value = false;
+    openStep();
     playKey.value++;
-    nextTick(() => primary.value?.$el.focus());
+    focusForward();
   };
 
   const FORWARD = {
-    compare: { label: 'Compare', icon: 'pi pi-clone' },
     done: { label: 'Done', icon: 'pi pi-arrow-right' },
     next: { label: 'Next', icon: 'pi pi-arrow-right' },
   };
 
-  const forwardAction = computed<keyof typeof FORWARD>(() => {
-    if (step.value === 'write' && !compared.value && strokes.value.length > 0) return 'compare';
-    return last.value ? 'done' : 'next';
-  });
+  const forwardAction = computed<keyof typeof FORWARD>(() => (last.value ? 'done' : 'next'));
 
   const forward = () => {
-    if (forwardAction.value === 'compare') compared.value = true;
-    else if (forwardAction.value === 'done') emit('done');
+    if (last.value) emit('done');
     else go(stepIndex.value + 1);
-  };
-
-  const tryAgain = () => {
-    strokes.value = [];
-    compared.value = false;
   };
 </script>
 
@@ -78,7 +84,10 @@
     </header>
 
     <div class="learn-body mx-auto flex w-full flex-col gap-3">
-      <template v-if="step === 'meet'">
+      <div
+        v-if="step === 'meet'"
+        class="flex flex-col gap-4 rounded-lg border border-surface-300 bg-surface-0 p-4 dark:border-surface-600 dark:bg-surface-900"
+      >
         <div class="flex items-center gap-4">
           <p class="m-0 text-7xl leading-none" lang="ja">{{ prompt.character }}</p>
           <div class="flex min-w-0 flex-col gap-1">
@@ -98,7 +107,7 @@
             <KanjiWordRow v-for="word in words" :key="`${word.wordId}:${word.readingIndex}`" :word="word" compact new-tab />
           </div>
         </div>
-      </template>
+      </div>
 
       <template v-else-if="step === 'watch'">
         <div class="aspect-square rounded-lg border border-surface-300 bg-surface-0 dark:border-surface-600 dark:bg-surface-900">
@@ -110,6 +119,7 @@
             :show-numbers="true"
             :speed="kanjiStrokeSpeed"
             :play-key="playKey"
+            enlarged
           />
         </div>
         <div>
@@ -117,28 +127,28 @@
         </div>
       </template>
 
+      <template v-else-if="step === 'trace'">
+        <p class="m-0 text-sm text-surface-700 dark:text-surface-200">Trace each stroke in order, starting at the dot.</p>
+        <KanjiWritingPad :writing="writing" :permissive="false" :disabled="finished !== null" @finish="finish">
+          <template #controls>
+            <Button v-if="finished" label="Try Again" icon="pi pi-replay" severity="secondary" outlined @click="openStep" />
+          </template>
+        </KanjiWritingPad>
+      </template>
+
       <template v-else>
-        <KanjiPracticeComparison v-if="compared" :box="written" :reference="prompt.reference" start-overlaid />
+        <template v-if="finished">
+          <KanjiPracticeComparison :box="finished" :reference="prompt.reference" start-overlaid />
+          <div>
+            <Button label="Try Again" icon="pi pi-replay" severity="secondary" outlined @click="openStep" />
+          </div>
+        </template>
         <template v-else>
           <p class="m-0 text-sm text-surface-700 dark:text-surface-200">
             {{ prompt.meanings.join(', ') || prompt.character }}
           </p>
-          <KanjiPracticeCanvas
-            :accepted-paths="[]"
-            :hint="null"
-            :own-ink="[]"
-            :free-strokes="strokes"
-            :disabled="false"
-            @stroke="strokes = [...strokes, $event]"
-          />
+          <KanjiWritingPad :writing="writing" :permissive="false" :disabled="false" @finish="finish" />
         </template>
-        <div class="flex flex-wrap gap-2">
-          <Button v-if="compared" label="Try Again" icon="pi pi-replay" severity="secondary" outlined @click="tryAgain" />
-          <template v-else>
-            <Button label="Undo" icon="pi pi-undo" severity="secondary" outlined :disabled="strokes.length === 0" @click="strokes = strokes.slice(0, -1)" />
-            <Button label="Clear" icon="pi pi-eraser" severity="secondary" outlined :disabled="strokes.length === 0" @click="strokes = []" />
-          </template>
-        </div>
       </template>
     </div>
 

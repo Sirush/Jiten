@@ -76,7 +76,7 @@
   const rotation = computed(() => (item.value ? sentences.stateOf(item.value.key) : null));
   const scored = computed(() => firstAttempts(results.value));
   const comesBack = computed(() => !!currentResult.value && !currentResult.value.item.retry && itemOutcome(currentResult.value) === 'fail');
-  const learningPrompt = computed(() => (learning.value ? (kanji.value.get(learning.value.characters[learning.value.index]!)?.prompt ?? null) : null));
+  const learningKanji = computed(() => (learning.value ? (kanji.value.get(learning.value.characters[learning.value.index]!) ?? null) : null));
   const boxInks = computed(() => (item.value ? item.value.boxes.map((_, i) => boxResults.value[i]?.ink) : []));
   const severalBoxes = computed(() => mode.value !== 'paper' && set.hasWords.value);
 
@@ -197,7 +197,7 @@
   const reopenBox = (index: number) => {
     const written = boxResults.value[index];
     if (resultShown.value || !written || index === boxIndex.value) return;
-    rewritten.set(index, { mistakes: written.mistakes, hintsUsed: written.hintsUsed });
+    rewritten.set(index, { mistakes: written.mistakes, hintsUsed: written.hintsUsed, stumbles: written.stumbles });
     boxResults.value = boxResults.value.map((box, i) => (i === index ? undefined : box));
     openBox(index);
   };
@@ -309,9 +309,9 @@
       </div>
 
       <KanjiPracticeLearn
-        v-if="learning && learningPrompt"
+        v-if="learning && learningKanji"
         :key="`${learning.characters[learning.index]}:${learning.steps.length}`"
-        :prompt="learningPrompt"
+        :kanji="learningKanji"
         :steps="learning.steps"
         :position="learning.characters.length > 1 ? `Kanji ${learning.index + 1} of ${learning.characters.length}` : null"
         @done="finishLearning"
@@ -380,7 +380,7 @@
             @finish="finishBox"
           >
             <template #controls>
-              <Button label="Show Answer" icon="pi pi-eye" severity="secondary" outlined class="ml-auto" @click="showAnswer" />
+              <Button label="Show Answer" icon="pi pi-eye" severity="secondary" outlined @click="showAnswer" />
             </template>
           </KanjiWritingPad>
           <div v-if="mode === 'strict'" class="flex min-h-11 items-center gap-2">

@@ -44,6 +44,7 @@
   const drawModeOptions: { label: string; value: KanjiDrawMode; help: string }[] = [
     { label: 'Strict', value: 'Strict', help: 'draw a stroke and get immediate feedback.' },
     { label: 'Permissive', value: 'Permissive', help: 'draw the whole kanji, then get feedback on each stroke.' },
+    { label: 'Paper', value: 'Paper', help: 'write the kanji on paper, then grade it yourself against the model.' },
   ];
 </script>
 
@@ -74,7 +75,7 @@
         @update:model-value="set({ drawPrompt: $event })"
       />
     </SettingsRow>
-    <SettingsRow label="Drawing check" :choices="drawModeOptions" :choice="resolved.drawMode" keywords="kanji draw strict permissive stroke">
+    <SettingsRow label="Drawing check" :choices="drawModeOptions" :choice="resolved.drawMode" keywords="kanji draw strict permissive paper pen notebook stroke">
       <SelectButton
         :model-value="resolved.drawMode"
         :options="drawModeOptions"
@@ -86,6 +87,29 @@
         aria-label="Drawing check"
         @update:model-value="set({ drawMode: $event })"
       />
+    </SettingsRow>
+    <SettingsRow
+      label="Show my strokes under the model"
+      for="kanjiStyle-drawShowInk"
+      description="Always show your stroke under the ones from the model when drawing in Strict mode."
+      keywords="kanji draw ink own handwriting strict"
+      inline
+    >
+      <ToggleSwitch
+        :model-value="resolved.drawShowInk"
+        input-id="kanjiStyle-drawShowInk"
+        :disabled="!resolved.draw || resolved.drawMode !== 'Strict'"
+        @update:model-value="set({ drawShowInk: $event })"
+      />
+    </SettingsRow>
+    <SettingsRow
+      label="Learn new kanji first"
+      for="kanjiStyle-learnNew"
+      description="Show the meaning, readings and stroke order the first time you see a kanji."
+      keywords="kanji lesson primer introduce meet trace new"
+      inline
+    >
+      <ToggleSwitch :model-value="resolved.learnNew" input-id="kanjiStyle-learnNew" @update:model-value="set({ learnNew: $event })" />
     </SettingsRow>
   </div>
 </template>

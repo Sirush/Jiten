@@ -162,6 +162,22 @@ describe('strict attempt', () => {
     expect(attempt.submit(farAway)).toMatchObject({ accepted: false, mistake: 'misplaced', drawnIndex: null });
   });
 
+  it('shows a hint on request, counts it once and drops it with the stroke', () => {
+    const attempt = attemptOn('土');
+
+    expect(attempt.showHint()).toBe(true);
+    expect(attempt.showHint()).toBe(false);
+    expect(attempt.hintVisible).toBe(true);
+    expect(attempt.hintsUsed).toBe(1);
+
+    attempt.submit(strokesOf('土')[0]!);
+    expect(attempt.hintVisible).toBe(false);
+
+    attempt.undo();
+    expect(attempt.hintVisible).toBe(false);
+    expect(attempt.hintsUsed).toBe(1);
+  });
+
   it('shows a hint after repeated failures on one stroke, and counts each stroke once', () => {
     const attempt = attemptOn('土');
 

@@ -2,7 +2,7 @@
   import { storeToRefs } from 'pinia';
   import { useJitenStore } from '~/stores/jitenStore';
   import type { KanjiStrokes, KanjiStrokeSource } from '~/types';
-  import { boxNotes, emphasisedStrokes } from '~/utils/kanjiWriting/notes';
+  import { boxNotes, emphasisedStrokes, markedInk } from '~/utils/kanjiWriting/notes';
   import type { BoxResult } from '~/utils/kanjiWriting/session';
   import { kanjiPageLink as kanjiPageOf } from '~/utils/studyCard';
 
@@ -19,6 +19,7 @@
   const overlaid = ref(props.startOverlaid);
 
   const notes = computed(() => boxNotes(props.box));
+  const marked = computed(() => markedInk(props.box));
 </script>
 
 <template>
@@ -28,7 +29,8 @@
         <KanjiPracticeModel
           :label="overlaid ? `Your writing of ${box.character} over the model` : `Your writing of ${box.character}`"
           :ink="box.ink"
-          :flagged-ink="box.shape?.extra"
+          :flagged-ink="marked.wrong"
+          :cautioned-ink="marked.imperfect"
           :underlay-paths="overlaid ? (reference?.paths ?? []) : undefined"
         />
         <figcaption class="mt-1 text-center text-xs text-surface-600 dark:text-surface-300">

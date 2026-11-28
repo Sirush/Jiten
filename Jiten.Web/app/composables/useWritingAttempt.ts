@@ -1,7 +1,7 @@
 import type { Stroke } from '~/utils/kanjiWriting/geometry';
 import type { WritingKanji } from '~/utils/kanjiWriting/reference';
 import type { BoxResult, PracticeMode } from '~/utils/kanjiWriting/session';
-import { createWriter, EMPTY_VIEW, type CarriedMistakes, type KanjiWriter, type WritingView } from '~/utils/kanjiWriting/writer';
+import { createTracer, createWriter, EMPTY_VIEW, HINT_SHOWN, type CarriedMistakes, type KanjiWriter, type WritingView } from '~/utils/kanjiWriting/writer';
 
 export type WritingAttempt = ReturnType<typeof useWritingAttempt>;
 
@@ -17,18 +17,19 @@ export function useWritingAttempt() {
     view.value = writer?.view() ?? EMPTY_VIEW;
   };
 
-  const open = (kanji: WritingKanji | undefined, mode: PracticeMode, carried?: CarriedMistakes) => {
-    writer = kanji && mode !== 'paper' ? createWriter(mode, kanji, carried) : null;
+  const start = (opened: KanjiWriter | null) => {
+    writer = opened;
     feedback.value = '';
     rejected.value = null;
     refresh();
   };
 
-  const close = () => {
-    writer = null;
-    rejected.value = null;
-    refresh();
-  };
+  const open = (kanji: WritingKanji | undefined, mode: PracticeMode, carried?: CarriedMistakes) =>
+    start(kanji && mode !== 'paper' ? createWriter(mode, kanji, carried) : null);
+
+  const openTrace = (kanji: WritingKanji) => start(createTracer(kanji));
+
+  const close = () => start(null);
 
   /** The result once the kanji is finished, else null. */
   const submit = (stroke: Stroke): BoxResult | null => {
@@ -53,8 +54,14 @@ export function useWritingAttempt() {
     refresh();
   };
 
+  const hint = () => {
+    if (!writer?.hint()) return;
+    feedback.value = HINT_SHOWN;
+    refresh();
+  };
+
   const check = (): BoxResult | null => writer?.check() ?? null;
   const reveal = (): BoxResult | null => writer?.reveal() ?? null;
 
-  return { view, feedback, rejected, open, close, submit, undo, clear, check, reveal };
+  return { view, feedback, rejected, open, openTrace, close, submit, undo, clear, hint, check, reveal };
 }

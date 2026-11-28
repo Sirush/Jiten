@@ -5,6 +5,7 @@ import {
   canReroll,
   currentSentence,
   MAX_ROTATION_SENTENCES,
+  kanjiSentenceAudioIds,
   sentenceParts,
   SENTENCES_PER_REQUEST,
   showNextLoaded,
@@ -76,5 +77,10 @@ describe('sentence prompts', () => {
 
     expect(showNextLoaded(rotation)).toBe(true);
     expect(rotation.index).toBe(0);
+  });
+
+  it('routes a saved sentence to its own audio id', () => {
+    expect(kanjiSentenceAudioIds(sentence(12))).toEqual({ sentenceId: 12 });
+    expect(kanjiSentenceAudioIds(sentence(-7))).toEqual({ customSentenceId: 7 });
   });
 });

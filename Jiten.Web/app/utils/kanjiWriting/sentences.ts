@@ -64,3 +64,8 @@ export function sentenceParts(sentence: KanjiWritingSentence, answerShown: boole
     after: sentence.text.slice(end),
   };
 }
+
+/** A saved sentence carries its UserExampleSentenceId negated, and its audio comes from another endpoint. */
+export function kanjiSentenceAudioIds(sentence: KanjiWritingSentence): { sentenceId?: number; customSentenceId?: number } {
+  return sentence.sentenceId < 0 ? { customSentenceId: -sentence.sentenceId } : { sentenceId: sentence.sentenceId };
+}

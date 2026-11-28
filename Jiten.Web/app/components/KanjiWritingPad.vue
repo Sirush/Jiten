@@ -24,6 +24,7 @@
   const view = computed(() => props.writing.view.value);
   const feedback = computed(() => props.writing.feedback.value);
   const rejected = computed(() => props.writing.rejected.value);
+  const canHint = computed(() => !props.permissive && view.value.guidePaths.length === 0);
   const hasStrokes = computed(() => view.value.strokeCount > 0);
 
   function onStroke(stroke: Stroke) {
@@ -42,6 +43,12 @@
   function clear() {
     if (props.disabled) return;
     props.writing.clear();
+    emit('change');
+  }
+
+  function hint() {
+    if (props.disabled) return;
+    props.writing.hint();
     emit('change');
   }
 
@@ -65,6 +72,7 @@
       <KanjiPracticeCanvas
         :accepted-paths="view.acceptedPaths"
         :hint="view.hint"
+        :guide-paths="view.guidePaths"
         :own-ink="showOwnInk ? view.ownInk : []"
         :free-strokes="view.freeStrokes"
         :disabled="disabled"
@@ -81,6 +89,7 @@
         <Button label="Undo Stroke" icon="pi pi-undo" size="small" severity="secondary" outlined :disabled="!hasStrokes || disabled" @click="undo" />
         <Button label="Clear" icon="pi pi-eraser" size="small" severity="secondary" outlined :disabled="!hasStrokes || disabled" @click="clear" />
         <Button v-if="permissive" label="Check" icon="pi pi-check" size="small" :disabled="!hasStrokes || disabled" @click="check" />
+        <Button v-else-if="canHint" label="Show Hint" icon="pi pi-lightbulb" size="small" severity="secondary" outlined :disabled="!!view.hint || disabled" @click="hint" />
       </div>
     </template>
 
@@ -90,6 +99,16 @@
       <div class="controls flex flex-wrap gap-2">
         <Button label="Undo" icon="pi pi-undo" severity="secondary" outlined class="compact" :disabled="!hasStrokes || disabled" @click="undo" />
         <Button label="Clear" icon="pi pi-eraser" severity="secondary" outlined class="compact" :disabled="!hasStrokes || disabled" @click="clear" />
+        <Button
+          v-if="canHint"
+          label="Show Hint"
+          icon="pi pi-lightbulb"
+          severity="secondary"
+          outlined
+          class="compact"
+          :disabled="!!view.hint || disabled"
+          @click="hint"
+        />
         <slot name="controls" />
       </div>
     </template>
@@ -97,8 +116,13 @@
 </template>
 
 <style scoped>
+  .controls :deep(.p-button) {
+    flex: 1 1 auto;
+  }
+
   @media (max-width: 420px) {
     .controls :deep(.compact) {
+      flex: none;
       min-width: 2.75rem;
     }
 

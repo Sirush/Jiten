@@ -51,6 +51,7 @@ export class StrictAttempt {
   private failuresOnStroke = 0;
   private failedStrokes = new Set<number>();
   private hintedStrokes = new Set<number>();
+  private hintShown = false;
 
   constructor(references: WritingReference[]) {
     if (references.length === 0) throw new Error('A strict attempt needs at least one reference');
@@ -84,8 +85,13 @@ export class StrictAttempt {
     return this.hintedStrokes.size;
   }
 
+  /** Indexes, in the order written, of the strokes that needed more than one try and of those that were hinted. */
+  get troubledStrokes(): { retried: number[]; hinted: number[] } {
+    return { retried: [...this.failedStrokes], hinted: [...this.hintedStrokes] };
+  }
+
   get hintVisible(): boolean {
-    return this.hintedStrokes.has(this.accepted.length) && this.failuresOnStroke >= FAILURES_BEFORE_HINT;
+    return this.hintShown;
   }
 
   /** The variant the strokes followed once the base file no longer explains them. */
@@ -109,14 +115,23 @@ export class StrictAttempt {
       this.live = matching;
       this.accepted.push(input);
       this.failuresOnStroke = 0;
+      this.hintShown = false;
       return { accepted: true, strokeIndex: index, complete: this.complete };
     }
 
     const { mistake, drawnIndex } = this.classify(frames, index);
     this.failuresOnStroke++;
     this.failedStrokes.add(index);
-    if (this.failuresOnStroke >= FAILURES_BEFORE_HINT) this.hintedStrokes.add(index);
+    if (this.failuresOnStroke >= FAILURES_BEFORE_HINT) this.showHint();
     return { accepted: false, mistake, strokeIndex: index, expectedIndex, drawnIndex };
+  }
+
+  /** False once the kanji is complete or while the hint is already shown. */
+  showHint(): boolean {
+    if (this.complete || this.hintShown) return false;
+    this.hintedStrokes.add(this.accepted.length);
+    this.hintShown = true;
+    return true;
   }
 
   /** Takes back the last accepted stroke. Mistakes and hints already counted stay counted. */
@@ -126,6 +141,7 @@ export class StrictAttempt {
     this.live = previous;
     this.accepted.pop();
     this.failuresOnStroke = 0;
+    this.hintShown = false;
     return true;
   }
 
@@ -134,6 +150,7 @@ export class StrictAttempt {
     this.liveHistory = [];
     this.accepted = [];
     this.failuresOnStroke = 0;
+    this.hintShown = false;
   }
 
   /** Accepted strokes are redrawn on the reference, so the next stroke may follow either that frame or the learner's own. */

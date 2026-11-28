@@ -12,6 +12,8 @@
   import { displayReadings, readingMatches } from '~/utils/kanjiReadings';
   import { canonReading } from '~/utils/srsWriteIn';
   import { pluralise } from '~/utils/pluralise';
+  import { isTtsMuted } from '~/utils/ttsVolume';
+  import { kanjiSentenceAudioIds } from '~/utils/kanjiWriting/sentences';
   import SrsKanjiDrawPlaceholder from '~/components/SrsKanjiDrawPlaceholder.vue';
 
   /** Only cards asked to be drawn load the drawing code; until it lands the canvas placeholder holds its place. */
@@ -44,19 +46,64 @@
     finishDrawing: [result: BoxResult];
     inputChange: [];
     retryDraw: [];
+    practice: [];
   }>();
 
   const historyVisible = defineModel<boolean>('historyVisible', { default: false });
 
   const srsStore = useSrsStore();
-  const { kanjiStudyStrokeNumbers: showStrokeNumbers, kanjiScale } = storeToRefs(useJitenStore());
+  const { kanjiStudyStrokeNumbers: showStrokeNumbers, kanjiScale, kanjiStrokeSpeed, ttsVolume } = storeToRefs(useJitenStore());
   const kanjiStrokes = useKanjiStrokes();
 
   const inputPhase = computed(() => props.mode !== 'srs' && !props.isFlipped);
   const canTapToReveal = computed(() => !props.isFlipped && !inputPhase.value);
+  const paper = computed(() => props.mode === 'draw' && srsStore.kanjiReviewStyles.drawMode === 'Paper');
+  const canPractice = computed(
+    () => props.mode === 'draw' && !paper.value && props.isFlipped && !!props.drawReference && (!props.drawing || props.drawing.outcome === 'fail')
+  );
   const comparedDrawing = computed(() => (props.drawing?.ink.length && props.drawReference ? props.drawing : null));
 
-  const answerSentence = computed(() => (props.mode === 'draw' && props.isFlipped ? (props.drawSentence?.sentence ?? null) : null));
+  const promptSentence = computed(() => (props.mode === 'draw' ? (props.drawSentence?.sentence ?? null) : null));
+  const promptWord = computed(() => (props.mode === 'draw' ? (promptSentence.value?.word ?? props.drawReference?.prompt.exampleWord ?? null) : null));
+  const answerSentence = computed(() => (props.isFlipped ? promptSentence.value : null));
+
+  const tts = useTts();
+  let audioRun = 0;
+
+  function stopAudio() {
+    audioRun++;
+    tts.stop();
+  }
+
+  /** `forced` is the replay key: the auto-play settings are ignored. */
+  async function playPromptAudio(forced: boolean) {
+    const run = ++audioRun;
+    const word = promptWord.value;
+    if (!word || isTtsMuted(ttsVolume.value)) return;
+    const sentence = promptSentence.value;
+    const settings = srsStore.studySettings;
+    const wordWanted = forced || settings.autoPlayWord;
+    const sentenceWanted = !!sentence && (forced || settings.autoPlaySentence);
+
+    if (wordWanted) {
+      tts.speakWord(word.wordId, word.readingIndex, word.text);
+      if (sentenceWanted) await afterPlayback(tts.isAnyPlaying);
+    }
+    if (!sentence || !sentenceWanted || run !== audioRun) return;
+    const { sentenceId, customSentenceId } = kanjiSentenceAudioIds(sentence);
+    if (customSentenceId) tts.speakCustomSentence(customSentenceId, sentence.text);
+    else if (sentenceId) tts.speakSentence(sentenceId, sentence.text);
+  }
+
+  watch(
+    () => props.isFlipped,
+    (flipped) => {
+      if (flipped) void playPromptAudio(false);
+      else stopAudio();
+    }
+  );
+  watch(() => props.card.character, stopAudio);
+  onUnmounted(stopAudio);
 
   const layout = computed(() => srsStore.kanjiCardLayout);
   const kanji = computed(() => props.card.kanji);
@@ -120,12 +167,14 @@
     const diagram = referenceStrokes.value ?? fetchedDiagram.value;
     return diagram?.paths.length ? diagram : null;
   });
+  /** A kanji written on paper is checked against the diagram, whatever the card layout hides. */
+  const wantsStrokeOrder = computed(() => layout.value.showStrokeOrder || paper.value);
   const strokeState = computed(() => {
-    if (!layout.value.showStrokeOrder) return 'none';
+    if (!wantsStrokeOrder.value) return 'none';
     if (referenceStrokes.value || fetchedDiagram.value !== undefined) return strokes.value ? 'ready' : 'none';
     return kanjiStrokes.hasFailed(props.card.character) ? 'failed' : 'loading';
   });
-  const needsFetch = computed(() => layout.value.showStrokeOrder && (props.mode !== 'draw' || (props.isFlipped && !props.drawReference)));
+  const needsFetch = computed(() => wantsStrokeOrder.value && (props.mode !== 'draw' || (props.isFlipped && !props.drawReference)));
   const loadStrokes = () => kanjiStrokes.load([props.card.character]);
 
   watch(
@@ -137,7 +186,7 @@
     { immediate: true }
   );
 
-  const showStrokeOrder = computed(() => layout.value.showStrokeOrder && strokeState.value !== 'none' && !comparedDrawing.value);
+  const showStrokeOrder = computed(() => wantsStrokeOrder.value && strokeState.value !== 'none' && !comparedDrawing.value);
   const hasDetails = computed(() => showReadings.value || showComponents.value);
   const showCredit = computed(() => showComponents.value || strokeState.value === 'ready' || !!comparedDrawing.value);
 
@@ -147,7 +196,7 @@
 
   /** Enter checks the drawing and never reveals it; a focused button keeps its own Enter and Space. */
   function onKey(e: KeyboardEvent): boolean {
-    if (!props.drawPhase) return false;
+    if (!props.drawPhase || paper.value) return false;
     if ((e.key === 'Enter' || e.key === ' ') && (e.target as Element | null)?.closest?.('button, a, [role="button"]')) return true;
     if (e.key !== 'Enter') return false;
     drawInputRef.value?.check();
@@ -157,7 +206,8 @@
 
   defineExpose<StudyCardHandle>({
     replayAudio: () => {
-      if (props.drawPhase && props.drawSentence) emit('rerollSentence');
+      if (props.drawPhase && props.drawSentence?.canReroll) emit('rerollSentence');
+      else void playPromptAudio(true);
     },
     cycleDictionary: () => {},
     unfinishedAnswer: () => drawInputRef.value?.reveal() ?? null,
@@ -225,13 +275,17 @@
         <p v-if="askedFor && !isFlipped" class="m-0 mt-1 text-base font-medium text-surface-600 dark:text-surface-300">{{ askedFor }}</p>
 
         <div v-if="inputPhase && (drawPhase || $slots.input)" class="w-full" :class="drawPhase ? 'mt-3' : 'mt-5'">
+          <p v-if="drawPhase && paper" class="m-0 py-6 text-center text-sm text-surface-700 dark:text-surface-200">
+            Write the kanji on paper, then show the answer.
+          </p>
           <SrsKanjiDrawInput
-            v-if="drawPhase"
+            v-else-if="drawPhase"
             ref="drawInputRef"
             :card-key="cardKey"
             :kanji="drawReference"
             :load-failed="drawLoadFailed"
             :mode="srsStore.kanjiReviewStyles.drawMode"
+            :show-own-ink="srsStore.kanjiReviewStyles.drawShowInk"
             :shake="shake"
             :message="message"
             :disabled="disabled"
@@ -273,18 +327,29 @@
                 <i class="pi pi-star-fill shrink-0 text-sm text-yellow-600 dark:text-yellow-500" role="img" aria-label="Custom sentence" />
               </Tooltip>
               <KanjiPracticeSentence :sentence="answerSentence" answer-shown />
+              <KanjiSentenceAudioButton :sentence="answerSentence" />
             </div>
-            <NuxtLink
-              :to="`/vocabulary/${answerSentence.word.wordId}/${answerSentence.word.readingIndex}`"
-              target="_blank"
-              class="flex max-w-full items-baseline gap-3 rounded-lg px-2 py-1 text-surface-700 transition-colors hover:bg-surface-100 dark:text-surface-200 dark:hover:bg-surface-800"
-            >
-              <span class="shrink-0 text-lg font-medium" lang="ja">{{ answerSentence.word.text }}</span>
-              <span class="shrink-0 text-base" lang="ja">{{ answerSentence.word.reading }}</span>
-              <span v-if="answerSentence.word.gloss" class="min-w-0 truncate text-sm text-surface-600 dark:text-surface-300">{{
-                answerSentence.word.gloss
-              }}</span>
-            </NuxtLink>
+            <div class="flex max-w-full items-center gap-1.5">
+              <NuxtLink
+                :to="`/vocabulary/${answerSentence.word.wordId}/${answerSentence.word.readingIndex}`"
+                target="_blank"
+                class="flex min-w-0 items-baseline gap-3 rounded-lg px-2 py-1 text-surface-700 transition-colors hover:bg-surface-100 dark:text-surface-200 dark:hover:bg-surface-800"
+              >
+                <span class="shrink-0 text-lg font-medium" lang="ja">{{ answerSentence.word.text }}</span>
+                <span class="shrink-0 text-base" lang="ja">{{ answerSentence.word.reading }}</span>
+                <span v-if="answerSentence.word.gloss" class="min-w-0 truncate text-sm text-surface-600 dark:text-surface-300">{{
+                  answerSentence.word.gloss
+                }}</span>
+              </NuxtLink>
+              <TtsButton
+                :text="answerSentence.word.text"
+                :word-id="answerSentence.word.wordId"
+                :reading-index="answerSentence.word.readingIndex"
+                size="md"
+                class="-mx-2.5 -my-1.5 shrink-0 p-3.5"
+                aria-label="Play word audio"
+              />
+            </div>
           </div>
 
           <KanjiPracticeComparison
@@ -295,6 +360,18 @@
             show-outcome
             @click.stop
           />
+
+          <div v-if="canPractice" class="mt-3 flex justify-center">
+            <Button
+              label="Practice This Kanji"
+              icon="pi pi-pencil"
+              size="small"
+              severity="secondary"
+              outlined
+              class="max-sm:min-h-11"
+              @click.stop="emit('practice')"
+            />
+          </div>
 
           <div v-if="layout.showBadges && badges.length" class="mt-3 flex flex-wrap justify-center gap-2">
             <Tag v-for="badge in badges" :key="badge.text" :severity="badge.severity" :class="badge.cls">{{ badge.text }}</Tag>
@@ -340,7 +417,7 @@
                     :strokes="strokes"
                     :character="card.character"
                     :show-numbers="showStrokeNumbers"
-                    :speed="1"
+                    :speed="kanjiStrokeSpeed"
                     :play-key="strokePlayKey"
                   />
                   <i class="pi pi-search-plus pointer-events-none absolute bottom-0 right-0 text-xs text-surface-500 dark:text-surface-400" aria-hidden="true" />

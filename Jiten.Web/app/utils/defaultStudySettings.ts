@@ -38,6 +38,8 @@ export const DEFAULT_KANJI_REVIEW_STYLES: Readonly<KanjiReviewStyles> = {
   draw: false,
   drawMode: 'Strict',
   drawPrompt: 'Word',
+  drawShowInk: false,
+  learnNew: true,
 };
 
 export const DEFAULT_STUDY_SETTINGS: Omit<StudySettingsDto, 'keybinds'> = {

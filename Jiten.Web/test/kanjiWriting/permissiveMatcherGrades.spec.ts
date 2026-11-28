@@ -36,7 +36,7 @@ function drawingsOf(character: string): Stroke[][] {
 }
 
 const summary = (verdict: PermissiveVerdict) => {
-  const { reference, distance, totalFit, pairedFit, ...notes } = verdict.match;
+  const { reference, distance, totalFit, pairedFit, misplacedInk: _misplacedInk, imperfectInk: _imperfectInk, ...notes } = verdict.match;
   const round = (n: number) => (Number.isFinite(n) ? Math.round(n * 1e6) / 1e6 : n);
   return [verdict.passed, verdict.confusable, reference.name, notes, round(distance), round(totalFit), round(pairedFit)];
 };

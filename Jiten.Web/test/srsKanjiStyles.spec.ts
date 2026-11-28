@@ -22,7 +22,7 @@ function card(content: Partial<KanjiCardContentDto>): StudyKanjiCardDto {
 
 describe('kanji review styles', () => {
   it('fills what is not stored and falls back to standard cards when nothing is on', () => {
-    expect(resolveKanjiReviewStyles({ draw: true })).toEqual({ standard: true, meaning: false, reading: false, draw: true, drawMode: 'Strict', drawPrompt: 'Word' });
+    expect(resolveKanjiReviewStyles({ draw: true })).toEqual({ standard: true, meaning: false, reading: false, draw: true, drawMode: 'Strict', drawPrompt: 'Word', drawShowInk: false, learnNew: true });
     expect(kanjiModes(resolveKanjiReviewStyles({ standard: false }))).toEqual(['srs']);
     expect(kanjiModes(resolveKanjiReviewStyles({ standard: false, meaning: true, reading: true, draw: true }))).toEqual(['reading', 'meaning', 'draw']);
   });
