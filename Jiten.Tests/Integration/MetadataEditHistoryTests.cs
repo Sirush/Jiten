@@ -18,7 +18,7 @@ public class MetadataEditHistoryTests(JitenWebApplicationFactory factory)
     private async Task<Seeded> SeedEveryStatusAsync()
     {
         var pending = EditId(await SubmitOkAsync(Users.Author, new { aliases = new[] { "きらきら☆" }, sources = new[] { Source } }));
-        var applied = EditId(await SubmitOkAsync(Users.PlusFan, new { englishTitle = "Kira☆Kira", sources = new[] { Source } }));
+        var applied = EditId(await SubmitOkAsync(Users.PlusFan, new { englishTitle = "Kira☆Kira", sources = new[] { Source }, note = "Official spelling" }));
 
         var approved = EditId(await SubmitOkAsync(Users.Author, new { releaseDate = "2007-03-29", sources = new[] { Source } }));
         await OkAsync(SendAsync(HttpMethod.Post, $"/api/metadata-edits/{approved}/approve", Users.Reviewer, new { }));
@@ -26,7 +26,7 @@ public class MetadataEditHistoryTests(JitenWebApplicationFactory factory)
         var rejected = EditId(await SubmitOkAsync(Users.Author, new { genres = new[] { (int)Genre.Drama }, sources = new[] { Source } }));
         await OkAsync(SendAsync(HttpMethod.Post, $"/api/metadata-edits/{rejected}/reject", Users.Editor, new { note = "Not a drama." }));
 
-        var reverted = EditId(await SubmitOkAsync(Users.PlusFan, new { romajiTitle = "Kirakira", sources = new[] { Source } }));
+        var reverted = EditId(await SubmitOkAsync(Users.PlusFan, new { romajiTitle = "Kirakira", sources = new[] { Source }, note = "Matches the box" }));
         await OkAsync(SendAsync(HttpMethod.Post, $"/api/metadata-edits/{reverted}/revert", Users.Reviewer));
 
         var superseded = EditId(await SubmitOkAsync(Users.Author, new { romajiTitle = "Kira Kira R", sources = new[] { Source } }));
@@ -63,6 +63,9 @@ public class MetadataEditHistoryTests(JitenWebApplicationFactory factory)
         applied["actor"]!.GetValue<int>().Should().Be((int)MetadataEditActor.User);
         applied["changes"]![0]!["before"]!.GetValue<string>().Should().Be("Kira Kira");
         applied["changes"]![0]!["after"]!.GetValue<string>().Should().Be("Kira☆Kira");
+        applied["note"]!.GetValue<string>().Should().Be("Official spelling");
+        Item(history, seeded.Pending)["note"].Should().BeNull();
+        Item(history, seeded.Reverted)["note"].Should().BeNull("a reverted edit hides its content from other users");
 
         var origin = history["origin"]!;
         Ints(origin["providers"]).Should().Equal((int)LinkType.Vndb);
@@ -85,6 +88,7 @@ public class MetadataEditHistoryTests(JitenWebApplicationFactory factory)
         approved["canRevert"]!.GetValue<bool>().Should().BeTrue();
         Item(history, seeded.Applied)["status"]!.GetValue<int>().Should().Be((int)MetadataEditStatus.Applied);
         Item(history, seeded.Pending)["canRevert"]!.GetValue<bool>().Should().BeFalse();
+        Item(history, seeded.Reverted)["note"]!.GetValue<string>().Should().Be("Matches the box");
 
         var asReviewer = await OkAsync(SendAsync(HttpMethod.Get, $"/api/media-deck/{DeckId}/metadata-edits", Users.Reviewer));
         asReviewer["viewerRole"]!.GetValue<string>().Should().Be("reviewer");
