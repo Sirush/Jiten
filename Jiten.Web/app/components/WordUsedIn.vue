@@ -1,5 +1,6 @@
 <script setup lang="ts">
   import { formatNumber } from '~/utils/formatNumber';
+  import { applyRubyMarks, markRubyRange } from '~/utils/convertToRuby';
   import type { WordSummary, UsedInPage } from '~/types';
 
   const props = defineProps<{
@@ -50,12 +51,8 @@
       if (idx !== -1) range = [idx, idx + props.highlight.length];
     }
     if (!range) return convertToRuby(furigana);
-    const [start, end] = range;
-    const marked =
-      furigana.slice(0, start) +
-      `<span class="underline decoration-primary-500 decoration-2 underline-offset-4">${furigana.slice(start, end)}</span>` +
-      furigana.slice(end);
-    return convertToRuby(marked);
+    const marked = convertToRuby(markRubyRange(furigana, range[0], range[1]));
+    return applyRubyMarks(marked, 'underline decoration-primary-500 decoration-2 underline-offset-4');
   }
 
   const collapsedCount = props.collapsedCount ?? 4;
