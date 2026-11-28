@@ -6,7 +6,7 @@ import { pluralise } from '../app/utils/pluralise';
 import { archiveMeta, archiveReasonText } from '../app/utils/srsCardArchive';
 import { RECENTLY_REMOVED_LOCATION, cardMenuActions, cardOptimisticPatch, forgetCardConfirm, resetScheduleConfirm } from '../app/utils/srsCardActions';
 import { formatReviewDuration, formatReviewStability, formatStability, relativeDue, reviewRatingLabel } from '../app/utils/srsCardFormat';
-import { CARD_STATE_CHIPS, cardChips, cardChipsWithCounts, cardIsDue, countCardChips, moveChipCounts } from '../app/utils/srsCardChips';
+import { CARD_STATE_CHIPS, cardChips, cardChipsWithCounts, cardIsDue, countCardChips, moveChipCounts, scheduledDue } from '../app/utils/srsCardChips';
 import { kanjiCardIsDue, kanjiCardListQuery, kanjiChipCounts, kanjiChipFilter } from '../app/utils/srsKanjiCards';
 import {
   emptyMassActionForm,
@@ -175,6 +175,13 @@ describe('local chip counts', () => {
     expect(cardIsDue(card({ due: '2026-11-22T11:00:00Z' }), now)).toBe(true);
     expect(cardIsDue(card({ due: '2026-11-22T13:00:00Z' }), now)).toBe(false);
     expect(cardIsDue(card({ due: '2026-11-22T11:00:00Z', state: FsrsState.Suspended }), now)).toBe(false);
+  });
+
+  it('drops the due date of a card that is out of study', () => {
+    expect(scheduledDue(card({ due: '2026-11-22T11:00:00Z' }))).toBe('2026-11-22T11:00:00Z');
+    for (const state of [FsrsState.Mastered, FsrsState.Blacklisted, FsrsState.Suspended]) {
+      expect(scheduledDue(card({ due: '2026-11-22T11:00:00Z', state }))).toBeNull();
+    }
   });
 
   it('counts every chip from the cards', () => {

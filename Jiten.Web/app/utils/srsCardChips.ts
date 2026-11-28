@@ -31,6 +31,11 @@ export function cardIsDue(card: { state: FsrsState; due: string | Date | null },
   return DUE_STATES.includes(card.state) && card.due != null && new Date(card.due) <= cutoff;
 }
 
+/** A mastered, blacklisted or suspended card keeps its last due date, which no longer schedules anything. */
+export function scheduledDue<D extends string | Date>(card: { state: FsrsState; due: D | null | undefined }): D | null {
+  return DUE_STATES.includes(card.state) ? (card.due ?? null) : null;
+}
+
 type ChipCard = { state: FsrsState; lapses?: number; stability?: number | null };
 
 export function cardChips(card: ChipCard, isDue: boolean, leechThreshold: number): CardChip[] {

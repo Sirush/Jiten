@@ -9,7 +9,7 @@
   import { cardIsLeech } from '~/utils/leech';
   import type { BulkCardAction } from '~/utils/srsBulkActions';
   import { type CardMenuAction, cardMenuActions, cardOptimisticPatch, forgetCardConfirm, resetScheduleConfirm } from '~/utils/srsCardActions';
-  import { type CardChip, type CardChipCounts, cardChips, cardChipsWithCounts, moveChipCounts } from '~/utils/srsCardChips';
+  import { type CardChip, type CardChipCounts, cardChips, cardChipsWithCounts, moveChipCounts, scheduledDue } from '~/utils/srsCardChips';
   import { dueClass, relativeDue } from '~/utils/srsCardFormat';
   import { CARD_LIST_VIEWS, type CardListAdapter, type CardListRow, type CardRowAction } from '~/utils/srsCardsList';
 
@@ -358,9 +358,9 @@
             <slot name="identity" :card="card" />
 
             <div :class="view.row.due">
-              <Tooltip :content="formatFullDateTime(card.due)" placement="top">
-                <span class="text-xs whitespace-nowrap" :class="dueClass(relativeDue(card.due).severity)">
-                  {{ relativeDue(card.due).text }}
+              <Tooltip :content="formatFullDateTime(scheduledDue(card))" placement="top">
+                <span class="text-xs whitespace-nowrap" :class="dueClass(relativeDue(scheduledDue(card)).severity)">
+                  {{ relativeDue(scheduledDue(card)).text }}
                 </span>
               </Tooltip>
             </div>
@@ -387,7 +387,7 @@
               :difficulty="card.difficulty"
               :lapses="card.lapses"
               :leech="isLeech(card)"
-              :due="card.due"
+              :due="scheduledDue(card)"
               :created-at="card.createdAt"
               :last-review="card.lastReview"
             />
