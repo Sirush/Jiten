@@ -122,10 +122,16 @@ public static class VocabularyFilterHelper
                     ? query.OrderByDescending(dw => dw.Occurrences).ThenBy(dw => dw.DeckWordId)
                     : query.OrderBy(dw => dw.Occurrences).ThenBy(dw => dw.DeckWordId);
             default:
-                return ascending
-                    ? query.OrderBy(dw => dw.DeckWordId)
-                    : query.OrderByDescending(dw => dw.DeckWordId);
+                return OrderByStoryPosition(query, ascending);
         }
+    }
+
+    /// <summary>Sorts on an expression so Postgres cannot walk PK_DeckWords for a small LIMIT, which scans most of the table before reaching the deck.</summary>
+    internal static IQueryable<DeckWord> OrderByStoryPosition(IQueryable<DeckWord> query, bool ascending)
+    {
+        return ascending
+            ? query.OrderBy(dw => dw.DeckWordId + 0)
+            : query.OrderByDescending(dw => dw.DeckWordId + 0);
     }
 
     private static async Task<List<DeckWord>> SortInMemoryAsync(JitenDbContext context, List<DeckWord> words, string? sortBy, SortOrder sortOrder,
