@@ -4,6 +4,7 @@ import {
   StudyDeckType,
   type DeckKanjiItemDto,
   type DeckKanjiPageDto,
+  type DeckKanjiQuery,
   type KanjiDeckStatus,
   type StudyDeckDto,
   type StudySessionMode,
@@ -165,6 +166,18 @@ export const KANJI_DECK_JLPT_OPTIONS: readonly { label: string; value: string }[
 export function kanjiDeckStatusQuery(statuses: readonly string[]): string | undefined {
   const known = KANJI_DECK_STATUS_OPTIONS.filter((o) => statuses.includes(o.value)).map((o) => o.value);
   return known.length > 0 ? known.join(',') : undefined;
+}
+
+export type KanjiJouyouFilter = '' | NonNullable<DeckKanjiQuery['jouyou']>;
+
+export const KANJI_DECK_JOUYOU_OPTIONS: readonly { label: string; value: KanjiJouyouFilter }[] = [
+  { label: 'Show', value: '' },
+  { label: 'Only', value: 'only' },
+  { label: 'Hide', value: 'exclude' },
+];
+
+export function parseKanjiJouyouFilter(value: unknown): KanjiJouyouFilter {
+  return value === 'only' || value === 'exclude' ? value : '';
 }
 
 export function kanjiDeckJlptQuery(levels: readonly string[]): string | undefined {

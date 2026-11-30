@@ -60,6 +60,7 @@ public partial class StudyController(
     ICardBatchService cardBatches,
     IKanjiCardContentService kanjiCardContent,
     IKanjiDeckResolver kanjiDeckResolver,
+    IKanjiDeckListService kanjiDeckList,
     IKanjiGateService kanjiGate,
     IComponentGateService componentGate,
     ITrackedWordsLoader trackedWordsLoader,

@@ -16,7 +16,6 @@ public partial class StudyController
 {
     private const int MaxKanjiPerRequest = 10_000;
     private const int MaxKanjiTextLength = 200_000;
-    private const int MaxDeckKanjiPage = 1000;
 
     [HttpPost("study-decks/{id:int}/kanji/batch")]
     [SwaggerOperation(Summary = "Add several kanji to a kanji list deck",
@@ -107,10 +106,11 @@ public partial class StudyController
 
     [HttpGet("study-decks/{id:int}/kanji")]
     [SwaggerOperation(Summary = "List the kanji of a kanji deck",
-                      Description = "A page of the deck's kanji, each with its position in deck order, first meaning, school grade, JLPT level (5 = N5), frequency rank, occurrences in the deck's media (media decks only) and the user's status for it (new without a card, then learning, young, mature, mastered, suspended or blacklisted) with the card state, if any. Known kanji stay in the list. search takes kanji, a meaning, or a reading in kana; sortBy is frequency, occurrences, jlpt, grade or kanken (level 10 first), anything else is deck order; status and jlpt are comma-separated statuses and JLPT levels. total counts the kanji that match, deckTotal the whole deck.")]
+                      Description = "A page of the deck's kanji, each with its first meaning, school grade, JLPT level (5 = N5), frequency rank, occurrences in the deck's media (media decks only) and the user's status for it (new without a card, then learning, young, mature, mastered, suspended or blacklisted) with the card state, if any. Known kanji stay in the list. search takes kanji, a meaning, or a reading in kana; sortBy is frequency, occurrences, jlpt, grade or kanken (level 10 first), anything else is deck order; status and jlpt are comma-separated statuses and JLPT levels; jouyou is only or exclude. total counts the kanji that match, deckTotal the whole deck.")]
     public async Task<IResult> GetDeckKanji(int id, [FromQuery] int offset = 0, [FromQuery] int limit = 200, [FromQuery] string? search = null,
                                             [FromQuery] string sortBy = "", [FromQuery] SortOrder sortOrder = SortOrder.Ascending,
-                                            [FromQuery] string? status = null, [FromQuery] string? jlpt = null)
+                                            [FromQuery] string? status = null, [FromQuery] string? jlpt = null,
+                                            [FromQuery] KanjiJouyouFilter? jouyou = null)
     {
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
@@ -121,101 +121,10 @@ public partial class StudyController
         if (studyDeck.DeckType != StudyDeckType.KanjiDynamic)
             return Results.BadRequest("Only kanji decks have a kanji list.");
 
-        offset = Math.Max(0, offset);
-        limit = Math.Clamp(limit, 1, MaxDeckKanjiPage);
-        var spec = await kanjiDeckResolver.SpecOf(studyDeck);
-        var deckKanji = await kanjiDeckResolver.GetDeckKanji(spec);
-        var occurrences = await kanjiDeckResolver.GetOccurrences(spec);
-        var details = await kanjiDeckResolver.Describe(deckKanji);
-        var cardStates = await userContext.KanjiCards.AsNoTracking()
-                                          .Where(c => c.UserId == userId)
-                                          .Select(c => new { Character = c.KanjiCharacter!, c.State, c.Due, c.LastReview })
-                                          .ToDictionaryAsync(c => c.Character, c => (c.State, Status: KanjiStatus(c.State, c.Due, c.LastReview)));
-
-        var position = new Dictionary<string, int>(deckKanji.Count, StringComparer.Ordinal);
-        foreach (var character in deckKanji)
-            position[character] = position.Count + 1;
-
-        IEnumerable<string> matching = deckKanji;
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var typed = KanjiCharacters.In(search).ToHashSet(StringComparer.Ordinal);
-            matching = typed.Count > 0
-                ? deckKanji.Where(typed.Contains)
-                : await kanjiDeckResolver.MatchText(deckKanji, search.Trim(), userId);
-        }
-
-        var wantedStatuses = (status ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
-        if (wantedStatuses.Count > 0)
-            matching = matching.Where(c => wantedStatuses.Contains(cardStates.TryGetValue(c, out var card) ? card.Status : NewKanjiStatus));
-
-        var wantedLevels = ParseIntList(jlpt).ToHashSet();
-        if (wantedLevels.Count > 0)
-            matching = matching.Where(c => details.GetValueOrDefault(c)?.JlptLevel is { } level && wantedLevels.Contains(level));
-
-        Func<string, long?>? sortKey = sortBy switch
-        {
-            "frequency" => c => details.GetValueOrDefault(c)?.FrequencyRank,
-            "occurrences" when occurrences != null => c => occurrences.TryGetValue(c, out var count) ? count : null,
-            "jlpt" => c => details.GetValueOrDefault(c)?.JlptLevel is { } level ? -level : null,
-            "grade" => c => details.GetValueOrDefault(c)?.Grade,
-            "kanken" when KanjiScaleGroups.GroupIndexes(KanjiScaleGroups.Kanken) is var kanken => c => kanken.TryGetValue(c, out var group) ? group : null,
-            _ => null
-        };
-
-        var descending = sortOrder == SortOrder.Descending;
-        List<string> sorted;
-        if (sortKey == null)
-        {
-            sorted = matching.ToList();
-            if (descending) sorted.Reverse();
-        }
-        else
-        {
-            var keyed = matching.Select(c => (Character: c, Key: sortKey(c))).ToList();
-            var ranked = keyed.Where(k => k.Key != null);
-            sorted = (descending ? ranked.OrderByDescending(k => k.Key) : ranked.OrderBy(k => k.Key))
-                     .ThenBy(k => position[k.Character])
-                     .Concat(keyed.Where(k => k.Key == null))
-                     .Select(k => k.Character)
-                     .ToList();
-        }
-
-        var kanji = sorted.Skip(offset).Take(limit).Select(c =>
-        {
-            var detail = details.GetValueOrDefault(c);
-            return new
-                   {
-                       character = c,
-                       position = position[c],
-                       meanings = detail?.RowMeanings ?? [],
-                       grade = detail?.Grade,
-                       jlptLevel = detail?.JlptLevel,
-                       frequencyRank = detail?.FrequencyRank,
-                       occurrences = occurrences != null && occurrences.TryGetValue(c, out var count) ? count : (long?)null,
-                       status = cardStates.TryGetValue(c, out var card) ? card.Status : NewKanjiStatus,
-                       state = cardStates.TryGetValue(c, out card) ? (int?)card.State : null
-                   };
-        }).ToList();
-        return Results.Ok(new { total = sorted.Count, deckTotal = deckKanji.Count, offset, kanji });
+        var page = await kanjiDeckList.GetPage(await kanjiDeckResolver.SpecOf(studyDeck), userId,
+                                               new KanjiDeckListQuery(offset, limit, search, sortBy, sortOrder, status, jlpt, jouyou));
+        return Results.Ok(page);
     }
-
-    private const string NewKanjiStatus = "new";
-
-    private static string KanjiStatus(FsrsState state, DateTime due, DateTime? lastReview) => state switch
-    {
-        FsrsState.Learning or FsrsState.Relearning => "learning",
-        FsrsState.Review => KnownWordRules.IsMatureInterval(due, lastReview) ? "mature" : "young",
-        FsrsState.Mastered => "mastered",
-        FsrsState.Suspended => "suspended",
-        FsrsState.Blacklisted => "blacklisted",
-        _ => NewKanjiStatus
-    };
-
-    private static IEnumerable<int> ParseIntList(string? value)
-        => (value ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                        .Select(part => int.TryParse(part, out var number) ? number : (int?)null)
-                        .OfType<int>();
 
     [HttpGet("kanji/{character}/decks")]
     [SwaggerOperation(Summary = "Get the user's kanji list decks for a kanji",

@@ -497,6 +497,7 @@ builder.Services.AddSingleton<IKanjiConfusableService, KanjiConfusableService>()
 builder.Services.AddScoped<IKanjiWritingWordService, KanjiWritingWordService>();
 builder.Services.AddScoped<IKanjiCardContentService, KanjiCardContentService>();
 builder.Services.AddScoped<IKanjiDeckResolver, KanjiDeckResolver>();
+builder.Services.AddScoped<IKanjiDeckListService, KanjiDeckListService>();
 builder.Services.AddScoped<IKanjiGateService, KanjiGateService>();
 builder.Services.AddScoped<IComponentGateService, ComponentGateService>();
 builder.Services.AddScoped<ITrackedWordsLoader, TrackedWordsLoader>();

@@ -832,7 +832,7 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task DeckKanjiList_SearchesSortsAndFilters_KeepingEachKanjiDeckPosition()
+    public async Task DeckKanjiList_SearchesSortsAndFilters()
     {
         var all = await AddDeck(DeckBody(KanjiDeckSource.All, KanjiDeckOrder.FrequencyRank));
         await Json(await Send(HttpMethod.Post, "/api/srs/kanji/set-state-bulk", new { characters = new[] { Ni }, state = "suspend-add" }));
@@ -848,13 +848,14 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
         (await Characters("sortOrder=1")).Should().Equal(Ichi, San, Ni, Go);
         (await Characters($"search={Uri.EscapeDataString(San + Go)}")).Should().Equal(Go, San);
         (await Characters("status=new")).Should().Equal(Go, San, Ichi);
+        (await Characters("jouyou=only")).Should().Equal(Ni, San, Ichi);
+        (await Characters("jouyou=exclude")).Should().Equal(Go);
 
         var suspended = await Get($"/api/srs/study-decks/{all}/kanji?status=suspended,mature");
         suspended.GetProperty("total").GetInt32().Should().Be(1);
         suspended.GetProperty("deckTotal").GetInt32().Should().Be(4);
         var ni = suspended.GetProperty("kanji")[0];
         ni.GetProperty("character").GetString().Should().Be(Ni);
-        ni.GetProperty("position").GetInt32().Should().Be(2);
         ni.GetProperty("status").GetString().Should().Be("suspended");
         ni.GetProperty("frequencyRank").GetInt32().Should().Be(100);
         ni.GetProperty("occurrences").ValueKind.Should().Be(JsonValueKind.Null, "only media decks count occurrences");
@@ -862,6 +863,31 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
         var media = await AddDeck(DeckBody(KanjiDeckSource.Media, sourceDeckIds: [await AddMediaDeck(SanDeckWord, GoDeckWord)]));
         var counted = await Get($"/api/srs/study-decks/{media}/kanji?sortBy=occurrences&sortOrder=1");
         counted.GetProperty("kanji").EnumerateArray().Should().OnlyContain(k => k.GetProperty("occurrences").GetInt64() > 0);
+    }
+
+    [Fact]
+    public async Task MediaDeckKanji_ListsVocabularyKanjiMostUsedFirst_WithTheViewersStatusWhenSignedIn()
+    {
+        var deckId = await AddMediaDeck(null, (SanDeckWord, 2), (GoDeckWord, 5), (OtherWord, 9));
+
+        var anonymous = await Json(await _client.GetAsync($"/api/media-deck/{deckId}/kanji"));
+        anonymous.GetProperty("deck").GetProperty("deckId").GetInt32().Should().Be(deckId);
+        var page = anonymous.GetProperty("page");
+        page.GetProperty("deckTotal").GetInt32().Should().Be(2, "a word without kanji rows adds none");
+        page.GetProperty("kanji").EnumerateArray()
+            .Select(k => (k.GetProperty("character").GetString(), k.GetProperty("occurrences").GetInt64()))
+            .Should().Equal((Go, 5), (San, 2));
+        page.GetProperty("kanji").EnumerateArray().Should().OnlyContain(k => k.GetProperty("status").GetString() == "new"
+                                                                             && k.GetProperty("state").ValueKind == JsonValueKind.Null);
+
+        await Json(await Send(HttpMethod.Post, "/api/srs/kanji/set-state", new { character = San, state = "suspend-add" }));
+        var suspended = (await Get($"/api/media-deck/{deckId}/kanji?status=suspended")).GetProperty("page");
+        suspended.GetProperty("total").GetInt32().Should().Be(1);
+        suspended.GetProperty("kanji")[0].GetProperty("character").GetString().Should().Be(San);
+        (await Json(await _client.GetAsync($"/api/media-deck/{deckId}/kanji?status=suspended"))).GetProperty("page").GetProperty("total").GetInt32()
+            .Should().Be(0, "a visitor has no cards");
+
+        (await _client.GetAsync("/api/media-deck/999999/kanji")).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [Fact]

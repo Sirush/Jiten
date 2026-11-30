@@ -27,6 +27,11 @@ public sealed record KanjiDeckSpec(
                                  deck.KanjiIncludeRare, deck.KanjiIncludeComponents, Math.Max(1, deck.MinOccurrences ?? 1), mediaDeckIds,
                                  listCharacters);
     }
+
+    /// <summary>Every kanji of one media deck's vocabulary, most used first.</summary>
+    public static KanjiDeckSpec OfMediaDeck(int deckId)
+        => new(KanjiDeckSource.Media, KanjiDeckOrder.Occurrences, RangeFrom: null, RangeTo: null, IncludeRare: false, IncludeComponents: false,
+               MinOccurrences: 1, MediaDeckIds: [deckId], ListCharacters: []);
 }
 
 /// <param name="Kanji">In teaching order, each added component just before the first kanji that needs it.</param>
@@ -39,6 +44,9 @@ public sealed record KanjiSummary(string Character, IReadOnlyList<string> Meanin
     private const int MaxRowMeanings = 4;
 
     public IReadOnlyList<string> RowMeanings => Meanings.Count > MaxRowMeanings ? Meanings.Take(MaxRowMeanings).ToList() : Meanings;
+
+    /// <summary>KANJIDIC grades 1 to 6 are the school years and 8 is secondary school; 9 and 10 are jinmeiyou.</summary>
+    public bool IsJouyou => Grade is >= 1 and <= 8;
 }
 
 public interface IKanjiDeckResolver
@@ -82,7 +90,7 @@ public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext
     private static readonly TimeSpan MediaLifetime = TimeSpan.FromHours(1);
 
     private sealed record KanjiRow(string Character, int? ComponentOrder, short? Grade, int? FrequencyRank, short? JlptLevel,
-                                   short StrokeCount, List<string> Meanings, string[] Readings);
+                                   short StrokeCount, List<string> Meanings, string[] Readings, KanjiSummary Summary);
 
     /// <summary>List rows by study deck id, read once per request: a batch and a due summary each ask for the same specs several times.</summary>
     private readonly Dictionary<int, List<string>> _listCharacters = [];
@@ -267,7 +275,7 @@ public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext
         switch (spec.Source)
         {
             case KanjiDeckSource.Jouyou:
-                rows = catalog.Values.Where(k => k.Grade is >= 1 and <= 8);
+                rows = catalog.Values.Where(k => k.Summary.IsJouyou);
                 break;
             case KanjiDeckSource.Grade:
             {
@@ -327,10 +335,8 @@ public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext
         var summaries = new Dictionary<string, KanjiSummary>(StringComparer.Ordinal);
         foreach (var character in characters)
         {
-            if (summaries.ContainsKey(character) || !catalog.TryGetValue(character, out var row))
-                continue;
-            summaries[character] = new KanjiSummary(character, KanjiMeanings.WithoutNotes(row.Meanings), row.Grade, row.JlptLevel,
-                                                   row.FrequencyRank is > 0 ? row.FrequencyRank : null);
+            if (catalog.TryGetValue(character, out var row))
+                summaries.TryAdd(character, row.Summary);
         }
 
         return summaries;
@@ -346,7 +352,9 @@ public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext
                                 .ToListAsync();
         var catalog = rows.ToDictionary(k => k.Character,
                                         k => new KanjiRow(k.Character, k.ComponentOrder, k.Grade, k.FrequencyRank, k.JlptLevel, k.StrokeCount,
-                                                          k.Meanings, k.OnReadings.Concat(k.KunReadings).Select(SearchableReading).ToArray()),
+                                                          k.Meanings, k.OnReadings.Concat(k.KunReadings).Select(SearchableReading).ToArray(),
+                                                          new KanjiSummary(k.Character, KanjiMeanings.WithoutNotes(k.Meanings), k.Grade, k.JlptLevel,
+                                                                           k.FrequencyRank is > 0 ? k.FrequencyRank : null)),
                                         StringComparer.Ordinal);
         memoryCache.Set(CatalogCacheKey, catalog, CatalogLifetime);
         return catalog;

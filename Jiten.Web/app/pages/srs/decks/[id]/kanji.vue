@@ -2,31 +2,15 @@
   import { useToast } from 'primevue/usetoast';
   import { useConfirm } from 'primevue/useconfirm';
   import { useSrsStore } from '~/stores/srsStore';
-  import { debounce } from 'perfect-debounce';
-  import { type DeckKanjiItemDto, type DeckKanjiPageDto, type PaginatedResponse, CardType, KanjiDeckSource, SortOrder, StudyDeckType } from '~/types';
+  import { type DeckKanjiItemDto, type DeckKanjiPageDto, type PaginatedResponse, CardType, KanjiDeckSource, StudyDeckType } from '~/types';
   import { apiErrorMessage } from '~/utils/apiErrorMessage';
-  import { kanjiScaleMembership } from '~/data/kanjiGroupings';
-  import { formatNumber } from '~/utils/formatNumber';
-  import { jlptLevelLabel, kanjiGradeLabel } from '~/utils/kanjiLevelLabels';
-  import {
-    clampKanjiPageSize,
-    kanjiDeckJlptQuery,
-    kanjiDeckRowMeta,
-    kanjiDeckSortOptions,
-    kanjiDeckStatusClass,
-    kanjiDeckStatusLabel,
-    kanjiDeckStatusQuery,
-    withoutDeckKanji,
-  } from '~/utils/kanjiDeck';
-  import { parseStringArray } from '~/utils/queryParams';
+  import { kanjiDeckSortOptions, withoutDeckKanji } from '~/utils/kanjiDeck';
   import { type BulkActionDef, type BulkKanjiInfo, bulkStatusFromFsrsState } from '~/utils/srsBulkActions';
-  import { kanjiPageLink } from '~/utils/studyCard';
   import { studyDeckPresentation } from '~/utils/studyDeckPresentation';
 
   definePageMeta({ middleware: ['auth'] });
 
   const route = useRoute();
-  const router = useRouter();
   const srsStore = useSrsStore();
   const kanjiApi = useKanjiSrsApi();
   const toast = useToast();
@@ -35,55 +19,7 @@
 
   const deckId = Number(route.params.id);
 
-  const offset = computed(() => Math.max(0, Number(route.query.offset) || 0));
-  const limit = computed(() => clampKanjiPageSize(route.query.limit));
-
-  const DEFAULT_SORT = 'deck';
-
-  /** Any change to the search, sort or filters starts again from the first page. */
-  function setListQuery(patch: Record<string, string | number | undefined>) {
-    router.replace({ query: { ...route.query, ...patch, offset: undefined } });
-  }
-
-  const appliedSearch = computed(() => route.query.search?.toString() ?? '');
-  const search = ref(appliedSearch.value);
-  const applySearch = debounce((value: string) => {
-    if (value.trim() !== appliedSearch.value) setListQuery({ search: value.trim() || undefined });
-  }, 300);
-  watch(search, applySearch);
-
-  const sortBy = computed({
-    get: () => route.query.sortBy?.toString() || DEFAULT_SORT,
-    set: (value) => setListQuery({ sortBy: value === DEFAULT_SORT ? undefined : value, sortOrder: undefined }),
-  });
-  const sortDescending = computed({
-    get: () => (route.query.sortOrder ? route.query.sortOrder === String(SortOrder.Descending) : sortBy.value === 'occurrences'),
-    set: (value) => setListQuery({ sortOrder: value ? SortOrder.Descending : SortOrder.Ascending }),
-  });
-  const statuses = computed({
-    get: () => parseStringArray(route.query.status),
-    set: (value) => setListQuery({ status: value.join(',') || undefined }),
-  });
-  const jlptLevels = computed({
-    get: () => parseStringArray(route.query.jlpt),
-    set: (value) => setListQuery({ jlpt: value.join(',') || undefined }),
-  });
-
-  const listQuery = computed(() => ({
-    offset: offset.value,
-    limit: limit.value,
-    search: appliedSearch.value || undefined,
-    sortBy: sortBy.value === DEFAULT_SORT ? undefined : sortBy.value,
-    sortOrder: sortDescending.value ? SortOrder.Descending : SortOrder.Ascending,
-    status: kanjiDeckStatusQuery(statuses.value),
-    jlpt: kanjiDeckJlptQuery(jlptLevels.value),
-  }));
-  const isNarrowed = computed(() => !!(listQuery.value.search || listQuery.value.status || listQuery.value.jlpt));
-
-  function clearNarrowing() {
-    search.value = '';
-    setListQuery({ search: undefined, status: undefined, jlpt: undefined });
-  }
+  const { limit, search, sortBy, sortDescending, statuses, jlptLevels, jouyou, listQuery, isNarrowed, clearNarrowing } = useKanjiListQuery('deck');
 
   const decksReady = srsStore.studyDecks.length === 0 ? srsStore.fetchStudyDecks() : null;
   const pageRequest = useAsyncData<DeckKanjiPageDto>(`deck-kanji-${deckId}`, () => kanjiApi.getDeckKanji(deckId, listQuery.value), {
@@ -116,10 +52,6 @@
 
   const items = computed(() => page.value?.kanji ?? []);
   const loadingFirst = computed(() => !page.value && !error.value);
-
-  const gradeLabel = (item: DeckKanjiItemDto) => kanjiGradeLabel(item.grade);
-  const jlptLabel = (item: DeckKanjiItemDto) => jlptLevelLabel(item.jlptLevel);
-  const kankenLabel = (item: DeckKanjiItemDto) => kanjiScaleMembership(item.character, 'kanken');
 
   const showAddDialog = ref(false);
   const removing = ref(false);
@@ -202,7 +134,7 @@
         hide-advanced-filters
       >
         <template #filters>
-          <SrsKanjiDeckFilter v-model:statuses="statuses" v-model:jlpt-levels="jlptLevels" />
+          <SrsKanjiDeckFilter v-model:statuses="statuses" v-model:jlpt-levels="jlptLevels" v-model:jouyou="jouyou" />
         </template>
       </VocabularyFilters>
 
@@ -274,35 +206,7 @@
             class="shrink-0"
             @change="toggleSelect(item)"
           />
-          <span class="hidden w-10 shrink-0 text-right text-xs tabular-nums text-surface-400 sm:block">{{ item.position }}</span>
-          <NuxtLink
-            :to="kanjiPageLink(item.character)"
-            class="flex min-w-0 flex-1 items-center gap-3 rounded-lg no-underline! text-inherit hover:text-primary-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 transition-colors"
-          >
-            <span class="w-11 shrink-0 text-center text-3xl leading-none" v-bind="japaneseTextAttrs(item.character)">{{ item.character }}</span>
-            <span class="flex min-w-0 flex-1 flex-col gap-1">
-              <KanjiMeaningLine class="text-sm font-medium" :character="item.character" :meanings="item.meanings" empty-text="No meaning" />
-              <span class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <Tag v-if="gradeLabel(item)" severity="secondary" :value="gradeLabel(item)!" />
-                <Tag v-if="jlptLabel(item)" severity="info" :value="`JLPT ${jlptLabel(item)}`" />
-                <Tag v-if="kankenLabel(item)" severity="success" :value="kankenLabel(item)!" />
-                <span class="text-xs sm:hidden" :class="kanjiDeckStatusClass(item.status)">{{ kanjiDeckStatusLabel(item.status) }}</span>
-                <span v-if="kanjiDeckRowMeta(item)" class="text-xs tabular-nums text-surface-500 dark:text-surface-400 sm:hidden">
-                  {{ kanjiDeckRowMeta(item) }}
-                </span>
-              </span>
-            </span>
-            <span class="hidden shrink-0 items-baseline text-right text-sm sm:flex">
-              <span :class="kanjiDeckStatusClass(item.status)">{{ kanjiDeckStatusLabel(item.status) }}</span>
-              <span v-if="isMediaDeck" class="w-16 tabular-nums text-gray-500 dark:text-gray-300">
-                {{ item.occurrences != null ? `x${formatNumber(item.occurrences)}` : '' }}
-              </span>
-              <span v-if="isMediaDeck" class="px-1 text-gray-500 dark:text-gray-300" aria-hidden="true">|</span>
-              <span class="w-20 text-left tabular-nums text-gray-500 dark:text-gray-300" :class="{ 'ml-3': !isMediaDeck }">
-                {{ item.frequencyRank ? `Rank #${formatNumber(item.frequencyRank)}` : '' }}
-              </span>
-            </span>
-          </NuxtLink>
+          <KanjiDeckRowLink :item="item" :show-occurrences="isMediaDeck" />
           <KanjiSrsControl class="shrink-0" :character="item.character" :listed-state="item.state" @changed="refresh()" />
           <Tooltip v-if="isListDeck" content="Remove" placement="top">
             <Button

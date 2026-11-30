@@ -28,7 +28,7 @@
 
   type MediaEntry = Pick<KanjiSourceDeck, 'deckId'> & Partial<KanjiSourceDeck>;
 
-  const props = defineProps<{ editDeck?: StudyDeckDto; initialSource?: KanjiDeckSource }>();
+  const props = defineProps<{ editDeck?: StudyDeckDto; initialSource?: KanjiDeckSource; initialMedia?: MediaEntry }>();
   const emit = defineEmits<{ back: []; saved: [result: { deckId: number | null; isList: boolean }] }>();
 
   const srsStore = useSrsStore();
@@ -40,14 +40,18 @@
   const isEdit = computed(() => !!props.editDeck);
 
   function startingValues(): KanjiDeckFormValues {
-    return props.editDeck ? kanjiDeckValuesFromDeck(props.editDeck) : emptyKanjiDeckValues(props.initialSource ?? KanjiDeckSource.Jlpt);
+    return props.editDeck
+      ? kanjiDeckValuesFromDeck(props.editDeck)
+      : emptyKanjiDeckValues(props.initialSource ?? (props.initialMedia ? KanjiDeckSource.Media : KanjiDeckSource.Jlpt));
   }
 
   const storedMedia = new Map((props.editDeck?.kanjiSourceDecks ?? []).map((d) => [d.deckId, d]));
 
   const { mediaDeckIds: startingMediaDeckIds, ...startingForm } = startingValues();
   const form = reactive<Omit<KanjiDeckFormValues, 'mediaDeckIds'>>(startingForm);
-  const mediaDecks = ref<MediaEntry[]>(startingMediaDeckIds.map((deckId) => storedMedia.get(deckId) ?? { deckId }));
+  const mediaDecks = ref<MediaEntry[]>(
+    props.initialMedia && !props.editDeck ? [props.initialMedia] : startingMediaDeckIds.map((deckId) => storedMedia.get(deckId) ?? { deckId })
+  );
   const nameTouched = ref(isEdit.value);
   const orderChosen = ref(isEdit.value);
   const adding = ref(false);

@@ -2749,8 +2749,6 @@ export interface DeckKanjiItemDto {
   meanings: string[];
   grade: number | null;
   jlptLevel: number | null;
-  /** 1-based place in the deck's own order, whatever the sort. */
-  position: number;
   frequencyRank: number | null;
   /** Occurrences in the deck's media; null for every source but media. */
   occurrences: number | null;
@@ -2771,6 +2769,7 @@ export interface DeckKanjiQuery {
   status?: string;
   /** Comma-separated JLPT levels, 5 = N5. */
   jlpt?: string;
+  jouyou?: 'only' | 'exclude';
 }
 
 export interface DeckKanjiPageDto {
@@ -2779,6 +2778,12 @@ export interface DeckKanjiPageDto {
   deckTotal: number;
   offset: number;
   kanji: DeckKanjiItemDto[];
+}
+
+export interface MediaDeckKanjiDto {
+  deck: Deck;
+  parentDeck: Deck | null;
+  page: DeckKanjiPageDto;
 }
 
 export interface KanjiListDeckMembershipDto {

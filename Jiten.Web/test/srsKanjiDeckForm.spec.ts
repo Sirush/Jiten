@@ -296,8 +296,8 @@ describe('deck kanji list', () => {
       deckTotal: 9,
       offset: 0,
       kanji: [
-        { character: '日', meaning: 'day', grade: 1, jlptLevel: 5, position: 1, frequencyRank: 3, occurrences: null, status: 'new' as const, state: null },
-        { character: '月', meaning: 'month', grade: 1, jlptLevel: 5, position: 2, frequencyRank: 40, occurrences: null, status: 'young' as const, state: FsrsState.Review },
+        { character: '日', meaning: 'day', grade: 1, jlptLevel: 5, frequencyRank: 3, occurrences: null, status: 'new' as const, state: null },
+        { character: '月', meaning: 'month', grade: 1, jlptLevel: 5, frequencyRank: 40, occurrences: null, status: 'young' as const, state: FsrsState.Review },
       ],
     };
     const next = withoutDeckKanji(page, new Set(['日', '火']));

@@ -88,6 +88,7 @@
       if (props.editDeck.deckType === StudyDeckType.KanjiDynamic) return 'kanji';
       return 'filters';
     }
+    if (props.startAt) return 'kanji';
     if (props.preselectedDeck || props.preselectedGroup) return 'filters';
     if (props.preselectedFrequencyListId) return 'global';
     return 'type';
@@ -1217,6 +1218,7 @@
       :key="editDeck?.userStudyDeckId ?? 'new'"
       :edit-deck="editDeck"
       :initial-source="startAt === 'kanji-list' ? KanjiDeckSource.List : undefined"
+      :initial-media="startAt === 'kanji' ? preselectedDeck : undefined"
       @back="goBack"
       @saved="onKanjiSaved"
     />
