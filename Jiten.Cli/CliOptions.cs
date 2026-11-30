@@ -257,7 +257,7 @@ public class CliOptions
     [Option(longName: "deconjugate-test", Required = false, HelpText = "Show all deconjugation results for a word.")]
     public string? DeconjugateTest { get; set; }
 
-    [Option(longName: "flush-redis", Required = false, HelpText = "Flush the Redis cache (clears all cached parser results).")]
+    [Option(longName: "flush-redis", Required = false, HelpText = "Purge the dictionary and parser caches from Redis; other keys are kept.")]
     public bool FlushRedis { get; set; }
 
     [Option(longName: "warm-jmdict-cache", Required = false, HelpText = "Run the JMDict Redis prefill to completion (the API does this in the background; the CLI exits too early for it to finish on its own).")]
