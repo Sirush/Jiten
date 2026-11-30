@@ -298,7 +298,8 @@ public partial class StudyController
                                                     bool resolvedDecksOnly = false)
     {
         var scan = new KanjiGateScan(gates.Kanji!);
-        var seen = new HashSet<long>();
+        var walked = new HashSet<long>();
+        var scanned = new HashSet<long>();
         var missing = new List<long>();
         foreach (var studyDeck in sources.Decks)
         {
@@ -310,14 +311,14 @@ public partial class StudyController
             foreach (var word in candidates)
             {
                 var key = WordFormHelper.EncodeWordKey(word.WordId, word.ReadingIndex);
-                if (tracked.Has(key) || !seen.Add(key)) continue;
+                if (tracked.Has(key) || !walked.Add(key)) continue;
 
                 gates.MissingComponents(key, tracked, missing);
                 foreach (var component in missing)
-                    if (seen.Add(component))
+                    if (scanned.Add(component))
                         scan.Add(component);
 
-                scan.Add(key);
+                if (scanned.Add(key)) scan.Add(key);
                 if (scan.Missing >= stopAtMissing) return scan;
             }
         }
@@ -374,9 +375,10 @@ public partial class StudyController
     {
         var kanjiScan = gates.Kanji != null ? new KanjiGateScan(gates.Kanji) : null;
         var componentScan = gates.Components != null ? new ComponentGateScan(gates.Components, tracked) : null;
-        var seen = new HashSet<long>();
+        var heldWords = new HashSet<long>();
+        var kanjiLocked = new HashSet<long>();
+        var open = new HashSet<long>();
         var missing = new List<long>();
-        var openWords = 0;
         var openDeckIds = perDeck ? new List<int>() : null;
         var wordDecks = activeStudyDecks.Where(sd => sd.DeckType != StudyDeckType.KanjiDynamic).ToList();
         foreach (var decks in perDeck ? wordDecks.Select(d => new List<UserStudyDeck> { d }) : [wordDecks])
@@ -386,39 +388,41 @@ public partial class StudyController
             {
                 if (tracked.Has(key)) continue;
 
-                var first = seen.Add(key);
                 var held = gates.Components != null && gates.Components.Locks(key);
                 if (held)
                 {
-                    if (first) componentScan!.Add(key);
+                    if (heldWords.Add(key)) componentScan!.Add(key);
 
                     gates.MissingComponents(key, tracked, missing);
                     foreach (var component in missing)
                     {
-                        var componentOpen = gates.Kanji == null || !gates.Kanji.Locks(component);
-                        isOpen |= componentOpen;
-                        if (!seen.Add(component)) continue;
-
-                        if (componentOpen) openWords++;
-                        else kanjiScan!.Add(component);
+                        if (gates.Kanji != null && gates.Kanji.Locks(component))
+                        {
+                            if (kanjiLocked.Add(component)) kanjiScan!.Add(component);
+                        }
+                        else
+                        {
+                            isOpen = true;
+                            open.Add(component);
+                        }
                     }
                 }
 
                 if (gates.Kanji != null && gates.Kanji.Locks(key))
                 {
-                    if (first) kanjiScan!.Add(key);
+                    if (kanjiLocked.Add(key)) kanjiScan!.Add(key);
                 }
                 else if (!held)
                 {
                     isOpen = true;
-                    if (first) openWords++;
+                    open.Add(key);
                 }
             }
 
             if (isOpen) openDeckIds?.Add(decks[0].UserStudyDeckId);
         }
 
-        return new UnorderedGateScan(kanjiScan, componentScan, openWords, openDeckIds);
+        return new UnorderedGateScan(kanjiScan, componentScan, open.Count, openDeckIds);
     }
 
     /// <summary>Walks every deck in order only when more kanji are missing than the limit; with few left that walk would read each deck to its end.</summary>
