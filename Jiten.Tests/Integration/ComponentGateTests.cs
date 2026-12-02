@@ -32,6 +32,7 @@ public class ComponentGateTests(JitenWebApplicationFactory factory)
     private const int Shin = 7_700_004;
     private const int ShinZusho = 7_700_005;
     private const int KanaWord = 7_700_006;
+    private const int ToshokanKan = 7_700_000;
 
     private static readonly int[] DeckWords = [Toshokan, ShinZusho, KanaWord];
 
@@ -64,7 +65,7 @@ public class ComponentGateTests(JitenWebApplicationFactory factory)
             foreach (var (wordId, text, rank) in new[]
                      {
                          (Zusho, "図書", 100), (Kan, "館", 200), (Toshokan, "図書館", 500), (Shin, "辛", 90_000), (ShinZusho, "辛図書", 300),
-                         (KanaWord, "かな", 50)
+                         (KanaWord, "かな", 50), (ToshokanKan, "図書館館", 600)
                      })
             {
                 var kanji = text.Where(c => c >= 0x4E00).Select(c => c.ToString()).ToArray();
@@ -82,7 +83,8 @@ public class ComponentGateTests(JitenWebApplicationFactory factory)
 
             db.WordCompositions.AddRange(
                 Part(Toshokan, 0, Zusho, "図書"), Part(Toshokan, 1, Kan, "館"), Part(Toshokan, 2, KanaWord, "かな", grammatical: true),
-                Part(ShinZusho, 0, Shin, "辛"), Part(ShinZusho, 1, Zusho, "図書"), Part(ShinZusho, 2, KanaWord, "かな"));
+                Part(ShinZusho, 0, Shin, "辛"), Part(ShinZusho, 1, Zusho, "図書"), Part(ShinZusho, 2, KanaWord, "かな"),
+                Part(ToshokanKan, 0, Toshokan, "図書館"), Part(ToshokanKan, 1, Kan, "館"));
 
             await db.SaveChangesAsync();
         }
@@ -91,7 +93,7 @@ public class ComponentGateTests(JitenWebApplicationFactory factory)
         scope.ServiceProvider.GetRequiredService<IWordKanjiCache>().Invalidate();
         scope.ServiceProvider.GetRequiredService<IWordComponentCache>().Invalidate();
         scope.ServiceProvider.GetRequiredService<IWordFormSiblingCache>().Reload();
-        scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>().InvalidateAll(TestUsers.UserA);
+        scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>().Invalidate(TestUsers.UserA);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -409,6 +411,38 @@ public class ComponentGateTests(JitenWebApplicationFactory factory)
         components[0].GetProperty("wordCount").GetInt32().Should().Be(2);
         components[0].GetProperty("words").EnumerateArray().Select(w => w.GetString()).Should().Equal("図書館", "辛図書");
         components[1].GetProperty("state").GetString().Should().Be("learning");
+    }
+
+    [Theory]
+    [InlineData(ToshokanKan, Toshokan)]
+    [InlineData(Toshokan, ToshokanKan)]
+    public async Task DueSummary_CountsAHeldWordThatIsAlsoAComponentLikeTheList(int first, int second)
+    {
+        await SetSettings(ComponentGate.Young);
+        await AddWordDeck("Words", first, second);
+
+        var list = await Get("/api/srs/component-gate");
+        list.GetProperty("lockedWords").GetInt32().Should().Be(2);
+        list.GetProperty("totalComponents").GetInt32().Should().Be(3);
+
+        var summary = await Get("/api/srs/due-summary?mode=Words");
+        summary.GetProperty("componentLockedWords").GetInt32().Should().Be(2);
+        summary.GetProperty("lockedBehindWords").GetInt32().Should().Be(3);
+    }
+
+    [Theory]
+    [InlineData(ToshokanKan, Toshokan)]
+    [InlineData(Toshokan, ToshokanKan)]
+    public async Task BothGates_KanjiListCountsTheComponentsOfAHeldWordThatIsAlsoAComponent(int first, int second)
+    {
+        await SetSettings(ComponentGate.Young, KanjiGate.Young);
+        await AddWordDeck("Words", first, second);
+
+        var list = await Get("/api/srs/kanji-gate");
+        list.GetProperty("lockedWords").GetInt32().Should().Be(4);
+
+        var summary = await Get("/api/srs/due-summary?mode=Words");
+        summary.GetProperty("lockedWords").GetInt32().Should().Be(4);
     }
 
     [Fact]

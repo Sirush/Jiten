@@ -69,9 +69,12 @@ public interface IKanjiDeckResolver
 
     /// <summary>
     /// Kanji the deck still has to teach: those without a kanji card, whatever vocabulary the user knows them through.
-    /// A deck that includes components adds them per user: a known or tracked kanji brings none and is never added as one.
+    /// A deck that includes components adds them per user: a kanji with a card brings none and is never added as one.
     /// </summary>
-    Task<KanjiCandidates> ResolveKanjiCandidates(KanjiDeckSpec spec, IReadOnlySet<string> trackedKanji, IReadOnlySet<string> knownKanji);
+    Task<KanjiCandidates> ResolveKanjiCandidates(KanjiDeckSpec spec, IReadOnlySet<string> trackedKanji);
+
+    /// <summary>Every kanji of the deck with the components it teaches or taught: a kanji with a card keeps only its parts that have one too.</summary>
+    Task<KanjiCandidates> ResolveKanjiList(KanjiDeckSpec spec, IReadOnlySet<string> trackedKanji);
 
     /// <summary>Those of <paramref name="characters"/> with a meaning containing the text or, for Japanese text, an on or kun reading containing it as hiragana, okurigana dots ignored.</summary>
     /// <summary>Matches readings or meanings, and the keywords of <paramref name="userId"/> when one is given.</summary>
@@ -188,24 +191,38 @@ public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext
     public async Task<IReadOnlyDictionary<string, long>?> GetOccurrences(KanjiDeckSpec spec)
         => spec.Source == KanjiDeckSource.Media ? await MediaOccurrences(spec.MediaDeckIds) : null;
 
-    public async Task<KanjiCandidates> ResolveKanjiCandidates(KanjiDeckSpec spec, IReadOnlySet<string> trackedKanji,
-                                                              IReadOnlySet<string> knownKanji)
+    public async Task<KanjiCandidates> ResolveKanjiCandidates(KanjiDeckSpec spec, IReadOnlySet<string> trackedKanji)
     {
         var deckKanji = await GetDeckKanji(spec);
         if (!spec.IncludeComponents)
             return new KanjiCandidates(deckKanji.Where(k => !trackedKanji.Contains(k)).ToList(), new Dictionary<string, string>());
 
+        return await WithComponents(deckKanji, trackedKanji, keepTracked: false);
+    }
+
+    public async Task<KanjiCandidates> ResolveKanjiList(KanjiDeckSpec spec, IReadOnlySet<string> trackedKanji)
+    {
+        var deckKanji = await GetDeckKanji(spec);
+        if (!spec.IncludeComponents)
+            return new KanjiCandidates(deckKanji.ToList(), new Dictionary<string, string>());
+
+        return await WithComponents(deckKanji, trackedKanji, keepTracked: true);
+    }
+
+    private async Task<KanjiCandidates> WithComponents(IReadOnlyList<string> deckKanji, IReadOnlySet<string> trackedKanji, bool keepTracked)
+    {
         var catalog = await GetCatalog();
         var parts = await GetParts();
         var inDeck = deckKanji.ToHashSet(StringComparer.Ordinal);
         var placed = new HashSet<string>(StringComparer.Ordinal);
         var walkedThrough = new HashSet<string>(StringComparer.Ordinal);
+        var walkedThroughForTracked = new HashSet<string>(StringComparer.Ordinal);
         var kanji = new List<string>(deckKanji.Count);
         var componentOf = new Dictionary<string, string>(StringComparer.Ordinal);
 
         foreach (var character in deckKanji)
         {
-            if (!trackedKanji.Contains(character))
+            if (keepTracked || !trackedKanji.Contains(character))
                 Place(character, character);
         }
 
@@ -216,28 +233,31 @@ public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext
             if (!placed.Add(character))
                 return;
 
-            if (!knownKanji.Contains(character))
-                PlaceParts(character, neededBy);
+            PlaceParts(character, neededBy, trackedOnly: trackedKanji.Contains(character));
 
             kanji.Add(character);
             if (!inDeck.Contains(character))
                 componentOf[character] = neededBy;
         }
 
-        void PlaceParts(string character, string neededBy)
+        void PlaceParts(string character, string neededBy, bool trackedOnly)
         {
             if (!parts.TryGetValue(character, out var direct))
                 return;
 
             foreach (var part in direct)
             {
-                if (trackedKanji.Contains(part) || knownKanji.Contains(part))
+                var hasCard = trackedKanji.Contains(part);
+                if (hasCard && !keepTracked)
                     continue;
 
                 if (inDeck.Contains(part) || IsTaughtAsComponent(catalog[part]))
-                    Place(part, neededBy);
-                else if (walkedThrough.Add(part))
-                    PlaceParts(part, neededBy);
+                {
+                    if (hasCard || !trackedOnly)
+                        Place(part, neededBy);
+                }
+                else if ((trackedOnly ? walkedThroughForTracked : walkedThrough).Add(part))
+                    PlaceParts(part, neededBy, trackedOnly);
             }
         }
     }

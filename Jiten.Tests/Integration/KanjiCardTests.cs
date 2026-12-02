@@ -72,7 +72,7 @@ public class KanjiCardTests(JitenWebApplicationFactory factory)
 
         var knowledge = scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>();
         knowledge.InvalidateAnchorWords();
-        knowledge.InvalidateAll(TestUsers.UserA);
+        knowledge.Invalidate(TestUsers.UserA);
     }
 
     public Task DisposeAsync()

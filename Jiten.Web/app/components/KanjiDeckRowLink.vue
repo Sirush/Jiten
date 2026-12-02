@@ -30,6 +30,9 @@
         <Tag v-if="gradeLabel" severity="secondary" :value="gradeLabel" />
         <Tag v-if="jlptLabel" severity="info" :value="`JLPT ${jlptLabel}`" />
         <Tag v-if="kankenLabel" severity="success" :value="kankenLabel" />
+        <span v-if="item.componentOf" class="text-xs text-surface-500 dark:text-surface-400">
+          Part of <span v-bind="japaneseTextAttrs(item.componentOf)">{{ item.componentOf }}</span>
+        </span>
         <span v-if="!hideStatus" class="text-xs sm:hidden" :class="kanjiDeckStatusClass(item.status)">{{ kanjiDeckStatusLabel(item.status) }}</span>
         <span v-if="rowMeta" class="text-xs tabular-nums text-surface-500 dark:text-surface-400 sm:hidden">
           {{ rowMeta }}

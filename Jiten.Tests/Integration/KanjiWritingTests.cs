@@ -34,7 +34,7 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
         scope.ServiceProvider.GetRequiredService<IKanjiConfusableService>().Invalidate();
         var knowledge = scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>();
         knowledge.InvalidateAnchorWords();
-        knowledge.InvalidateAll(TestUsers.UserA);
+        knowledge.Invalidate(TestUsers.UserA);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -255,14 +255,14 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
             userDb.UserKanjiGrids.Add(new UserKanjiGrid
                                       {
                                           UserId = TestUsers.UserA,
-                                          KanjiScores = new Dictionary<string, KanjiScoreEntry>
-                                                        {
-                                                            ["森"] = new() { Score = 0.9, WordCount = 3 }, ["林"] = new() { Score = 0.8, WordCount = 3 },
-                                                            ["桜"] = new() { Score = 0.9, WordCount = 3 }, ["杉"] = new() { Score = 0.1, WordCount = 1 }
-                                                        },
+                                          KanjiScores = new Dictionary<string, KanjiScoreEntry> { ["杉"] = new() { Score = 0.9, WordCount = 3 } },
                                           LastComputedAt = DateTimeOffset.UtcNow
                                       });
+            FsrsCard Card(string character, FsrsState state)
+                => FsrsCard.ForKanji(TestUsers.UserA, character, state, due: DateTime.UtcNow.AddDays(3), lastReview: DateTime.UtcNow.AddDays(-1));
+            userDb.FsrsCards.AddRange(Card("森", FsrsState.Review), Card("林", FsrsState.Mastered), Card("桜", FsrsState.Review));
             await userDb.SaveChangesAsync();
+            scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>().Invalidate(TestUsers.UserA);
         }
 
         (await _client.GetAsync("/api/kanji/writing/known")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
@@ -270,7 +270,7 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
         var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/kanji/writing/known").WithUser(TestUsers.UserA));
         var known = await response.Content.ReadFromJsonAsync<List<string>>();
 
-        known.Should().Equal("林", "森");
+        known.Should().Equal(["林", "森"], "桜 has no stroke data and 杉 is only known through the grid");
     }
 
     private static ExampleSentence Sentence(int deckId, string text, int wordId, string surface)

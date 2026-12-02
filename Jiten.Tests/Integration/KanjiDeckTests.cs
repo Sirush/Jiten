@@ -89,8 +89,8 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
         (scope.ServiceProvider.GetRequiredService<IMemoryCache>() as MemoryCache)?.Compact(1.0);
         var knowledge = scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>();
         knowledge.InvalidateAnchorWords();
-        knowledge.InvalidateAll(TestUsers.UserA);
-        knowledge.InvalidateAll(TestUsers.UserB);
+        knowledge.Invalidate(TestUsers.UserA);
+        knowledge.Invalidate(TestUsers.UserB);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -212,6 +212,7 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
         await userDb.SaveChangesAsync();
         userDb.FsrsReviewLogs.Add(new FsrsReviewLog(card.CardId, FsrsRating.Good, DateTime.UtcNow.AddDays(-1)) { State = FsrsState.Learning });
         await userDb.SaveChangesAsync();
+        scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>().Invalidate(TestUsers.UserA);
     }
 
     private async Task SeedWordCard(int wordId, DateTime due)
@@ -237,7 +238,7 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
                                       LastComputedAt = DateTimeOffset.UtcNow
                                   });
         await userDb.SaveChangesAsync();
-        scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>().InvalidateAll(TestUsers.UserA);
+        scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>().Invalidate(TestUsers.UserA);
     }
 
     [Fact]
@@ -1085,7 +1086,7 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
         deck.GetProperty("totalWords").GetInt32().Should().Be(1, "the deck total stays the chosen kanji");
         deck.GetProperty("kanjiComponentCount").GetInt32().Should().Be(2);
         deck.GetProperty("unseenCount").GetInt32().Should().Be(3);
-        (await Get($"/api/srs/study-decks/{id}/kanji")).GetProperty("total").GetInt32().Should().Be(1);
+        (await Get($"/api/srs/study-decks/{id}/kanji")).GetProperty("total").GetInt32().Should().Be(3, "the list shows the components too");
     }
 
     [Fact]
@@ -1112,11 +1113,11 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task IncludeComponents_SkipsPartsTheUserKnowsOrStudies()
+    public async Task IncludeComponents_SkipsPartsWithAKanjiCard()
     {
         await SetSettings();
         await SeedKanjiCard(San, FsrsState.Blacklisted);
-        await MarkKnownThroughTheGrid(Ni);
+        await SeedKanjiCard(Ni, FsrsState.Review);
         var id = await AddListDeck(includeComponents: true, Go);
 
         NewKanji((await Batch("Kanji")).Kanji).Should().Equal(Go);
@@ -1126,13 +1127,34 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task IncludeComponents_AddsNothingForADeckKanjiKnownThroughVocabulary()
+    public async Task IncludeComponents_IgnoresKanjiKnownThroughVocabulary()
     {
         await SetSettings();
-        await MarkKnownThroughTheGrid(Go);
+        await MarkKnownThroughTheGrid(Ni);
         await AddListDeck(includeComponents: true, Go);
 
-        NewKanji((await Batch("Kanji")).Kanji).Should().Equal(Go);
+        NewKanji((await Batch("Kanji")).Kanji).Should().Equal([Ni, San, Go], "a grid score is not SRS knowledge");
+    }
+
+    [Fact]
+    public async Task KanjiList_ShowsTheComponentsBeforeTheKanjiTheyBelongTo()
+    {
+        await SetSettings();
+        var id = await AddListDeck(includeComponents: true, Go);
+
+        async Task<List<(string? Character, string? ComponentOf)>> Listed()
+            => (await Get($"/api/srs/study-decks/{id}/kanji")).GetProperty("kanji").EnumerateArray()
+               .Select(k => (k.GetProperty("character").GetString(),
+                             k.TryGetProperty("componentOf", out var of) && of.ValueKind == JsonValueKind.String ? of.GetString() : null))
+               .ToList();
+
+        (await Listed()).Should().Equal((Ni, Go), (San, Go), (Go, null));
+
+        await SeedKanjiCard(San, FsrsState.Review);
+        (await Listed()).Should().Equal([(Ni, Go), (San, Go), (Go, null)], "a studied component stays listed");
+
+        await SeedKanjiCard(Go, FsrsState.Review);
+        (await Listed()).Should().Equal([(San, Go), (Go, null)], "a kanji with a card no longer brings the parts that have none");
     }
 
     [Fact]

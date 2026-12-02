@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Jiten.Api.Enums;
 using Jiten.Api.Helpers;
 using Jiten.Core;
@@ -12,9 +13,9 @@ namespace Jiten.Api.Services;
 public sealed record KanjiDeckListQuery(int Offset, int Limit, string? Search, string SortBy, SortOrder SortOrder, string? Status, string? Jlpt,
                                         KanjiJouyouFilter? Jouyou);
 
-/// <summary>Occurrences is null for every source but media; State is null without a card.</summary>
+/// <summary>Occurrences is null for every source but media; State is null without a card; ComponentOf is the deck kanji a component was added for.</summary>
 public sealed record KanjiDeckListItem(string Character, IReadOnlyList<string> Meanings, short? Grade, short? JlptLevel,
-                                       int? FrequencyRank, long? Occurrences, string Status, int? State);
+                                       int? FrequencyRank, long? Occurrences, string Status, int? State, string? ComponentOf = null);
 
 /// <summary>Total counts the kanji matching the search and filters, DeckTotal the whole deck.</summary>
 public sealed record KanjiDeckListPage(int Total, int DeckTotal, int Offset, List<KanjiDeckListItem> Kanji);
@@ -25,7 +26,8 @@ public interface IKanjiDeckListService
     Task<KanjiDeckListPage> GetPage(KanjiDeckSpec spec, string? userId, KanjiDeckListQuery query);
 }
 
-public class KanjiDeckListService(UserDbContext userContext, IKanjiDeckResolver kanjiDeckResolver) : IKanjiDeckListService
+public class KanjiDeckListService(UserDbContext userContext, IKanjiDeckResolver kanjiDeckResolver, IKanjiKnowledgeService kanjiKnowledge)
+    : IKanjiDeckListService
 {
     private const int MaxPageSize = 1000;
 
@@ -35,7 +37,9 @@ public class KanjiDeckListService(UserDbContext userContext, IKanjiDeckResolver 
     {
         var offset = Math.Max(0, query.Offset);
         var limit = Math.Clamp(query.Limit, 1, MaxPageSize);
-        var deckKanji = await kanjiDeckResolver.GetDeckKanji(spec);
+        IReadOnlySet<string> tracked = spec.IncludeComponents && userId != null ? await kanjiKnowledge.GetTrackedKanji(userId) : FrozenSet<string>.Empty;
+        var listed = await kanjiDeckResolver.ResolveKanjiList(spec, tracked);
+        var deckKanji = listed.Kanji;
         var occurrences = await kanjiDeckResolver.GetOccurrences(spec);
         var details = await kanjiDeckResolver.Describe(deckKanji);
 
@@ -106,7 +110,8 @@ public class KanjiDeckListService(UserDbContext userContext, IKanjiDeckResolver 
             var hasCard = cardStates.TryGetValue(c, out var card);
             return new KanjiDeckListItem(c, detail?.RowMeanings ?? [], detail?.Grade, detail?.JlptLevel, detail?.FrequencyRank,
                                          occurrences != null && occurrences.TryGetValue(c, out var count) ? count : null,
-                                         hasCard ? card.Status : NewStatus, hasCard ? (int)card.State : null);
+                                         hasCard ? card.Status : NewStatus, hasCard ? (int)card.State : null,
+                                         listed.ComponentOf.GetValueOrDefault(c));
         }).ToList();
         return new KanjiDeckListPage(sorted.Count, deckKanji.Count, offset, kanji);
     }

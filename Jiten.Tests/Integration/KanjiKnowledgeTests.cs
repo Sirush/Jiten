@@ -23,8 +23,8 @@ public class KanjiKnowledgeTests(JitenWebApplicationFactory factory)
         await userDb.UserKanjiGrids.ExecuteDeleteAsync();
         var service = scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>();
         service.InvalidateAnchorWords();
-        service.InvalidateAll(TestUsers.UserA);
-        service.InvalidateAll(TestUsers.UserB);
+        service.Invalidate(TestUsers.UserA);
+        service.Invalidate(TestUsers.UserB);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -33,6 +33,14 @@ public class KanjiKnowledgeTests(JitenWebApplicationFactory factory)
     {
         using var scope = factory.Services.CreateScope();
         return await scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>().GetKnownKanji(userId);
+    }
+
+    private async Task SeedKanjiCard(string userId, string character, FsrsState state)
+    {
+        using var scope = factory.Services.CreateScope();
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        userDb.FsrsCards.Add(FsrsCard.ForKanji(userId, character, state, due: DateTime.UtcNow.AddDays(3), lastReview: DateTime.UtcNow.AddDays(-1)));
+        await userDb.SaveChangesAsync();
     }
 
     private async Task SeedAnchors(params (string Kanji, int WordId, byte ReadingIndex)[] anchors)
@@ -77,15 +85,22 @@ public class KanjiKnowledgeTests(JitenWebApplicationFactory factory)
         await SeedCard(TestUsers.UserA, 103, 0, FsrsState.Mastered);
         await SeedCard(TestUsers.UserA, 104, 0, FsrsState.Blacklisted);
 
-        (await Known(TestUsers.UserA)).Should().BeEmpty("word cards count through the grid score only");
+        (await Known(TestUsers.UserA)).Should().BeEmpty("a word card is not a kanji card");
     }
 
     [Fact]
-    public async Task GridScoreAtTheThresholdCounts()
+    public async Task OnlyKanjiCardsInReviewOrMasteredCount_AndNeverTheGrid()
     {
-        await SeedGrid(TestUsers.UserA, ("語", KanjiKnowledgeService.DefaultKnownGridScore), ("漢", 0.49), ("字", 0.95));
+        await SeedGrid(TestUsers.UserA, ("時", 0.95));
+        await SeedKanjiCard(TestUsers.UserA, "語", FsrsState.Review);
+        await SeedKanjiCard(TestUsers.UserA, "漢", FsrsState.Mastered);
+        await SeedKanjiCard(TestUsers.UserA, "字", FsrsState.Learning);
+        await SeedKanjiCard(TestUsers.UserB, "他", FsrsState.Review);
 
-        (await Known(TestUsers.UserA)).Should().BeEquivalentTo(["語", "字"]);
+        (await Known(TestUsers.UserA)).Should().BeEquivalentTo(["語", "漢"]);
+        using var scope = factory.Services.CreateScope();
+        (await scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>().GetTrackedKanji(TestUsers.UserA))
+            .Should().BeEquivalentTo(["語", "漢", "字"]);
     }
 
     [Fact]
@@ -93,37 +108,11 @@ public class KanjiKnowledgeTests(JitenWebApplicationFactory factory)
     {
         (await Known(TestUsers.UserA)).Should().BeEmpty();
 
-        await SeedGrid(TestUsers.UserA, ("時", 0.9));
+        await SeedKanjiCard(TestUsers.UserA, "時", FsrsState.Review);
         (await Known(TestUsers.UserA)).Should().BeEmpty();
 
         using (var scope = factory.Services.CreateScope())
-            scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>().InvalidateAll(TestUsers.UserA);
-        (await Known(TestUsers.UserA)).Should().BeEquivalentTo(["時"]);
-    }
-
-    [Fact]
-    public async Task Invalidate_RefreshesTheKanjiCards_AndKeepsTheVocabularyPartUntilInvalidateAll()
-    {
-        (await Known(TestUsers.UserA)).Should().BeEmpty();
-
-        await SeedGrid(TestUsers.UserA, ("時", 0.9));
-        using (var scope = factory.Services.CreateScope())
-        {
-            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-            userDb.FsrsCards.AddRange(FsrsCard.ForKanji(TestUsers.UserA, "語", FsrsState.Review, due: DateTime.UtcNow.AddDays(3),
-                                                        lastReview: DateTime.UtcNow.AddDays(-1)),
-                                      FsrsCard.ForKanji(TestUsers.UserA, "字", FsrsState.Learning, due: DateTime.UtcNow));
-            await userDb.SaveChangesAsync();
             scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>().Invalidate(TestUsers.UserA);
-        }
-
-        (await Known(TestUsers.UserA)).Should().BeEquivalentTo(["語"], "a kanji card change leaves the grid part cached");
-        using (var scope = factory.Services.CreateScope())
-            (await scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>().GetTrackedKanji(TestUsers.UserA))
-                .Should().BeEquivalentTo(["語", "字"]);
-
-        using (var scope = factory.Services.CreateScope())
-            scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>().InvalidateAll(TestUsers.UserA);
-        (await Known(TestUsers.UserA)).Should().BeEquivalentTo(["時", "語"]);
+        (await Known(TestUsers.UserA)).Should().BeEquivalentTo(["時"]);
     }
 }

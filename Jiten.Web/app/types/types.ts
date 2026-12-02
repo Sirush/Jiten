@@ -2755,6 +2755,8 @@ export interface DeckKanjiItemDto {
   status: KanjiDeckStatus;
   /** The user's kanji card state; null without a card. */
   state: FsrsState | null;
+  /** The deck kanji this one was added for as a component. */
+  componentOf?: string | null;
 }
 
 export type KanjiDeckStatus = 'new' | 'learning' | 'young' | 'mature' | 'mastered' | 'suspended' | 'blacklisted';

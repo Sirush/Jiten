@@ -108,7 +108,7 @@ export function useKanjiPracticeSet() {
   const emptySourceMessage = () => {
     switch (setup.value.source) {
       case 'known':
-        return 'No known kanji yet. Kanji appear here once the words that use them are learned.';
+        return 'No known kanji yet. Kanji appear here once their kanji cards reach review.';
       case 'words':
         return 'No learned words with kanji yet. Words appear here once they are learned.';
       case 'deck':

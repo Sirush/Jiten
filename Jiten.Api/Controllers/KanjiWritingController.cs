@@ -117,7 +117,7 @@ public class KanjiWritingController(
     [HttpGet("known")]
     [Authorize]
     [SwaggerOperation(Summary = "Get the kanji the current user knows",
-                      Description = "Returns the kanji the user knows through an anchor word, through known vocabulary or through a kanji card in review, limited to those with KanjiVG data, in learning order.")]
+                      Description = "Returns the kanji whose kanji card is in review or mastered, limited to those with KanjiVG data, in learning order.")]
     [ProducesResponseType(typeof(List<string>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IResult> GetKnownKanji()

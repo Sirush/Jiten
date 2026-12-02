@@ -83,7 +83,7 @@ public class KanjiGateTests(JitenWebApplicationFactory factory)
         (scope.ServiceProvider.GetRequiredService<IMemoryCache>() as MemoryCache)?.Compact(1.0);
         scope.ServiceProvider.GetRequiredService<IWordKanjiCache>().Invalidate();
         scope.ServiceProvider.GetRequiredService<IWordFormSiblingCache>().Reload();
-        scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>().InvalidateAll(TestUsers.UserA);
+        scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>().Invalidate(TestUsers.UserA);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;

@@ -49,7 +49,7 @@ public class KanjiCardManagementTests(JitenWebApplicationFactory factory)
             await db.SaveChangesAsync();
         }
 
-        scope.ServiceProvider.GetRequiredService<Jiten.Api.Services.IKanjiKnowledgeService>().InvalidateAll(TestUsers.UserA);
+        scope.ServiceProvider.GetRequiredService<Jiten.Api.Services.IKanjiKnowledgeService>().Invalidate(TestUsers.UserA);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;

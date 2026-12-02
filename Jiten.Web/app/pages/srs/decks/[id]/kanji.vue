@@ -85,7 +85,8 @@
     removing.value = true;
     try {
       const { removed } = await kanjiApi.removeDeckKanjiBatch(deckId, characters);
-      dropFromPage(characters);
+      if (kanjiDeck.value?.kanjiIncludeComponents) await refresh();
+      else dropFromPage(characters);
       toast.add({ severity: 'info', summary: removed === 1 ? 'Kanji removed' : `${removed} kanji removed`, life: 2500 });
     } catch (e) {
       toast.add({ severity: 'error', summary: 'Could not remove the kanji', detail: apiErrorMessage(e, ''), life: 4000 });
@@ -99,9 +100,11 @@
     status: item.state === null ? 'none' : bulkStatusFromFsrsState(item.state),
   });
 
+  const removableSelection = computed(() => selectedItems.value.filter((k) => !k.componentOf).map((k) => k.character));
+
   const extraBulkActions = computed<BulkActionDef[]>(() =>
-    isListDeck.value
-      ? [{ label: 'Remove from deck', icon: 'pi pi-minus-circle', severity: 'danger', run: () => confirmRemove(selectedItems.value.map((k) => k.character)) }]
+    isListDeck.value && removableSelection.value.length > 0
+      ? [{ label: 'Remove from deck', icon: 'pi pi-minus-circle', severity: 'danger', run: () => confirmRemove(removableSelection.value) }]
       : []
   );
 
@@ -208,7 +211,7 @@
           />
           <KanjiDeckRowLink :item="item" :show-occurrences="isMediaDeck" />
           <KanjiSrsControl class="shrink-0" :character="item.character" :listed-state="item.state" @changed="refresh()" />
-          <Tooltip v-if="isListDeck" content="Remove" placement="top">
+          <Tooltip v-if="isListDeck && !item.componentOf" content="Remove" placement="top">
             <Button
               icon="pi pi-trash"
               severity="danger"
