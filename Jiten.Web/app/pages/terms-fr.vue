@@ -13,6 +13,7 @@
       <NuxtLink to="/mentions-legales">Mentions légales</NuxtLink>.
     </p>
     <p class="mb-1 text-center text-gray-600 dark:text-gray-400"><b>Version :</b> {{ doc.version }} — <b>Entrée en vigueur :</b> {{ doc.effectiveDateFr }}</p>
+    <p class="mb-1 text-center text-gray-600 dark:text-gray-400"><b>Dernière mise à jour :</b> {{ doc.lastUpdatedFr }}, précision de l'article 6.1</p>
     <p class="mb-8 text-center italic text-gray-500 dark:text-gray-400">
       <NuxtLink to="/terms">English version available here</NuxtLink>. Pour les consommateurs résidant en France, la version française prévaut.
     </p>
@@ -142,7 +143,8 @@
       <p>
         <b>6.1</b> Les Données Dérivées publiées par Jiten, notamment les decks d'étude, listes de vocabulaire et listes de fréquence, sont mises à disposition
         sous licence <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.fr" target="_blank" rel="noopener">CC BY-SA 4.0</a>. Dans les limites de cette
-        licence, <b>l'usage commercial est autorisé</b>, sous réserve d'attribution et de partage dans les mêmes conditions. Rien dans les présentes CGU ne
+        licence, <b>l'usage commercial est autorisé</b>, sous réserve d'attribution et de partage dans les mêmes conditions. La licence ne s'étend pas aux phrases d'exemple ni aux autres
+        expressions de tiers figurant dans ces données, qui relèvent de l'article 7. Rien dans les présentes CGU ne
         restreint ce que vous pouvez faire de données obtenues licitement au titre de cette licence.
       </p>
       <p>
@@ -329,7 +331,8 @@
 
     <section class="mb-10">
       <h2 class="section-title">13. Modification des CGU</h2>
-      <p><b>13.1</b> Nous pouvons modifier les présentes CGU. La version et la date figurant en tête du présent document identifient la version en vigueur.</p>
+      <p><b>13.1</b> Nous pouvons modifier les présentes CGU. La version et la date figurant en tête du présent document identifient la version en vigueur. La
+        date de mise à jour, lorsqu'elle figure, indique les précisions non substantielles apportées en application de l'article 13.4.</p>
       <p>
         <b>13.2</b> Pour les modifications affectant substantiellement vos droits ou obligations, nous vous en informerons par courriel ou par un avis visible
         dans le produit au moins trente (30) jours avant leur entrée en vigueur, sauf délai plus court imposé par la loi ou justifié par un risque de sécurité

@@ -13,6 +13,7 @@
       <NuxtLink to="/mentions-legales">Legal notice</NuxtLink>.
     </p>
     <p class="mb-1 text-center text-gray-600 dark:text-gray-400"><b>Version:</b> {{ doc.version }} — <b>Effective:</b> {{ doc.effectiveDate }}</p>
+    <p class="mb-1 text-center text-gray-600 dark:text-gray-400"><b>Last updated:</b> {{ doc.lastUpdated }}, clarification of article 6.1</p>
     <p class="mb-8 text-center italic text-gray-500 dark:text-gray-400">
       <NuxtLink to="/terms-fr">Version française disponible ici</NuxtLink>. For consumers resident in France, the French version prevails.
     </p>
@@ -129,8 +130,9 @@
       <p>
         <b>6.1</b> Derived Data published by Jiten, including study decks, vocabulary lists and frequency lists, is licensed under
         <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. Within that licence,
-        <b>commercial use is permitted</b>, subject to attribution and share-alike. Nothing in these Terms restricts what you may do with data you have lawfully
-        obtained under that licence.
+        <b>commercial use is permitted</b>, subject to attribution and share-alike. The licence does not extend to example sentences or other third-party
+        expression included in that data, which article 7 governs. Nothing in these Terms restricts what you may do with data you have lawfully obtained under
+        that licence.
       </p>
       <p>
         <b>6.2</b> The restrictions in article 5 apply to <i>access to the Service</i>, not to <i>use of licensed data</i>. You may use a downloaded deck in a
@@ -296,7 +298,8 @@
 
     <section class="mb-10">
       <h2 class="section-title">13. Changes to these Terms</h2>
-      <p><b>13.1</b> We may amend these Terms. The version and date at the head of this document identify the current version.</p>
+      <p><b>13.1</b> We may amend these Terms. The version and date at the head of this document identify the current version. The
+        update date, where shown, records non-material clarifications made under article 13.4.</p>
       <p>
         <b>13.2</b> For changes that materially affect your rights or obligations, we will give notice by email or by a prominent in-product notice at least
         thirty (30) days before the change takes effect, except where a shorter period is required by law or to address a security or legal risk.
