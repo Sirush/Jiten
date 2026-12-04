@@ -2,6 +2,7 @@ import { formatNumber } from '~/utils/formatNumber';
 import { formatDateOmitCurrentYear } from '~/utils/dateFormat';
 
 export type FsrsParametersSource = 'default' | 'optimised' | 'auto' | 'edited' | 'legacy';
+export type FsrsAutoOptimiseOutcome = 'none' | 'accepted' | 'noGain' | 'hardAsFail' | 'notEnoughData' | 'conflict' | 'failed';
 
 const reviewsText = (count: number) => `${formatNumber(count)} ${count === 1 ? 'review' : 'reviews'}`;
 
@@ -19,6 +20,20 @@ export function fsrsProvenanceLine(source: FsrsParametersSource, fittedAtUtc: st
   const on = fittedAtUtc ? ` on ${formatDateOmitCurrentYear(fittedAtUtc, now)}` : '';
   const from = fittedReviewCount > 0 ? ` from ${reviewsText(fittedReviewCount)}` : '';
   return `${text.line}${on}${from}`;
+}
+
+const CHECK_RESULT_TEXT: Partial<Record<FsrsAutoOptimiseOutcome, string>> = {
+  noGain: 'The current parameters still fit best.',
+  hardAsFail: 'Not updated because Hard is used in place of Again.',
+  notEnoughData: 'Not enough review history to update yet.',
+  failed: 'The update failed and will run again later.',
+};
+
+/** What the last automatic check found when it left the parameters alone; null when it updated them or has not run since the last change. */
+export function fsrsLastCheckLine(outcome: FsrsAutoOptimiseOutcome, checkedAtUtc: string | null, now: Date = new Date()): string | null {
+  const result = CHECK_RESULT_TEXT[outcome];
+  if (!result || !checkedAtUtc) return null;
+  return `Checked on ${formatDateOmitCurrentYear(checkedAtUtc, now)}. ${result}`;
 }
 
 export function fsrsSourceLabel(source: FsrsParametersSource): string {

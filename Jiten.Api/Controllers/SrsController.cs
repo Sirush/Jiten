@@ -1214,6 +1214,8 @@ public partial class SrsController(
             FittedAtUtc = settings?.ParametersFittedAtUtc,
             FittedReviewCount = settings?.ParametersFittedReviewCount ?? 0,
             AutoOptimise = settings?.AutoOptimise ?? true,
+            AutoOptimiseCheckedAtUtc = settings?.AutoOptimiseAttemptedAtUtc,
+            AutoOptimiseOutcome = settings?.AutoOptimiseLastOutcome ?? FsrsAutoOptimiseOutcome.None,
             UndoHistoryId = FsrsParameterProvenance.UndoTarget(rows)?.Id
         };
     }

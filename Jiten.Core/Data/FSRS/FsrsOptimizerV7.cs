@@ -10,6 +10,9 @@ public class FsrsOptimizerV7Config
     /// <summary>Interval-growth and short-interval penalties</summary>
     public bool SchedulePenalties { get; init; } = true;
 
+    /// <summary>Also trains from initial stabilities fitted to first long-term recall, and keeps that fit when it scores lower.</summary>
+    public bool InitialStabilitySearch { get; init; } = true;
+
     public int Seed { get; init; } = 2023;
     public Action<int, int>? Progress { get; init; }
 }
@@ -52,18 +55,41 @@ public static class FsrsOptimizerV7
 
     private sealed record Card(FsrsTrainingReview[] Reviews, double[] Weights, int TargetCount);
 
+    /// <summary>Trains from the defaults as fsrs-rs v7.0.0 does, then from searched initial stabilities, which that training cannot reach when they sit far from the defaults.</summary>
     public static FsrsOptimizationResult Optimize(List<FsrsTrainingItem> items, FsrsOptimizerV7Config? config = null)
     {
         config ??= new FsrsOptimizerV7Config();
         var cards = BuildWeightedCards(items);
         var targetCount = cards.Sum(c => c.TargetCount);
-        var parameters = (double[])FsrsConstants.DefaultParametersV7.Clone();
+        var defaults = (double[])FsrsConstants.DefaultParametersV7.Clone();
 
         if (targetCount < MinTargetsForTraining || cards.All(HasOnlyFirstLongTermTargets))
-            return new FsrsOptimizationResult(parameters, ComputeLoss(cards, parameters), targetCount, 0);
+            return new FsrsOptimizationResult(defaults, ComputeLoss(cards, defaults), targetCount, 0);
 
-        var initial = (double[])parameters.Clone();
         var batches = BuildBatches(cards, config.BatchSize);
+        var searched = config.InitialStabilitySearch ? SearchInitialStabilities(cards) : null;
+        var passes = searched == null ? 1 : 2;
+
+        var best = Train(cards, batches, defaults, targetCount, config, pass: 0, passes);
+        var bestLoss = ComputeLoss(cards, best);
+        if (searched != null)
+        {
+            var start = (double[])FsrsConstants.DefaultParametersV7.Clone();
+            Array.Copy(searched, start, 4);
+            var candidate = Train(cards, batches, start, targetCount, config, pass: 1, passes);
+            var candidateLoss = ComputeLoss(cards, candidate);
+            if (candidateLoss < bestLoss)
+                (best, bestLoss) = (candidate, candidateLoss);
+        }
+
+        return new FsrsOptimizationResult(best, bestLoss, targetCount, config.Epochs);
+    }
+
+    /// <summary>L2 pulls toward <paramref name="start"/>, so searched initial stabilities are not dragged back to the defaults.</summary>
+    private static double[] Train(List<Card> cards, List<List<Card>> batches, double[] start, int targetCount, FsrsOptimizerV7Config config, int pass, int passes)
+    {
+        var parameters = (double[])start.Clone();
+        var initial = (double[])start.Clone();
         var totalIterations = batches.Count * config.Epochs;
         var m = new double[P];
         var v = new double[P];
@@ -98,12 +124,12 @@ public static class FsrsOptimizerV7
                 step++;
                 AdamStep(parameters, gradients, m, v, step, lr);
                 FsrsHelperV7.ClampParameters(parameters);
-                config.Progress?.Invoke(step, batches.Count * config.Epochs);
+                config.Progress?.Invoke(pass * totalIterations + step, passes * totalIterations);
             }
         }
 
         SmoothInitialStabilities(parameters);
-        return new FsrsOptimizationResult(parameters, ComputeLoss(cards, parameters), targetCount, config.Epochs);
+        return parameters;
     }
 
     /// <summary>Recency-weighted mean log loss with the weighting <see cref="Optimize"/> uses, so two parameter sets compare like for like.</summary>
@@ -501,6 +527,157 @@ public static class FsrsOptimizerV7
             v[i] = AdamBeta2 * v[i] + (1 - AdamBeta2) * gradients[i] * gradients[i];
             parameters[i] -= lr * (m[i] / mCorrection) / (Math.Sqrt(v[i] / vCorrection) + AdamEpsilon);
         }
+    }
+
+    private static readonly double[] InitialStabilityLogAnchors = [-8.09, -3.83, -2.5, -1.0];
+
+    /// <summary>Fits w0..w3 to each card's first long-term recall, grouped by first rating and whole-day gap; null when no card has a long-term review.</summary>
+    private static double[]? SearchInitialStabilities(List<Card> cards)
+    {
+        var labels = 0.0;
+        var labelCount = 0;
+        var groups = new Dictionary<int, Dictionary<double, (int Recalled, int Total)>>();
+
+        foreach (var card in cards)
+        {
+            var longTerm = 0;
+            FsrsTrainingReview? firstLongTerm = null;
+            for (var i = 1; i < card.Reviews.Length; i++)
+            {
+                var review = card.Reviews[i];
+                labels += review.Rating > 1 ? 1 : 0;
+                labelCount++;
+                if (review.DeltaT >= 1.0)
+                {
+                    longTerm++;
+                    firstLongTerm ??= review;
+                }
+
+                if (longTerm != 1)
+                    continue;
+
+                var rating = card.Reviews[0].Rating;
+                var bucket = Math.Floor(Math.Max(firstLongTerm!.DeltaT, 1.0));
+                if (!groups.TryGetValue(rating, out var byBucket))
+                    groups[rating] = byBucket = new Dictionary<double, (int, int)>();
+                var (recalled, total) = byBucket.GetValueOrDefault(bucket);
+                byBucket[bucket] = (recalled + (firstLongTerm.Rating > 1 ? 1 : 0), total + 1);
+            }
+        }
+
+        var averageRecall = labelCount > 0 ? labels / labelCount : 0;
+        var stabilities = new double?[4];
+        var counts = new int[4];
+        foreach (var (rating, byBucket) in groups)
+        {
+            var data = byBucket.OrderBy(kv => kv.Key)
+                               .Select(kv => (DeltaT: kv.Key, Recall: (kv.Value.Recalled + averageRecall) / (kv.Value.Total + 1.0), Count: (double)kv.Value.Total))
+                               .ToList();
+            stabilities[rating - 1] = SearchInitialStability(data, FsrsConstants.DefaultParametersV7[rating - 1]);
+            counts[rating - 1] = byBucket.Values.Sum(b => b.Total);
+        }
+
+        foreach (var (small, big) in new[] { (0, 1), (1, 2), (2, 3), (0, 2), (1, 3), (0, 3) })
+        {
+            if (stabilities[small] is not { } smallValue || stabilities[big] is not { } bigValue || smallValue <= bigValue)
+                continue;
+            if (counts[small] > counts[big])
+                stabilities[big] = smallValue;
+            else
+                stabilities[small] = bigValue;
+        }
+
+        return FillInitialStabilities(stabilities);
+    }
+
+    /// <summary>Ternary search on a difficulty-free curve with one stability for both traces, pulled lightly toward the default.</summary>
+    private static double SearchInitialStability(List<(double DeltaT, double Recall, double Count)> data, double defaultS0)
+    {
+        var w = FsrsConstants.DefaultParametersV7;
+        var decay1 = -w[23];
+        var decay2 = -w[24];
+        var factor1 = Math.Pow(w[25], 1 / decay1) - 1;
+        var factor2 = Math.Pow(w[26], 1 / decay2) - 1;
+
+        double Loss(double s0)
+        {
+            var weight1 = w[27] * Math.Pow(s0, -w[29]);
+            var weight2 = w[28] * Math.Pow(s0, w[30]);
+            var loss = 0.0;
+            foreach (var (deltaT, recall, count) in data)
+            {
+                var r1 = Math.Pow(deltaT / s0 * factor1 + 1, decay1);
+                var r2 = Math.Pow(deltaT / s0 * factor2 + 1, decay2);
+                var predicted = Math.Clamp((r1 * weight1 + r2 * weight2) / (weight1 + weight2), 0.0001, 0.9999);
+                loss -= (recall * Math.Log(predicted) + (1 - recall) * Math.Log(1 - predicted)) * count;
+            }
+
+            return loss + Math.Abs(s0 - defaultS0) / 16.0;
+        }
+
+        var low = FsrsHelperV7.StabilityMin;
+        var high = InitialStabilityMax;
+        var optimal = defaultS0;
+        for (var iter = 0; iter < 1000 && high - low > double.Epsilon; iter++)
+        {
+            var mid1 = low + (high - low) / 3;
+            var mid2 = high - (high - low) / 3;
+            if (Loss(mid1) < Loss(mid2))
+                high = mid2;
+            else
+                low = mid1;
+            optimal = (high + low) / 2;
+        }
+
+        return optimal;
+    }
+
+    /// <summary>fill_initial_stabilities_fsrs7: ratings without data take their value from the ones that have it; null when none has.</summary>
+    private static double[]? FillInitialStabilities(double?[] stabilities)
+    {
+        var known = Enumerable.Range(0, 4).Where(i => stabilities[i].HasValue).ToList();
+        if (known.Count == 0)
+            return null;
+
+        var values = new double[4];
+        if (known.Count == 1)
+        {
+            var anchor = known[0];
+            var factor = stabilities[anchor]!.Value / FsrsConstants.DefaultParametersV7[anchor];
+            for (var i = 0; i < 4; i++)
+                values[i] = FsrsConstants.DefaultParametersV7[i] * factor;
+            Array.Sort(values);
+            return values.Select(v => Math.Clamp(v, FsrsHelperV7.StabilityMin, InitialStabilityMax)).ToArray();
+        }
+
+        var logS = new double?[4];
+        foreach (var i in known)
+            logS[i] = Math.Log(stabilities[i]!.Value);
+
+        for (var target = 0; target < 4; target++)
+        {
+            if (logS[target].HasValue)
+                continue;
+
+            int? lower = null, upper = null;
+            for (var r = target - 1; r >= 0 && lower == null; r--) if (logS[r].HasValue) lower = r;
+            for (var r = target + 1; r < 4 && upper == null; r++) if (logS[r].HasValue) upper = r;
+
+            var a = InitialStabilityLogAnchors;
+            logS[target] = (lower, upper) switch
+            {
+                ({ } lo, { } hi) => logS[lo] + (a[target] - a[lo]) / (a[hi] - a[lo]) * (logS[hi] - logS[lo]),
+                ({ } lo, null) => logS[lo] + (a[target] - a[lo]),
+                (null, { } hi) => logS[hi] + (a[target] - a[hi]),
+                _ => null,
+            };
+        }
+
+        for (var i = 0; i < 4; i++)
+            values[i] = Math.Clamp(Math.Exp(logS[i]!.Value), FsrsHelperV7.StabilityMin, InitialStabilityMax);
+        for (var i = 1; i < 4; i++)
+            values[i] = Math.Max(values[i], values[i - 1]);
+        return values;
     }
 
     /// <summary>smooth_initial_stabilities_fsrs7: clamp w0..w3 and make them non-decreasing.</summary>
