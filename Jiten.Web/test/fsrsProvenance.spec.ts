@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fsrsHistoryDetails, fsrsLossChangeText, fsrsProvenanceLine, fsrsSourceLabel } from '~/utils/fsrsProvenance';
+import { fsrsHistoryDetails, fsrsLastCheckLine, fsrsLossChangeText, fsrsProvenanceLine, fsrsSourceLabel } from '~/utils/fsrsProvenance';
 
 const now = new Date(2026, 10, 6, 12);
 
@@ -17,6 +17,24 @@ describe('fsrsProvenanceLine', () => {
     expect(fsrsProvenanceLine('edited', null, 0, now)).toBe('Edited by you');
     expect(fsrsProvenanceLine('legacy', null, 0, now)).toBe('Custom parameters');
     expect(fsrsProvenanceLine('default', null, 0, now)).toBe('Default parameters');
+  });
+});
+
+describe('fsrsLastCheckLine', () => {
+  const checked = new Date(2026, 9, 23, 9).toISOString();
+
+  it('says why a check left the parameters alone', () => {
+    expect(fsrsLastCheckLine('noGain', checked, now)).toBe('Checked on 23 Oct. The current parameters still fit best.');
+    expect(fsrsLastCheckLine('hardAsFail', checked, now)).toBe('Checked on 23 Oct. Not updated because Hard is used in place of Again.');
+    expect(fsrsLastCheckLine('notEnoughData', checked, now)).toBe('Checked on 23 Oct. Not enough review history to update yet.');
+    expect(fsrsLastCheckLine('failed', checked, now)).toBe('Checked on 23 Oct. The update failed and will run again later.');
+  });
+
+  it('is empty when the check updated the parameters or has not run since the last change', () => {
+    expect(fsrsLastCheckLine('accepted', checked, now)).toBeNull();
+    expect(fsrsLastCheckLine('none', checked, now)).toBeNull();
+    expect(fsrsLastCheckLine('conflict', checked, now)).toBeNull();
+    expect(fsrsLastCheckLine('noGain', null, now)).toBeNull();
   });
 });
 

@@ -58,7 +58,8 @@ public class MediaDeckController(
     ISentenceTokenService sentenceTokens,
     IJitenPlusService jitenPlusService,
     SeriesService seriesService,
-    ICardBatchService cardBatches) : ControllerBase
+    ICardBatchService cardBatches,
+    IKanjiDeckListService kanjiDeckList) : ControllerBase
 {
 
     private class DeckWithOccurrences
@@ -1569,6 +1570,28 @@ public class MediaDeckController(
         return new PaginatedResponse<DeckVocabularyListDto?>(dto, totalCount, pageSize, offset ?? 0);
     }
 
+    [HttpGet("{id:int}/kanji")]
+    [ServiceFilter(typeof(DeckQuotaFilter))]
+    [SwaggerOperation(Summary = "List the kanji of a media deck",
+                      Description = "A page of the kanji in the deck's vocabulary, most used first, each with its occurrences (a kanji counts once per occurrence of a word that holds it), meanings, school grade, JLPT level (5 = N5) and frequency rank. Kanji outside the deck's matched words are not listed, so the count can be lower than the deck's unique kanji. When authenticated, each kanji has the user's status and card state, and status filters the list. search takes kanji, a meaning, or a reading in kana; sortBy is frequency, jlpt, grade or kanken, anything else is occurrences; jlpt is comma-separated levels and jouyou is only or exclude.")]
+    [ProducesResponseType(typeof(DeckKanjiListDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IResult> GetKanji(int id, [FromQuery] int offset = 0, [FromQuery] int limit = 200, [FromQuery] string? search = null,
+                                        [FromQuery] string sortBy = "", [FromQuery] SortOrder sortOrder = SortOrder.Ascending,
+                                        [FromQuery] string? status = null, [FromQuery] string? jlpt = null,
+                                        [FromQuery] KanjiJouyouFilter? jouyou = null)
+    {
+        var deck = await context.Decks.AsNoTracking().FirstOrDefaultAsync(d => d.DeckId == id);
+        if (deck == null) return Results.NotFound();
+
+        var parentDeck = deck.ParentDeckId == null
+            ? null
+            : await context.Decks.AsNoTracking().FirstOrDefaultAsync(d => d.DeckId == deck.ParentDeckId);
+        var page = await kanjiDeckList.GetPage(KanjiDeckSpec.OfMediaDeck(id), currentUserService.UserId,
+                                               new KanjiDeckListQuery(offset, limit, search, sortBy, sortOrder, status, jlpt, jouyou));
+        return Results.Ok(new DeckKanjiListDto(new DeckDto(deck), parentDeck == null ? null : new DeckDto(parentDeck), page));
+    }
+
     private static readonly string[] FunctionWordPosTags = ["prt", "aux", "aux-v", "aux-adj", "cop", "conj", "int"];
     private const int PreviewRareRankFloor = 30_000;
     private static readonly HashSet<string> NamePosTags =
@@ -1936,7 +1959,7 @@ public class MediaDeckController(
             return Results.NotFound();
 
         // Same eligibility gate as ComputationJob: a recompute for a user with almost no tracked words only writes zeroes.
-        var hasSufficientFsrsCards = await userContext.FsrsCards.CountAsync(fc => fc.UserId == userId) >= 10;
+        var hasSufficientFsrsCards = await userContext.WordCards.CountAsync(fc => fc.UserId == userId) >= 10;
         var hasWordSetSubscriptions = await userContext.UserWordSetStates.AnyAsync(uwss => uwss.UserId == userId);
         if (!hasSufficientFsrsCards && !hasWordSetSubscriptions)
             return Results.Ok(new DeckCoverageRefreshResponse { Status = "not_eligible" });

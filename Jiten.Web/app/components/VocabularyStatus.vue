@@ -9,6 +9,8 @@
   import { useToast } from 'primevue/usetoast';
   import { useConfirm } from 'primevue/useconfirm';
   import { storeToRefs } from 'pinia';
+  import { SRS_TIER_CLASSES, SRS_TIER_LABELS, type SrsTier } from '~/utils/kanjiSrsControl';
+  import { resetScheduleConfirm, type CardDeckMenuAction } from '~/utils/srsCardActions';
 
   const { $api } = useNuxtApp();
   const auth = useAuthStore();
@@ -165,8 +167,10 @@
     }
   };
 
-  const decksContaining = computed(() => staticDecks.value.filter((d) => deckMembership.value.has(d.userStudyDeckId)));
-  const decksNotContaining = computed(() => staticDecks.value.filter((d) => !deckMembership.value.has(d.userStudyDeckId)));
+  const menuDecks = (contains: boolean) =>
+    staticDecks.value.filter((d) => deckMembership.value.has(d.userStudyDeckId) === contains).map((d) => ({ id: d.userStudyDeckId, name: d.name }));
+  const decksContaining = computed(() => menuDecks(true));
+  const decksNotContaining = computed(() => menuDecks(false));
 
   const addToDeck = async (deckId: number) => {
     addingToDeck.value = deckId;
@@ -255,6 +259,8 @@
       message: `Forget "${plainText.value}"? It leaves your vocabulary and its status resets to new. Your review history is kept — restore it any time from Recently Removed in vocabulary settings, or delete it for good there.`,
       header: 'Forget Word',
       icon: 'pi pi-exclamation-triangle',
+      acceptLabel: 'Forget',
+      rejectLabel: 'Cancel',
       acceptClass: 'p-button-danger',
       accept: removeWord,
     });
@@ -277,33 +283,22 @@
   const unmasterWord = () => srsAction('neverForget-remove', [KnownState.Young]);
   const unblacklistWord = () => srsAction('blacklist-remove', [KnownState.Young]);
 
-  const confirmReset = () => {
-    confirm.require({
-      message: `Reset "${plainText.value}"? This clears its scheduling (stability, difficulty, lapses) and puts it back into Learning. Review history is kept.`,
-      header: 'Reset Schedule',
-      icon: 'pi pi-history',
-      accept: () => srsAction('reset-schedule', [KnownState.Young]),
-    });
-  };
+  const confirmReset = () => confirm.require(resetScheduleConfirm(plainText.value, () => srsAction('reset-schedule', [KnownState.Young])));
 
-  interface StateAction {
-    label: string;
-    icon: string;
-    danger?: boolean;
-    run: () => void;
-  }
+  type StateAction = CardDeckMenuAction & { run: () => void };
+
+  const stateAction = (label: string, icon: string, run: () => void, danger = false): StateAction => ({ key: label, label, icon, danger, run });
 
   const restoreAction = computed<StateAction | null>(() =>
     archived.value === null
       ? null
-      : {
-          label:
-            archived.value.reviewCount > 0
-              ? `Restore ${formatNumber(archived.value.reviewCount)} review${archived.value.reviewCount === 1 ? '' : 's'}`
-              : 'Restore removed card',
-          icon: 'pi pi-replay',
-          run: restoreWord,
-        }
+      : stateAction(
+          archived.value.reviewCount > 0
+            ? `Restore ${formatNumber(archived.value.reviewCount)} review${archived.value.reviewCount === 1 ? '' : 's'}`
+            : 'Restore removed card',
+          'pi pi-replay',
+          restoreWord
+        )
   );
 
   const stateActions = computed<StateAction[]>(() => {
@@ -313,34 +308,43 @@
     const isActive = states.includes(KnownState.Young) || states.includes(KnownState.Mature) || states.includes(KnownState.Due);
 
     if (isSuspended.value) {
-      actions.push({ label: 'Resume', icon: 'pi pi-play', run: resumeWord });
-      actions.push({ label: 'Master', icon: 'pi pi-check', run: masterWord });
-      actions.push({ label: 'Blacklist', icon: 'pi pi-ban', run: blacklistWord });
+      actions.push(stateAction('Resume', 'pi pi-play', resumeWord));
+      actions.push(stateAction('Master', 'pi pi-check', masterWord));
+      actions.push(stateAction('Blacklist', 'pi pi-ban', blacklistWord));
     } else if (states.includes(KnownState.Mastered)) {
-      actions.push({ label: 'Unmaster', icon: 'pi pi-replay', run: unmasterWord });
-      actions.push({ label: 'Suspend', icon: 'pi pi-pause', run: suspendWord });
-      actions.push({ label: 'Blacklist', icon: 'pi pi-ban', run: blacklistWord });
+      actions.push(stateAction('Unmaster', 'pi pi-replay', unmasterWord));
+      actions.push(stateAction('Suspend', 'pi pi-pause', suspendWord));
+      actions.push(stateAction('Blacklist', 'pi pi-ban', blacklistWord));
     } else if (isBlacklisted.value) {
-      actions.push({ label: 'Unblacklist', icon: 'pi pi-undo', run: unblacklistWord });
-      actions.push({ label: 'Master', icon: 'pi pi-check', run: masterWord });
+      actions.push(stateAction('Unblacklist', 'pi pi-undo', unblacklistWord));
+      actions.push(stateAction('Master', 'pi pi-check', masterWord));
     } else if (isActive) {
-      actions.push({ label: 'Master', icon: 'pi pi-check', run: masterWord });
-      actions.push({ label: 'Suspend', icon: 'pi pi-pause', run: suspendWord });
-      actions.push({ label: 'Blacklist', icon: 'pi pi-ban', run: blacklistWord });
-      actions.push({ label: 'Reset schedule', icon: 'pi pi-history', run: confirmReset });
+      actions.push(stateAction('Master', 'pi pi-check', masterWord));
+      actions.push(stateAction('Suspend', 'pi pi-pause', suspendWord));
+      actions.push(stateAction('Blacklist', 'pi pi-ban', blacklistWord));
+      actions.push(stateAction('Reset schedule', 'pi pi-history', confirmReset));
     } else {
       return restoreAction.value ? [restoreAction.value] : [];
     }
 
     if (restoreAction.value) actions.unshift(restoreAction.value);
-    actions.push({ label: 'Forget', icon: 'pi pi-trash', danger: true, run: confirmForget });
+    actions.push(stateAction('Forget', 'pi pi-trash', confirmForget, true));
     return actions;
   });
 
-  const runStateAction = (action: StateAction) => {
+  const runStateAction = (key: string) => {
     deckOp.value?.hide();
-    action.run();
+    stateActions.value.find((action) => action.key === key)?.run();
   };
+
+  const heldTier = computed<SrsTier | null>(() => {
+    const states = knownStates.value;
+    if (states.includes(KnownState.Mature)) return 'mature';
+    if (states.includes(KnownState.Mastered)) return 'mastered';
+    if (states.includes(KnownState.Young)) return 'young';
+    if (isBlacklisted.value) return 'blacklisted';
+    return null;
+  });
 </script>
 
 <template>
@@ -359,26 +363,14 @@
         </template>
         <template v-else-if="isSuspended">
           <Tooltip content="Paused, retains its scheduling but is not due for review">
-            <span class="text-gray-600 dark:text-gray-300 cursor-default">Suspended</span>
+            <span class="cursor-default" :class="SRS_TIER_CLASSES.suspended">{{ SRS_TIER_LABELS.suspended }}</span>
           </Tooltip>
           <Tooltip content="Resume reviews">
             <Button icon="pi pi-play" size="small" text severity="success" @click="resumeWord" />
           </Tooltip>
         </template>
-        <template v-else-if="knownStates.includes(KnownState.Mature)">
-          <span class="text-green-600 dark:text-green-300">Mature</span>
-          <Button icon="pi pi-minus" size="small" text severity="danger" @click="confirmForget" />
-        </template>
-        <template v-else-if="knownStates.includes(KnownState.Mastered)">
-          <span class="text-green-600 dark:text-green-300">Mastered</span>
-          <Button icon="pi pi-minus" size="small" text severity="danger" @click="confirmForget" />
-        </template>
-        <template v-else-if="knownStates.includes(KnownState.Young)">
-          <span class="text-yellow-600 dark:text-yellow-300">Young</span>
-          <Button icon="pi pi-minus" size="small" text severity="danger" @click="confirmForget" />
-        </template>
-        <template v-else-if="isBlacklisted">
-          <span class="text-gray-600 dark:text-gray-300">Blacklisted</span>
+        <template v-else-if="heldTier">
+          <span :class="SRS_TIER_CLASSES[heldTier]">{{ SRS_TIER_LABELS[heldTier] }}</span>
           <Button icon="pi pi-minus" size="small" text severity="danger" @click="confirmForget" />
         </template>
         <template v-else>
@@ -411,73 +403,20 @@
         </Popover>
         <Button icon="pi pi-ellipsis-h" size="small" text severity="secondary" @click="onDeckMenuClick" />
         <Popover v-if="deckOpActivated" ref="deckOp" :pt="{ content: { class: 'p-1' } }">
-          <div class="flex flex-col">
-            <template v-if="stateActions.length > 0">
-              <span class="px-3 py-1 text-xs font-semibold text-surface-400 uppercase tracking-wide">Card</span>
-              <button
-                v-for="action in stateActions"
-                :key="action.label"
-                class="flex items-center gap-2 rounded-md px-3 py-1.5 text-sm cursor-pointer"
-                :class="
-                  action.danger
-                    ? 'text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20'
-                    : 'text-surface-700 dark:text-surface-300 hover:bg-surface-100 dark:hover:bg-surface-700'
-                "
-                @click="runStateAction(action)"
-              >
-                <i :class="action.icon" class="w-4 text-center" />
-                <span>{{ action.label }}</span>
-              </button>
-              <div class="border-t border-surface-200 dark:border-surface-700 my-1" />
-            </template>
-            <div v-if="loadingDecks || !membershipLoaded" class="flex justify-center py-2">
-              <i class="pi pi-spin pi-spinner text-surface-400" />
-            </div>
-            <template v-else>
-              <template v-if="decksContaining.length > 0">
-                <span class="px-3 py-1 text-xs font-semibold text-surface-400 uppercase tracking-wide">In decks</span>
-                <button
-                  v-for="deck in decksContaining"
-                  :key="deck.userStudyDeckId"
-                  class="group flex items-center gap-2 rounded-md px-3 py-1.5 text-sm cursor-pointer text-green-600 dark:text-green-300 hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-600 dark:hover:text-red-300"
-                  title="Remove from deck"
-                  :disabled="addingToDeck === deck.userStudyDeckId"
-                  @click="removeFromDeck(deck.userStudyDeckId)"
-                >
-                  <i v-if="addingToDeck === deck.userStudyDeckId" class="pi pi-spin pi-spinner w-4 text-center" />
-                  <i v-else class="pi pi-check w-4 text-center" />
-                  <span class="truncate max-w-40">{{ deck.name }}</span>
-                  <span class="ml-auto pl-2 text-xs invisible group-hover:visible">Remove</span>
-                </button>
-                <div class="border-t border-surface-200 dark:border-surface-700 my-1" />
-              </template>
-              <span class="px-3 py-1 text-xs font-semibold text-surface-400 uppercase tracking-wide">Add to deck</span>
-              <template v-if="decksNotContaining.length > 0">
-                <button
-                  v-for="deck in decksNotContaining"
-                  :key="deck.userStudyDeckId"
-                  class="flex items-center gap-2 rounded-md px-3 py-1.5 text-sm text-surface-700 dark:text-surface-300 hover:bg-surface-100 dark:hover:bg-surface-700 cursor-pointer"
-                  :disabled="addingToDeck === deck.userStudyDeckId"
-                  @click="addToDeck(deck.userStudyDeckId)"
-                >
-                  <i v-if="addingToDeck === deck.userStudyDeckId" class="pi pi-spin pi-spinner w-4 text-center" />
-                  <i v-else class="pi pi-list w-4 text-center" />
-                  <span class="truncate max-w-40">{{ deck.name }}</span>
-                </button>
-              </template>
-              <span v-else-if="staticDecks.length > 0" class="px-3 py-1.5 text-sm text-surface-400 italic">In all your decks</span>
-              <span v-else class="px-3 py-1.5 text-sm text-surface-400 italic">No word list decks</span>
-            </template>
-            <div class="border-t border-surface-200 dark:border-surface-700 my-1" />
-            <NuxtLink
-              :to="`/vocabulary/${word.wordId}/${word.mainReading.readingIndex}/reviews`"
-              class="flex items-center gap-2 rounded-md px-3 py-1.5 text-sm text-surface-700 dark:text-surface-300 hover:bg-surface-100 dark:hover:bg-surface-700 cursor-pointer w-full"
-              @click="deckOp?.hide()"
-            >
-              <i class="pi pi-history w-4 text-center" />
-              <span>Review history</span>
-            </NuxtLink>
-          </div>
+          <SrsCardDeckMenu
+            :actions="stateActions"
+            :decks-loading="loadingDecks || !membershipLoaded"
+            :containing="decksContaining"
+            :available="decksNotContaining"
+            :has-decks="staticDecks.length > 0"
+            :busy-id="addingToDeck"
+            empty-label="No word list decks"
+            :history-link="`/vocabulary/${word.wordId}/${word.mainReading.readingIndex}/reviews`"
+            @action="runStateAction"
+            @add="addToDeck"
+            @remove="removeFromDeck"
+            @close="deckOp?.hide()"
+          />
         </Popover>
       </template>
       <template v-else>

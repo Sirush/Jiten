@@ -8,6 +8,9 @@ public class StubCdnService : ICdnService
     public List<string> Deletions { get; } = [];
     public List<string> Purges { get; } = [];
 
+    /// <summary>Paths written to the private zone; background writers add to these lists, so readers take the list as the lock.</summary>
+    public List<string> SecureUploads { get; } = [];
+
     /// <summary>Remaining UploadFile calls that throw, simulating a CDN outage; int.MaxValue for a total one.</summary>
     public int FailNextUploads { get; set; }
 
@@ -19,13 +22,15 @@ public class StubCdnService : ICdnService
             throw new InvalidOperationException("Stub CDN outage.");
         }
 
-        Uploads.Add((file, fileName));
+        lock (Uploads) Uploads.Add((file, fileName));
+        if (secure)
+            lock (SecureUploads) SecureUploads.Add(fileName);
         return Task.FromResult($"https://cdn.test/{fileName}");
     }
 
     public Task DeleteFile(string storagePath, bool secure = false)
     {
-        Deletions.Add(storagePath);
+        lock (Deletions) Deletions.Add(storagePath);
         return Task.CompletedTask;
     }
 
@@ -36,13 +41,12 @@ public class StubCdnService : ICdnService
 
     public Task PurgeUrl(string cdnUrl)
     {
-        Purges.Add(cdnUrl);
+        lock (Purges) Purges.Add(cdnUrl);
         return Task.CompletedTask;
     }
 
     public Task<byte[]?> DownloadFile(string storagePath, bool secure = false)
     {
-        var match = Uploads.LastOrDefault(u => u.FileName == storagePath);
-        return Task.FromResult(match.File);
+        lock (Uploads) return Task.FromResult<byte[]?>(Uploads.LastOrDefault(u => u.FileName == storagePath).File);
     }
 }

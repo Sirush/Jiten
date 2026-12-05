@@ -50,6 +50,8 @@ public partial class UserController(
     IJitenPlusService jitenPlus,
     ICardBatchService cardBatches,
     IKnownWordAmountService knownWordAmounts,
+    ICardChangeNotifier cardChanges,
+    IKanjiDeckResolver kanjiDeckResolver,
     ILogger<UserController> logger) : ControllerBase
 {
     private const int MaxAnkiTxtBytes = 50 * 1024 * 1024;
@@ -80,7 +82,7 @@ public partial class UserController(
         if (string.IsNullOrEmpty(userId)) return Results.Unauthorized();
 
         var amounts = await knownWordAmounts.ComputeAsync(userId);
-        amounts.ArchivedCards = await userContext.FsrsCardArchives.AsNoTracking().CountAsync(a => a.UserId == userId);
+        amounts.ArchivedCards = await userContext.WordCardArchives.AsNoTracking().CountAsync(a => a.UserId == userId);
 
         return Results.Ok(amounts);
     }
@@ -94,10 +96,10 @@ public partial class UserController(
         var userId = userService.UserId;
         if (string.IsNullOrEmpty(userId)) return Results.Unauthorized();
 
-        var ids = await userContext.FsrsCards
+        var ids = await userContext.WordCards
                                    .AsNoTracking()
                                    .Where(uk => uk.UserId == userId)
-                                   .Select(uk => new { uk.WordId, uk.ReadingIndex })
+                                   .Select(uk => new { WordId = uk.WordId!.Value, uk.ReadingIndex })
                                    .ToListAsync();
 
 
@@ -196,9 +198,9 @@ public partial class UserController(
               .GroupBy(wf => wf.WordId)
               .ToDictionary(g => g.Key, g => g.ToList());
 
-        var alreadyKnown = await userContext.FsrsCards
+        var alreadyKnown = await userContext.WordCards
                                             .AsNoTracking()
-                                            .CountAsync(uk => uk.UserId == userId && jmdictWordIds.Contains(uk.WordId));
+                                            .CountAsync(uk => uk.UserId == userId && jmdictWordIds.Contains(uk.WordId!.Value));
 
         var blacklistedSet = blacklistedIds.ToHashSet();
         var suspendedSet = suspendedIds.ToHashSet();
@@ -342,9 +344,9 @@ public partial class UserController(
         var formsByWord = wordForms.GroupBy(wf => wf.WordId)
                                    .ToDictionary(g => g.Key, g => g.ToList());
 
-        var existingCards = await userContext.FsrsCards
-                                             .Where(c => c.UserId == userId && distinctWordIds.Contains(c.WordId))
-                                             .ToDictionaryAsync(c => (c.WordId, (int)c.ReadingIndex));
+        var existingCards = await userContext.WordCards
+                                             .Where(c => c.UserId == userId && distinctWordIds.Contains(c.WordId!.Value))
+                                             .ToDictionaryAsync(c => (c.RequireWordId(), (int)c.ReadingIndex));
 
         var existingCardIds = existingCards.Values.Select(c => c.CardId).ToList();
         // Tracked so we can update the rating of already-imported reviews on reimport (e.g. after a grade-mapping change),
@@ -356,7 +358,7 @@ public partial class UserController(
         foreach (var log in existingLogs)
             existingLogMap[(log.CardId, log.ReviewDateTime)] = log;
 
-        var scheduler = await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, enableFuzzing: false);
+        var scheduler = await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, CardType.Word, enableFuzzing: false);
 
         var cardsToAdd = new List<FsrsCard>();
         var logsToAdd = new List<FsrsReviewLog>();
@@ -434,8 +436,8 @@ public partial class UserController(
             cardsToReplay.Add(card);
         }
 
-        var allJpdbCardKeys = cardsToReplay.Select(c => (c.WordId, c.ReadingIndex))
-            .Concat(existingCards.Values.Select(c => (c.WordId, c.ReadingIndex)))
+        var allJpdbCardKeys = cardsToReplay.Select(c => c.WordKey())
+            .Concat(existingCards.Values.Select(c => c.WordKey()))
             .ToHashSet();
 
         var pendingByCard = logsToAdd.GroupBy(l => l.Card).ToDictionary(g => g.Key, g => g.ToList());
@@ -452,7 +454,7 @@ public partial class UserController(
         if (coveringByCard.Count > 0)
         {
             foreach (var card in coveringByCard.Covering.Keys)
-                skippedWords.Add(new ImportSkippedWord(card.WordId, spellingByCard.GetValueOrDefault(card, ""), ImportSkipReason.Redundant));
+                skippedWords.Add(new ImportSkippedWord(card.RequireWordId(), spellingByCard.GetValueOrDefault(card, ""), ImportSkipReason.Redundant));
             cardsToAdd.RemoveAll(coveringByCard.Contains);
             cardsToReplay.RemoveAll(coveringByCard.Contains);
             logsToAdd.RemoveAll(l => coveringByCard.Contains(l.Card));
@@ -542,7 +544,7 @@ public partial class UserController(
     private static IReadOnlyList<PackedReview> AnkiHistoryOf(
         Dictionary<(int WordId, byte ReadingIndex), (FsrsCard Card, List<AnkiReviewLogImport> AllReviewLogs)> processedPairs,
         FsrsCard card)
-        => processedPairs.TryGetValue((card.WordId, card.ReadingIndex), out var processed)
+        => processedPairs.TryGetValue(card.WordKey(), out var processed)
             ? processed.AllReviewLogs
                        .Where(l => l.Rating is >= FsrsRating.Again and <= FsrsRating.Easy)
                        .Select(l => new PackedReview(l.Rating, l.ReviewDateTime, l.ReviewDuration, l.State))
@@ -641,23 +643,23 @@ public partial class UserController(
         if (found.Count == 0)
             return Results.Ok(new { items = Array.Empty<RedundantFormDto>(), totalItems = 0 });
 
-        var wordIds = found.Select(f => f.Card.WordId).Distinct().ToList();
+        var wordIds = found.Select(f => f.Card.RequireWordId()).Distinct().ToList();
         var presentation = await WordFormHelper.LoadWordPresentation(jitenContext, wordIds,
                                                                     await frequencySource.LoadFrequencies(jitenContext, wordIds));
 
         var items = found
                     .Select(f => new RedundantFormDto
                     {
-                        WordId = f.Card.WordId,
+                        WordId = f.Card.RequireWordId(),
                         ReadingIndex = f.Card.ReadingIndex,
-                        Reading = presentation.FormText(f.Card.WordId, f.Card.ReadingIndex),
+                        Reading = presentation.FormText(f.Card.RequireWordId(), f.Card.ReadingIndex),
                         State = f.Card.State,
                         ReviewCount = f.ReviewCount,
                         CoveringReadingIndex = f.CoveringReadingIndex,
-                        CoveringReading = presentation.FormText(f.Card.WordId, f.CoveringReadingIndex),
+                        CoveringReading = presentation.FormText(f.Card.RequireWordId(), f.CoveringReadingIndex),
                         CoveringState = FsrsState.Mastered,
-                        MainDefinition = presentation.Definition(f.Card.WordId),
-                        FrequencyRank = presentation.FrequencyRank(f.Card.WordId, f.Card.ReadingIndex)
+                        MainDefinition = presentation.Definition(f.Card.RequireWordId()),
+                        FrequencyRank = presentation.FrequencyRank(f.Card.RequireWordId(), f.Card.ReadingIndex)
                     })
                     .OrderBy(i => i.FrequencyRank == 0 ? int.MaxValue : i.FrequencyRank)
                     .ThenBy(i => i.WordId)
@@ -680,7 +682,7 @@ public partial class UserController(
         var requested = request.Forms.Select(f => (f.WordId, f.ReadingIndex)).ToHashSet();
 
         var found = await ComputeRedundantForms(userId);
-        var confirmed = found.Where(f => requested.Contains((f.Card.WordId, f.Card.ReadingIndex))).ToList();
+        var confirmed = found.Where(f => requested.Contains(f.Card.WordKey())).ToList();
         var toRemove = confirmed.Select(f => f.Card).ToList();
 
         if (toRemove.Count == 0)
@@ -762,69 +764,239 @@ public partial class UserController(
                                               .Select(g => new { WordId = g.Key, ReadingCount = g.Count() })
                                               .ToDictionaryAsync(w => w.WordId, w => w.ReadingCount);
 
-        var existing = (await userContext.FsrsCardArchives
-                                         .Where(a => a.UserId == userId && wordIds.Contains(a.WordId))
-                                         .ToListAsync())
-                       .ToDictionary(a => (a.WordId, a.ReadingIndex));
+        var incoming = section.Where(dto => readingCounts.TryGetValue(dto.WordId, out var readingCount) && dto.ReadingIndex < readingCount)
+                              .Select(dto =>
+                              {
+                                  var row = FsrsExportMapping.ArchiveFromExport(userId, dto);
+                                  row.WordId = dto.WordId;
+                                  row.ReadingIndex = dto.ReadingIndex;
+                                  row.CoveringReadingIndex = dto.CoveringReadingIndex;
+                                  return row;
+                              })
+                              .ToList();
 
-        var imported = 0;
+        await UpsertImportedArchives(userId, incoming);
+        if (incoming.Count > 0)
+            await userContext.SaveChangesAsync();
 
-        foreach (var dto in section)
+        return incoming.Count;
+    }
+
+    /// <summary>Adds a backup's archive rows, each merged into the row already kept for its card.</summary>
+    private async Task UpsertImportedArchives(string userId, IReadOnlyList<FsrsCardArchive> incoming)
+    {
+        var existing = await CardArchiveService.LoadExistingAsync(userContext, userId, incoming.Select(CardKey.Of));
+        foreach (var row in incoming)
         {
-            if (!readingCounts.TryGetValue(dto.WordId, out var readingCount) || dto.ReadingIndex >= readingCount)
-                continue;
-
-            var reviews = dto.ReviewLogs
-                             .Select(l => new PackedReview(l.Rating,
-                                                           DateTimeOffset.FromUnixTimeSeconds(l.ReviewDateTime).UtcDateTime,
-                                                           l.ReviewDuration, l.State));
-            var packed = ReviewLogPacker.Pack(reviews);
-
-            var incoming = new FsrsCardArchive
-                           {
-                               UserId = userId,
-                               WordId = dto.WordId,
-                               ReadingIndex = dto.ReadingIndex,
-                               ArchivedAt = DateTimeOffset.FromUnixTimeSeconds(dto.ArchivedAt).UtcDateTime,
-                               Reason = dto.Reason,
-                               CoveringReadingIndex = dto.CoveringReadingIndex,
-                               State = dto.State,
-                               Step = dto.Step,
-                               Stability = dto.Stability,
-                               Difficulty = dto.Difficulty,
-                               StabilityFast = dto.StabilityFast,
-                               Due = DateTimeOffset.FromUnixTimeSeconds(dto.Due).UtcDateTime,
-                               LastReview = dto.LastReview.HasValue
-                                   ? DateTimeOffset.FromUnixTimeSeconds(dto.LastReview.Value).UtcDateTime
-                                   : null,
-                               Lapses = dto.Lapses,
-                               CardCreatedAt = DateTimeOffset.FromUnixTimeSeconds(dto.CardCreatedAt).UtcDateTime,
-                               Source = Enum.IsDefined(dto.Source) ? dto.Source : CardSource.Unknown,
-                               ReviewCount = Math.Max(dto.ReviewCount, packed.ReviewCount),
-                               HistoryMerged = dto.HistoryMerged,
-                               FirstReview = packed.FirstReview,
-                               HistoryTruncated = packed.Truncated,
-                               Logs = packed.Logs
-                           };
-
-            if (existing.TryGetValue((dto.WordId, dto.ReadingIndex), out var row))
+            var key = CardKey.Of(row);
+            if (existing.TryGetValue(key, out var current))
             {
-                CardArchiveService.MergeArchiveRows(row, incoming);
+                CardArchiveService.MergeArchiveRows(current, row);
             }
             else
             {
-                userContext.FsrsCardArchives.Add(incoming);
-                existing[(dto.WordId, dto.ReadingIndex)] = incoming;
+                userContext.FsrsCardArchives.Add(row);
+                existing[key] = row;
+            }
+        }
+    }
+
+    private sealed class CardImportTally
+    {
+        public int Imported { get; set; }
+        public int Updated { get; set; }
+        public int Skipped { get; set; }
+        public int ReviewLogs { get; set; }
+    }
+
+    /// <param name="LiveTimes">Each written card's review times, for dropping them from the archive rows that also hold them.</param>
+    private sealed record CardUpsertResult(List<FsrsCard> Added, Dictionary<FsrsCard, List<DateTime>> LiveTimes, CardBatch? RestoreBatch);
+
+    /// <summary>Writes a backup's cards over the existing ones only when overwriting. New cards come back unadded; those without a recorded source share one fresh BackupRestore batch, which the caller completes.</summary>
+    private async Task<CardUpsertResult> UpsertImportedCards(string userId, IEnumerable<(CardKey Key, FsrsCardScheduleExportDto Dto)> entries,
+                                                             IReadOnlyDictionary<CardKey, FsrsCard> existing, bool overwrite,
+                                                             FsrsScheduler scheduler, IReadOnlyDictionary<Guid, Guid> batchIds,
+                                                             CardImportTally tally)
+    {
+        var added = new List<FsrsCard>();
+        var liveTimes = new Dictionary<FsrsCard, List<DateTime>>();
+        CardBatch? restoreBatch = null;
+
+        foreach (var (key, dto) in entries)
+        {
+            var uniqueLogs = dto.ReviewLogs.DistinctBy(l => l.ReviewDateTime).ToList();
+            var lapses = CountLapsesFromLogs(uniqueLogs, scheduler);
+            FsrsCard card;
+
+            if (existing.TryGetValue(key, out var existingCard))
+            {
+                if (!overwrite)
+                {
+                    tally.Skipped++;
+                    continue;
+                }
+
+                card = existingCard;
+                FsrsExportMapping.ApplySchedule(card, dto);
+                card.Lapses = lapses;
+
+                userContext.FsrsReviewLogs.RemoveRange(card.ReviewLogs);
+                foreach (var log in ToReviewLogs(uniqueLogs))
+                    card.ReviewLogs.Add(log);
+
+                FsrsReplay.AdoptMemoryModel(card, ToReviewLogs(uniqueLogs), scheduler);
+                tally.Updated++;
+            }
+            else
+            {
+                card = FsrsCard.For(userId, key);
+                FsrsExportMapping.ApplySchedule(card, dto);
+                card.Lapses = lapses;
+                card.ReviewLogs = ToReviewLogs(uniqueLogs);
+
+                if (dto.Source is { } source)
+                {
+                    card.Source = Enum.IsDefined(source) ? source : CardSource.Unknown;
+                    card.SourceBatchId = dto.SourceBatchId is { } fileBatchId && batchIds.TryGetValue(fileBatchId, out var restoredBatchId)
+                        ? restoredBatchId
+                        : null;
+                }
+                else
+                {
+                    restoreBatch ??= await cardBatches.BeginAsync(userId, CardBatchDetails.Of(CardBatchKind.BackupRestore), null);
+                    card.Source = CardSource.BackupRestore;
+                    card.SourceBatchId = restoreBatch.BatchId;
+                }
+
+                FsrsReplay.AdoptMemoryModel(card, card.ReviewLogs.ToList(), scheduler);
+                added.Add(card);
+                tally.Imported++;
             }
 
-            imported++;
+            tally.ReviewLogs += dto.ReviewLogs.Count;
+            liveTimes[card] = uniqueLogs.Select(l => DateTimeOffset.FromUnixTimeSeconds(l.ReviewDateTime).UtcDateTime).ToList();
         }
 
-        if (imported > 0)
+        return new CardUpsertResult(added, liveTimes, restoreBatch);
+    }
+
+    private static void DropInvalidRatings(FsrsExportDto export)
+    {
+        List<FsrsCardScheduleExportDto> cards = [.. export.Cards ?? [], .. export.KanjiCards ?? []];
+        foreach (var card in cards)
+        {
+            card.ReviewLogs ??= [];
+            card.ReviewLogs.RemoveAll(l => !l.Rating.IsValid());
+        }
+
+        List<FsrsArchiveScheduleExportDto> archives = [.. export.Archive ?? [], .. export.KanjiArchive ?? []];
+        foreach (var archived in archives)
+        {
+            archived.ReviewLogs ??= [];
+            archived.ReviewLogs.RemoveAll(l => !l.Rating.IsValid());
+        }
+    }
+
+    /// <summary>
+    /// Restores the kanji sections of a backup, keyed by character, under the same overwrite rule as word cards.
+    /// Returns the number of review log entries restored, live and archived.
+    /// </summary>
+    private async Task<int> ImportKanjiSections(string userId, FsrsExportDto export, bool overwrite, FsrsImportResultDto result)
+    {
+        var cardSection = export.KanjiCards ?? [];
+        var archiveSection = export.KanjiArchive ?? [];
+        if (cardSection.Count == 0 && archiveSection.Count == 0)
+            return 0;
+
+        var dictionaryKanji = await kanjiDeckResolver.Describe(cardSection.Select(c => c.Character)
+                                                                          .Concat(archiveSection.Select(a => a.Character))
+                                                                          .Where(KanjiCharacters.IsSingle));
+
+        var validCards = new Dictionary<string, FsrsKanjiCardExportDto>();
+        foreach (var card in cardSection)
+        {
+            if (card.State == FsrsState.New)
+            {
+                result.KanjiCardsSkipped++;
+                continue;
+            }
+
+            if (!KanjiCharacters.IsSingle(card.Character) || !dictionaryKanji.ContainsKey(card.Character))
+            {
+                result.ValidationErrors.Add(card.Character is { Length: <= 4 }
+                                                ? $"Kanji {card.Character} does not exist in the kanji dictionary"
+                                                : "Kanji entry does not exist in the kanji dictionary");
+                continue;
+            }
+
+            validCards[card.Character] = card;
+        }
+
+        var validArchive = archiveSection.Where(a => KanjiCharacters.IsSingle(a.Character) && dictionaryKanji.ContainsKey(a.Character))
+                                         .ToList();
+
+        if (validCards.Count == 0 && validArchive.Count == 0)
+            return 0;
+
+        var kanjiScheduler = await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, CardType.Kanji, enableFuzzing: false);
+        var tally = new CardImportTally();
+
+        await using var transaction = await userContext.Database.BeginTransactionAsync();
+        try
+        {
+            var batchIds = validCards.Values.Any(c => c.SourceBatchId != null)
+                ? await ImportBatchesSection(userId, export.Batches)
+                : new Dictionary<Guid, Guid>();
+
+            var cardCharacters = validCards.Keys.ToList();
+            IQueryable<FsrsCard> existingQuery = userContext.KanjiCards
+                                                            .Where(c => c.UserId == userId && cardCharacters.Contains(c.KanjiCharacter!));
+            if (overwrite)
+                existingQuery = existingQuery.Include(c => c.ReviewLogs);
+            var existingCards = (await existingQuery.ToListAsync()).ToDictionary(CardKey.Of);
+
+            var writes = await UpsertImportedCards(userId, validCards.Select(c => (CardKey.ForKanji(c.Key), (FsrsCardScheduleExportDto)c.Value)),
+                                                   existingCards, overwrite, kanjiScheduler, batchIds, tally);
+            userContext.FsrsCards.AddRange(writes.Added);
+
+            await UpsertImportedArchives(userId, validArchive.Select(dto =>
+                                                              {
+                                                                  var row = FsrsExportMapping.ArchiveFromExport(userId, dto);
+                                                                  row.CardType = CardType.Kanji;
+                                                                  row.KanjiCharacter = dto.Character;
+                                                                  return row;
+                                                              })
+                                                              .ToList());
+
             await userContext.SaveChangesAsync();
 
-        return imported;
+            if (await CardArchiveService.DropReviewsHeldLiveAsync(userContext, userId, writes.LiveTimes.Keys.ToList(),
+                                                                  card => writes.LiveTimes[card]) > 0)
+                await userContext.SaveChangesAsync();
+            if (writes.RestoreBatch != null)
+                await cardBatches.CompleteAsync(writes.RestoreBatch);
+
+            await transaction.CommitAsync();
+        }
+        catch
+        {
+            await transaction.RollbackAsync();
+            throw;
+        }
+
+        result.KanjiCardsImported += tally.Imported;
+        result.KanjiCardsUpdated += tally.Updated;
+        result.KanjiCardsSkipped += tally.Skipped;
+        result.KanjiReviewLogsImported += tally.ReviewLogs;
+
+        await cardChanges.Committed(userId, CardType.Kanji);
+
+        return tally.ReviewLogs + validArchive.Sum(a => a.ReviewLogs.Count);
     }
+
+    private async Task<bool> HasKanjiHistory(string userId)
+        => await userContext.KanjiCards.AnyAsync(c => c.UserId == userId)
+           || await userContext.KanjiCardArchives.AnyAsync(a => a.UserId == userId);
 
     /// <summary>
     /// Restores the per-day activity counters from a backup
@@ -856,6 +1028,7 @@ public partial class UserController(
             }
 
             row.ReviewCount = Math.Max(0, dto.ReviewCount);
+            row.KanjiReviewCount = Math.Clamp(dto.KanjiReviewCount, 0, row.ReviewCount);
             row.CorrectCount = Math.Max(0, dto.CorrectCount);
             row.NewCardCount = Math.Max(0, dto.NewCardCount);
             row.TotalDurationMs = Math.Max(0, dto.TotalDurationMs);
@@ -1035,22 +1208,15 @@ public partial class UserController(
         offset = Math.Max(0, offset);
         limit = Math.Clamp(limit, 1, 200);
 
-        var query = userContext.FsrsCardArchives.AsNoTracking().Where(a => a.UserId == userId);
-        if (reason.HasValue)
-            query = query.Where(a => a.Reason == reason.Value);
-
-        var totalItems = await query.CountAsync();
-        var rows = await query
-                         .OrderByDescending(a => a.ArchivedAt)
-                         .ThenBy(a => a.WordId)
-                         .Skip(offset)
-                         .Take(limit)
-                         .Select(a => new
-                                      {
-                                          a.WordId, a.ReadingIndex, a.ArchivedAt, a.Reason, a.CoveringReadingIndex,
-                                          a.State, a.ReviewCount, a.FirstReview, a.LastReview, a.Lapses, a.HistoryTruncated
-                                      })
-                         .ToListAsync();
+        var (totalItems, rows) = await userContext.WordCardArchives.AsNoTracking()
+                                                  .Where(a => a.UserId == userId)
+                                                  .WithReason(reason)
+                                                  .PageAsync(offset, limit, a => new
+                                                                                 {
+                                                                                     WordId = a.WordId!.Value, a.ReadingIndex, a.ArchivedAt, a.Reason,
+                                                                                     a.CoveringReadingIndex, a.State, a.ReviewCount, a.FirstReview,
+                                                                                     a.LastReview, a.Lapses, a.HistoryTruncated
+                                                                                 });
 
         if (rows.Count == 0)
             return Results.Ok(new PaginatedResponse<List<ArchivedCardDto>>([], totalItems, limit, offset));
@@ -1092,12 +1258,12 @@ public partial class UserController(
         var userId = userService.UserId;
         if (string.IsNullOrEmpty(userId)) return Results.Unauthorized();
 
-        var row = await userContext.FsrsCardArchives
+        var row = await userContext.WordCardArchives
                                    .AsNoTracking()
                                    .Where(a => a.UserId == userId && a.WordId == wordId && a.ReadingIndex == readingIndex)
                                    .Select(a => new
                                                 {
-                                                    a.WordId, a.ReadingIndex, a.ArchivedAt, a.Reason,
+                                                    WordId = a.WordId!.Value, a.ReadingIndex, a.ArchivedAt, a.Reason,
                                                     a.ReviewCount, a.State, a.HistoryTruncated
                                                 })
                                    .FirstOrDefaultAsync();
@@ -1132,19 +1298,12 @@ public partial class UserController(
 
         if (request.All)
         {
-            var query = userContext.FsrsCardArchives.AsNoTracking().Where(a => a.UserId == userId);
-            if (request.Reason.HasValue)
-                query = query.Where(a => a.Reason == request.Reason.Value);
-
-            var total = await query.CountAsync();
-            keys = (await query.OrderBy(a => a.ArchiveId)
-                               .Take(MaxBulkRestore)
-                               .Select(a => new { a.WordId, a.ReadingIndex })
-                               .ToListAsync())
-                   .Select(a => (a.WordId, a.ReadingIndex))
-                   .ToList();
-
-            remaining = Math.Max(0, total - keys.Count);
+            var (forms, left) = await userContext.WordCardArchives.AsNoTracking()
+                                                 .Where(a => a.UserId == userId)
+                                                 .WithReason(request.Reason)
+                                                 .TakeForRestoreAsync(MaxBulkRestore, a => new { WordId = a.WordId!.Value, a.ReadingIndex });
+            keys = forms.Select(a => (a.WordId, a.ReadingIndex)).ToList();
+            remaining = left;
         }
         else
         {
@@ -1164,11 +1323,11 @@ public partial class UserController(
         var restored = outcomes.Count(o => o.Restored);
         if (restored > 0)
         {
-            await CoverageDirtyHelper.MarkCoverageDirty(userContext, userId);
+            await cardChanges.MarkPending(userId, CardType.Word);
             await userContext.SaveChangesAsync();
             backgroundJobs.Enqueue<ComputationJob>(job => job.ComputeUserCoverage(userId));
             await MarkReviewRollupDirty(userId);
-            await sessionService.BumpStudyOverviewVersion(userId);
+            await cardChanges.Committed(userId, CardType.Word);
         }
 
         logger.LogInformation("User restored archived cards: UserId={UserId}, Restored={Restored}, Requested={Requested}",
@@ -1204,10 +1363,7 @@ public partial class UserController(
         var userId = userService.UserId;
         if (string.IsNullOrEmpty(userId)) return Results.Unauthorized();
 
-        var query = userContext.FsrsCardArchives.Where(a => a.UserId == userId);
-
-        if (request.Reason.HasValue)
-            query = query.Where(a => a.Reason == request.Reason.Value);
+        var query = userContext.WordCardArchives.Where(a => a.UserId == userId).WithReason(request.Reason);
 
         int removed;
 
@@ -1215,8 +1371,8 @@ public partial class UserController(
         {
             var keys = request.Forms.Select(f => (f.WordId, f.ReadingIndex)).ToHashSet();
             var wordIds = keys.Select(k => k.WordId).Distinct().ToList();
-            var ids = (await query.Where(a => wordIds.Contains(a.WordId))
-                                  .Select(a => new { a.ArchiveId, a.WordId, a.ReadingIndex })
+            var ids = (await query.Where(a => wordIds.Contains(a.WordId!.Value))
+                                  .Select(a => new { a.ArchiveId, WordId = a.WordId!.Value, a.ReadingIndex })
                                   .ToListAsync())
                       .Where(a => keys.Contains((a.WordId, a.ReadingIndex)))
                       .Select(a => a.ArchiveId)
@@ -1224,7 +1380,7 @@ public partial class UserController(
 
             removed = ids.Count == 0
                 ? 0
-                : await userContext.FsrsCardArchives.Where(a => ids.Contains(a.ArchiveId)).ExecuteDeleteAsync();
+                : await userContext.WordCardArchives.Where(a => ids.Contains(a.ArchiveId)).ExecuteDeleteAsync();
         }
         else
         {
@@ -1322,13 +1478,17 @@ public partial class UserController(
         await MarkReviewRollupDirty(userId);
 
         var settings = await FsrsSettingsHelper.LoadAsync(userContext, userId);
-        var studySettings = FsrsSettingsHelper.GetStudySettings(settings);
-        backgroundJobs.Enqueue<SrsRecomputeJob>(job => job.RecomputeUserSrs(
-                                                    userId,
-                                                    FsrsSettingsHelper.GetParameters(settings),
-                                                    FsrsSettingsHelper.GetDesiredRetention(settings),
-                                                    studySettings.LoadBalancing,
-                                                    null));
+        var loadBalancing = FsrsSettingsHelper.GetStudySettings(settings).LoadBalancing;
+        foreach (var cardType in Enum.GetValues<CardType>())
+        {
+            if (cardType != CardType.Word && !await userContext.CardsOfType(cardType).AnyAsync(c => c.UserId == userId))
+                continue;
+
+            var parameterBlock = await FsrsSettingsHelper.ParameterBlockFor(userContext, userId, cardType, settings);
+            var parameters = FsrsSettingsHelper.GetParameters(parameterBlock);
+            var desiredRetention = FsrsSettingsHelper.GetDesiredRetention(parameterBlock);
+            backgroundJobs.Enqueue<SrsRecomputeJob>(job => job.RecomputeUserSrs(userId, cardType, parameters, desiredRetention, loadBalancing, null));
+        }
 
         await sessionService.BumpStudyOverviewVersion(userId);
 
@@ -1362,9 +1522,9 @@ public partial class UserController(
 
     private async Task<List<(FsrsCard Card, byte CoveringReadingIndex, int ReviewCount)>> ComputeRedundantForms(string userId)
     {
-        var candidateWordIds = await userContext.FsrsCards
+        var candidateWordIds = await userContext.WordCards
                                                 .Where(c => c.UserId == userId)
-                                                .GroupBy(c => c.WordId)
+                                                .GroupBy(c => c.WordId!.Value)
                                                 .Where(g => g.Count() > 1 && g.Any(c => c.State == FsrsState.Mastered))
                                                 .Select(g => g.Key)
                                                 .ToListAsync();
@@ -1372,14 +1532,14 @@ public partial class UserController(
         if (candidateWordIds.Count == 0)
             return [];
 
-        var cards = await userContext.FsrsCards
-                                     .Where(c => c.UserId == userId && candidateWordIds.Contains(c.WordId))
+        var cards = await userContext.WordCards
+                                     .Where(c => c.UserId == userId && candidateWordIds.Contains(c.WordId!.Value))
                                      .ToListAsync();
 
         var reviewCounts = await WordFormHelper.LoadReviewCounts(userContext, cards.Select(c => c.CardId).ToList());
 
         var result = new List<(FsrsCard, byte, int)>();
-        foreach (var group in cards.GroupBy(c => c.WordId))
+        foreach (var group in cards.GroupBy(c => c.RequireWordId()))
         {
             var byIndex = group.ToDictionary(c => c.ReadingIndex);
             foreach (var pair in WordFormHelper.FindRedundantForms(wordFormCache, group.Key, group.ToList(), reviewCounts))
@@ -1613,7 +1773,7 @@ public partial class UserController(
 
     private async Task<IResult> ImportAnkiCards(AnkiImportRequest request, string userId)
     {
-        var lapseScheduler = await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, enableFuzzing: false);
+        var lapseScheduler = await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, CardType.Word, enableFuzzing: false);
 
         // Step 1: Parse all unique words to get WordId + ReadingIndex
         var uniqueWords = request.Cards
@@ -1669,13 +1829,13 @@ public partial class UserController(
 
         // Step 2: Get existing cards
         var parsedWordIds = wordLookup.Values.Select(v => v.WordId).Distinct().ToList();
-        var existingCards = await userContext.FsrsCards
+        var existingCards = await userContext.WordCards
                                              .Include(c => c.ReviewLogs)
-                                             .Where(c => c.UserId == userId && parsedWordIds.Contains(c.WordId))
+                                             .Where(c => c.UserId == userId && parsedWordIds.Contains(c.WordId!.Value))
                                              .ToListAsync();
 
         var existingCardsMap = existingCards
-            .ToDictionary(c => (c.WordId, c.ReadingIndex));
+            .ToDictionary(c => c.WordKey());
 
         // Step 3: Process cards - separate new cards vs updates
         var cardsToAdd = new List<FsrsCard>();
@@ -1793,7 +1953,7 @@ public partial class UserController(
             cardsToAdd.RemoveAll(redundantAnkiCards.Contains);
             cardsToUpdate.RemoveAll(redundantAnkiCards.Contains);
             foreach (var card in redundantAnkiCards.Covering.Keys)
-                processedPairs.Remove((card.WordId, card.ReadingIndex));
+                processedPairs.Remove(card.WordKey());
             skippedCount += redundantAnkiCards.Count;
         }
 
@@ -1821,7 +1981,7 @@ public partial class UserController(
         {
             var restoredCards = await CardRestoreService.AutoRestoreAsync(
                 userContext, userId, cardsToAdd, restoreSchedule: false,
-                pendingReviewTimes: card => processedPairs.TryGetValue((card.WordId, card.ReadingIndex), out var processed)
+                pendingReviewTimes: card => processedPairs.TryGetValue(card.WordKey(), out var processed)
                     ? processed.AllReviewLogs.Select(l => l.ReviewDateTime)
                     : []);
 
@@ -1843,7 +2003,7 @@ public partial class UserController(
 
             foreach (var card in allCards)
             {
-                var key = (card.WordId, card.ReadingIndex);
+                var key = card.WordKey();
 
                 // Get ALL review logs for this card (including from duplicates)
                 if (!processedPairs.TryGetValue(key, out var processed))
@@ -2132,7 +2292,7 @@ public partial class UserController(
         }
 
         var now = DateTime.UtcNow;
-        var scheduler = await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, enableFuzzing: false);
+        var scheduler = await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, CardType.Word, enableFuzzing: false);
         var cards = forms.Select(f => WaniKaniCardBuilder.Build(
                                      userId, f.Key,
                                      new WaniKaniProgress(f.Value.SrsStage, f.Value.StartedAt, f.Value.PassedAt, f.Value.BurnedAt, f.Value.AvailableAt,
@@ -2496,7 +2656,7 @@ public partial class UserController(
         var userId = userService.UserId;
         if (string.IsNullOrEmpty(userId)) return Results.Unauthorized();
 
-        var cards = await userContext.FsrsCards
+        var cards = await userContext.WordCards
                                      .AsNoTracking()
                                      .Include(c => c.ReviewLogs)
                                      .Where(c => c.UserId == userId)
@@ -2504,7 +2664,7 @@ public partial class UserController(
                                      .ThenBy(c => c.ReadingIndex)
                                      .ToListAsync();
 
-        var archiveRows = await userContext.FsrsCardArchives
+        var archiveRows = await userContext.WordCardArchives
                                            .AsNoTracking()
                                            .Where(a => a.UserId == userId)
                                            .OrderBy(a => a.WordId)
@@ -2533,17 +2693,36 @@ public partial class UserController(
                                            .OrderBy(m => m.WordId)
                                            .ToListAsync();
 
+        var kanjiNoteRows = await userContext.UserKanjiNotes
+                                             .AsNoTracking()
+                                             .Where(n => n.UserId == userId)
+                                             .OrderBy(n => n.KanjiCharacter)
+                                             .ToListAsync();
+
         var batchRows = await userContext.CardBatches
                                          .AsNoTracking()
                                          .Where(b => b.UserId == userId)
                                          .OrderBy(b => b.CreatedAt)
                                          .ToListAsync();
 
+        var kanjiCards = await userContext.KanjiCards
+                                          .AsNoTracking()
+                                          .Include(c => c.ReviewLogs)
+                                          .Where(c => c.UserId == userId)
+                                          .OrderBy(c => c.KanjiCharacter)
+                                          .ToListAsync();
+
+        var kanjiArchiveRows = await userContext.KanjiCardArchives
+                                                .AsNoTracking()
+                                                .Where(a => a.UserId == userId)
+                                                .OrderBy(a => a.KanjiCharacter)
+                                                .ToListAsync();
+
         Dictionary<(int, short), JmDictWordForm> wordForms = [];
         if (includeWordText)
         {
-            var textWordIds = cards.Select(c => c.WordId)
-                                   .Concat(archiveRows.Select(a => a.WordId))
+            var textWordIds = cards.Select(c => c.RequireWordId())
+                                   .Concat(archiveRows.Select(a => a.RequireWordId()))
                                    .Concat(sentenceRows.Select(s => s.WordId))
                                    .Concat(meaningRows.Select(m => m.WordId))
                                    .Distinct().ToList();
@@ -2556,25 +2735,9 @@ public partial class UserController(
                             ExportDate = DateTime.UtcNow, UserId = userId, TotalCards = cards.Count,
                             TotalReviews = cards.Sum(c => c.ReviewLogs.Count), Cards = cards.Select(c => new FsrsCardExportDto
                                 {
-                                    WordId = c.WordId, ReadingIndex = c.ReadingIndex, State = c.State, Step = c.Step,
-                                    Stability = EnsureValidNumber(c.Stability), Difficulty = EnsureValidNumber(c.Difficulty),
-                                    StabilityFast = EnsureValidNumber(c.StabilityFast),
-                                    Due = new DateTimeOffset(c.Due).ToUnixTimeSeconds(), LastReview = c.LastReview.HasValue
-                                        ? new DateTimeOffset(c.LastReview.Value).ToUnixTimeSeconds()
-                                        : null,
-                                    CreatedAt = new DateTimeOffset(c.CreatedAt).ToUnixTimeSeconds(),
-                                    Source = c.Source, SourceBatchId = c.SourceBatchId,
-                                    ReviewLogs = c.ReviewLogs.OrderBy(r => r.ReviewDateTime)
-                                                  .Select(r => new FsrsReviewLogExportDto
-                                                               {
-                                                                   Rating = r.Rating, ReviewDateTime =
-                                                                       new DateTimeOffset(r.ReviewDateTime)
-                                                                           .ToUnixTimeSeconds(),
-                                                                   ReviewDuration = r.ReviewDuration,
-                                                                   State = r.State
-                                                               }).ToList(),
-                                    Text = FormText(c.WordId, c.ReadingIndex), Reading = FormReading(c.WordId, c.ReadingIndex)
-                                }).ToList(),
+                                    WordId = c.RequireWordId(), ReadingIndex = c.ReadingIndex,
+                                    Text = FormText(c.RequireWordId(), c.ReadingIndex), Reading = FormReading(c.RequireWordId(), c.ReadingIndex)
+                                }.WithSchedule(c)).ToList(),
                             Batches = batchRows.Select(b => new CardBatchExportDto
                                                             {
                                                                 BatchId = b.BatchId,
@@ -2583,46 +2746,20 @@ public partial class UserController(
                                                                 CardCount = b.CardCount, Details = b.Details, CardState = b.CardState,
                                                                 Undone = b.Undone
                                                             }).ToList(),
-                            Archive = archiveRows.Select(a =>
+                            Archive = archiveRows.Select(a => new FsrsCardArchiveExportDto
                                 {
-                                    var (reviews, _) = CardArchiveService.ReadReviews(a);
-                                    return new FsrsCardArchiveExportDto
-                                           {
-                                               WordId = a.WordId, ReadingIndex = a.ReadingIndex,
-                                               ArchivedAt = new DateTimeOffset(a.ArchivedAt).ToUnixTimeSeconds(),
-                                               Reason = a.Reason, CoveringReadingIndex = a.CoveringReadingIndex,
-                                               State = a.State, Step = a.Step,
-                                               Stability = EnsureValidNumber(a.Stability), Difficulty = EnsureValidNumber(a.Difficulty),
-                                               StabilityFast = EnsureValidNumber(a.StabilityFast),
-                                               Due = new DateTimeOffset(a.Due).ToUnixTimeSeconds(),
-                                               LastReview = a.LastReview.HasValue
-                                                   ? new DateTimeOffset(a.LastReview.Value).ToUnixTimeSeconds()
-                                                   : null,
-                                               Lapses = a.Lapses,
-                                               CardCreatedAt = new DateTimeOffset(a.CardCreatedAt).ToUnixTimeSeconds(),
-                                               Source = a.Source,
-                                               ReviewCount = a.ReviewCount,
-                                               HistoryMerged = a.HistoryMerged,
-                                               ReviewLogs = reviews.Select(r => new FsrsReviewLogExportDto
-                                                                                {
-                                                                                    Rating = r.Rating,
-                                                                                    ReviewDateTime = new DateTimeOffset(r.ReviewDateTime).ToUnixTimeSeconds(),
-                                                                                    ReviewDuration = r.ReviewDuration,
-                                                                                    State = r.State
-                                                                                }).ToList(),
-                                               Text = FormText(a.WordId, a.ReadingIndex), Reading = FormReading(a.WordId, a.ReadingIndex),
-                                               CoveringText = a.CoveringReadingIndex.HasValue
-                                                   ? FormText(a.WordId, a.CoveringReadingIndex.Value)
-                                                   : null
-                                           };
-                                }).ToList(),
+                                    WordId = a.RequireWordId(), ReadingIndex = a.ReadingIndex, CoveringReadingIndex = a.CoveringReadingIndex,
+                                    Text = FormText(a.RequireWordId(), a.ReadingIndex), Reading = FormReading(a.RequireWordId(), a.ReadingIndex),
+                                    CoveringText = a.CoveringReadingIndex.HasValue ? FormText(a.RequireWordId(), a.CoveringReadingIndex.Value) : null
+                                }.WithSchedule(a)).ToList(),
                             ReviewActivity = activityRows.Select(d => new UserReviewDailyExportDto
                                                                       {
                                                                           LocalDate = d.LocalDate.ToString("yyyy-MM-dd"),
                                                                           ReviewCount = d.ReviewCount,
                                                                           CorrectCount = d.CorrectCount,
                                                                           NewCardCount = d.NewCardCount,
-                                                                          TotalDurationMs = d.TotalDurationMs
+                                                                          TotalDurationMs = d.TotalDurationMs,
+                                                                          KanjiReviewCount = d.KanjiReviewCount
                                                                       }).ToList(),
                             CustomSentences = sentenceRows.Select(s => new UserExampleSentenceExportDto
                                                                        {
@@ -2639,7 +2776,22 @@ public partial class UserController(
                                                                          UpdatedAt = new DateTimeOffset(m.UpdatedAt).ToUnixTimeSeconds(),
                                                                          WordText = FormText(m.WordId, 0),
                                                                          WordReading = FormReading(m.WordId, 0)
-                                                                     }).ToList()
+                                                                     }).ToList(),
+                            KanjiNotes = kanjiNoteRows.Count == 0
+                                ? null
+                                : kanjiNoteRows.Select(n => new UserKanjiNoteExportDto
+                                                            {
+                                                                Character = n.KanjiCharacter, Keyword = n.Keyword, Text = n.Text,
+                                                                CreatedAt = new DateTimeOffset(n.CreatedAt).ToUnixTimeSeconds(),
+                                                                UpdatedAt = new DateTimeOffset(n.UpdatedAt).ToUnixTimeSeconds()
+                                                            }).ToList(),
+                            KanjiCards = kanjiCards.Count == 0
+                                ? null
+                                : kanjiCards.Select(c => new FsrsKanjiCardExportDto { Character = c.KanjiCharacter! }.WithSchedule(c)).ToList(),
+                            KanjiArchive = kanjiArchiveRows.Count == 0
+                                ? null
+                                : kanjiArchiveRows.Select(a => new FsrsKanjiCardArchiveExportDto { Character = a.KanjiCharacter! }.WithSchedule(a))
+                                                  .ToList()
                         };
 
         logger.LogInformation(
@@ -2648,13 +2800,6 @@ public partial class UserController(
             meaningRows.Count, includeWordText);
 
         return Results.Ok(exportDto);
-
-        double? EnsureValidNumber(double? value)
-        {
-            if (!value.HasValue) return null;
-            if (double.IsNaN(value.Value) || double.IsInfinity(value.Value)) return null;
-            return value;
-        }
 
         string? FormText(int wordId, byte readingIndex)
             => wordForms.GetValueOrDefault((wordId, (short)readingIndex))?.Text;
@@ -2685,7 +2830,7 @@ public partial class UserController(
         if (!exportMastered && !exportMature && !exportYoung && !exportBlacklisted)
             return Results.BadRequest("At least one category must be selected");
 
-        var cards = await userContext.FsrsCards
+        var cards = await userContext.WordCards
                                      .AsNoTracking()
                                      .Where(c => c.UserId == userId)
                                      .OrderBy(c => c.WordId)
@@ -2702,11 +2847,11 @@ public partial class UserController(
         var youngCards = new List<FsrsCard>();
         var blacklistedCards = new List<FsrsCard>();
 
-        var knownStates = await userService.GetKnownWordsState(cards.Select(c => (c.WordId, c.ReadingIndex)));
+        var knownStates = await userService.GetKnownWordsState(cards.Select(c => c.WordKey()));
 
         foreach (var card in cards)
         {
-            var states = knownStates[(card.WordId, card.ReadingIndex)];
+            var states = knownStates[card.WordKey()];
 
             if (exportMastered && states.Contains(KnownState.Mastered))
             {
@@ -2730,7 +2875,7 @@ public partial class UserController(
         }
 
         var allCards = masteredCards.Concat(matureCards).Concat(youngCards).Concat(blacklistedCards).ToList();
-        var wordIds = allCards.Select(c => c.WordId).Distinct().ToList();
+        var wordIds = allCards.Select(c => c.RequireWordId()).Distinct().ToList();
 
         var jmdictWords = await jitenContext.JMDictWords
                                             .AsNoTracking()
@@ -2763,8 +2908,8 @@ public partial class UserController(
 
             foreach (var card in sectionCards)
             {
-                if (!jmdictWords.TryGetValue(card.WordId, out var word)) continue;
-                var form = exportForms.GetValueOrDefault((card.WordId, (short)card.ReadingIndex));
+                if (!jmdictWords.TryGetValue(card.RequireWordId(), out var word)) continue;
+                var form = exportForms.GetValueOrDefault((card.RequireWordId(), (short)card.ReadingIndex));
                 if (form == null) continue;
 
                 var reading = form.Text;
@@ -2785,28 +2930,28 @@ public partial class UserController(
         var userId = userService.UserId;
         if (string.IsNullOrEmpty(userId)) return Results.Unauthorized();
 
-        var cards = await userContext.FsrsCards
+        var cards = await userContext.WordCards
                                      .AsNoTracking()
                                      .Where(c => c.UserId == userId)
                                      .OrderBy(c => c.Due)
                                      .ToListAsync();
 
-        var wordIds = cards.Select(c => c.WordId).Distinct().ToList();
-        var memoryScheduler = await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, enableFuzzing: false);
+        var wordIds = cards.Select(c => c.RequireWordId()).Distinct().ToList();
+        var memoryScheduler = await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, CardType.Word, enableFuzzing: false);
 
         var cardForms = await WordFormHelper.LoadWordForms(jitenContext, wordIds);
         var cardFormFreqs = await frequencySource.LoadFrequencies(jitenContext, wordIds);
 
         var result = cards.Select(c =>
         {
-            var form = cardForms.GetValueOrDefault((c.WordId, (short)c.ReadingIndex));
-            var formFreq = cardFormFreqs.Resolve(c.WordId, (short)c.ReadingIndex);
+            var form = cardForms.GetValueOrDefault((c.RequireWordId(), (short)c.ReadingIndex));
+            var formFreq = cardFormFreqs.Resolve(c.RequireWordId(), (short)c.ReadingIndex);
 
             return new FsrsCardWithWordDto
                    {
-                       CardId = c.CardId, WordId = c.WordId, ReadingIndex = c.ReadingIndex, State = c.State, Step = c.Step,
-                       Stability = EnsureValidNumber(c.Stability != null ? memoryScheduler.GetStabilityDays(c) : null),
-                       Difficulty = EnsureValidNumber(c.Difficulty), Due = c.Due,
+                       CardId = c.CardId, WordId = c.RequireWordId(), ReadingIndex = c.ReadingIndex, State = c.State, Step = c.Step,
+                       Stability = DoubleExtensions.FiniteOrNull(c.Stability != null ? memoryScheduler.GetStabilityDays(c) : null),
+                       Difficulty = c.Difficulty.FiniteOrNull(), Due = c.Due,
                        LastReview = c.LastReview, CreatedAt = c.CreatedAt, WordText = form?.Text ?? "",
                        ReadingType = form != null ? (JmDictReadingType)(int)form.FormType : JmDictReadingType.Reading,
                        FrequencyRank = formFreq.Rank,
@@ -2818,13 +2963,6 @@ public partial class UserController(
                               userId, result.Count);
 
         return Results.Ok(result);
-
-        double? EnsureValidNumber(double? value)
-        {
-            if (!value.HasValue) return null;
-            if (double.IsNaN(value.Value) || double.IsInfinity(value.Value)) return null;
-            return value;
-        }
     }
 
     /// <summary>
@@ -2835,20 +2973,17 @@ public partial class UserController(
     {
         var userId = userService.UserId;
         if (string.IsNullOrEmpty(userId)) return Results.Unauthorized();
-        var lapseScheduler = await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, enableFuzzing: false);
+        var lapseScheduler = await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, CardType.Word, enableFuzzing: false);
 
         // Sentences and notes are restorable on their own: a backup carrying only them is still worth importing.
         if (exportDto == null
             || (exportDto.Cards is not { Count: > 0 } && exportDto.CustomSentences is not { Count: > 0 }
-                && exportDto.CustomMeanings is not { Count: > 0 }))
+                && exportDto.CustomMeanings is not { Count: > 0 } && exportDto.KanjiCards is not { Count: > 0 }
+                && exportDto.KanjiArchive is not { Count: > 0 } && exportDto.KanjiNotes is not { Count: > 0 }))
             return Results.BadRequest("Invalid export data");
 
         exportDto.Cards ??= [];
-
-        foreach (var card in exportDto.Cards)
-            card.ReviewLogs?.RemoveAll(l => !l.Rating.IsValid());
-        foreach (var archived in exportDto.Archive ?? [])
-            archived.ReviewLogs?.RemoveAll(l => !l.Rating.IsValid());
+        DropInvalidRatings(exportDto);
 
         var result = new FsrsImportResultDto
                      {
@@ -2892,10 +3027,10 @@ public partial class UserController(
         }
 
         var importWordIds = validCards.Select(c => c.WordId).Distinct().ToList();
-        var existingUserCardKeys = await userContext.FsrsCards
+        var existingUserCardKeys = await userContext.WordCards
             .AsNoTracking()
-            .Where(c => c.UserId == userId && importWordIds.Contains(c.WordId))
-            .Select(c => new { c.WordId, c.ReadingIndex })
+            .Where(c => c.UserId == userId && importWordIds.Contains(c.WordId!.Value))
+            .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex })
             .ToListAsync();
 
         var allBackupCardKeys = validCards.Select(c => (c.WordId, c.ReadingIndex))
@@ -2909,27 +3044,32 @@ public partial class UserController(
 
         // The gate works on cards, so each entry is offered as the card it would become, minus the logs: the file's
         // history is only unpacked for the forms actually dropped.
-        FsrsCard BackupCard(FsrsCardExportDto dto) => new(userId, dto.WordId, dto.ReadingIndex)
-                                                      {
-                                                          State = dto.State, Step = dto.Step, Stability = dto.Stability,
-                                                          Difficulty = dto.Difficulty,
-                                                          Due = DateTimeOffset.FromUnixTimeSeconds(dto.Due).UtcDateTime,
-                                                          LastReview = dto.LastReview.HasValue
-                                                              ? DateTimeOffset.FromUnixTimeSeconds(dto.LastReview.Value).UtcDateTime
-                                                              : null,
-                                                          CreatedAt = dto.CreatedAt > 0
-                                                              ? DateTimeOffset.FromUnixTimeSeconds(dto.CreatedAt).UtcDateTime
-                                                              : DateTime.UtcNow
-                                                      };
+        FsrsCard BackupCard(FsrsCardExportDto dto)
+        {
+            var card = new FsrsCard(userId, dto.WordId, dto.ReadingIndex);
+            FsrsExportMapping.ApplySchedule(card, dto);
+            return card;
+        }
 
         var backupCandidates = dtoByKey.Values.Select(BackupCard).ToList();
 
         var archiveImported = await ImportArchiveSection(userId, exportDto.Archive);
 
+        int kanjiLogsImported;
+        try
+        {
+            kanjiLogsImported = await ImportKanjiSections(userId, exportDto, overwrite, result);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Kanji import failed");
+            return Results.Problem("Import failed: " + ex.Message);
+        }
+
         // After the file's own archive section, which saves, so a form present in both merges into one row.
         var redundantBackup = await WordFormHelper.ArchiveRedundantImportCards(
             userContext, wordFormCache, userId, backupCandidates, allBackupCardKeys,
-            card => dtoByKey[(card.WordId, card.ReadingIndex)].ReviewLogs
+            card => dtoByKey[card.WordKey()].ReviewLogs
                                                              .DistinctBy(l => l.ReviewDateTime)
                                                              .Select(l => new PackedReview(
                                                                          l.Rating,
@@ -2941,7 +3081,7 @@ public partial class UserController(
         if (archivedRedundant > 0)
             await userContext.SaveChangesAsync();
 
-        var redundantKeys = redundantBackup.Covering.Keys.Select(c => (c.WordId, c.ReadingIndex)).ToHashSet();
+        var redundantKeys = redundantBackup.Covering.Keys.Select(c => c.WordKey()).ToHashSet();
         validCards.RemoveAll(c => redundantKeys.Contains((c.WordId, c.ReadingIndex)));
         skippedRedundant = redundantKeys.Count;
 
@@ -2950,7 +3090,10 @@ public partial class UserController(
         // Carried counters win over a rebuild: they were built under the timezone the backup was taken in, and
         // recomputing would silently re-bucket every day. A file without the section falls back to a rebuild.
         var activityImported = await ImportReviewActivitySection(userId, exportDto.ReviewActivity);
-        var rollupNeedsRebuild = !activityImported;
+        var kanjiRollupStale = activityImported
+                               && exportDto.ReviewActivity!.All(d => d.KanjiReviewCount == 0)
+                               && await HasKanjiHistory(userId);
+        var rollupNeedsRebuild = !activityImported || kanjiRollupStale;
 
         var (sentencesImported, sentencesSkipped) = await ImportCustomSentencesSection(userId, exportDto.CustomSentences);
         result.CustomSentencesImported = sentencesImported;
@@ -2960,9 +3103,11 @@ public partial class UserController(
         result.CustomMeaningsImported = meaningsImported;
         result.CustomMeaningsSkipped = meaningsSkipped;
 
+        (result.KanjiNotesImported, result.KanjiNotesSkipped) = await ImportKanjiNotesSection(userId, exportDto.KanjiNotes, overwrite);
+
         if (validCards.Count == 0)
         {
-            if ((archiveImported > 0 || archivedRedundant > 0) && rollupNeedsRebuild)
+            if ((archiveImported > 0 || archivedRedundant > 0 || kanjiLogsImported > 0 || kanjiRollupStale) && rollupNeedsRebuild)
                 await MarkReviewRollupDirty(userId);
             return Results.Ok(result);
         }
@@ -2970,111 +3115,22 @@ public partial class UserController(
         await using var transaction = await userContext.Database.BeginTransactionAsync();
         try
         {
-            var existingCardsMap = await userContext.FsrsCards
-                                                    .Include(c => c.ReviewLogs)
-                                                    .Where(c => c.UserId == userId)
-                                                    .ToDictionaryAsync(c => (c.WordId, c.ReadingIndex));
+            IQueryable<FsrsCard> existingQuery = userContext.WordCards
+                                                            .Where(c => c.UserId == userId && importWordIds.Contains(c.WordId!.Value));
+            if (overwrite)
+                existingQuery = existingQuery.Include(c => c.ReviewLogs);
+            var existingCardsMap = (await existingQuery.ToListAsync()).ToDictionary(CardKey.Of);
 
-            var cardsToAdd = new List<FsrsCard>();
-            var liveTimesByCard = new Dictionary<FsrsCard, List<DateTime>>();
             var batchIds = await ImportBatchesSection(userId, exportDto.Batches);
-            CardBatch? restoreBatch = null;
-
-            foreach (var cardDto in validCards)
-            {
-                var key = (cardDto.WordId, cardDto.ReadingIndex);
-
-                var uniqueIncomingLogs = cardDto.ReviewLogs
-                                                .DistinctBy(l => l.ReviewDateTime)
-                                                .ToList();
-
-                var importLapses = CountLapsesFromLogs(uniqueIncomingLogs, lapseScheduler);
-
-                if (existingCardsMap.TryGetValue(key, out var existingCard))
-                {
-                    if (!overwrite)
-                    {
-                        result.CardsSkipped++;
-                        continue;
-                    }
-
-                    existingCard.State = cardDto.State;
-                    existingCard.Step = cardDto.Step;
-                    existingCard.Stability = cardDto.Stability;
-                    existingCard.Difficulty = cardDto.Difficulty;
-                    existingCard.Due = DateTimeOffset.FromUnixTimeSeconds(cardDto.Due).UtcDateTime;
-                    existingCard.LastReview = cardDto.LastReview.HasValue
-                        ? DateTimeOffset.FromUnixTimeSeconds(cardDto.LastReview.Value).UtcDateTime
-                        : null;
-                    existingCard.Lapses = importLapses;
-                    if (cardDto.CreatedAt > 0)
-                        existingCard.CreatedAt = DateTimeOffset.FromUnixTimeSeconds(cardDto.CreatedAt).UtcDateTime;
-
-                    userContext.FsrsReviewLogs.RemoveRange(existingCard.ReviewLogs);
-
-                    foreach (var logDto in uniqueIncomingLogs)
-                    {
-                        existingCard.ReviewLogs.Add(new FsrsReviewLog
-                                                    {
-                                                        Rating = logDto.Rating, ReviewDateTime = DateTimeOffset
-                                                            .FromUnixTimeSeconds(logDto.ReviewDateTime)
-                                                            .UtcDateTime,
-                                                        ReviewDuration = logDto.ReviewDuration, State = logDto.State,
-                                                    });
-                    }
-
-                    FsrsReplay.AdoptMemoryModel(existingCard, ToReviewLogs(uniqueIncomingLogs), lapseScheduler);
-                    result.CardsUpdated++;
-                    result.ReviewLogsImported += cardDto.ReviewLogs.Count;
-                    liveTimesByCard[existingCard] = uniqueIncomingLogs
-                                                    .Select(l => DateTimeOffset.FromUnixTimeSeconds(l.ReviewDateTime).UtcDateTime)
-                                                    .ToList();
-                }
-                else
-                {
-                    var newCard = new FsrsCard(userId, cardDto.WordId, cardDto.ReadingIndex)
-                                  {
-                                      State = cardDto.State, Step = cardDto.Step, Stability = cardDto.Stability,
-                                      Difficulty = cardDto.Difficulty, Due = DateTimeOffset.FromUnixTimeSeconds(cardDto.Due).UtcDateTime,
-                                      LastReview = cardDto.LastReview.HasValue
-                                          ? DateTimeOffset.FromUnixTimeSeconds(cardDto.LastReview.Value).UtcDateTime
-                                          : null,
-                                      Lapses = importLapses,
-                                      CreatedAt = cardDto.CreatedAt > 0
-                                          ? DateTimeOffset.FromUnixTimeSeconds(cardDto.CreatedAt).UtcDateTime
-                                          : DateTime.UtcNow,
-                                      ReviewLogs = uniqueIncomingLogs.Select(l => new FsrsReviewLog
-                                                                                  {
-                                                                                      Rating = l.Rating, ReviewDateTime = DateTimeOffset
-                                                                                          .FromUnixTimeSeconds(l.ReviewDateTime)
-                                                                                          .UtcDateTime,
-                                                                                      ReviewDuration = l.ReviewDuration,
-                                                                                      State = l.State
-                                                                                  }).ToList()
-                                  };
-
-                    if (cardDto.Source is { } source)
-                    {
-                        newCard.Source = Enum.IsDefined(source) ? source : CardSource.Unknown;
-                        newCard.SourceBatchId = cardDto.SourceBatchId is { } fileBatchId
-                                                && batchIds.TryGetValue(fileBatchId, out var restoredBatchId)
-                            ? restoredBatchId
-                            : null;
-                    }
-                    else
-                    {
-                        restoreBatch ??= await cardBatches.BeginAsync(userId, CardBatchDetails.Of(CardBatchKind.BackupRestore), null);
-                        newCard.Source = CardSource.BackupRestore;
-                        newCard.SourceBatchId = restoreBatch.BatchId;
-                    }
-
-                    FsrsReplay.AdoptMemoryModel(newCard, newCard.ReviewLogs.ToList(), lapseScheduler);
-                    cardsToAdd.Add(newCard);
-                    result.CardsImported++;
-                    result.ReviewLogsImported += cardDto.ReviewLogs.Count;
-                    liveTimesByCard[newCard] = newCard.ReviewLogs.Select(l => l.ReviewDateTime).ToList();
-                }
-            }
+            var tally = new CardImportTally();
+            var writes = await UpsertImportedCards(userId,
+                                                   validCards.Select(c => (CardKey.ForWord(c.WordId, c.ReadingIndex), (FsrsCardScheduleExportDto)c)),
+                                                   existingCardsMap, overwrite, lapseScheduler, batchIds, tally);
+            result.CardsImported += tally.Imported;
+            result.CardsUpdated += tally.Updated;
+            result.CardsSkipped += tally.Skipped;
+            result.ReviewLogsImported += tally.ReviewLogs;
+            var cardsToAdd = writes.Added;
 
             // The file's own logs are already on the card, so the archive only fills whatever gaps they leave.
             var restoredCards = await CardRestoreService.AutoRestoreAsync(userContext, userId, cardsToAdd,
@@ -3088,16 +3144,15 @@ public partial class UserController(
             await userContext.SaveChangesAsync();
 
             var droppedFromArchive = await CardArchiveService.DropReviewsHeldLiveAsync(
-                userContext, userId, liveTimesByCard.Keys.ToList(),
-                card => liveTimesByCard.TryGetValue(card, out var times) ? times : []);
+                userContext, userId, writes.LiveTimes.Keys.ToList(), card => writes.LiveTimes[card]);
             if (droppedFromArchive > 0)
                 await userContext.SaveChangesAsync();
 
             var pruned = await WordFormHelper.PruneRedundantForms(userContext, wordFormCache, userId, importWordIds);
             if (pruned > 0)
                 await userContext.SaveChangesAsync();
-            if (restoreBatch != null)
-                await cardBatches.CompleteAsync(restoreBatch);
+            if (writes.RestoreBatch != null)
+                await cardBatches.CompleteAsync(writes.RestoreBatch);
 
             await transaction.CommitAsync();
 
@@ -3126,58 +3181,6 @@ public partial class UserController(
     #region Accomplishments
 
     /// <summary>
-    /// Get accomplishments for a user. Requires own profile or public profile.
-    /// </summary>
-    [HttpGet("user/{targetUserId}/accomplishments")]
-    [AllowAnonymous]
-    [ProfileAccess(ProfileSection.Stats)]
-    public async Task<IResult> GetUserAccomplishments(string targetUserId)
-    {
-        var access = RequestedProfile;
-        var accomplishments = await userContext.UserAccomplishments
-                                               .AsNoTracking()
-                                               .Where(ua => ua.UserId == access.UserId)
-                                               .OrderBy(ua => ua.MediaType)
-                                               .ToListAsync();
-
-        return Results.Ok(HideCharacters(accomplishments, access));
-    }
-
-    /// <summary>
-    /// Get accomplishment for a specific MediaType. Use 'global' for all types combined.
-    /// Requires own profile or public profile.
-    /// </summary>
-    [HttpGet("user/{targetUserId}/accomplishments/global")]
-    [HttpGet("user/{targetUserId}/accomplishments/{mediaType}")]
-    [AllowAnonymous]
-    [ProfileAccess(ProfileSection.Stats)]
-    public async Task<IResult> GetUserAccomplishment(string targetUserId, Jiten.Core.Data.MediaType? mediaType = null)
-    {
-        var access = RequestedProfile;
-        var accomplishment = await userContext.UserAccomplishments
-                                              .AsNoTracking()
-                                              .FirstOrDefaultAsync(ua => ua.UserId == access.UserId && ua.MediaType == mediaType);
-
-        if (accomplishment == null)
-            return Results.NotFound();
-
-        return Results.Ok(HideCharacters([accomplishment], access)[0]);
-    }
-
-    private static List<UserAccomplishment> HideCharacters(List<UserAccomplishment> accomplishments, ProfileContext access)
-    {
-        if (access.Shows(ProfileField.Characters))
-            return accomplishments;
-
-        foreach (var accomplishment in accomplishments)
-        {
-            accomplishment.TotalCharacterCount = 0;
-            accomplishment.UnfinishedCharacterCount = 0;
-        }
-        return accomplishments;
-    }
-
-    /// <summary>
     /// Manually trigger accomplishment recomputation.
     /// </summary>
     [HttpPost("accomplishments/refresh")]
@@ -3189,133 +3192,6 @@ public partial class UserController(
         backgroundJobs.Enqueue<ComputationJob>(job => job.ComputeUserAccomplishments(userId));
 
         return Results.Accepted();
-    }
-
-    /// <summary>
-    /// Get aggregated vocabulary across all completed decks.
-    /// Requires own profile or public profile.
-    /// </summary>
-    [HttpGet("user/{targetUserId}/accomplishments/vocabulary")]
-    [AllowAnonymous]
-    [ProfileAccess(ProfileSection.Vocabulary)]
-    public async Task<ActionResult<PaginatedResponse<AccomplishmentVocabularyDto>>> GetAccomplishmentVocabulary(
-        string targetUserId,
-        [FromQuery] MediaType? mediaType = null,
-        [FromQuery] int offset = 0,
-        [FromQuery] int pageSize = 100,
-        [FromQuery] string sortBy = "occurrences",
-        [FromQuery] bool descending = true)
-    {
-        pageSize = Math.Clamp(pageSize, 1, 100);
-
-        var completedDeckIds = await LoadVisibleCompletedDeckIdsAsync(RequestedProfile, mediaType);
-
-        if (completedDeckIds.Count == 0)
-        {
-            return Ok(new PaginatedResponse<AccomplishmentVocabularyDto>(
-                                                                         new AccomplishmentVocabularyDto { Words = [] }, 0, pageSize,
-                                                                         offset));
-        }
-
-        // Aggregate vocabulary across completed decks
-        var aggregatedWordsQuery = jitenContext.DeckWords
-                                               .AsNoTracking()
-                                               .Where(dw => completedDeckIds.Contains(dw.DeckId))
-                                               .GroupBy(dw => new { dw.WordId, dw.ReadingIndex })
-                                               .Select(g => new AggregatedWord
-                                                            {
-                                                                WordId = g.Key.WordId, ReadingIndex = g.Key.ReadingIndex,
-                                                                TotalOccurrences = g.Sum(dw => dw.Occurrences)
-                                                            });
-
-        int totalCount = await aggregatedWordsQuery.CountAsync();
-
-        // Apply sorting and pagination
-        List<AggregatedWord> pagedWords;
-        if (sortBy.Equals("alphabetical", StringComparison.OrdinalIgnoreCase))
-        {
-            // For alphabetical sorting, we need to join with JMDict to get reading text
-            var sortedQuery = from aw in aggregatedWordsQuery
-                              join wf in jitenContext.WordForms on new { aw.WordId, ReadingIndex = (short)aw.ReadingIndex } equals new { wf.WordId, wf.ReadingIndex }
-                              select new { aw, ReadingText = wf.Text };
-
-            var orderedQuery = descending
-                ? sortedQuery.OrderByDescending(x => x.ReadingText)
-                : sortedQuery.OrderBy(x => x.ReadingText);
-
-            pagedWords = await orderedQuery
-                               .Skip(offset)
-                               .Take(pageSize)
-                               .Select(x => x.aw)
-                               .ToListAsync();
-        }
-        else
-        {
-            // Default: sort by occurrences
-            var orderedQuery = descending
-                ? aggregatedWordsQuery.OrderByDescending(w => w.TotalOccurrences)
-                : aggregatedWordsQuery.OrderBy(w => w.TotalOccurrences);
-
-            pagedWords = await orderedQuery
-                               .Skip(offset)
-                               .Take(pageSize)
-                               .ToListAsync();
-        }
-
-        var wordIds = pagedWords.Select(w => w.WordId).ToList();
-
-        // Fetch JMDict words
-        var jmdictWords = await jitenContext.JMDictWords
-                                            .AsNoTracking()
-                                            .Where(w => wordIds.Contains(w.WordId))
-                                            .Include(w => w.Definitions.OrderBy(d => d.SenseIndex))
-                                            .ToListAsync();
-
-        var jmdictLookup = jmdictWords.ToDictionary(w => w.WordId);
-
-        var accForms = await WordFormHelper.LoadWordForms(jitenContext, wordIds);
-        var accFormFreqs = await WordFormHelper.LoadWordFormFrequencies(jitenContext, wordIds);
-
-        // Build WordDtos - preserve the order from pagedWords
-        var wordDtos = new List<WordDto>();
-        foreach (var pw in pagedWords)
-        {
-            if (!jmdictLookup.TryGetValue(pw.WordId, out var jmWord))
-                continue;
-
-            var mainForm = accForms.GetValueOrDefault((pw.WordId, (short)pw.ReadingIndex));
-            if (mainForm == null)
-                continue;
-
-            var allFormsForWord = accForms.Where(f => f.Key.Item1 == pw.WordId)
-                                          .OrderBy(f => f.Key.Item2)
-                                          .Select(f => f.Value)
-                                          .ToList();
-
-            var alternativeReadings = allFormsForWord
-                                            .Where(f => f.ReadingIndex != pw.ReadingIndex)
-                                            .Select(f => WordFormHelper.ToPlainFormDto(f, accFormFreqs.GetValueOrDefault((f.WordId, f.ReadingIndex))))
-                                            .ToList();
-
-            var mainReading = WordFormHelper.ToFormDto(mainForm, accFormFreqs.GetValueOrDefault((pw.WordId, (short)pw.ReadingIndex)));
-
-            wordDtos.Add(new WordDto
-                         {
-                             WordId = jmWord.WordId, MainReading = mainReading, AlternativeReadings = alternativeReadings,
-                             PartsOfSpeech = jmWord.PartsOfSpeech.ToHumanReadablePartsOfSpeech(),
-                             Definitions = jmWord.Definitions.ToDefinitionDtos(), Occurrences = pw.TotalOccurrences,
-                             PitchAccents = PitchAccentResolver.For(jmWord, mainForm)
-                         });
-        }
-
-        // Apply known states
-        var knownStates = await userService.GetKnownWordsState(
-                                                               wordDtos.Select(w => (w.WordId, w.MainReading.ReadingIndex)).ToList());
-        wordDtos.ApplyKnownWordsState(knownStates);
-
-        var dto = new AccomplishmentVocabularyDto { Words = wordDtos };
-
-        return Ok(new PaginatedResponse<AccomplishmentVocabularyDto>(dto, totalCount, pageSize, offset));
     }
 
     /// <summary>Completed parents, plus completed children of unfinished parents, without the titles hidden from this viewer.</summary>
@@ -3638,13 +3514,27 @@ public partial class UserController(
     public async Task<IResult> GetUserAccomplishmentsByUsername(string username)
     {
         var access = RequestedProfile;
+        var showCharacters = access.Shows(ProfileField.Characters);
         var accomplishments = await userContext.UserAccomplishments
                                                .AsNoTracking()
                                                .Where(ua => ua.UserId == access.UserId)
                                                .OrderBy(ua => ua.MediaType)
+                                               .Select(ua => new UserAccomplishmentDto
+                                                             {
+                                                                 MediaType = ua.MediaType,
+                                                                 CompletedDeckCount = ua.CompletedDeckCount,
+                                                                 CompletedUnitCount = ua.CompletedUnitCount,
+                                                                 TotalCharacterCount = showCharacters ? ua.TotalCharacterCount : 0,
+                                                                 UnfinishedCharacterCount = showCharacters ? ua.UnfinishedCharacterCount : 0,
+                                                                 TotalWordCount = ua.TotalWordCount,
+                                                                 UniqueWordCount = ua.UniqueWordCount,
+                                                                 UniqueWordUsedOnceCount = ua.UniqueWordUsedOnceCount,
+                                                                 UniqueKanjiCount = ua.UniqueKanjiCount,
+                                                                 LastComputedAt = ua.LastComputedAt
+                                                             })
                                                .ToListAsync();
 
-        return Results.Ok(HideCharacters(accomplishments, access));
+        return Results.Ok(accomplishments);
     }
 
     /// <summary>
@@ -3886,7 +3776,7 @@ public partial class UserController(
             return rollup.Select(d => new HeatmapDayDto { Date = d.LocalDate, ReviewCount = d.ReviewCount, CorrectCount = d.CorrectCount }).ToList();
 
         var tz = FsrsSettingsHelper.ResolveTimeZone(timezone);
-        return (await CardArchiveService.LoadAllReviewsAsync(userContext, userId))
+        return (await CardArchiveService.LoadAllReviewsAsync(userContext, userId, null))
                .GroupBy(r => ReviewRollupHelper.LocalDateOf(r.ReviewUtc, tz))
                .OrderBy(g => g.Key)
                .Select(g => new HeatmapDayDto
@@ -4041,8 +3931,7 @@ public partial class UserController(
 
     #region Custom Example Sentences
 
-    private static readonly System.Text.RegularExpressions.Regex MarkerRegex =
-        new(@"\*\*[^*]+\*\*", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex MarkerRegex = SentenceMarkers.Marked();
 
     [HttpGet("example-sentences/{wordId}/{readingIndex}")]
     public async Task<IResult> GetCustomExampleSentences(int wordId, byte readingIndex)
@@ -4341,7 +4230,7 @@ public partial class UserController(
                           { Results = results, LimitPerWord = limits.CustomSentencesPerWord });
     }
 
-    private static string StripSentenceMarkers(string text) => text.Replace("**", "").Trim();
+    private static string StripSentenceMarkers(string text) => SentenceMarkers.Remove(text).Trim();
 
     #endregion
 

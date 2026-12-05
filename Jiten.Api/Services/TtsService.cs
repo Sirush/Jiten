@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Concentus;
@@ -10,6 +9,7 @@ using System.Text.RegularExpressions;
 using Jiten.Api.Helpers;
 using Jiten.Core;
 using Jiten.Core.Data.JMDict;
+using Jiten.Core.Data.Speech;
 using Microsoft.EntityFrameworkCore;
 using WanaKanaShaapu;
 
@@ -20,20 +20,39 @@ public enum TtsType { Word, Sentence }
 public class TtsGenerationLimitException : Exception;
 public class TtsTextNotFoundException : Exception;
 
+/// <summary>The legacy resolution rides along so a fallback to a legacy voice does not load the word again; it is not part of the clip hash.</summary>
+public sealed record WordSpeechFacts(string Text, string Reading, bool ReadingUnambiguous, bool UsuallyKana, int? PitchAccent,
+                                     LegacyWordSpeech? Legacy = null);
+
+public sealed record LegacyWordSpeech(string Text, int? PitchPosition, bool FixInteriorHa);
+
 public interface ITtsService
 {
     Task<byte[]> GetWordAudioAsync(int wordId, int readingIndex, string voice, string rateLimitKey, CancellationToken ct, bool bypassGenerationLimit = false);
-    Task<byte[]> GetSentenceAudioAsync(long sentenceId, string voice, string rateLimitKey, CancellationToken ct);
-    Task<byte[]> GetCustomSentenceAudioAsync(int userExampleSentenceId, string userId, string voice, string rateLimitKey, CancellationToken ct);
+    Task<byte[]> GetWordAudioAsync(LegacyWordSpeech word, string voice, string rateLimitKey, CancellationToken ct, bool bypassGenerationLimit = false);
+    Task<byte[]> GetSentenceAudioAsync(string text, string voice, string rateLimitKey, CancellationToken ct);
+    Task<WordSpeechFacts> GetWordSpeechFactsAsync(int wordId, int readingIndex, CancellationToken ct);
+    Task<string> GetSentenceTextAsync(long sentenceId, CancellationToken ct);
+    Task<string> GetCustomSentenceTextAsync(int userExampleSentenceId, string userId, CancellationToken ct);
+    Task<IReadOnlyDictionary<(int WordId, int ReadingIndex), WordSpeechFacts>> GetWordSpeechFactsAsync(
+        IReadOnlyCollection<(int WordId, int ReadingIndex)> forms, CancellationToken ct);
+    Task<IReadOnlyDictionary<long, string>> GetSentenceTextsAsync(IReadOnlyCollection<long> sentenceIds, CancellationToken ct);
+    Task<IReadOnlyDictionary<int, string>> GetCustomSentenceTextsAsync(IReadOnlyCollection<int> userExampleSentenceIds, string userId, CancellationToken ct);
+    Task<string> GetSentenceReadingAsync(string text);
 }
 
 public class TtsService(
     IHttpClientFactory httpClientFactory,
     IServiceScopeFactory scopeFactory,
     IDbContextFactory<JitenDbContext> contextFactory,
-    IConfiguration configuration,
     ILogger<TtsService> logger) : ITtsService
 {
+    public const string DefaultVoice = "female";
+
+    public static IReadOnlyCollection<string> LegacyVoiceKeys => Voices.Keys;
+
+    public static string NormaliseLegacyVoice(string voice) => Voices.ContainsKey(voice) ? voice : DefaultVoice;
+
     private static readonly Dictionary<string, VoiceConfig> Voices = new()
     {
         ["female"] = new("四国めたん", null),
@@ -49,23 +68,232 @@ public class TtsService(
     private const int GenLimitPerMinute = 15;
 
     private readonly ConcurrentDictionary<string, Task<byte[]>> _inflight = new();
-    private readonly string _cdnBaseUrl = configuration.GetValue<string>("CdnBaseUrl") ?? "";
 
     public async Task<byte[]> GetWordAudioAsync(int wordId, int readingIndex, string voice, string rateLimitKey, CancellationToken ct, bool bypassGenerationLimit = false)
     {
-        if (!Voices.ContainsKey(voice)) voice = "female";
+        LegacyWordSpeech word;
+        using (var scope = scopeFactory.CreateScope())
+            word = await ResolveLegacyWordAsync(scope.ServiceProvider.GetRequiredService<JitenDbContext>(), wordId, readingIndex, ct);
+
+        return await GetWordAudioAsync(word, voice, rateLimitKey, ct, bypassGenerationLimit);
+    }
+
+    public Task<byte[]> GetWordAudioAsync(LegacyWordSpeech word, string voice, string rateLimitKey, CancellationToken ct, bool bypassGenerationLimit = false)
+    {
+        voice = NormaliseLegacyVoice(voice);
+        var storageText = WordStorageText(word);
+        var key = $"{voice}:w:{storageText}";
+        return _inflight.GetOrAdd(key, _ => GenerateAsync(key, word.Text, storageText, word.PitchPosition, TtsType.Word, voice, rateLimitKey,
+                                                          CancellationToken.None, bypassGenerationLimit, word.FixInteriorHa))
+                        .WaitAsync(ct);
+    }
+
+    /// <summary>The pitch and the interior は fix change the audio but not the text, so both are part of the storage key.</summary>
+    private static string WordStorageText(LegacyWordSpeech word)
+    {
+        var storageText = word.PitchPosition.HasValue ? $"{word.Text}|p{word.PitchPosition.Value}" : word.Text;
+        return word.FixInteriorHa ? storageText + "|h" : storageText;
+    }
+
+    public async Task<WordSpeechFacts> GetWordSpeechFactsAsync(int wordId, int readingIndex, CancellationToken ct)
+    {
+        var facts = await GetWordSpeechFactsAsync([(wordId, readingIndex)], ct);
+        return facts.TryGetValue((wordId, readingIndex), out var found) ? found : throw new TtsTextNotFoundException();
+    }
+
+    /// <summary>Playback, prewarm and the bulk top-up all resolve here, so one form always yields the same clip hash.</summary>
+    public async Task<IReadOnlyDictionary<(int WordId, int ReadingIndex), WordSpeechFacts>> GetWordSpeechFactsAsync(
+        IReadOnlyCollection<(int WordId, int ReadingIndex)> forms, CancellationToken ct)
+    {
+        var result = new Dictionary<(int WordId, int ReadingIndex), WordSpeechFacts>();
+        if (forms.Count == 0) return result;
 
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
 
+        var formsByWord = await LoadWordFormsAsync(db, forms.Select(f => f.WordId).Distinct().ToList(), ct);
+        var pitchWordIds = formsByWord.Where(w => NeedsWordPitch(w.Value)).Select(w => w.Key).ToList();
+        var wordPitches = pitchWordIds.Count == 0
+            ? new Dictionary<int, List<int>?>()
+            : await db.JMDictWords.AsNoTracking()
+                      .Where(w => pitchWordIds.Contains(w.WordId))
+                      .Select(w => new { w.WordId, w.PitchAccents })
+                      .ToDictionaryAsync(w => w.WordId, w => w.PitchAccents, ct);
+
+        var pending = new List<(int WordId, int ReadingIndex, string Text, string Reading, string ReadingHiragana, JmDictWordForm? Surface,
+            LegacyWordSpeech Legacy)>();
+        foreach (var (wordId, readingIndex) in forms.Distinct())
+        {
+            if (!formsByWord.TryGetValue(wordId, out var wordForms)) continue;
+
+            LegacyWordSpeech legacy;
+            try
+            {
+                legacy = ResolveLegacyWord(wordForms, readingIndex, wordPitches.GetValueOrDefault(wordId));
+            }
+            catch (TtsTextNotFoundException)
+            {
+                continue;
+            }
+
+            var requested = wordForms.FirstOrDefault(f => f.ReadingIndex == readingIndex)
+                            ?? wordForms.Where(f => f.FormType == JmDictFormType.KanaForm).MinBy(f => f.ReadingIndex);
+            if (requested == null) continue;
+
+            var reading = RubyTextHelper.FormReading(requested, wordForms);
+            var readingHiragana = JapaneseTextHelper.ToHiragana(reading);
+            var surface = requested.FormType == JmDictFormType.KanjiForm
+                ? requested
+                : requested.IsNoKanji
+                    ? null
+                    : wordForms.Where(f => f.FormType == JmDictFormType.KanjiForm && !f.IsSearchOnly
+                                           && JapaneseTextHelper.ToHiragana(RubyTextHelper.FormReading(f, wordForms)) == readingHiragana)
+                               .OrderBy(f => f.IsObsolete).ThenBy(f => f.ReadingIndex)
+                               .FirstOrDefault();
+
+            pending.Add((wordId, readingIndex, surface?.Text ?? requested.Text, reading, readingHiragana, surface, legacy));
+        }
+
+        var surfaces = pending.Where(p => p.Surface != null).Select(p => p.Surface!.Text).Distinct().ToList();
+        var wordsBySurface = new Dictionary<string, List<int>>();
+        if (surfaces.Count > 0)
+        {
+            var lookups = await db.Lookups.AsNoTracking()
+                                  .Where(l => surfaces.Contains(l.LookupKey))
+                                  .Select(l => new { l.LookupKey, l.WordId })
+                                  .ToListAsync(ct);
+            wordsBySurface = lookups.GroupBy(l => l.LookupKey)
+                                    .ToDictionary(g => g.Key, g => g.Select(l => l.WordId).Distinct().ToList());
+
+            var missing = lookups.Select(l => l.WordId).Distinct().Where(id => !formsByWord.ContainsKey(id)).ToList();
+            if (missing.Count > 0)
+                foreach (var (wordId, wordForms) in await LoadWordFormsAsync(db, missing, ct))
+                    formsByWord[wordId] = wordForms;
+        }
+
+        var kanjiWordIds = pending.Where(p => p.Surface != null).Select(p => p.WordId).Distinct().ToList();
+        var sensesByWord = kanjiWordIds.Count == 0
+            ? new Dictionary<int, List<SenseUsage>>()
+            : (await db.Definitions.AsNoTracking()
+                       .Where(d => kanjiWordIds.Contains(d.WordId) && d.IsActiveInLatestSource)
+                       .Select(d => new SenseUsage(d.WordId, d.SenseIndex, d.Misc, d.RestrictedToReadingIndices))
+                       .ToListAsync(ct))
+              .GroupBy(d => d.WordId)
+              .ToDictionary(g => g.Key, g => g.ToList());
+
+        var markedKana = pending.Select(p => p.Surface != null
+                                             && FirstSenseMarksKana(p.Surface, p.ReadingHiragana, formsByWord[p.WordId],
+                                                                    sensesByWord.GetValueOrDefault(p.WordId) ?? []))
+                                .ToList();
+        var markedWordIds = pending.Where((_, i) => markedKana[i]).Select(p => p.WordId).Distinct().ToList();
+        var observed = markedWordIds.Count == 0
+            ? new Dictionary<(int WordId, short ReadingIndex), double>()
+            : await db.WordFormFrequencies.AsNoTracking()
+                      .Where(f => markedWordIds.Contains(f.WordId))
+                      .Select(f => new { f.WordId, f.ReadingIndex, f.ObservedFrequency })
+                      .ToDictionaryAsync(f => (f.WordId, f.ReadingIndex), f => f.ObservedFrequency, ct);
+
+        for (var i = 0; i < pending.Count; i++)
+        {
+            var p = pending[i];
+            var unambiguous = p.Surface == null
+                              || HasSingleReading(p.Surface.Text, p.ReadingHiragana, wordsBySurface.GetValueOrDefault(p.Surface.Text) ?? [], formsByWord);
+            var usuallyKana = p.Surface == null
+                              || (markedKana[i] && IsMostlyWrittenInKana(p.Surface, p.ReadingHiragana, formsByWord[p.WordId], observed));
+            result[(p.WordId, p.ReadingIndex)] = new WordSpeechFacts(p.Text, p.Reading, unambiguous, usuallyKana, p.Legacy.PitchPosition, p.Legacy);
+        }
+
+        return result;
+    }
+
+    /// <summary>Kana share of a reading's observed use needed before the dictionary's usually-kana marking counts; the marking alone also flags everyday kanji such as 下さる.</summary>
+    private const double UsuallyKanaShare = 0.9;
+
+    private static bool FirstSenseMarksKana(JmDictWordForm surface, string readingHiragana, List<JmDictWordForm> wordForms, List<SenseUsage> senses)
+    {
+        var kanaIndices = KanaIndices(wordForms, readingHiragana);
+        var firstSense = senses.Where(s => s.RestrictedTo is not { Count: > 0 }
+                                           || s.RestrictedTo.Contains(surface.ReadingIndex)
+                                           || kanaIndices.Any(s.RestrictedTo.Contains))
+                               .MinBy(s => s.SenseIndex);
+        return firstSense != null && firstSense.Misc.Contains("uk");
+    }
+
+    private static bool IsMostlyWrittenInKana(JmDictWordForm surface, string readingHiragana, List<JmDictWordForm> wordForms,
+                                              IReadOnlyDictionary<(int WordId, short ReadingIndex), double> observed)
+    {
+        var kanjiIndices = wordForms.Where(f => f.FormType == JmDictFormType.KanjiForm
+                                                && JapaneseTextHelper.ToHiragana(RubyTextHelper.FormReading(f, wordForms)) == readingHiragana)
+                                    .Select(f => f.ReadingIndex);
+        var kana = KanaIndices(wordForms, readingHiragana).Sum(i => observed.GetValueOrDefault((surface.WordId, i)));
+        var kanji = kanjiIndices.Sum(i => observed.GetValueOrDefault((surface.WordId, i)));
+        return kana + kanji <= 0 || kana / (kana + kanji) >= UsuallyKanaShare;
+    }
+
+    private static List<short> KanaIndices(List<JmDictWordForm> wordForms, string readingHiragana) =>
+        wordForms.Where(f => f.FormType == JmDictFormType.KanaForm && JapaneseTextHelper.ToHiragana(f.Text) == readingHiragana)
+                 .Select(f => f.ReadingIndex)
+                 .ToList();
+
+    private sealed record SenseUsage(int WordId, int SenseIndex, List<string> Misc, List<short>? RestrictedTo);
+
+    private static bool HasSingleReading(string surface, string readingHiragana, List<int> wordIds,
+                                         IReadOnlyDictionary<int, List<JmDictWordForm>> formsByWord)
+    {
+        if (wordIds.Count == 0) return false;
+
+        foreach (var wordId in wordIds)
+        {
+            if (!formsByWord.TryGetValue(wordId, out var group)) continue;
+            var kanji = group.FirstOrDefault(f => f.FormType == JmDictFormType.KanjiForm && f.Text == surface);
+            if (kanji == null) continue;
+
+            var readings = group.Where(f => f.FormType == JmDictFormType.KanaForm && !f.IsNoKanji && !f.IsSearchOnly)
+                                .Select(f => JapaneseTextHelper.ToHiragana(f.Text))
+                                .Append(JapaneseTextHelper.ToHiragana(RubyTextHelper.FormReading(kanji, group)));
+            if (readings.Any(r => r != readingHiragana)) return false;
+        }
+
+        return true;
+    }
+
+    private static async Task<Dictionary<int, List<JmDictWordForm>>> LoadWordFormsAsync(JitenDbContext db, List<int> wordIds, CancellationToken ct)
+    {
+        var forms = await db.WordForms.AsNoTracking()
+                            .Where(f => wordIds.Contains(f.WordId))
+                            .Select(f => new JmDictWordForm
+                            {
+                                WordId = f.WordId, ReadingIndex = f.ReadingIndex, Text = f.Text, RubyText = f.RubyText,
+                                FormType = f.FormType, IsNoKanji = f.IsNoKanji, IsSearchOnly = f.IsSearchOnly,
+                                IsObsolete = f.IsObsolete, PitchAccents = f.PitchAccents
+                            })
+                            .ToListAsync(ct);
+        RubyTextHelper.EnrichForms(forms);
+        return forms.GroupBy(f => f.WordId).ToDictionary(g => g.Key, g => g.ToList());
+    }
+
+    private static bool NeedsWordPitch(List<JmDictWordForm> wordForms) =>
+        !wordForms.Any(f => f.PitchAccents != null)
+        && wordForms.Where(f => f.FormType == JmDictFormType.KanaForm).Select(f => JapaneseTextHelper.ToHiragana(f.Text)).Distinct().Count() == 1;
+
+    private static async Task<LegacyWordSpeech> ResolveLegacyWordAsync(JitenDbContext db, int wordId, int readingIndex, CancellationToken ct)
+    {
+        var formsByWord = await LoadWordFormsAsync(db, [wordId], ct);
+        var wordForms = formsByWord.GetValueOrDefault(wordId) ?? [];
+
+        List<int>? wordPitches = null;
+        if (NeedsWordPitch(wordForms))
+            wordPitches = await db.JMDictWords.AsNoTracking()
+                                  .Where(w => w.WordId == wordId)
+                                  .Select(w => w.PitchAccents)
+                                  .FirstOrDefaultAsync(ct);
+
+        return ResolveLegacyWord(wordForms, readingIndex, wordPitches);
+    }
+
+    private static LegacyWordSpeech ResolveLegacyWord(List<JmDictWordForm> wordForms, int readingIndex, List<int>? wordPitches)
+    {
         var ri = (short)readingIndex;
-        var wordForms = await db.WordForms
-            .AsNoTracking()
-            .Where(f => f.WordId == wordId)
-            .ToListAsync(ct);
-
-        RubyTextHelper.EnrichForms(wordForms);
-
         var rubyText = wordForms
             .Where(f => f.ReadingIndex == ri)
             .OrderByDescending(f => f.FormType)
@@ -87,11 +315,6 @@ public class TtsService(
             if (string.IsNullOrWhiteSpace(text)) throw new TtsTextNotFoundException();
         }
 
-        // OpenJTalk mis-voices a LEADING は/へ/を as a topic/direction/object particle
-        // ("wa"/"e"/"o"), but at the head of an isolated word that kana is literal (はで→"hade",
-        // not "wade"; 葉→"ha"). Katakana is never treated as a particle, so promote only the
-        // leading kana. Interior は/へ/を stay hiragana so genuine particles keep their reading
-        // (詳しくは→"kuwashiku wa", ではない→"de wa nai").
         text = FixLeadingParticleKana(text);
 
         var readingKana = JapaneseTextHelper.ToHiragana(text ?? "");
@@ -109,11 +332,6 @@ public class TtsService(
 
 
         int? pitchPosition = null;
-        var distinctReadings = wordForms
-            .Where(f => f.FormType == JmDictFormType.KanaForm)
-            .Select(f => JapaneseTextHelper.ToHiragana(f.Text))
-            .Distinct()
-            .Count();
         if (wordForms.Any(f => f.PitchAccents != null))
         {
             var readingAccents = wordForms
@@ -124,58 +342,67 @@ public class TtsService(
                 .FirstOrDefault();
             if (readingAccents != null) pitchPosition = readingAccents[0];
         }
-        else if (distinctReadings == 1)
+        else if (NeedsWordPitch(wordForms) && wordPitches is { Count: > 0 })
         {
-            var pitches = await db.JMDictWords.AsNoTracking()
-                .Where(w => w.WordId == wordId)
-                .Select(w => w.PitchAccents)
-                .FirstOrDefaultAsync(ct);
-            if (pitches is { Count: > 0 }) pitchPosition = pitches[0];
+            pitchPosition = wordPitches[0];
         }
 
-        var storageText = pitchPosition.HasValue ? $"{text}|p{pitchPosition.Value}" : text;
-        if (fixInteriorHa) storageText += "|h"; // distinct cache key: audio differs though the text string does not
-        var key = $"{voice}:w:{storageText}";
-        return await _inflight.GetOrAdd(key, _ => GenerateAsync(key, text, storageText, pitchPosition, TtsType.Word, voice, rateLimitKey, CancellationToken.None, bypassGenerationLimit, fixInteriorHa))
-                              .WaitAsync(ct);
+        return new LegacyWordSpeech(text!, pitchPosition, fixInteriorHa);
     }
 
-    public async Task<byte[]> GetSentenceAudioAsync(long sentenceId, string voice, string rateLimitKey, CancellationToken ct)
+    public Task<byte[]> GetSentenceAudioAsync(string text, string voice, string rateLimitKey, CancellationToken ct) =>
+        SynthesizeSentenceText(text, NormaliseLegacyVoice(voice), rateLimitKey, ct);
+
+    public async Task<string> GetSentenceTextAsync(long sentenceId, CancellationToken ct)
     {
-        if (!Voices.ContainsKey(voice)) voice = "female";
+        var texts = await GetSentenceTextsAsync([sentenceId], ct);
+        return texts.TryGetValue(sentenceId, out var text) ? text : throw new TtsTextNotFoundException();
+    }
+
+    public async Task<string> GetCustomSentenceTextAsync(int userExampleSentenceId, string userId, CancellationToken ct)
+    {
+        var texts = await GetCustomSentenceTextsAsync([userExampleSentenceId], userId, ct);
+        return texts.TryGetValue(userExampleSentenceId, out var text) ? text : throw new TtsTextNotFoundException();
+    }
+
+    public async Task<IReadOnlyDictionary<long, string>> GetSentenceTextsAsync(IReadOnlyCollection<long> sentenceIds, CancellationToken ct)
+    {
+        if (sentenceIds.Count == 0) return new Dictionary<long, string>();
 
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+        var ids = sentenceIds.Distinct().ToList();
 
-        var text = await db.ExampleSentences
-            .Where(s => s.SentenceId == sentenceId)
-            .Select(s => s.Text)
-            .FirstOrDefaultAsync(ct);
-
-        if (text == null) throw new TtsTextNotFoundException();
-
-        return await SynthesizeSentenceText(text, voice, rateLimitKey, ct);
+        return await db.ExampleSentences.AsNoTracking()
+                       .Where(s => ids.Contains(s.SentenceId))
+                       .Select(s => new { s.SentenceId, s.Text })
+                       .ToDictionaryAsync(s => s.SentenceId, s => s.Text, ct);
     }
 
-    public async Task<byte[]> GetCustomSentenceAudioAsync(int userExampleSentenceId, string userId, string voice, string rateLimitKey, CancellationToken ct)
+    public async Task<IReadOnlyDictionary<int, string>> GetCustomSentenceTextsAsync(IReadOnlyCollection<int> userExampleSentenceIds, string userId,
+                                                                                    CancellationToken ct)
     {
-        if (!Voices.ContainsKey(voice)) voice = "female";
+        if (userExampleSentenceIds.Count == 0) return new Dictionary<int, string>();
 
         using var scope = scopeFactory.CreateScope();
         var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        var ids = userExampleSentenceIds.Distinct().ToList();
 
-        var text = await userDb.UserExampleSentences
-            .Where(s => s.UserExampleSentenceId == userExampleSentenceId && s.UserId == userId)
-            .Select(s => s.Text)
-            .FirstOrDefaultAsync(ct);
+        var rows = await userDb.UserExampleSentences.AsNoTracking()
+                               .Where(s => ids.Contains(s.UserExampleSentenceId) && s.UserId == userId)
+                               .Select(s => new { s.UserExampleSentenceId, s.Text })
+                               .ToListAsync(ct);
 
-        if (text == null) throw new TtsTextNotFoundException();
+        return rows.Select(r => (r.UserExampleSentenceId, Text: SpeakableCustomSentence(r.Text)))
+                   .Where(r => r.Text != null)
+                   .ToDictionary(r => r.UserExampleSentenceId, r => r.Text!);
+    }
 
-        // Strip the **highlight** markers so the hash (and audio) matches the source example sentence.
-        text = text.Replace("**", "");
-        if (string.IsNullOrWhiteSpace(text)) throw new TtsTextNotFoundException();
-
-        return await SynthesizeSentenceText(text, voice, rateLimitKey, ct);
+    /// <summary>Strips the highlight markers so the clip hash matches the source example sentence.</summary>
+    private static string? SpeakableCustomSentence(string text)
+    {
+        var plain = text.Replace("**", "");
+        return string.IsNullOrWhiteSpace(plain) ? null : plain;
     }
 
     /// <summary>The shared generation ignores the caller's token: an aborted listener would otherwise discard finished work and cancel every request joined to it.</summary>
@@ -185,7 +412,10 @@ public class TtsService(
         return _inflight.GetOrAdd(key, _ => GenerateSentenceAsync(key, text, voice, rateLimitKey, CancellationToken.None)).WaitAsync(ct);
     }
 
-    private async Task<string> GetSentenceWithReadings(string text)
+    /// <summary>The sentence with each word written in kanji replaced by its hiragana reading; kana, punctuation and loanwords stay as written.</summary>
+    public Task<string> GetSentenceReadingAsync(string text) => GetSentenceWithReadings(text, reading => WanaKana.ToHiragana(reading));
+
+    private async Task<string> GetSentenceWithReadings(string text, Func<string, string>? writeReading = null)
     {
         try
         {
@@ -207,7 +437,7 @@ public class TtsService(
 
                 var adjustedPos = pos + (result.Length - text.Length);
                 result.Remove(adjustedPos, word.OriginalText.Length);
-                result.Insert(adjustedPos, word.SudachiReading);
+                result.Insert(adjustedPos, writeReading?.Invoke(word.SudachiReading) ?? word.SudachiReading);
                 offset = pos + word.OriginalText.Length;
             }
 
@@ -253,20 +483,20 @@ public class TtsService(
 
     private async Task<byte[]?> TryGetFromCdn(string text, TtsType type, string voice, CancellationToken ct)
     {
-        var cdnUrl = GetCdnUrl(text, type, voice);
-        using var checkClient = httpClientFactory.CreateClient();
+        string cdnUrl;
+        using (var scope = scopeFactory.CreateScope())
+            cdnUrl = scope.ServiceProvider.GetRequiredService<ICdnService>().GetCdnUrl(GetStoragePath(text, type, voice));
+
         try
         {
-            using var headResponse = await checkClient.SendAsync(new HttpRequestMessage(HttpMethod.Head, cdnUrl), ct);
-            if (headResponse.IsSuccessStatusCode)
-            {
-                logger.LogDebug("TTS cache hit: {Text}", text);
-                using var getResponse = await checkClient.GetAsync(cdnUrl, ct);
-                return await getResponse.Content.ReadAsByteArrayAsync(ct);
-            }
+            var cached = await httpClientFactory.GetFileOrNullAsync(cdnUrl, ct);
+            if (cached != null) logger.LogDebug("TTS cache hit: {Text}", text);
+            return cached;
         }
-        catch { }
-        return null;
+        catch
+        {
+            return null;
+        }
     }
 
     private async Task<byte[]> SynthesizeAndUpload(string key, string ttsText, string storageText, int? pitchPosition, TtsType type, string voice, string rateLimitKey, CancellationToken ct, bool bypassGenerationLimit = false, bool fixInteriorHa = false)
@@ -401,17 +631,9 @@ public class TtsService(
 
     private static string GetStoragePath(string text, TtsType type, string voice)
     {
-        var bytes = Encoding.UTF8.GetBytes(text);
-        if (type == TtsType.Sentence)
-        {
-            var sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
-            return $"tts/{voice}/s/{sha}.opus";
-        }
-        var md5 = Convert.ToHexString(MD5.HashData(bytes)).ToLowerInvariant();
-        return $"tts/{voice}/w/{md5}.opus";
+        var kind = type == TtsType.Word ? SpeechClipKind.Word : SpeechClipKind.Sentence;
+        return SpeechClipLocation.CatalogPath(voice, kind, SpeechClipLocation.Hash(kind, text));
     }
-
-    private string GetCdnUrl(string text, TtsType type, string voice) => $"{_cdnBaseUrl}/{GetStoragePath(text, type, voice)}";
 
     private static readonly HashSet<string> VoicedConsonants = ["b", "d", "g", "z", "j", "dy", "by", "gy", "zy"];
     private const double VoicedBoostFactor = 2.0;
@@ -446,11 +668,7 @@ public class TtsService(
         queryDict["accent_phrases"] = JsonSerializer.SerializeToElement(phrases);
     }
 
-    // Rewrites every "wa" mora (ワ, consonant "w") to "ha" (ハ, consonant "h") in the audio query.
-    // Caller guarantees this query came from a reading whose は is a literal kanji reading and that
-    // contains no genuine わ, so any ワ mora can only be an interior は that OpenJTalk wrongly voiced
-    // as the topic particle. Editing the mora in place keeps the
-    // accent/length/pitch VOICEVOX assigned to the natural hiragana, so the prosody is unchanged.
+    /// <summary>Callers pass only readings whose は is a literal kanji reading and that hold no real わ, so every ワ mora is a misvoiced interior は; editing the mora in place keeps the prosody.</summary>
     private static void FixInteriorHaMoras(Dictionary<string, JsonElement> queryDict)
     {
         if (!queryDict.TryGetValue("accent_phrases", out var phrasesEl)) return;
@@ -506,11 +724,7 @@ public class TtsService(
 
     private static readonly Regex RubyPattern = new(@"(?:[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF10-\uFF5A々]|[\uD840-\uD8BF][\uDC00-\uDFFF])+\[([\u3040-\u309F\u30A0-\u30FF]+)\]", RegexOptions.Compiled);
 
-    // Replaces each kanji block with its furigana reading, leaving the literal kana around it
-    // (okurigana, particles) untouched. The reading is emitted as hiragana so OpenJTalk keeps its
-    // correct long-vowel handling (どう→"dō"); katakana ドウ would be read "do-u" with the moras
-    // split apart. The sole exception is a single-mora は/へ/を reading (e.g. 葉→は), which OpenJTalk
-    // would otherwise voice as a topic/direction/object particle — that one is promoted to katakana.
+    /// <summary>Readings stay hiragana so OpenJTalk keeps long vowels (どう as dō, not do-u); only a single-mora は/へ/を reading becomes katakana, as OpenJTalk would read it as a particle.</summary>
     internal static string RubyToTtsKana(string rubyText) =>
         RubyPattern.Replace(rubyText, m =>
         {
@@ -521,6 +735,7 @@ public class TtsService(
     private static bool ContainsKanji(string text) =>
         text.Any(c => (c >= '一' && c <= '鿿') || c == '々');
 
+    /// <summary>OpenJTalk reads a leading は/へ/を as a particle, but at the head of an isolated word it is literal (はで is hade); interior ones stay hiragana so real particles keep their reading.</summary>
     private static string FixLeadingParticleKana(string text) =>
         text.Length > 0 && text[0] is 'は' or 'へ' or 'を'
             ? WanaKana.ToKatakana(text[0].ToString()) + text[1..]

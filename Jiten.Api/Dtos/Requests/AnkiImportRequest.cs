@@ -33,15 +33,29 @@ public class AnkiCardImport
     public double? Difficulty { get; set; }
     public int Reps { get; set; } = 0;
     public int Lapses { get; set; } = 0;
-    public DateTime Due { get; set; } = DateTime.UtcNow;
+
+    public DateTime Due { get; set => field = AnkiImportDates.AsUtc(value); } = DateTime.UtcNow;
+
     public FsrsState State { get; set; } = FsrsState.Learning;
-    public DateTime? LastReview { get; set; }
+
+    public DateTime? LastReview { get; set => field = value is { } v ? AnkiImportDates.AsUtc(v) : null; }
 }
 
 public class AnkiReviewLogImport
 {
     public FsrsRating Rating { get; set; }
-    public DateTime ReviewDateTime { get; set; }
+    public DateTime ReviewDateTime { get; set => field = AnkiImportDates.AsUtc(value); }
     public int? ReviewDuration { get; set; }
     public FsrsState? State { get; set; }
+}
+
+/// <summary>Npgsql only writes UTC to timestamptz; JSON dates with an offset deserialise as Local and would fail the whole import.</summary>
+internal static class AnkiImportDates
+{
+    public static DateTime AsUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+    };
 }

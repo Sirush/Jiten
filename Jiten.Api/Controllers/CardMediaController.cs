@@ -160,10 +160,10 @@ public class CardMediaController(
         // The real fence: media can only land on forms the caller studies, which is exactly what the
         // import flow produces and nothing a general-purpose uploader could use.
         var wordIds = items.Select(i => i.WordId).Distinct().ToList();
-        var tracked = (await userContext.FsrsCards
+        var tracked = (await userContext.WordCards
                                         .AsNoTracking()
-                                        .Where(c => c.UserId == userId && wordIds.Contains(c.WordId))
-                                        .Select(c => new { c.WordId, c.ReadingIndex })
+                                        .Where(c => c.UserId == userId && wordIds.Contains(c.WordId!.Value))
+                                        .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex })
                                         .ToListAsync())
             .Select(c => (c.WordId, c.ReadingIndex))
             .ToHashSet();

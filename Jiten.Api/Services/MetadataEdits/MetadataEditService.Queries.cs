@@ -290,6 +290,7 @@ public sealed partial class MetadataEditService
                 Status = canReview ? (int)e.Status : null,
                 Changes = hidden ? [] : ChangeDtos(parsed[e.Id], related),
                 Sources = hidden ? [] : ParseSources(e.SourcesJson),
+                Note = hidden ? null : e.EditNote,
                 ConfirmCount = confirms.GetValueOrDefault(e.Id),
                 ReviewNote = (canReview || isYours) && e.Status is MetadataEditStatus.Rejected or MetadataEditStatus.Reverted ? e.ReviewNote : null,
                 RevertedFields = reverted,

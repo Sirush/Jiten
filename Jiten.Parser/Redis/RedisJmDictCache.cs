@@ -15,7 +15,7 @@ public class RedisJmDictCache : IJmDictCache
     private static readonly MessagePackSerializerOptions MsgPackOptions =
         ContractlessStandardResolver.Options;
     private readonly TimeSpan _cacheExpiry = TimeSpan.FromDays(30);
-    private const string InitializedKey = "jmdict:initialized";
+    internal const string InitializedKey = "jmdict:initialized";
     private readonly IDbContextFactory<JitenDbContext> _contextFactory;
 
     private static readonly SemaphoreSlim DbSemaphore = new SemaphoreSlim(10, 10);

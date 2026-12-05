@@ -127,6 +127,13 @@ services:
       - Discourse__LookupsPerMinute=${DISCOURSE_LOOKUPS_PER_MINUTE:-15}
       - Discourse__CreationsPerMinute=${DISCOURSE_CREATIONS_PER_MINUTE:-5}
       - Discourse__AnonymousReadsPer10Seconds=${DISCOURSE_ANONYMOUS_READS_PER_10S:-30}
+      # GPU worker credentials: the id names the worker in logs and on generated clips, the value is the SHA-256 hex of its token. A slot left empty is ignored.
+      - Worker__Tokens__0__Id=${WORKER_0_ID:-}
+      - Worker__Tokens__0__TokenSha256=${WORKER_0_TOKEN_SHA256:-}
+      - Worker__Tokens__1__Id=${WORKER_1_ID:-}
+      - Worker__Tokens__1__TokenSha256=${WORKER_1_TOKEN_SHA256:-}
+      - Worker__Tokens__2__Id=${WORKER_2_ID:-}
+      - Worker__Tokens__2__TokenSha256=${WORKER_2_TOKEN_SHA256:-}
     volumes:
       - ./Shared:/app/Shared:ro
       - uploads:/app/uploads
@@ -171,7 +178,7 @@ services:
 
   redis:
     image: redis:latest
-    command: ["redis-server", "--maxmemory", "${REDIS_MAX_MEMORY:-2}gb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["redis-server", "--maxmemory", "${REDIS_MAX_MEMORY:-2}gb", "--maxmemory-policy", "volatile-lru"]
     volumes:
       - redis_data:/data
     healthcheck:

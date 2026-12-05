@@ -4,28 +4,34 @@
   import { useJitenStore } from '~/stores/jitenStore';
 
   const jitenStore = useJitenStore();
+  const { cardType, isKanji, cardTypeQuery } = useSrsCardType();
   const growth = ref<KnowledgeGrowth | null>(null);
   const loading = ref(true);
   const failed = ref(false);
   const rateLimited = ref(false);
 
   async function load() {
+    const requested = cardType.value;
     loading.value = true;
     failed.value = false;
     rateLimited.value = false;
     try {
       const { $api } = useNuxtApp();
-      growth.value = await $api<KnowledgeGrowth>('srs/knowledge-growth');
+      const result = await $api<KnowledgeGrowth>('srs/knowledge-growth', { query: cardTypeQuery.value });
+      if (requested !== cardType.value) return;
+      growth.value = result;
     } catch (err) {
+      if (requested !== cardType.value) return;
       growth.value = null;
       failed.value = true;
       rateLimited.value = isRateLimited(err);
     } finally {
-      loading.value = false;
+      if (requested === cardType.value) loading.value = false;
     }
   }
 
   onMounted(load);
+  watch(cardType, load);
 
   const hasData = computed(() => growth.value?.hasEnoughHistory);
   const hasPrior = computed(() => !!growth.value && hasPriorKnowledge(growth.value.points));
@@ -37,11 +43,12 @@
 <template>
   <div v-if="!failed || rateLimited" class="rounded-xl border border-surface-200 dark:border-surface-700 bg-surface-0 dark:bg-surface-900 shadow-sm p-4">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
-      <div class="font-semibold">Words learned over time</div>
-      <KnowledgeGrowthShareButton v-if="hasData" :growth="growth!" />
+      <div class="font-semibold">{{ isKanji ? 'Kanji learned over time' : 'Words learned over time' }}</div>
+      <KnowledgeGrowthShareButton v-if="hasData && !isKanji" :growth="growth!" />
     </div>
     <div class="text-xs text-gray-500 dark:text-gray-400 mb-3">
-      <template v-if="hasData && hasPrior && jitenStore.separatePriorKnowledge">
+      <template v-if="isKanji">Kanji learned through their own cards.</template>
+      <template v-else-if="hasData && hasPrior && jitenStore.separatePriorKnowledge">
         You started with {{ formatNumber(baseline) }} words you marked known, and have learned {{ formatNumber(learnedHere) }} since.
       </template>
       <template v-else>How many words you had learned over time.</template>
@@ -66,7 +73,7 @@
         :separate-prior="jitenStore.separatePriorKnowledge"
       />
       <button
-        v-if="hasPrior"
+        v-if="hasPrior && !isKanji"
         class="mt-2 flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
         @click="jitenStore.separatePriorKnowledge = !jitenStore.separatePriorKnowledge"
       >

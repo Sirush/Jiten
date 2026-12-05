@@ -296,7 +296,7 @@ public class Deck
 
         foreach (var child in Children.OrderBy(c => c.DeckOrder))
         {
-            foreach (var childDeckWord in child.DeckWords)
+            foreach (var childDeckWord in child.DeckWords.OrderBy(dw => dw.DeckWordId))
             {
                 var key = (childDeckWord.WordId, childDeckWord.ReadingIndex);
                 if (deckWordLookup.TryGetValue(key, out var existingDeckWord))

@@ -3,16 +3,14 @@
   import { useSrsStore } from '~/stores/srsStore';
   import { useToast } from 'primevue/usetoast';
   import { useConfirm } from 'primevue/useconfirm';
-  import { DeckOrder, MediaType, StudyDeckType, type StudyDeckDto } from '~/types';
-  import { coverUrl } from '~/utils/coverImage';
-  import { formatRelativeTime } from '~/utils/relativeTime';
-  import { groupFilterSummary } from '~/utils/mediaGroup';
+  import { StudyDeckType, type StudyDeckDto } from '~/types';
   import { studyDeckPresentation } from '~/utils/studyDeckPresentation';
-  import { defaultFrequencySourceName } from '~/utils/frequencySource';
   import { Bar } from 'vue-chartjs';
   import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Tooltip as ChartTooltip } from 'chart.js';
   import ChartDataLabels from 'chartjs-plugin-datalabels';
   import { formatDayMonth, formatWeekdayDayMonth } from '~/utils/dateFormat';
+  import { deckFeedsMode } from '~/utils/kanjiDeck';
+  import { singleTypeModes, summaryForMode } from '~/utils/srsSessionMode';
 
   ChartJS.register(CategoryScale, LinearScale, BarElement, ChartTooltip);
 
@@ -25,11 +23,12 @@
   const localiseTitle = useLocaliseTitle();
   const presentation = (deck: StudyDeckDto) => studyDeckPresentation(deck, localiseTitle);
   const deckTitle = (deck: StudyDeckDto) => presentation(deck).title;
-  const parentTitle = (deck: StudyDeckDto) =>
-    localiseTitle({ originalTitle: deck.parentTitle ?? '', romajiTitle: deck.parentRomajiTitle, englishTitle: deck.parentEnglishTitle });
   const router = useRouter();
+  const route = useRoute();
+  const { hasKanji } = useSrsCardType();
 
   const showAddDialog = ref(false);
+  const addStart = ref<'kanji' | 'kanji-list' | null>(null);
   const showSmartDialog = ref(false);
   const smartDeck = computed(() => srsStore.studyDecks.find((d) => d.deckType === StudyDeckType.Smart));
   const { promoDismissed, fetchPromo, dismissPromo } = useSmartDeck();
@@ -39,6 +38,7 @@
   const downloadDeck = ref<StudyDeckDto | undefined>(undefined);
   const showDownloadDialog = ref(false);
   const decksLoading = ref(!srsStore.studyDecks.length);
+  const hydrating = ref(useNuxtApp().isHydrating);
   const overviewSettled = ref(false);
   const forecastSettled = ref(false);
   /** The store can already hold data when the client hydrates; placeholders must still match the server HTML until mount, or their classes never update. */
@@ -50,10 +50,24 @@
 
   const refreshing = ref(false);
 
+  function openAddFromQuery() {
+    const add = route.query.add;
+    if (add !== 'kanji' && add !== 'kanji-list') return;
+    addStart.value = add;
+    showAddDialog.value = true;
+    router.replace({ query: { ...route.query, add: undefined } });
+  }
+
+  watch(() => route.query.add, openAddFromQuery);
+  watch(showAddDialog, (open) => {
+    if (!open) addStart.value = null;
+  });
+
   onMounted(async () => {
+    openAddFromQuery();
     const isCold = !srsStore.studyDecks.length;
     isMounted.value = true;
-    srsStore.fetchReviewForecast30d().finally(() => (forecastSettled.value = true));
+    hydrating.value = false;
     if (isCold) {
       decksLoading.value = true;
       await srsStore.refreshOverview(true);
@@ -64,6 +78,16 @@
     }
     srsStore.fetchSettings();
     if (!smartDeck.value) fetchPromo();
+  });
+
+  /** Waits for the due summary, since the remembered answer can be stale; the remembered one stands in only if the summary never comes. */
+  const forecastWithKanji = computed(() => {
+    if (!isMounted.value) return null;
+    if (srsStore.dueSummary) return !!srsStore.dueSummary.hasKanji;
+    return overviewSettled.value ? hasKanji.value : null;
+  });
+  watch(forecastWithKanji, (withKanji) => {
+    if (withKanji !== null) srsStore.fetchReviewForecast30d(withKanji).finally(() => (forecastSettled.value = true));
   });
 
   async function refresh() {
@@ -103,64 +127,28 @@
     });
   }
 
-  function getCoverUrl(coverName?: string) {
-    if (!coverName || coverName === 'nocover.jpg') return null;
-    return coverUrl(coverName, 'sm');
-  }
-
-  const orderLabels: Record<number, string> = {
-    [DeckOrder.Chronological]: 'Chronological',
-    [DeckOrder.GlobalFrequency]: 'Global frequency',
-    [DeckOrder.DeckFrequency]: 'Deck frequency',
-    [DeckOrder.ImportOrder]: 'Import order',
-    [DeckOrder.Random]: 'Random',
-    [DeckOrder.SentenceUnlock]: 'Sentence unlock',
-  };
-
-  function pct(count: number, total: number) {
-    return total > 0 ? ((count / total) * 100).toFixed(1) : '0.0';
-  }
-
-  function effectiveTotal(deck: StudyDeckDto) {
-    return Math.max(0, deck.totalWords - deck.blacklistedCount - deck.suspendedCount);
-  }
-
-  function knownPct(deck: StudyDeckDto) {
-    return pct(deck.masteredCount + deck.reviewCount, effectiveTotal(deck));
-  }
-
-  function maturePct(deck: StudyDeckDto) {
-    return pct(deck.masteredCount + deck.matureCount, effectiveTotal(deck));
-  }
-
-  function combinedPct(deck: StudyDeckDto) {
-    return pct(deck.masteredCount + deck.reviewCount + deck.learningCount, effectiveTotal(deck));
-  }
-
   const newCardDeckIds = computed(() => {
     const ids = new Set<number>();
     const ds = srsStore.dueSummary;
-    if (!ds || ds.newCardsAvailable <= 0) return ids;
+    if (!ds) return ids;
 
-    const active = srsStore.activeDecks;
-    if (srsStore.studySettings.newCardGathering === 'TopDeck') {
-      for (const d of active) {
-        if (d.unseenCount > 0) {
-          ids.add(d.userStudyDeckId);
-          break;
-        }
+    for (const mode of singleTypeModes(srsStore.sessionMode)) {
+      const summary = summaryForMode(ds, mode);
+      if ((summary?.newCardsAvailable ?? 0) <= 0) continue;
+      if (summary?.newCardDeckIds) {
+        for (const id of summary.newCardDeckIds) ids.add(id);
+        continue;
       }
-    } else {
-      for (const d of active) {
-        if (d.unseenCount > 0) ids.add(d.userStudyDeckId);
-      }
+      const feeding = srsStore.activeDecks.filter((d) => deckFeedsMode(d, mode) && d.unseenCount > 0);
+      const gathered = srsStore.studySettings.newCardGathering === 'TopDeck' ? feeding.slice(0, 1) : feeding;
+      for (const d of gathered) ids.add(d.userStudyDeckId);
     }
     return ids;
   });
 
-  const { limits: planLimits, isPlus, fetched: planFetched, hasFeature } = useJitenPlus();
+  const { limits: planLimits, isPlus, fetched: planFetched } = useJitenPlus();
 
-  const deckUsage = computed(() => srsStore.studyDecks.length);
+  const deckUsage = computed(() => srsStore.studyDeckUsage);
   const staticWordUsage = computed(() =>
     srsStore.studyDecks.filter((d) => d.deckType === StudyDeckType.StaticWordList).reduce((sum, d) => sum + d.totalWords, 0)
   );
@@ -229,22 +217,15 @@
     await srsStore.reorderStudyDecks([...srsStore.activeDecks, ...decks], { debounce: true });
   }
 
-  async function moveActiveDeck(index: number, direction: -1 | 1) {
-    const target = index + direction;
-    if (target < 0 || target >= srsStore.activeDecks.length) return;
-    await moveActiveDeckTo(index, target);
-  }
-
-  async function moveInactiveDeck(index: number, direction: -1 | 1) {
-    const target = index + direction;
-    if (target < 0 || target >= srsStore.inactiveDecks.length) return;
-    await moveInactiveDeckTo(index, target);
-  }
-
   onBeforeUnmount(() => srsStore.flushStudyDeckReorder());
 
   const { totalDue, goalReviewsDone, goalReviewsTarget, goalNewDone, goalNewTarget, nextReviewText, startStudy } = useStudySummary();
 
+  function startIfDue(count: number) {
+    if (count > 0) startStudy();
+  }
+
+  const KANJI_BAR_COLOUR = 'rgb(20, 184, 166)';
   const CELL = 10;
   const GAP = 2;
   const WEEKS = 12;
@@ -334,6 +315,8 @@
   const forecastNext7d = computed(() => srsStore.reviewForecast30d?.days.slice(0, 7).reduce((s, d) => s + d.count, 0) ?? 0);
   const forecastNext30d = computed(() => srsStore.reviewForecast30d?.days.reduce((s, d) => s + d.count, 0) ?? 0);
 
+  const forecastHasKanji = computed(() => srsStore.reviewForecast30d?.days.some((d) => d.kanjiCount > 0) ?? false);
+
   const forecastChartData = computed(() => {
     const forecast = srsStore.reviewForecast30d;
     if (!forecast || forecast.days.length === 0) return null;
@@ -346,14 +329,24 @@
         {
           // Zero days → null so chart.js draws no bar (minBarLength would otherwise stub them);
           // non-zero days keep the minBarLength floor so a 1-review day stays visible next to a 180 spike.
-          data: forecast.days.map((d) => (d.count === 0 ? null : d.count)),
+          data: forecast.days.map((d) => d.count - d.kanjiCount || null),
           backgroundColor: forecast.days.map((_, i) => (i === 0 ? 'rgba(59, 130, 246, 0.8)' : 'rgba(168, 85, 247, 0.6)')),
           borderRadius: 2,
           minBarLength: 4,
         },
+        ...(forecastHasKanji.value
+          ? [{ data: forecast.days.map((d) => d.kanjiCount || null), backgroundColor: KANJI_BAR_COLOUR, borderRadius: 2, minBarLength: 4 }]
+          : []),
       ],
     };
   });
+
+  /** Today's label sits on the topmost bar of the stack. */
+  function isForecastLabelBar(ctx: { dataIndex: number; datasetIndex: number }) {
+    if (ctx.dataIndex !== 0) return false;
+    const kanjiToday = srsStore.reviewForecast30d?.days[0]?.kanjiCount ?? 0;
+    return ctx.datasetIndex === (kanjiToday > 0 ? 1 : 0);
+  }
 
   const forecastChartOptions = {
     responsive: true,
@@ -366,7 +359,7 @@
       legend: { display: false },
       // Always show the first (current) day's count so it's readable without hovering (mobile-friendly).
       datalabels: {
-        display: (ctx: any) => ctx.dataIndex === 0,
+        display: isForecastLabelBar,
         anchor: 'end' as const,
         align: 'end' as const,
         offset: 0,
@@ -374,7 +367,7 @@
         clip: false,
         color: 'rgb(59, 130, 246)',
         font: { weight: 'bold' as const, size: 11 },
-        formatter: (value: number) => value,
+        formatter: () => srsStore.reviewForecast30d?.days[0]?.count ?? 0,
       },
       tooltip: {
         mode: 'index' as const,
@@ -386,6 +379,7 @@
         borderWidth: 1,
         padding: 10,
         displayColors: false,
+        filter: (_item: unknown, index: number) => index === 0,
         callbacks: {
           title: (context: any) => {
             const idx = context[0].dataIndex;
@@ -395,18 +389,23 @@
             return formatWeekdayDayMonth(date);
           },
           label: (context: any) => {
-            const count = srsStore.reviewForecast30d?.days[context.dataIndex]?.count ?? 0;
-            return `${count} review${count !== 1 ? 's' : ''}`;
+            const day = srsStore.reviewForecast30d?.days[context.dataIndex];
+            const count = day?.count ?? 0;
+            const total = `${count} review${count !== 1 ? 's' : ''}`;
+            if (!day || !forecastHasKanji.value) return total;
+            return [total, `Words: ${count - day.kanjiCount}`, `Kanji: ${day.kanjiCount}`];
           },
         },
       },
     },
     scales: {
       x: {
+        stacked: true,
         grid: { display: false },
         ticks: { maxRotation: 45, autoSkip: true, maxTicksLimit: 10 },
       },
       y: {
+        stacked: true,
         beginAtZero: true,
         grace: '15%',
         grid: { color: 'rgba(0, 0, 0, 0.06)' },
@@ -414,22 +413,6 @@
       },
     },
   };
-
-  function deckOrderLabel(deck: StudyDeckDto): string | undefined {
-    if (deck.deckType === StudyDeckType.GlobalDynamic && deck.order === DeckOrder.GlobalFrequency) return undefined;
-    if (deck.order === DeckOrder.SentenceUnlock && planFetched.value && !hasFeature('sentence-order'))
-      return 'Deck frequency (sentence unlock needs Jiten+)';
-    if (deck.order === DeckOrder.GlobalFrequency && deck.deckType !== StudyDeckType.Smart)
-      return `${defaultFrequencySourceName(srsStore.studySettings) ?? 'Global'} frequency`;
-    return orderLabels[deck.order];
-  }
-
-  function frequencyDeckLabel(deck: StudyDeckDto): string {
-    const source = deck.frequencyMediaType ? getMediaTypeText(deck.frequencyMediaType) : deck.frequencySourceName;
-    const min = formatNumber(deck.minGlobalFrequency ?? 1);
-    const range = deck.maxGlobalFrequency ? `${min}-${formatNumber(deck.maxGlobalFrequency)}` : `${min}+`;
-    return source ? `Rank ${range} in ${source}` : `Rank ${range}, global`;
-  }
 </script>
 
 <template>
@@ -447,7 +430,7 @@
           :label="totalDue > 0 ? `Study (${totalDue})` : 'Study'"
           :severity="totalDue > 0 ? 'success' : 'secondary'"
           class="sm:!hidden"
-          @click="startStudy"
+          @click="startStudy()"
         />
       </div>
     </div>
@@ -471,7 +454,8 @@
             </div>
           </div>
         </div>
-        <div class="flex-1 flex flex-col">
+        <SrsDueByType v-if="hasKanji" />
+        <div v-else class="flex-1 flex flex-col">
           <span class="text-[10px] font-semibold uppercase tracking-wide text-surface-400 dark:text-surface-400 px-3 pt-3">Due now</span>
           <div class="grid grid-cols-3 divide-x divide-surface-200 dark:divide-surface-700 flex-1">
             <div v-for="i in 3" :key="i" class="flex flex-col items-center justify-center gap-0.5 py-3 px-3">
@@ -499,13 +483,14 @@
         </div>
 
         <!-- Due now zone: remaining queue -->
-        <div class="flex-1 flex flex-col">
+        <SrsDueByType v-if="hasKanji" />
+        <div v-else class="flex-1 flex flex-col">
           <span class="text-[10px] font-semibold uppercase tracking-wide text-surface-400 dark:text-surface-400 px-3 pt-3">Due now</span>
           <div class="grid grid-cols-3 divide-x divide-surface-200 dark:divide-surface-700 flex-1">
             <button
               class="flex flex-col items-center justify-center gap-0.5 py-3 px-3 transition-colors hover:bg-surface-50 dark:hover:bg-surface-800"
               :class="srsStore.dueSummary.reviewsDue > 0 ? 'cursor-pointer' : 'opacity-50 cursor-default'"
-              @click="srsStore.dueSummary!.reviewsDue > 0 && startStudy()"
+              @click="startIfDue(srsStore.dueSummary!.reviewsDue)"
             >
               <span
                 class="text-[clamp(0.95rem,5vw,1.5rem)] font-bold tabular-nums"
@@ -518,7 +503,7 @@
             <button
               class="flex flex-col items-center justify-center gap-0.5 py-3 px-3 transition-colors hover:bg-surface-50 dark:hover:bg-surface-800"
               :class="srsStore.dueSummary.newCardsAvailable > 0 ? 'cursor-pointer' : 'opacity-50 cursor-default'"
-              @click="srsStore.dueSummary!.newCardsAvailable > 0 && startStudy()"
+              @click="startIfDue(srsStore.dueSummary!.newCardsAvailable)"
             >
               <span
                 class="text-[clamp(0.95rem,5vw,1.5rem)] font-bold tabular-nums"
@@ -617,7 +602,13 @@
               Next 30d: <span class="font-semibold text-gray-700 dark:text-gray-300 tabular-nums">{{ forecastNext30d }}</span>
             </div>
           </div>
-          <div class="text-xs text-gray-500 dark:text-gray-400 mb-1">Upcoming reviews</div>
+          <div class="flex items-center gap-3 text-xs text-gray-500 dark:text-gray-400 mb-1">
+            Upcoming reviews
+            <template v-if="forecastHasKanji">
+              <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-sm bg-purple-500/60" />Words</span>
+              <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-sm bg-teal-500" />Kanji</span>
+            </template>
+          </div>
           <div :style="{ height: `${FORECAST_CHART_HEIGHT}px` }">
             <Bar :data="forecastChartData" :options="forecastChartOptions" :plugins="[ChartDataLabels]" />
           </div>
@@ -649,7 +640,7 @@
     </div>
 
     <!-- Deck Skeletons -->
-    <div v-if="decksLoading && !srsStore.studyDecks.length" class="flex flex-col gap-3">
+    <div v-if="hydrating || (decksLoading && !srsStore.studyDecks.length)" class="flex flex-col gap-3">
       <div
         v-for="i in 3"
         :key="i"
@@ -735,178 +726,30 @@
           Active Decks
         </h3>
         <div ref="activeDeckListRef" class="flex flex-col gap-3">
-          <div
+          <SrsStudyDeckRow
             v-for="(deck, index) in srsStore.activeDecks"
             :key="deck.userStudyDeckId"
-            class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 p-4 bg-surface-0 dark:bg-surface-900 rounded-xl shadow-sm border border-surface-200 dark:border-surface-700 transition-opacity"
+            :deck="deck"
+            :index="index"
+            :total="srsStore.activeDecks.length"
+            :feeds-new-cards="newCardDeckIds.has(deck.userStudyDeckId)"
             :class="{
               'opacity-50': activeDragIndex === index,
               'border-purple-400 dark:border-purple-500': activeDropIndex === index && activeDragIndex !== index,
               'border-l-3 border-l-green-300 dark:border-l-green-700': newCardDeckIds.has(deck.userStudyDeckId),
             }"
+            @drag-start="activePointerDown($event, index)"
+            @move="moveActiveDeckTo(index, $event)"
+            @edit="openEdit(deck)"
+            @download="openDownload(deck)"
+            @remove="confirmRemove(deck.userStudyDeckId, deckTitle(deck))"
           >
-            <div class="flow-root sm:flex sm:items-center sm:gap-4 flex-1 min-w-0">
-              <!-- Drag handle -->
-              <div
-                v-if="srsStore.activeDecks.length > 1"
-                class="hidden sm:block flex-shrink-0 cursor-grab active:cursor-grabbing text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-                style="touch-action: none"
-                @pointerdown="activePointerDown($event, index)"
-              >
-                <Icon name="material-symbols:drag-indicator" size="20" />
-              </div>
-
-              <!-- Cover -->
-              <NuxtLink
-                v-if="deck.deckType === StudyDeckType.MediaDeck && deck.deckId"
-                :to="`/decks/media/${deck.deckId}/detail`"
-                class="w-12 h-16 sm:w-16 sm:h-20 float-left mr-3 mb-1 sm:float-none sm:mr-0 sm:mb-0 flex-shrink-0 rounded overflow-hidden bg-surface-100 dark:bg-surface-700"
-              >
-                <img
-                  v-if="getCoverUrl(deck.coverName) || getCoverUrl(deck.parentCoverName)"
-                  :src="(getCoverUrl(deck.coverName) || getCoverUrl(deck.parentCoverName))!"
-                  :alt="deck.title"
-                  class="w-full h-full object-cover"
-                />
-                <div v-else class="w-full h-full flex items-center justify-center text-gray-400">
-                  <Icon name="material-symbols:book-2" size="24" />
-                </div>
-              </NuxtLink>
-              <NuxtLink
-                v-else-if="deck.deckType === StudyDeckType.MediaGroup && deck.groupCoverNames?.length && presentation(deck).link"
-                :to="presentation(deck).link!"
-                class="w-12 h-16 sm:w-16 sm:h-20 float-left mr-3 mb-1 sm:float-none sm:mr-0 sm:mb-0 flex-shrink-0"
-              >
-                <StackedCover :covers="deck.groupCoverNames" :alt="deckTitle(deck)" />
-              </NuxtLink>
-              <div
-                v-else
-                class="w-12 h-16 sm:w-16 sm:h-20 float-left mr-3 mb-1 sm:float-none sm:mr-0 sm:mb-0 flex-shrink-0 rounded overflow-hidden bg-surface-100 dark:bg-surface-700"
-              >
-                <div v-if="deck.deckType === StudyDeckType.GlobalDynamic" class="w-full h-full flex items-center justify-center text-blue-400">
-                  <Icon name="material-symbols:language" size="28" />
-                </div>
-                <div v-else-if="deck.deckType === StudyDeckType.MediaDeck">
-                  <img
-                    v-if="getCoverUrl(deck.coverName) || getCoverUrl(deck.parentCoverName)"
-                    :src="(getCoverUrl(deck.coverName) || getCoverUrl(deck.parentCoverName))!"
-                    :alt="deck.title"
-                    class="w-full h-full object-cover"
-                  />
-                  <div v-else class="w-full h-full flex items-center justify-center text-gray-400">
-                    <Icon name="material-symbols:book-2" size="24" />
-                  </div>
-                </div>
-                <div v-else-if="deck.deckType === StudyDeckType.Smart" class="w-full h-full flex items-center justify-center text-primary-500">
-                  <Icon name="material-symbols:track-changes" size="28" />
-                </div>
-                <div
-                  v-else-if="deck.deckType === StudyDeckType.MediaGroup"
-                  class="w-full h-full flex items-center justify-center text-purple-500 dark:text-purple-400"
-                >
-                  <Icon name="material-symbols:collections-bookmark" size="28" />
-                </div>
-                <div v-else class="w-full h-full flex items-center justify-center text-green-400">
-                  <Icon name="material-symbols:list-alt" size="28" />
-                </div>
-              </div>
-
-              <!-- Info -->
-              <div class="flex-1 min-w-0">
-                <div v-if="deck.parentTitle" class="text-xs text-surface-400 dark:text-surface-400 truncate" v-bind="japaneseTextAttrs(parentTitle(deck))">
-                  {{ parentTitle(deck) }}
-                </div>
-                <div class="font-semibold truncate" v-bind="japaneseTextAttrs(deckTitle(deck))">
-                  <NuxtLink v-if="presentation(deck).link" :to="presentation(deck).link!" class="hover:text-primary-500 transition-colors">
-                    {{ deckTitle(deck) }}
-                  </NuxtLink>
-                  <template v-else>{{ deckTitle(deck) }}</template>
-                </div>
-                <div class="text-sm text-gray-500 dark:text-gray-400">
-                  <template v-if="deck.deckType === StudyDeckType.MediaDeck">{{ getMediaTypeText(deck.mediaType) }}</template>
-                  <template v-else-if="deck.deckType === StudyDeckType.GlobalDynamic">{{ frequencyDeckLabel(deck) }}</template>
-                  <template v-else-if="deck.deckType === StudyDeckType.Smart">Your current immersion</template>
-                  <template v-else-if="deck.deckType === StudyDeckType.MediaGroup">{{
-                    groupFilterSummary(deck.groupMediaTypes, deck.groupExcludedDeckIds)
-                  }}</template>
-                  <template v-else>Word List</template>
-                  <span v-if="deck.totalWords"> · {{ deck.totalWords }} words</span>
-                  <span v-else-if="deck.building"> · Building</span>
-                  <span v-else-if="deck.deckType === StudyDeckType.Smart"> · No words matched</span>
-                  <span v-if="deck.deckType === StudyDeckType.Smart && deck.totalWords && deck.building"> · Rebuild in progress</span>
-                  <span v-else-if="deck.deckType === StudyDeckType.Smart && deck.lastRebuiltAt"> · Rebuilt {{ formatRelativeTime(deck.lastRebuiltAt) }}</span>
-                  <span v-if="deckOrderLabel(deck)"> · {{ deckOrderLabel(deck) }}</span>
-                  <span v-if="deck.description"> · {{ deck.description }}</span>
-                  <span v-if="newCardDeckIds.has(deck.userStudyDeckId)" class="text-green-400 dark:text-green-600 font-medium"> · New cards from here</span>
-                </div>
-                <div v-if="deck.totalWords > 0" class="mt-2 clear-left sm:clear-none">
-                  <Tooltip :content="`${maturePct(deck)}% mature<br>${knownPct(deck)}% known (young + mature)`" placement="top">
-                    <div class="relative w-full bg-surface-200 dark:bg-surface-700 rounded-lg h-6 overflow-hidden">
-                      <div
-                        class="absolute bg-purple-500/30 dark:bg-purple-400/25 h-6 rounded-lg transition-all duration-700"
-                        :style="{ width: combinedPct(deck) + '%' }"
-                      />
-                      <div
-                        class="absolute bg-purple-500/60 dark:bg-purple-300/50 h-6 rounded-lg transition-all duration-700"
-                        :style="{ width: knownPct(deck) + '%' }"
-                      />
-                      <div class="absolute bg-purple-600 h-6 rounded-lg transition-all duration-700" :style="{ width: maturePct(deck) + '%' }" />
-                      <span class="absolute inset-0 flex items-center justify-between px-2 z-10 pointer-events-none">
-                        <span class="text-xs font-bold text-white drop-shadow-[0_0_2px_rgba(0,0,0,0.6)]">{{ maturePct(deck) }}% mature</span>
-                        <span class="text-[10px] font-semibold text-white/90 bg-black/25 rounded px-1 py-0.5 leading-none">{{ knownPct(deck) }}% known</span>
-                      </span>
-                    </div>
-                  </Tooltip>
-                  <div class="flex gap-3 mt-1 text-xs text-gray-500 dark:text-gray-400 flex-wrap">
-                    <span class="text-purple-800 dark:text-purple-400">{{ deck.matureCount + deck.masteredCount }} mature</span>
-                    <span class="text-purple-700 dark:text-purple-300">{{ deck.youngCount }} young</span>
-                    <span class="text-purple-600 dark:text-purple-200">{{ deck.learningCount }} learning</span>
-                    <span>{{ deck.unseenCount }} unknown</span>
-                    <span v-if="deck.suspendedCount > 0" class="text-amber-500">{{ deck.suspendedCount }} suspended</span>
-                    <span v-if="deck.blacklistedCount > 0" class="text-gray-500 dark:text-gray-400">{{ deck.blacklistedCount }} blacklisted</span>
-                    <span v-if="deck.dueReviewCount > 0" class="text-blue-500 font-semibold">{{ deck.dueReviewCount }} due</span>
-                  </div>
-                  <div v-if="deck.warning" class="text-xs text-yellow-500 mt-1">{{ deck.warning }}</div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Actions -->
-            <div class="flex gap-1 flex-shrink-0 items-center justify-end sm:justify-start">
-              <div v-if="srsStore.activeDecks.length > 1" class="flex items-center gap-1">
-                <SrsDeckPositionControl :index="index" :total="srsStore.activeDecks.length" @move="moveActiveDeckTo(index, $event)" />
-                <div class="flex flex-col">
-                  <Tooltip content="Move up" placement="top">
-                    <Button icon="pi pi-chevron-up" text size="small" :disabled="index === 0" @click="moveActiveDeck(index, -1)" />
-                  </Tooltip>
-                  <Tooltip content="Move down" placement="top">
-                    <Button
-                      icon="pi pi-chevron-down"
-                      text
-                      size="small"
-                      :disabled="index === srsStore.activeDecks.length - 1"
-                      @click="moveActiveDeck(index, 1)"
-                    />
-                  </Tooltip>
-                </div>
-              </div>
+            <template #toggle>
               <Tooltip content="Deactivate" placement="top">
                 <Button icon="pi pi-pause" severity="secondary" text size="small" @click="srsStore.toggleDeckActive(deck.userStudyDeckId)" />
               </Tooltip>
-              <Tooltip content="Vocabulary" placement="top">
-                <Button icon="pi pi-eye" severity="secondary" text size="small" @click="router.push(`/srs/decks/${deck.userStudyDeckId}/vocabulary`)" />
-              </Tooltip>
-              <Tooltip content="Edit" placement="top">
-                <Button icon="pi pi-pencil" severity="secondary" text size="small" @click="openEdit(deck)" />
-              </Tooltip>
-              <Tooltip content="Download" placement="top">
-                <Button icon="pi pi-download" severity="secondary" text size="small" @click="openDownload(deck)" />
-              </Tooltip>
-              <Tooltip content="Remove" placement="top">
-                <Button icon="pi pi-trash" severity="danger" text size="small" @click="confirmRemove(deck.userStudyDeckId, deckTitle(deck))" />
-              </Tooltip>
-            </div>
-          </div>
+            </template>
+          </SrsStudyDeckRow>
         </div>
       </div>
 
@@ -919,184 +762,37 @@
       <div v-if="srsStore.inactiveDecks.length > 0" class="mt-6">
         <h3 class="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-2">Inactive Decks</h3>
         <div ref="inactiveDeckListRef" class="flex flex-col gap-3">
-          <div
+          <SrsStudyDeckRow
             v-for="(deck, index) in srsStore.inactiveDecks"
             :key="deck.userStudyDeckId"
-            class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 p-4 bg-surface-0 dark:bg-surface-900 rounded-xl shadow-sm border border-surface-200 dark:border-surface-700 transition-opacity opacity-60"
+            :deck="deck"
+            :index="index"
+            :total="srsStore.inactiveDecks.length"
+            class="opacity-60"
             :class="{
               '!opacity-30': inactiveDragIndex === index,
               'border-purple-400 dark:border-purple-500': inactiveDropIndex === index && inactiveDragIndex !== index,
             }"
+            @drag-start="inactivePointerDown($event, index)"
+            @move="moveInactiveDeckTo(index, $event)"
+            @edit="openEdit(deck)"
+            @download="openDownload(deck)"
+            @remove="confirmRemove(deck.userStudyDeckId, deckTitle(deck))"
           >
-            <div class="flow-root sm:flex sm:items-center sm:gap-4 flex-1 min-w-0">
-              <!-- Drag handle -->
-              <div
-                v-if="srsStore.inactiveDecks.length > 1"
-                class="hidden sm:block flex-shrink-0 cursor-grab active:cursor-grabbing text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-                style="touch-action: none"
-                @pointerdown="inactivePointerDown($event, index)"
-              >
-                <Icon name="material-symbols:drag-indicator" size="20" />
-              </div>
-
-              <!-- Cover -->
-              <NuxtLink
-                v-if="deck.deckType === StudyDeckType.MediaDeck && deck.deckId"
-                :to="`/decks/media/${deck.deckId}/detail`"
-                class="w-12 h-16 sm:w-16 sm:h-20 float-left mr-3 mb-1 sm:float-none sm:mr-0 sm:mb-0 flex-shrink-0 rounded overflow-hidden bg-surface-100 dark:bg-surface-700"
-              >
-                <img
-                  v-if="getCoverUrl(deck.coverName) || getCoverUrl(deck.parentCoverName)"
-                  :src="(getCoverUrl(deck.coverName) || getCoverUrl(deck.parentCoverName))!"
-                  :alt="deck.title"
-                  class="w-full h-full object-cover"
-                />
-                <div v-else class="w-full h-full flex items-center justify-center text-gray-400">
-                  <Icon name="material-symbols:book-2" size="24" />
-                </div>
-              </NuxtLink>
-              <NuxtLink
-                v-else-if="deck.deckType === StudyDeckType.MediaGroup && deck.groupCoverNames?.length && presentation(deck).link"
-                :to="presentation(deck).link!"
-                class="w-12 h-16 sm:w-16 sm:h-20 float-left mr-3 mb-1 sm:float-none sm:mr-0 sm:mb-0 flex-shrink-0"
-              >
-                <StackedCover :covers="deck.groupCoverNames" :alt="deckTitle(deck)" />
-              </NuxtLink>
-              <div
-                v-else
-                class="w-12 h-16 sm:w-16 sm:h-20 float-left mr-3 mb-1 sm:float-none sm:mr-0 sm:mb-0 flex-shrink-0 rounded overflow-hidden bg-surface-100 dark:bg-surface-700"
-              >
-                <div v-if="deck.deckType === StudyDeckType.GlobalDynamic" class="w-full h-full flex items-center justify-center text-blue-400">
-                  <Icon name="material-symbols:language" size="28" />
-                </div>
-                <div v-else-if="deck.deckType === StudyDeckType.MediaDeck">
-                  <img
-                    v-if="getCoverUrl(deck.coverName) || getCoverUrl(deck.parentCoverName)"
-                    :src="(getCoverUrl(deck.coverName) || getCoverUrl(deck.parentCoverName))!"
-                    :alt="deck.title"
-                    class="w-full h-full object-cover"
-                  />
-                  <div v-else class="w-full h-full flex items-center justify-center text-gray-400">
-                    <Icon name="material-symbols:book-2" size="24" />
-                  </div>
-                </div>
-                <div v-else-if="deck.deckType === StudyDeckType.Smart" class="w-full h-full flex items-center justify-center text-primary-500">
-                  <Icon name="material-symbols:track-changes" size="28" />
-                </div>
-                <div
-                  v-else-if="deck.deckType === StudyDeckType.MediaGroup"
-                  class="w-full h-full flex items-center justify-center text-purple-500 dark:text-purple-400"
-                >
-                  <Icon name="material-symbols:collections-bookmark" size="28" />
-                </div>
-                <div v-else class="w-full h-full flex items-center justify-center text-green-400">
-                  <Icon name="material-symbols:list-alt" size="28" />
-                </div>
-              </div>
-
-              <!-- Info -->
-              <div class="flex-1 min-w-0">
-                <div v-if="deck.parentTitle" class="text-xs text-surface-400 dark:text-surface-400 truncate" v-bind="japaneseTextAttrs(parentTitle(deck))">
-                  {{ parentTitle(deck) }}
-                </div>
-                <div class="font-semibold truncate" v-bind="japaneseTextAttrs(deckTitle(deck))">
-                  <NuxtLink v-if="presentation(deck).link" :to="presentation(deck).link!" class="hover:text-primary-500 transition-colors">
-                    {{ deckTitle(deck) }}
-                  </NuxtLink>
-                  <template v-else>{{ deckTitle(deck) }}</template>
-                </div>
-                <div class="text-sm text-gray-500 dark:text-gray-400">
-                  <template v-if="deck.deckType === StudyDeckType.MediaDeck">{{ getMediaTypeText(deck.mediaType) }}</template>
-                  <template v-else-if="deck.deckType === StudyDeckType.GlobalDynamic">{{ frequencyDeckLabel(deck) }}</template>
-                  <template v-else-if="deck.deckType === StudyDeckType.Smart">Your current immersion</template>
-                  <template v-else-if="deck.deckType === StudyDeckType.MediaGroup">{{
-                    groupFilterSummary(deck.groupMediaTypes, deck.groupExcludedDeckIds)
-                  }}</template>
-                  <template v-else>Word List</template>
-                  <span v-if="deck.totalWords"> · {{ deck.totalWords }} words</span>
-                  <span v-else-if="deck.building"> · Building</span>
-                  <span v-else-if="deck.deckType === StudyDeckType.Smart"> · No words matched</span>
-                  <span v-if="deck.deckType === StudyDeckType.Smart && deck.totalWords && deck.building"> · Rebuild in progress</span>
-                  <span v-else-if="deck.deckType === StudyDeckType.Smart && deck.lastRebuiltAt"> · Rebuilt {{ formatRelativeTime(deck.lastRebuiltAt) }}</span>
-                  <span v-if="deckOrderLabel(deck)"> · {{ deckOrderLabel(deck) }}</span>
-                  <span v-if="deck.description"> · {{ deck.description }}</span>
-                </div>
-                <div v-if="deck.totalWords > 0" class="mt-2 clear-left sm:clear-none">
-                  <Tooltip :content="`${maturePct(deck)}% mature<br>${knownPct(deck)}% known (young + mature)`" placement="top">
-                    <div class="relative w-full bg-surface-200 dark:bg-surface-700 rounded-lg h-6 overflow-hidden">
-                      <div
-                        class="absolute bg-purple-500/30 dark:bg-purple-400/25 h-6 rounded-lg transition-all duration-700"
-                        :style="{ width: combinedPct(deck) + '%' }"
-                      />
-                      <div
-                        class="absolute bg-purple-500/60 dark:bg-purple-300/50 h-6 rounded-lg transition-all duration-700"
-                        :style="{ width: knownPct(deck) + '%' }"
-                      />
-                      <div class="absolute bg-purple-600 h-6 rounded-lg transition-all duration-700" :style="{ width: maturePct(deck) + '%' }" />
-                      <span class="absolute inset-0 flex items-center justify-between px-2 z-10 pointer-events-none">
-                        <span class="text-xs font-bold text-white drop-shadow-[0_0_2px_rgba(0,0,0,0.6)]">{{ maturePct(deck) }}% mature</span>
-                        <span class="text-[10px] font-semibold text-white/90 bg-black/25 rounded px-1 py-0.5 leading-none">{{ knownPct(deck) }}% known</span>
-                      </span>
-                    </div>
-                  </Tooltip>
-                  <div class="flex gap-3 mt-1 text-xs text-gray-500 dark:text-gray-400 flex-wrap">
-                    <span class="text-purple-800 dark:text-purple-400">{{ deck.matureCount + deck.masteredCount }} mature</span>
-                    <span class="text-purple-700 dark:text-purple-300">{{ deck.youngCount }} young</span>
-                    <span class="text-purple-600 dark:text-purple-200">{{ deck.learningCount }} learning</span>
-                    <span>{{ deck.unseenCount }} unknown</span>
-                    <span v-if="deck.suspendedCount > 0" class="text-amber-500">{{ deck.suspendedCount }} suspended</span>
-                    <span v-if="deck.blacklistedCount > 0" class="text-gray-500 dark:text-gray-400">{{ deck.blacklistedCount }} blacklisted</span>
-                    <span v-if="deck.dueReviewCount > 0" class="text-blue-500 font-semibold">{{ deck.dueReviewCount }} due</span>
-                  </div>
-                  <div v-if="deck.warning" class="text-xs text-yellow-500 mt-1">{{ deck.warning }}</div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Actions -->
-            <div class="flex gap-1 flex-shrink-0 items-center justify-end sm:justify-start">
-              <div v-if="srsStore.inactiveDecks.length > 1" class="flex items-center gap-1">
-                <SrsDeckPositionControl :index="index" :total="srsStore.inactiveDecks.length" @move="moveInactiveDeckTo(index, $event)" />
-                <div class="flex flex-col">
-                  <Tooltip content="Move up" placement="top">
-                    <Button icon="pi pi-chevron-up" text size="small" :disabled="index === 0" @click="moveInactiveDeck(index, -1)" />
-                  </Tooltip>
-                  <Tooltip content="Move down" placement="top">
-                    <Button
-                      icon="pi pi-chevron-down"
-                      text
-                      size="small"
-                      :disabled="index === srsStore.inactiveDecks.length - 1"
-                      @click="moveInactiveDeck(index, 1)"
-                    />
-                  </Tooltip>
-                </div>
-              </div>
+            <template #toggle>
               <Tooltip v-if="deck.deckType === StudyDeckType.Smart && !isPlus" content="An active Jiten+ subscription is needed" placement="top">
                 <Button icon="pi pi-play" severity="success" text size="small" disabled />
               </Tooltip>
               <Tooltip v-else content="Activate" placement="top">
                 <Button icon="pi pi-play" severity="success" text size="small" @click="srsStore.toggleDeckActive(deck.userStudyDeckId)" />
               </Tooltip>
-              <Tooltip content="Vocabulary" placement="top">
-                <Button icon="pi pi-eye" severity="secondary" text size="small" @click="router.push(`/srs/decks/${deck.userStudyDeckId}/vocabulary`)" />
-              </Tooltip>
-              <Tooltip content="Edit" placement="top">
-                <Button icon="pi pi-pencil" severity="secondary" text size="small" @click="openEdit(deck)" />
-              </Tooltip>
-              <Tooltip content="Download" placement="top">
-                <Button icon="pi pi-download" severity="secondary" text size="small" @click="openDownload(deck)" />
-              </Tooltip>
-              <Tooltip content="Remove" placement="top">
-                <Button icon="pi pi-trash" severity="danger" text size="small" @click="confirmRemove(deck.userStudyDeckId, deckTitle(deck))" />
-              </Tooltip>
-            </div>
-          </div>
+            </template>
+          </SrsStudyDeckRow>
         </div>
       </div>
     </template>
 
-    <SrsAddDeckDialog v-model:visible="showAddDialog" @smart="showSmartDialog = true" />
+    <SrsAddDeckDialog v-model:visible="showAddDialog" :start-at="addStart" @smart="showSmartDialog = true" />
     <SrsAddDeckDialog v-model:visible="showEditDialog" :edit-deck="editingDeck" />
     <SrsSmartDeckDialog v-model:visible="showSmartDialog" />
     <MediaDeckDownloadDialog v-if="downloadDeck" v-model:visible="showDownloadDialog" :study-deck="downloadDeck" />

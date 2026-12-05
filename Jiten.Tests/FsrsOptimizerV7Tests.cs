@@ -90,6 +90,57 @@ public class FsrsOptimizerV7Tests
         trained.Should().BeLessThan(untrained);
     }
 
+    /// <summary>Cards first rated Good that are almost always recalled after one to two months, so their initial stability belongs far above the default.</summary>
+    private static List<FsrsTrainingItem> LongLivedItems(int cards)
+    {
+        var rng = new Random(5);
+        var start = new DateTime(2026, 1, 1).Ticks;
+        return Enumerable.Range(0, cards)
+                         .Select(c =>
+                         {
+                             var gaps = new[] { 30 + rng.Next(30), 60 + rng.Next(60), 120 + rng.Next(60) };
+                             var reviews = new List<FsrsTrainingReview> { new(3, 0) };
+                             reviews.AddRange(gaps.Select(gap => new FsrsTrainingReview(rng.NextDouble() < 0.03 ? 1 : 3, gap)));
+                             return new FsrsTrainingItem(reviews.ToArray(), start + (c + gaps.Sum()) * TimeSpan.TicksPerDay);
+                         })
+                         .ToList();
+    }
+
+    [Fact]
+    public void Optimize_ReachesInitialStabilitiesFarFromTheDefaults()
+    {
+        var items = LongLivedItems(400);
+        var defaultGood = FsrsConstants.DefaultParametersV7[2];
+
+        var trainedFromDefaults = FsrsOptimizerV7.Optimize(items, new FsrsOptimizerV7Config { InitialStabilitySearch = false });
+        var searched = FsrsOptimizerV7.Optimize(items);
+
+        trainedFromDefaults.Parameters[2].Should().BeLessThan(defaultGood + 3);
+        searched.Parameters[2].Should().BeGreaterThan(defaultGood + 10);
+        searched.Parameters[..4].Should().BeInAscendingOrder();
+        searched.Loss.Should().BeLessThan(trainedFromDefaults.Loss);
+    }
+
+    /// <summary>The tolerance covers gradients being summed across threads in no fixed order, which moves a repeated run's loss in its last digits.</summary>
+    [Fact]
+    public void Optimize_NeverScoresWorseThanTrainingFromTheDefaults()
+    {
+        var items = SampleItems(600, 11);
+        var fromDefaults = FsrsOptimizerV7.Optimize(items, new FsrsOptimizerV7Config { InitialStabilitySearch = false }).Loss;
+
+        FsrsOptimizerV7.Optimize(items).Loss.Should().BeLessThanOrEqualTo(fromDefaults + 1e-6);
+    }
+
+    [Fact]
+    public void Optimize_ReportsProgressAcrossBothTrainingRuns()
+    {
+        var calls = new List<(int Step, int Total)>();
+        FsrsOptimizerV7.Optimize(SampleItems(600, 11), new FsrsOptimizerV7Config { Progress = (step, total) => calls.Add((step, total)) });
+
+        calls.Select(c => c.Step).Should().BeInAscendingOrder().And.OnlyHaveUniqueItems();
+        calls[^1].Step.Should().Be(calls[^1].Total);
+    }
+
     [Theory]
     [InlineData(2)]
     [InlineData(12)]

@@ -11,5 +11,8 @@ public class Kanji
     public short? Grade { get; set; }
     public int? FrequencyRank { get; set; }
 
+    /// <summary>Topological rank over the component graph: a kanji always ranks after the kanji it is built from.</summary>
+    public int? ComponentOrder { get; set; }
+
     public ICollection<WordKanji> WordKanjis { get; set; } = [];
 }

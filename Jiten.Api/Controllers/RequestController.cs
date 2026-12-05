@@ -832,7 +832,15 @@ public partial class RequestController(
                 });
             }
 
-            await context.SaveChangesAsync();
+            try
+            {
+                await context.SaveChangesAsync();
+            }
+            catch (DbUpdateException ex) when (ex.IsUniqueViolation())
+            {
+                await transaction.RollbackAsync();
+                return Results.Ok(new { upvoted = true, upvoteCount = await GetUpvoteCount(id), subscribed = true });
+            }
 
             await context.MediaRequests
                 .Where(r => r.Id == id)
@@ -843,12 +851,16 @@ public partial class RequestController(
 
         await transaction.CommitAsync();
 
+        return Results.Ok(new { upvoted, upvoteCount = await GetUpvoteCount(id), subscribed = upvoted });
+    }
+
+    private async Task<int> GetUpvoteCount(int id)
+    {
         var upvoteCount = await context.MediaRequests.AsNoTracking()
             .Where(r => r.Id == id)
             .Select(r => r.UpvoteCount)
             .FirstAsync();
-
-        return Results.Ok(new { upvoted, upvoteCount = Math.Max(0, upvoteCount), subscribed = upvoted });
+        return Math.Max(0, upvoteCount);
     }
 
     [HttpGet("{id:int}/upvote")]
@@ -991,7 +1003,14 @@ public partial class RequestController(
             UserId = userId
         });
 
-        await context.SaveChangesAsync();
+        try
+        {
+            await context.SaveChangesAsync();
+        }
+        catch (DbUpdateException ex) when (ex.IsUniqueViolation())
+        {
+        }
+
         return Results.Ok(new { subscribed = true });
     }
 

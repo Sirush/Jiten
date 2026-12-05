@@ -8,6 +8,7 @@ using System.Text.Unicode;
 using Jiten.Core.Data;
 using Jiten.Core.Data.JMDict;
 using Jiten.Parser;
+using Jiten.Parser.Data.Redis;
 using Jiten.Parser.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -1192,15 +1193,14 @@ public class DiagnosticCommands(CliContext context)
         try
         {
             var connection = await ConnectionMultiplexer.ConnectAsync(redisConnectionString);
-            var redisDb = connection.GetDatabase();
-            redisDb.Execute("FLUSHALL");
+            var deleted = await DictionaryCachePurge.PurgeAsync(connection);
             await connection.CloseAsync();
 
-            Console.WriteLine("Redis cache flushed successfully.");
+            Console.WriteLine($"Purged {deleted:N0} dictionary and parser cache keys from Redis.");
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Failed to flush Redis cache: {ex.Message}");
+            Console.WriteLine($"Failed to purge Redis caches: {ex.Message}");
         }
     }
 

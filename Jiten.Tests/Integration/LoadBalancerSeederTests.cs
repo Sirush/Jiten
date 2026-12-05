@@ -37,7 +37,7 @@ public class LoadBalancerSeederTests(JitenWebApplicationFactory factory)
 
         using var readScope = factory.Services.CreateScope();
         var ctx = readScope.ServiceProvider.GetRequiredService<UserDbContext>();
-        var balancer = await FsrsLoadBalancerSeeder.SeedAsync(ctx, TestUsers.UserA, offsetHours: 9);
+        var balancer = await FsrsLoadBalancerSeeder.SeedAsync(ctx, TestUsers.UserA, offsetHours: 9, CardType.Word);
 
         balancer.GetLoad(due.AddHours(7)).Should().Be(2, "03:00 UTC the next day is the same local day");
         balancer.GetLoad(due.AddHours(-10)).Should().Be(0, "10:00 UTC the same day is the previous local day");

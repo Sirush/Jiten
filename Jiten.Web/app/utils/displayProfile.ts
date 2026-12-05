@@ -11,7 +11,6 @@ export type JapaneseFont = 'default' | 'kyokasho' | 'serif' | 'rounded' | 'ud' |
 export type PitchAccentDisplay = 'graph' | 'number' | 'both' | 'hidden';
 export type DifficultyPalette = 'default' | 'redGreen' | 'blueYellow';
 export type ReducedMotionSetting = 'system' | 'always';
-export type TtsVoice = 'female' | 'female2' | 'male' | 'male2' | 'asmr' | 'system' | 'random';
 
 export interface DisplayValues {
   titleLanguage: TitleLanguage;
@@ -50,7 +49,6 @@ export interface DisplayValues {
   hideAlternativeTitles: boolean;
   mediaCardSectionLayout: MediaCardSectionLayout;
   quickMasterVocabulary: boolean;
-  ttsVoice: TtsVoice;
   difficultyDisplayStyle: DifficultyDisplayStyle;
   difficultyValueDisplayStyle: DifficultyValueDisplayStyle;
   difficultyPalette: DifficultyPalette;
@@ -104,7 +102,6 @@ export const DEFAULT_DISPLAY_VALUES: DisplayValues = {
   hideAlternativeTitles: false,
   mediaCardSectionLayout: copySectionLayout(DEFAULT_MEDIA_CARD_SECTION_LAYOUT),
   quickMasterVocabulary: false,
-  ttsVoice: 'female',
   difficultyDisplayStyle: DifficultyDisplayStyle.Name,
   difficultyValueDisplayStyle: DifficultyValueDisplayStyle.ZeroToFive,
   difficultyPalette: 'default',
@@ -163,7 +160,6 @@ export const DISPLAY_VALUE_SCHEMA: Record<DisplayValueKey, (v: unknown) => boole
   hideAlternativeTitles: isBool,
   mediaCardSectionLayout: isMediaCardSectionLayout,
   quickMasterVocabulary: isBool,
-  ttsVoice: oneOf('female', 'female2', 'male', 'male2', 'asmr', 'system', 'random'),
   difficultyDisplayStyle: oneOf(0, 1, 2),
   difficultyValueDisplayStyle: oneOf(1, 2),
   difficultyPalette: oneOf('default', 'redGreen', 'blueYellow'),
@@ -202,7 +198,7 @@ export const DISPLAY_SECTION_KEYS = {
     'hideAlternativeTitles',
     'mediaCardSectionLayout',
   ],
-  vocabulary: ['hideVocabularyDefinitions', 'quickMasterVocabulary', 'displayAllNsfw', 'kanjiScale', 'ttsVoice'],
+  vocabulary: ['hideVocabularyDefinitions', 'quickMasterVocabulary', 'displayAllNsfw', 'kanjiScale'],
 } as const satisfies Record<string, readonly DisplayValueKey[]>;
 
 export type DisplaySectionId = keyof typeof DISPLAY_SECTION_KEYS;

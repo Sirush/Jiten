@@ -747,7 +747,12 @@
                             formatNumber(deck.uniqueWordCount)
                           }}</span>
                         </div>
-                        <div v-else-if="statId === 'uniqueKanji'" :data-stat="statId" class="flex justify-between gap-2 stat-row row-hover">
+                        <router-link
+                          v-else-if="statId === 'uniqueKanji'"
+                          :data-stat="statId"
+                          :to="`/decks/media/${deck.deckId}/kanji`"
+                          class="flex justify-between gap-2 stat-row row-hover group cursor-pointer no-underline"
+                        >
                           <Tooltip :content="'Kanji appearing exactly once: ' + formatNumber(deck.uniqueKanjiUsedOnceCount)">
                             <span class="text-gray-600 dark:text-gray-400 font-normal whitespace-nowrap">
                               Unique kanji
@@ -756,10 +761,11 @@
                               >
                             </span>
                           </Tooltip>
-                          <span class="tabular-nums font-bold text-gray-900 dark:text-gray-50 whitespace-nowrap">{{
-                            formatNumber(deck.uniqueKanjiCount)
-                          }}</span>
-                        </div>
+                          <span class="tabular-nums font-bold whitespace-nowrap text-primary-600 dark:text-primary-400 underline-offset-2 group-hover:underline">
+                            {{ formatNumber(deck.uniqueKanjiCount) }}
+                            <i class="pi pi-arrow-right text-xs ml-0.5 transition-transform group-hover:translate-x-0.5" />
+                          </span>
+                        </router-link>
                         <div v-else-if="statId === 'averageSentenceLength'" :data-stat="statId" class="flex justify-between gap-2 stat-row row-hover">
                           <span class="text-gray-600 dark:text-gray-400 font-normal whitespace-nowrap"
                             ><span class="@xl:hidden">Avg. sentence</span><span class="hidden @xl:inline">Average sentence length</span></span

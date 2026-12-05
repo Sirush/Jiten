@@ -40,7 +40,25 @@ public class UserStudyDeck
     /// <summary>JSON int[] of deck ids.</summary>
     public string? GroupExcludedDeckIds { get; set; }
 
+    public KanjiDeckOrder? KanjiOrder { get; set; }
+    public KanjiDeckSource? KanjiSource { get; set; }
+
+    /// <summary>JSON int[] of the media deck ids a Media-source kanji deck draws from.</summary>
+    public string? KanjiSourceDeckIds { get; set; }
+
+    /// <summary>First group of the Jlpt (5 = N5) or Grade source, in the practice page's group order; a To before From means From alone.</summary>
+    public short? KanjiRangeFrom { get; set; }
+
+    public short? KanjiRangeTo { get; set; }
+
+    /// <summary>Lets the All source keep kanji with no grade, JLPT level or frequency rank.</summary>
+    public bool KanjiIncludeRare { get; set; }
+
+    /// <summary>Teaches the graded or JLPT kanji a deck kanji is built from just before it, even from outside the deck's source.</summary>
+    public bool KanjiIncludeComponents { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public List<UserStudyDeckWord> Words { get; set; } = new();
+    public List<UserStudyDeckKanji> KanjiList { get; set; } = new();
 }

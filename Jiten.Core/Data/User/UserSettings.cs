@@ -22,4 +22,6 @@ public class UserSettings
 
     /// <summary>First-run setup state: chosen level, word check and reading check results, path and dismissal.</summary>
     public string OnboardingJson { get; set; } = "{}";
+
+    public string AudioJson { get; set; } = "{}";
 }

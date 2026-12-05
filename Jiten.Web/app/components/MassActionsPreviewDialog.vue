@@ -1,52 +1,49 @@
 <script setup lang="ts">
-  import { formatNumber } from '~/utils/formatNumber';
   import { useConfirm } from 'primevue/useconfirm';
+  import { formatDateShort } from '~/utils/dateFormat';
+  import { formatNumber } from '~/utils/formatNumber';
+  import { MASS_ACTION_COPY, type MassActionCardKind, type MassActionPreviewCard, pushedDueDate } from '~/utils/srsMassActions';
 
   const props = defineProps<{
     visible: boolean;
-    data: { totalCount: number; cards: any[] } | null;
+    kind: MassActionCardKind;
+    data: { totalCount: number; cards: (MassActionPreviewCard | undefined)[] } | null;
     actionDescription: string;
     pushDays?: number | null;
     staggerBatchSize?: number | null;
     onExecute: () => Promise<void>;
   }>();
 
-  const isPushDue = computed(() => props.pushDays != null && props.pushDays !== 0);
-
-  function getNewDueDate(card: any, globalIndex: number): string {
-    const due = new Date(card.due);
-    let days = props.pushDays!;
-    if (props.staggerBatchSize && props.staggerBatchSize > 0) {
-      days += Math.floor(globalIndex / props.staggerBatchSize);
-    }
-    due.setDate(due.getDate() + days);
-    return formatDate(due.toISOString());
-  }
-
   const emit = defineEmits<{
     'update:visible': [value: boolean];
     'load-range': [offset: number, limit: number];
   }>();
 
+  defineSlots<{ identity: () => unknown; extra: () => unknown }>();
+
   const confirm = useConfirm();
-  const convertToRuby = useConvertToRuby();
   const executing = ref(false);
   const loadedRanges = ref(new Set<number>());
   const CHUNK_SIZE = 50;
 
+  const copy = computed(() => MASS_ACTION_COPY[props.kind]);
+  const isPushDue = computed(() => props.pushDays != null && props.pushDays !== 0);
+  const totalCount = computed(() => props.data?.totalCount ?? 0);
+
   const allCards = computed(() => {
     if (!props.data) return [];
-    const arr = new Array(props.data.totalCount);
-    for (let i = 0; i < props.data.cards.length; i++) {
-      arr[i] = props.data.cards[i];
-    }
-    return arr;
+    const rows = new Array<MassActionPreviewCard | undefined>(props.data.totalCount);
+    for (let i = 0; i < props.data.cards.length; i++) rows[i] = props.data.cards[i];
+    return rows;
   });
 
-  function onLazyLoad(event: any) {
-    const { first, last } = event;
-    const startChunk = Math.floor(first / CHUNK_SIZE);
-    const endChunk = Math.floor((last - 1) / CHUNK_SIZE);
+  function newDue(card: MassActionPreviewCard, index: number): string {
+    return formatDateShort(pushedDueDate(card.due, props.pushDays!, props.staggerBatchSize, index));
+  }
+
+  function onLazyLoad(event: { first: number; last: number }) {
+    const startChunk = Math.floor(event.first / CHUNK_SIZE);
+    const endChunk = Math.floor((event.last - 1) / CHUNK_SIZE);
 
     for (let chunk = startChunk; chunk <= endChunk; chunk++) {
       if (!loadedRanges.value.has(chunk)) {
@@ -56,13 +53,13 @@
     }
   }
 
-  const formatDate = formatDateShort;
-
   function confirmExecute() {
+    const acceptLabel = copy.value.confirmAcceptLabel;
     confirm.require({
-      message: `This will affect ${formatNumber(props.data?.totalCount ?? 0)} card(s). Are you sure?`,
+      message: copy.value.confirmMessage(totalCount.value),
       header: 'Confirm Mass Action',
       icon: 'pi pi-exclamation-triangle',
+      ...(acceptLabel ? { acceptLabel, rejectLabel: 'Cancel' } : {}),
       acceptClass: 'p-button-danger',
       rejectClass: 'p-button-secondary',
       accept: async () => {
@@ -78,8 +75,8 @@
 
   watch(
     () => props.visible,
-    (v) => {
-      if (v) loadedRanges.value = new Set([0]);
+    (visible) => {
+      if (visible) loadedRanges.value = new Set([0]);
     }
   );
 </script>
@@ -88,7 +85,7 @@
   <Dialog
     :visible="visible"
     modal
-    :header="`Preview — ${formatNumber(data?.totalCount ?? 0)} card(s)`"
+    :header="copy.previewHeader(totalCount)"
     :style="{ width: '900px', maxWidth: '95vw' }"
     :closable="true"
     @update:visible="emit('update:visible', $event)"
@@ -108,72 +105,43 @@
           <span class="text-sm text-muted-color">{{ formatNumber(index + 1) }}</span>
         </template>
       </Column>
-      <Column header="Word" style="min-width: 150px">
-        <template #body="{ data: card }">
-          <template v-if="card">
-            <NuxtLink
-              v-tooltip.top="card.mainDefinition"
-              :to="`/vocabulary/${card.wordId}/${card.readingIndex}`"
-              target="_blank"
-              class="text-blue-500 hover:underline"
-            >
-              <span class="text-base font-bold" lang="ja" v-html="convertToRuby(card.reading)" />
-            </NuxtLink>
-          </template>
-          <Skeleton v-else width="6rem" height="1.2rem" />
-        </template>
-      </Column>
+      <slot name="identity" />
       <Column header="State" style="width: 110px">
         <template #body="{ data: card }">
-          <template v-if="card">
-            <Tag :severity="getFsrsStateSeverity(card.state)" :value="getFsrsStateName(card.state)" />
-          </template>
+          <Tag v-if="card" :severity="getFsrsStateSeverity(card.state)" :value="getFsrsStateName(card.state)" />
           <Skeleton v-else width="4rem" height="1.2rem" />
         </template>
       </Column>
       <Column header="Due" style="width: 150px">
         <template #body="{ data: card }">
-          <template v-if="card">
-            <span class="text-sm whitespace-nowrap">{{ formatDate(card.due) }}</span>
-          </template>
+          <span v-if="card" class="text-sm whitespace-nowrap">{{ formatDateShort(card.due) }}</span>
           <Skeleton v-else width="5rem" height="1.2rem" />
         </template>
       </Column>
       <Column v-if="isPushDue" header="New Due" style="width: 150px">
         <template #body="{ data: card, index }">
-          <template v-if="card">
-            <span class="text-sm font-semibold text-primary-500 whitespace-nowrap">{{ getNewDueDate(card, index) }}</span>
-          </template>
+          <span v-if="card" class="text-sm font-semibold text-primary-500 whitespace-nowrap">{{ newDue(card, index) }}</span>
           <Skeleton v-else width="5rem" height="1.2rem" />
         </template>
       </Column>
       <Column header="Created" style="width: 150px">
         <template #body="{ data: card }">
-          <template v-if="card">
-            <span class="text-sm whitespace-nowrap">{{ formatDate(card.createdAt) }}</span>
-          </template>
+          <span v-if="card" class="text-sm whitespace-nowrap">{{ formatDateShort(card.createdAt) }}</span>
           <Skeleton v-else width="5rem" height="1.2rem" />
         </template>
       </Column>
-      <Column header="Rank" style="width: 80px">
-        <template #body="{ data: card }">
-          <template v-if="card">
-            <span class="text-sm text-muted-color">{{ card.frequencyRank > 0 ? `#${formatNumber(card.frequencyRank)}` : '—' }}</span>
-          </template>
-          <Skeleton v-else width="3rem" height="1.2rem" />
-        </template>
-      </Column>
+      <slot name="extra" />
     </DataTable>
 
     <template #footer>
       <div class="flex justify-end gap-2">
         <Button label="Cancel" severity="secondary" @click="emit('update:visible', false)" />
         <Button
-          :label="`Execute (${formatNumber(data?.totalCount ?? 0)} cards)`"
+          :label="copy.executeLabel(totalCount)"
           severity="danger"
           icon="pi pi-check"
           :loading="executing"
-          :disabled="!data?.totalCount"
+          :disabled="!totalCount"
           @click="confirmExecute"
         />
       </div>

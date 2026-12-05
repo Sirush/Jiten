@@ -226,6 +226,7 @@ public sealed class HistoryItemDto
     public int? Status { get; init; }
     public List<FieldChangeDto> Changes { get; init; } = [];
     public List<string> Sources { get; init; } = [];
+    public string? Note { get; init; }
     public int ConfirmCount { get; init; }
     public string? ReviewNote { get; init; }
     public List<int>? RevertedFields { get; init; }

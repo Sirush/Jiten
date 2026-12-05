@@ -144,6 +144,20 @@ public class DisplayProfilesTests(JitenWebApplicationFactory factory)
         saved.Values["japaneseFont"].GetString().Should().Be("kyokasho");
     }
 
+    [Fact]
+    public async Task Put_DropsVoices_TheyBelongToTheAccount()
+    {
+        var saved = await PutOk(TestUsers.UserA, "desk", Body("Desk", new
+        {
+            ttsVoice = "male",
+            ttsWordVoices = new[] { "f08" },
+            ttsSentenceVoices = new[] { "system" },
+            japaneseFont = "kyokasho",
+        }));
+
+        saved.Values.Keys.Should().Equal("japaneseFont");
+    }
+
     [Theory]
     [InlineData("Meiryo", true)]
     [InlineData("Hiragino Sans W3", true)]

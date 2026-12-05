@@ -123,6 +123,7 @@ public static class CoverageComputeService
                 SELECT fc."WordId", fc."ReadingIndex"
                 FROM "user"."FsrsCards" fc
                 WHERE fc."UserId" = {0}::uuid
+                  AND {{UserDbContext.WordCardSqlFilterOn("fc")}}
                   AND (
                       -- Mirrors KnownWordRules.CardTier: Blacklisted, Mastered or Mature; a New card stays unknown and Suspended keeps its interval-derived tier
                       fc."State" IN (4, 5)
@@ -171,6 +172,7 @@ public static class CoverageComputeService
                 SELECT fc."WordId", fc."ReadingIndex"
                 FROM "user"."FsrsCards" fc
                 WHERE fc."UserId" = {0}::uuid
+                  AND {{UserDbContext.WordCardSqlFilterOn("fc")}}
                   AND fc."State" IN (1, 2, 3, 6)
                   AND fc."LastReview" IS NOT NULL
                   AND (fc."Due" - fc."LastReview") < INTERVAL '{{KnownWordRules.MatureIntervalDays}} days'

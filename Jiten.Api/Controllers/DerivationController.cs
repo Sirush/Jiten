@@ -122,10 +122,10 @@ public class DerivationController(
     /// <summary>Same conductor set as new-card selection: every card plus Mastered/Blacklisted set members.</summary>
     private async Task<List<(int WordId, byte ReadingIndex)>> LoadDerivationConductors(string userId)
     {
-        var cards = await userContext.FsrsCards
+        var cards = await userContext.WordCards
                                      .AsNoTracking()
                                      .Where(c => c.UserId == userId)
-                                     .Select(c => new { c.WordId, c.ReadingIndex })
+                                     .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex })
                                      .ToListAsync();
         var conductors = cards.Select(c => (c.WordId, c.ReadingIndex)).ToList();
 

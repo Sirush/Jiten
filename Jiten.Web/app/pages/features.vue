@@ -174,7 +174,7 @@
                 <JitenPlusBadge />
               </div>
               <p class="text-sm text-gray-600 dark:text-gray-400 mb-0">
-                Jiten+ enhances your cards with your own images and audio that you can easily mine with JitenMPV, custom frequency lists, personalised immersion
+                Jiten+ enhances your cards with your own images and audio that you can easily mine with JitenMPV, natural voices, audio transcription, custom frequency lists, personalised immersion
                 plans, your coverage journey, and higher limits. It also helps keep everything else free.
               </p>
             </div>

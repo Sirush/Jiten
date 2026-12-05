@@ -6,28 +6,28 @@ level: advanced
 order: 10
 icon: material-symbols-light:tune
 draft: false
-updated: 2026-09-23
+updated: 2026-11-24
 ---
 
 FSRS works well on its defaults, so none of this is needed to get started. Once you have a few months of reviews, the controls in **Settings → Study (SRS)** can cut your daily workload or push your recall higher.
 
-That page has two cards. **SRS Study** comes first and holds load balancing, easy days and your timezone. **FSRS Settings** is below it and holds everything else here: the retention target, the simulation, the memory model, the optimiser, the health check, the raw parameters and the reschedule button. You can check [Understanding your SRS stats](/guides/understanding-your-stats) for more detailed explanations.
+Everything here is under **Scheduling** on that page: the retention target, the simulation, the optimiser, the health check, the reschedule button, the memory model and the raw parameters. The exception is easy days, under **Daily Study**. You can check [Understanding your SRS stats](/guides/understanding-your-stats) for more detailed explanations.
 
 ## Desired retention
 
 The recall rate FSRS aims for, and the main dial on your workload. It defaults at `0.9`, which means a retention target of 90%. Push it higher means you should forget words less at the cost of a lot more reviews, growing almost exponentially at higher retention rate. Lower means noticeably fewer reviews, which can help avoid burn out and spending less time, at the cost of forgetting a bit more words.
 
-Saving a new value does not touch your existing cards until you do it explicitly. It applies to each card the next time you grade it, or to everything at once if you run **Reschedule all cards**. That is the usual reason a change appears to have done nothing.
+A new value saves by itself, but it does not touch your existing cards right away. It applies to each card the next time you grade it, or to everything at once if you run **Reschedule all cards**. That is the usual reason a change appears to have done nothing.
 
 ## Workload simulation
 
-Rather than guessing the trade-off, press **Simulate**. Jiten projects a year forward from your actual cards and your measured review speed, and reports reviews per day, minutes per day and the share of your collection you would recall. Drag the slider afterwards to see how a different retention rate would affect your workload.
+Rather than guessing the trade-off, press **Simulate** under **Workload Simulation**. Jiten projects a year forward from your actual cards and your measured review speed, and reports reviews per day, minutes per day and the share of your collection you would recall. Drag the slider afterwards to see how a different retention rate would affect your workload.
 
 **Include future new cards in the estimate** show the estimates if you continue adding new cards daily as your rate set in **New cards per day**, which is more accurate if you plan to continue studying at the same rate.
 
 ## Memory model
 
-Jiten offers two versions of FSRS that you can switch between using the **Memory model** setting. **FSRS-7** is the default for new accounts and for anyone who never optimised or edited their parameters. If you optimised before FSRS-7 arrived, you stay on **FSRS-6** until you switch manually.
+Jiten offers two versions of FSRS that you can switch between under **Memory Model**. **FSRS-7** is the default for new accounts and for anyone who never optimised or edited their parameters. If you optimised before FSRS-7 arrived, you stay on **FSRS-6** until you switch manually.
 
 FSRS-7 also learns from the reviews you do on the same day, like learning steps and relearning a card after **Again**, so it predicts short gaps much better.
 
@@ -37,7 +37,7 @@ Anki still runs FSRS-6, so parameters copied from Anki are FSRS-6 parameters.
 
 ## Optimise parameters
 
-The defaults describe an average learner. **Optimise** fits them to your own review history, for whichever model is selected under **Memory model**.
+The defaults describe an average learner. **Optimise** fits them to your own review history, for whichever model is selected as your memory model.
 
 It is recommended to wait to have a few hundreds reviews to start optimising, then to optimise monthly or whenever your reviews double.
 
@@ -45,7 +45,7 @@ It is recommended to wait to have a few hundreds reviews to start optimising, th
 
 ## Review history health
 
-Between the description and the **Optimise** button, a bar shows how often you press each button, with your total review count and what share of your reviews repeat a card the same day. Four things can be flagged:
+**Review History Health**, above the **Optimise** button, has a bar that shows how often you press each button, with your total review count and what share of your reviews repeat a card the same day. Four things can be flagged:
 
 - Plenty of **Hard** and almost no **Again**, which means Hard is doing duty as a fail button. In FSRS, Hard means you recalled it with effort, so grading a genuine failure as Hard teaches the optimiser that you succeeded. This is the most common issue which leads to cards being pushed far back.
 - Never having pressed **Hard**, in your whole history.
@@ -56,17 +56,17 @@ That first message comes with a **Remap Hard → Again** button, which rewrites 
 
 ## Load balancing and easy days
 
-Both of these are in the **SRS Study** card, under **Review scheduling**.
+Easy days are on the **Easy Days** card, below the FSRS settings. Load balancing is always on.
 
 Reviews are load-balanced automatically. Each card lands on the least busy day inside the window FSRS was already going to randomise it into, so a heavy import does not become a single loaded day. The window is only as wide as the interval allows: roughly two days either side at a ten-day interval, three at a month, a week at a hundred days. Cards on intervals under three days are not moved at all.
 
-**Easy days** goes a step further and lets you name the days you want to be lighter, for the ones you know you will be busy with other activities. Turn it on and the options appear. **Lighter weekends** covers the common case: set a **Weekend load** of **Reduced** or **Minimum** and Saturday and Sunday are pushed down accordingly. **Custom per day** gives you the same choice for each day of the week individually, so a busy Wednesday can be set to **Minimum** while the weekend stays **Normal**. Which day is which is decided by the timezone under **Day boundary**, right above.
+**Easy Days** goes a step further and lets you name the days you want to be lighter, for the ones you know you will be busy with other activities. It is **Off** by default. **Lighter weekends** covers the common case: set a **Weekend load** of **Reduced** or **Minimum** and Saturday and Sunday are pushed down accordingly. **Custom per day** gives you the same choice for each day of the week individually, so a busy Wednesday can be set to **Minimum** while the weekend stays **Normal**. Which day is which is decided by your **Timezone**, under **Daily Study**.
 
 Balancing is best effort: cards will be moved within their window, so a day you marked **Minimum** is avoided when possible rather than kept completely empty. Like the retention target, changing easy days leaves existing due dates alone until each card is next reviewed or you reschedule everything.
 
 ## The raw parameters
 
-**Advanced: edit raw parameters** opens the numbers behind the scheduler: 21 for FSRS-6, 34 for FSRS-7. **Show parameter breakdown**, inside it, adds a table naming each one and giving its default. **Optimise** writes these for you; editing them by hand is for people who know exactly which value they want to change.
+**Raw Parameters**, under **Memory Model**, opens the numbers behind the scheduler: 21 for FSRS-6, 34 for FSRS-7. **Show parameter breakdown**, inside it, adds a table naming each one and giving its default. **Optimise** writes these for you; editing them by hand is for people who know exactly which value they want to change.
 
 **Reset to default** puts both the parameters and the retention target to the default, which also moves you to FSRS-7.
 

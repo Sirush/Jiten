@@ -38,57 +38,10 @@
     { id: 'related', label: 'Related Words' },
     { id: 'frequency', label: 'Frequency Ranks' },
     { id: 'cards', label: 'Edit & Restore Cards' },
-    { id: 'reset', label: 'Danger Zone' },
-  ] as const;
+    { id: 'reset', label: 'Danger Zone', danger: true },
+  ];
 
-  type SectionId = (typeof sections)[number]['id'];
-
-  const activeSection = ref<SectionId>('overview');
-  let scrollFrame = 0;
-
-  function updateActiveSection() {
-    scrollFrame = 0;
-    const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
-    let current: SectionId = atBottom ? sections[sections.length - 1]!.id : sections[0].id;
-    if (!atBottom) {
-      for (const section of sections) {
-        const el = document.getElementById(section.id);
-        if (el && el.getBoundingClientRect().top <= 120) current = section.id;
-      }
-    }
-    activeSection.value = current;
-  }
-
-  function onScroll() {
-    if (!scrollFrame) scrollFrame = requestAnimationFrame(updateActiveSection);
-  }
-
-  const navList = ref<HTMLElement | null>(null);
-  const navFadeStart = ref(false);
-  const navFadeEnd = ref(false);
-  let navResizeObserver: ResizeObserver | null = null;
-
-  function updateNavFades() {
-    const list = navList.value;
-    if (!list) return;
-    navFadeStart.value = list.scrollLeft > 1;
-    navFadeEnd.value = list.scrollLeft + list.clientWidth < list.scrollWidth - 1;
-  }
-
-  watch(activeSection, async () => {
-    await nextTick();
-    const list = navList.value;
-    const link = list?.querySelector<HTMLElement>('[aria-current]');
-    if (!list || !link || list.scrollWidth <= list.clientWidth) return;
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    list.scrollTo({ left: link.offsetLeft - (list.clientWidth - link.offsetWidth) / 2, behavior: reducedMotion ? 'auto' : 'smooth' });
-  });
-
-  function goTo(id: SectionId | 'export') {
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    document.getElementById(id)?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
-    history.replaceState(history.state, '', `${route.path}${window.location.search}#${id}`);
-  }
+  const layout = useTemplateRef('layout');
 
   const importOptions: VocabularyOption[] = [
     { key: 'anki-connect', label: 'AnkiConnect', desc: 'Import directly from Anki', icon: 'pi pi-sync' },
@@ -124,31 +77,18 @@
   async function openBackupExport() {
     await router.replace({ query: { ...route.query, export: 'complete-vocabulary' } });
     await nextTick();
-    goTo('export');
+    layout.value?.goTo('export');
   }
 
   onMounted(async () => {
-    window.addEventListener('scroll', onScroll, { passive: true });
-    updateActiveSection();
-    if (navList.value) {
-      navResizeObserver = new ResizeObserver(updateNavFades);
-      navResizeObserver.observe(navList.value);
-    }
-
     if (route.query.mode === 'export') {
       const legacyOption = route.query.option === 'complete-vocabulary' ? 'complete-vocabulary' : 'word-list';
       await router.replace({ query: { export: legacyOption } });
       await nextTick();
-      goTo('export');
+      layout.value?.goTo('export');
     }
 
     await fetchKnownWordsAmount();
-  });
-
-  onBeforeUnmount(() => {
-    window.removeEventListener('scroll', onScroll);
-    cancelAnimationFrame(scrollFrame);
-    navResizeObserver?.disconnect();
   });
 
   const importHistoryReloadKey = ref(0);
@@ -174,30 +114,9 @@
       <h1 class="text-2xl font-bold">Vocabulary</h1>
     </div>
 
-    <div class="vocabulary-layout">
-      <nav aria-label="Vocabulary settings sections" class="vocabulary-nav">
-        <div
-          ref="navList"
-          class="vocabulary-nav__list no-scrollbar"
-          :class="{ 'vocabulary-nav__list--fade-start': navFadeStart, 'vocabulary-nav__list--fade-end': navFadeEnd }"
-          @scroll.passive="updateNavFades"
-        >
-          <a
-            v-for="section in sections"
-            :key="section.id"
-            :href="`#${section.id}`"
-            :aria-current="activeSection === section.id ? 'location' : undefined"
-            class="vocabulary-nav__link"
-            :class="{ 'vocabulary-nav__link--danger': section.id === 'reset' }"
-            @click.prevent="goTo(section.id)"
-          >
-            {{ section.label }}
-          </a>
-        </div>
-      </nav>
-
-      <div class="flex min-w-0 flex-col gap-10">
-        <section id="overview" class="vocabulary-section" aria-label="Overview">
+    <SettingsSectionLayout ref="layout" :sections="sections" nav-label="Vocabulary settings sections">
+      <div class="flex flex-col gap-10">
+        <section id="overview" class="settings-section" aria-label="Overview">
           <SettingsVocabularyStatsCard
             :vocab-stats-loading="vocabStatsLoading"
             :refreshing="vocabStatsRefreshing"
@@ -222,7 +141,7 @@
           />
         </section>
 
-        <section id="add" class="vocabulary-section" aria-labelledby="vocabulary-add">
+        <section id="add" class="settings-section" aria-labelledby="vocabulary-add">
           <h2 id="vocabulary-add" class="vocabulary-group-label">Import & Export</h2>
           <div class="vocabulary-group">
             <SettingsSetupCard />
@@ -239,7 +158,7 @@
               </div>
             </SettingsListItem>
             <SettingsImportHistoryCard :reload-key="importHistoryReloadKey" @changed="onHistoryChanged" />
-            <SettingsListItem id="export" title="Export" class="vocabulary-section">
+            <SettingsListItem id="export" title="Export" class="settings-section">
               <VocabularyOptionGrid v-model="exportOption" :options="exportOptions" />
               <div v-if="exportOption" class="embedded-panel mt-5 border-t border-surface-200 pt-5 dark:border-surface-700">
                 <VocabularyExportWordListPanel v-if="exportOption === 'word-list'" @changed="onPanelChanged" />
@@ -254,7 +173,7 @@
           </div>
         </section>
 
-        <section id="related" class="vocabulary-section" aria-labelledby="vocabulary-related">
+        <section id="related" class="settings-section" aria-labelledby="vocabulary-related">
           <h2 id="vocabulary-related" class="vocabulary-group-label">Related Words</h2>
           <div class="vocabulary-group">
             <SettingsDerivationalRedundancyCard @changed="onPanelChanged" />
@@ -262,14 +181,14 @@
           </div>
         </section>
 
-        <section id="frequency" class="vocabulary-section" aria-labelledby="vocabulary-frequency">
+        <section id="frequency" class="settings-section" aria-labelledby="vocabulary-frequency">
           <h2 id="vocabulary-frequency" class="vocabulary-group-label">Frequency Ranks</h2>
           <div class="vocabulary-group">
             <SettingsFrequencySourceCard />
           </div>
         </section>
 
-        <section id="cards" class="vocabulary-section" aria-labelledby="vocabulary-cards">
+        <section id="cards" class="settings-section" aria-labelledby="vocabulary-cards">
           <h2 id="vocabulary-cards" class="vocabulary-group-label">Edit & Restore Cards</h2>
           <div class="vocabulary-group">
             <SettingsRedundantFormsCard @changed="onPanelChanged" />
@@ -278,14 +197,14 @@
           </div>
         </section>
 
-        <section id="reset" class="vocabulary-section" aria-labelledby="vocabulary-reset">
+        <section id="reset" class="settings-section" aria-labelledby="vocabulary-reset">
           <h2 id="vocabulary-reset" class="vocabulary-group-label vocabulary-group-label--danger">Danger Zone</h2>
           <div class="vocabulary-group">
             <SettingsVocabularyDangerZoneCard @changed="onPanelChanged" @backup="openBackupExport" />
           </div>
         </section>
       </div>
-    </div>
+    </SettingsSectionLayout>
   </div>
 </template>
 
@@ -306,92 +225,6 @@
     gap: 1rem;
   }
 
-  .vocabulary-layout {
-    position: relative;
-  }
-
-  .vocabulary-section {
-    scroll-margin-top: 3.5rem;
-  }
-
-  .vocabulary-nav {
-    position: sticky;
-    top: 0;
-    z-index: 10;
-    margin-bottom: 0.5rem;
-    padding-block: 0.5rem;
-    background: var(--jiten-page-bg);
-  }
-
-  .vocabulary-nav__list {
-    --fade-start: 0rem;
-    --fade-end: 0rem;
-    position: relative;
-    display: flex;
-    gap: 0.25rem;
-    overflow-x: auto;
-    mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
-  }
-
-  .vocabulary-nav__list--fade-start {
-    --fade-start: 2.5rem;
-  }
-
-  .vocabulary-nav__list--fade-end {
-    --fade-end: 2.5rem;
-  }
-
-  /* Container width plus a 12rem rail and its gap on both sides, so the rail never overlaps the page edge. */
-  @media (min-width: 1580px) {
-    .vocabulary-section {
-      scroll-margin-top: 1rem;
-    }
-
-    .vocabulary-nav {
-      position: absolute;
-      top: 0;
-      right: 100%;
-      width: 12rem;
-      height: 100%;
-      margin: 0 1.5rem 0 0;
-      padding: 0;
-      background: none;
-    }
-
-    .vocabulary-nav__list {
-      position: sticky;
-      top: 1rem;
-      flex-direction: column;
-      overflow: visible;
-      mask-image: none;
-    }
-  }
-
-  .vocabulary-nav__link {
-    flex-shrink: 0;
-    padding: 0.4rem 0.65rem;
-    border-radius: var(--radius-lg);
-    font-size: 0.875rem;
-    white-space: nowrap;
-    text-decoration: none;
-    color: var(--p-surface-600);
-  }
-
-  .vocabulary-nav__link:hover {
-    background: var(--p-surface-100);
-    color: var(--p-surface-900);
-  }
-
-  .vocabulary-nav__link[aria-current] {
-    background: var(--p-primary-50);
-    color: var(--p-primary-700);
-    font-weight: 600;
-  }
-
-  .vocabulary-nav__link--danger:not([aria-current]) {
-    color: var(--p-red-700);
-  }
-
   .embedded-panel :deep(.p-card) {
     border: 0;
     background: transparent;
@@ -409,24 +242,6 @@
 
 <style>
   .dark-mode .vocabulary-group-label--danger {
-    color: var(--p-red-400);
-  }
-
-  .dark-mode .vocabulary-nav a.vocabulary-nav__link {
-    color: var(--p-surface-300);
-  }
-
-  .dark-mode .vocabulary-nav a.vocabulary-nav__link:hover {
-    background: var(--p-surface-800);
-    color: var(--p-surface-0);
-  }
-
-  .dark-mode .vocabulary-nav a.vocabulary-nav__link[aria-current] {
-    background: var(--p-primary-950);
-    color: var(--p-primary-200);
-  }
-
-  .dark-mode .vocabulary-nav a.vocabulary-nav__link--danger:not([aria-current]) {
     color: var(--p-red-400);
   }
 </style>

@@ -27,26 +27,30 @@ public static class ReviewRollupHelper
     /// Adds a signed delta to one day's counters, creating the row if needed. Negative deltas floor at zero,
     /// so a decrement can never leave a day reporting a negative count.
     /// </summary>
+    /// <param name="cardType">The reviewed card's type: kanji reviews also move <see cref="UserReviewDaily.KanjiReviewCount"/>.</param>
     public static async Task ApplyDeltaAsync(
-        UserDbContext ctx, string userId, DateOnly localDate,
+        UserDbContext ctx, string userId, DateOnly localDate, CardType cardType,
         int reviewDelta, int correctDelta, int newCardDelta, long durationDeltaMs)
     {
         if (reviewDelta == 0 && correctDelta == 0 && newCardDelta == 0 && durationDeltaMs == 0)
             return;
 
+        var kanjiDelta = CardTypeRules.KanjiReviewDelta(cardType, reviewDelta);
+
         if (ctx.Database.ProviderName?.Contains("Npgsql") == true)
         {
             await ctx.Database.ExecuteSqlRawAsync("""
                 INSERT INTO "user"."UserReviewDailies"
-                    ("UserId","LocalDate","ReviewCount","CorrectCount","NewCardCount","TotalDurationMs")
-                VALUES ({0}::uuid, {1}, GREATEST(0, {2}), GREATEST(0, {3}), GREATEST(0, {4}), GREATEST(0, {5}))
+                    ("UserId","LocalDate","ReviewCount","CorrectCount","NewCardCount","TotalDurationMs","KanjiReviewCount")
+                VALUES ({0}::uuid, {1}, GREATEST(0, {2}), GREATEST(0, {3}), GREATEST(0, {4}), GREATEST(0, {5}), GREATEST(0, {6}))
                 ON CONFLICT ("UserId","LocalDate") DO UPDATE SET
                     "ReviewCount"     = GREATEST(0, "UserReviewDailies"."ReviewCount"     + {2}),
                     "CorrectCount"    = GREATEST(0, "UserReviewDailies"."CorrectCount"    + {3}),
                     "NewCardCount"    = GREATEST(0, "UserReviewDailies"."NewCardCount"    + {4}),
-                    "TotalDurationMs" = GREATEST(0, "UserReviewDailies"."TotalDurationMs" + {5})
+                    "TotalDurationMs" = GREATEST(0, "UserReviewDailies"."TotalDurationMs" + {5}),
+                    "KanjiReviewCount" = GREATEST(0, "UserReviewDailies"."KanjiReviewCount" + {6})
                 """,
-                Guid.Parse(userId), localDate, reviewDelta, correctDelta, newCardDelta, durationDeltaMs);
+                Guid.Parse(userId), localDate, reviewDelta, correctDelta, newCardDelta, durationDeltaMs, kanjiDelta);
             return;
         }
 
@@ -58,6 +62,7 @@ public static class ReviewRollupHelper
         }
 
         row.ReviewCount = Math.Max(0, row.ReviewCount + reviewDelta);
+        row.KanjiReviewCount = Math.Max(0, row.KanjiReviewCount + kanjiDelta);
         row.CorrectCount = Math.Max(0, row.CorrectCount + correctDelta);
         row.NewCardCount = Math.Max(0, row.NewCardCount + newCardDelta);
         row.TotalDurationMs = Math.Max(0, row.TotalDurationMs + durationDeltaMs);

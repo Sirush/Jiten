@@ -126,9 +126,11 @@
   const toolsMenu = ref();
   const toolsMenuItems = computed(() => [
     { label: 'Frequency lists', hint: 'Yomitan and Anki frequency dictionaries', icon: 'material-symbols:bar-chart-rounded', route: '/frequency-dictionaries' },
-    { label: 'Site stats', hint: 'What everyone reads and learns', icon: 'material-symbols:monitoring', route: '/stats' },
+    { label: 'Site stats', hint: 'Global statistics about how people learn', icon: 'material-symbols:monitoring', route: '/stats' },
+    { label: 'Kanji practice', hint: 'Practice writing kanji from memory', icon: 'material-symbols:draw-outline', route: '/kanji-practice' },
+    { label: 'Transcribe', hint: 'Japanese subtitles for audio and video files', icon: 'material-symbols:subtitles-outline', route: '/transcribe' },
     ...(auth.isAuthenticated
-      ? [{ label: 'Kanji grid', hint: 'Every kanji, coloured by how well you know it', icon: 'material-symbols:grid-view-outline', route: '/kanji-grid' }]
+      ? [{ label: 'Kanji grid', hint: 'A coloured grid of your kanji knowledge', icon: 'material-symbols:grid-view-outline', route: '/kanji-grid' }]
       : []),
   ]);
   const isToolsSection = computed(() => toolsMenuItems.value.some((item) => route.path.startsWith(item.route)));
@@ -156,9 +158,7 @@
 
   const userMenuItems = computed(() => [
     { label: 'Profile', icon: 'material-symbols:person-outline', route: '/profile', active: route.path.startsWith('/profile') && !isOwnLibrary.value },
-    ...(ownLibraryPath.value
-      ? [{ label: 'Library', icon: 'mdi:bookshelf', route: ownLibraryPath.value, active: isOwnLibrary.value }]
-      : []),
+    ...(ownLibraryPath.value ? [{ label: 'Library', icon: 'mdi:bookshelf', route: ownLibraryPath.value, active: isOwnLibrary.value }] : []),
     { label: 'Settings', icon: 'material-symbols:settings-outline', route: '/settings', active: route.path.startsWith('/settings') },
     { label: 'Media Requests', icon: 'material-symbols:post-add', route: '/requests', active: route.path.startsWith('/requests') },
     { label: 'Review Edits', icon: 'material-symbols:fact-check-outline', route: '/review', active: route.path === '/review' || route.path === '/changes' },
@@ -552,11 +552,7 @@
         :class="item.active ? 'bg-purple-50 dark:bg-purple-900/30' : 'hover:bg-purple-50 dark:hover:bg-purple-900/20'"
       >
         <Icon :name="item.icon" size="20" class="shrink-0 text-purple-600 dark:text-purple-300" />
-        <span
-          class="text-sm"
-          :class="item.active ? 'text-purple-700 dark:text-purple-200' : 'text-surface-900 dark:text-surface-0'"
-          >{{ item.label }}</span
-        >
+        <span class="text-sm" :class="item.active ? 'text-purple-700 dark:text-purple-200' : 'text-surface-900 dark:text-surface-0'">{{ item.label }}</span>
       </component>
     </template>
   </TieredMenu>

@@ -20,14 +20,14 @@ public class LapseRecountJob(IDbContextFactory<UserDbContext> userContextFactory
     public async Task RecountAll()
     {
         await using var userContext = await userContextFactory.CreateDbContextAsync();
-        var schedulers = new Dictionary<string, FsrsScheduler>();
+        var schedulers = new Dictionary<(string UserId, CardType CardType), FsrsScheduler>();
 
-        async Task<FsrsScheduler> SchedulerFor(string userId)
+        async Task<FsrsScheduler> SchedulerFor(string userId, CardType cardType)
         {
-            if (!schedulers.TryGetValue(userId, out var scheduler))
+            if (!schedulers.TryGetValue((userId, cardType), out var scheduler))
             {
-                scheduler = FsrsSettingsHelper.CreateScheduler(await FsrsSettingsHelper.LoadAsync(userContext, userId), enableFuzzing: false);
-                schedulers[userId] = scheduler;
+                scheduler = await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, cardType, enableFuzzing: false);
+                schedulers[(userId, cardType)] = scheduler;
             }
 
             return scheduler;
@@ -41,7 +41,7 @@ public class LapseRecountJob(IDbContextFactory<UserDbContext> userContextFactory
                                          .Where(c => c.CardId > lastCardId && c.Lapses > 0)
                                          .OrderBy(c => c.CardId)
                                          .Take(BatchSize)
-                                         .Select(c => new { c.CardId, c.UserId, c.Lapses })
+                                         .Select(c => new { c.CardId, c.UserId, c.CardType, c.Lapses })
                                          .ToListAsync();
             if (cards.Count == 0)
                 break;
@@ -58,7 +58,7 @@ public class LapseRecountJob(IDbContextFactory<UserDbContext> userContextFactory
                 if (!logsByCard.TryGetValue(card.CardId, out var logs))
                     continue;
 
-                var recounted = FsrsReplay.CountLapses(logs, await SchedulerFor(card.UserId));
+                var recounted = FsrsReplay.CountLapses(logs, await SchedulerFor(card.UserId, card.CardType));
                 if (recounted >= card.Lapses)
                     continue;
 
@@ -90,7 +90,7 @@ public class LapseRecountJob(IDbContextFactory<UserDbContext> userContextFactory
                     continue;
 
                 var logs = reviews.Select(r => new FsrsReviewLog(0, r.Rating, r.ReviewDateTime, r.ReviewDuration)).ToList();
-                var recounted = FsrsReplay.CountLapses(logs, await SchedulerFor(row.UserId));
+                var recounted = FsrsReplay.CountLapses(logs, await SchedulerFor(row.UserId, row.CardType));
                 if (recounted >= row.Lapses)
                     continue;
 
@@ -104,6 +104,6 @@ public class LapseRecountJob(IDbContextFactory<UserDbContext> userContextFactory
         }
 
         logger.LogInformation("Lapse recount lowered {Cards} cards and {Archives} archived cards across {Users} users",
-                              cardsLowered, archivesLowered, schedulers.Count);
+                              cardsLowered, archivesLowered, schedulers.Keys.Select(k => k.UserId).Distinct().Count());
     }
 }

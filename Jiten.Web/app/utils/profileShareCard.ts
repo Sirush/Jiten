@@ -131,7 +131,7 @@ export function drawProfileShareCard(options: ProfileShareCardOptions): HTMLCanv
           { label: completed.sub ? `${completed.label} (${completed.sub})` : completed.label, value: completed.value },
           acc.unfinishedCharacterCount > 0
             ? {
-                label: `Characters read (${formatCharacters(acc.totalCharacterCount)} completed)`,
+                label: 'Characters read',
                 value: acc.totalCharacterCount + acc.unfinishedCharacterCount,
               }
             : { label: 'Characters', value: acc.totalCharacterCount },

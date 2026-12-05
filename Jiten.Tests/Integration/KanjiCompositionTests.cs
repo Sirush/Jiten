@@ -5,6 +5,7 @@ using FluentAssertions;
 using Jiten.Core;
 using Jiten.Core.Data.JMDict;
 using Jiten.Parser.Tests.Integration.Infrastructure;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Jiten.Parser.Tests.Integration;
@@ -38,6 +39,7 @@ public class KanjiCompositionTests(JitenWebApplicationFactory factory)
         if (strokes != null)
             db.KanjiStrokes.AddRange(strokes);
         await db.SaveChangesAsync();
+        (scope.ServiceProvider.GetRequiredService<IMemoryCache>() as MemoryCache)?.Compact(1.0);
     }
 
     [Fact]

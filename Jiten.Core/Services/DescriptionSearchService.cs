@@ -156,9 +156,9 @@ public class DescriptionSearchService(
     public void EnsureModelLoaded() => _ = _embedder.Value;
 
     /// <summary>
-    /// Ranks embedded decks against the query. <paramref name="allowedDeckIds"/> restricts the results,
-    /// but the noise floor is set by the best score over every deck: a filter that removes the real
-    /// matches must yield few or no rows, not the same number of rows drawn from padding.
+    /// Ranks embedded decks against the query. The noise floor is set by the best score inside
+    /// <paramref name="allowedDeckIds"/>: a query scores lower against descriptions in another language,
+    /// so a floor taken from every deck would empty a filter whose descriptions are all in that language.
     /// </summary>
     public virtual List<Match> Search(string query, int limit, IReadOnlySet<int>? allowedDeckIds = null, bool cutNoise = true)
     {
@@ -173,22 +173,20 @@ public class DescriptionSearchService(
         // Rarity-weighted: a hit on "onmyoji" (two descriptions) outweighs a hit on "girl" (thousands).
         var weights = DescriptionKeywords.RarityWeights(keywords, texts.Values);
         var scored = new List<Match>(allowedDeckIds?.Count ?? vectors.Count);
-        var best = float.MinValue;
         foreach (var (deckId, v) in vectors)
         {
+            if (allowedDeckIds != null && !allowedDeckIds.Contains(deckId))
+                continue;
             var cosine = Dot(q, v);
             var hits = keywords.Count > 0 && texts.TryGetValue(deckId, out var text) ? DescriptionKeywords.Hits(keywords, text) : [];
             var coverage = DescriptionKeywords.WeightedCoverage(hits, weights);
-            var score = cosine + KeywordBoost * coverage;
-            best = Math.Max(best, score);
-            if (allowedDeckIds == null || allowedDeckIds.Contains(deckId))
-                scored.Add(new Match(deckId, score, cosine, coverage, hits));
+            scored.Add(new Match(deckId, cosine + KeywordBoost * coverage, cosine, coverage, hits));
         }
 
         scored.Sort((a, b) => b.Score.CompareTo(a.Score));
         if (cutNoise && scored.Count > 0)
         {
-            var floor = Math.Max(AbsoluteFloor, best - RelativeMargin);
+            var floor = Math.Max(AbsoluteFloor, scored[0].Score - RelativeMargin);
             // A verbatim hit on the query's rarest term ("loop", "onmyoji") is evidence of its own; only the absolute floor applies to it.
             var anchor = weights.Count > 0 ? weights.MaxBy(kv => kv.Value).Key : null;
             scored.RemoveAll(m => m.Score < AbsoluteFloor || (m.Score < floor && (anchor == null || !m.KeywordsHit.Contains(anchor))));

@@ -1,7 +1,9 @@
 <script setup lang="ts">
   import type { BuriedCard, HardestCard, LeechCard } from '~/stores/srsStore';
   import { useSrsStore } from '~/stores/srsStore';
-  import type { ReviewForecastDto, SessionStreakDto } from '~/types';
+  import { CardType, type ReviewForecastDto, type SessionStreakDto } from '~/types';
+  import type { CardRef } from '~/utils/cardTypes';
+  import { cardRefKey, cardRefLink } from '~/utils/studyCard';
 
   const props = defineProps<{
     cardsReviewed: number;
@@ -18,18 +20,19 @@
   const emit = defineEmits<{
     close: [];
     studyMore: [];
-    suspendLeech: [wordId: number, readingIndex: number];
+    suspendLeech: [card: CardRef];
   }>();
 
   const suspending = ref(new Set<string>());
 
-  async function handleSuspendLeech(leech: LeechCard) {
-    const key = `${leech.wordId}-${leech.readingIndex}`;
-    suspending.value = new Set([...suspending.value, key]);
-    emit('suspendLeech', leech.wordId, leech.readingIndex);
+  function handleSuspendLeech(leech: LeechCard) {
+    suspending.value = new Set([...suspending.value, cardRefKey(leech)]);
+    emit('suspendLeech', leech);
   }
 
-  const { $api } = useNuxtApp();
+  /** A kanji is its own reading, and a word written in kana needs none. */
+  const shownReading = (entry: BuriedCard) => (entry.type === CardType.Kanji || entry.reading === entry.wordText ? null : entry.reading);
+
   const srsStore = useSrsStore();
 
   const forecast = ref<ReviewForecastDto | null>(null);
@@ -37,19 +40,7 @@
   const streakLoaded = ref(false);
 
   onMounted(async () => {
-    if (srsStore.sessionStreak && srsStore.sessionForecast) {
-      streak.value = srsStore.sessionStreak;
-      forecast.value = srsStore.sessionForecast;
-      streakLoaded.value = true;
-      return;
-    }
-
-    const [forecastResult, streakResult] = await Promise.allSettled([
-      $api<ReviewForecastDto>('srs/review-forecast'),
-      $api<SessionStreakDto>('srs/session-streak'),
-    ]);
-    if (forecastResult.status === 'fulfilled') forecast.value = forecastResult.value;
-    if (streakResult.status === 'fulfilled') streak.value = streakResult.value;
+    [forecast.value, streak.value] = await Promise.all([srsStore.loadSessionForecast(), srsStore.loadSessionStreak()]);
     streakLoaded.value = true;
   });
 
@@ -244,14 +235,10 @@
     <div v-if="leeches.length > 0" class="w-full mb-6">
       <div class="text-sm font-semibold text-gray-600 dark:text-gray-300 mb-2">These cards were above your leech threshold</div>
       <div class="space-y-1.5">
-        <div
-          v-for="leech in leeches"
-          :key="`${leech.wordId}-${leech.readingIndex}`"
-          class="flex items-center justify-between px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-900/20"
-        >
-          <NuxtLink :to="`/vocabulary/${leech.wordId}/${leech.readingIndex}`" target="_blank" class="flex items-center gap-2 min-w-0 hover:underline">
+        <div v-for="leech in leeches" :key="cardRefKey(leech)" class="flex items-center justify-between px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-900/20">
+          <NuxtLink :to="cardRefLink(leech)" target="_blank" class="flex items-center gap-2 min-w-0 hover:underline">
             <span class="font-medium text-gray-800 dark:text-gray-200 truncate" lang="ja">{{ leech.wordText }}</span>
-            <span v-if="leech.reading !== leech.wordText" class="text-xs text-gray-400 truncate" lang="ja">{{ leech.reading }}</span>
+            <span v-if="shownReading(leech)" class="text-xs text-gray-400 truncate" lang="ja">{{ shownReading(leech) }}</span>
           </NuxtLink>
           <span v-if="leech.suspended" class="text-xs px-1.5 py-0.5 rounded bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-300 shrink-0 ml-2">
             Suspended
@@ -261,7 +248,7 @@
             size="small"
             severity="warn"
             label="Suspend"
-            :loading="suspending.has(`${leech.wordId}-${leech.readingIndex}`)"
+            :loading="suspending.has(cardRefKey(leech))"
             class="shrink-0 ml-2"
             @click="handleSuspendLeech(leech)"
           />
@@ -273,14 +260,10 @@
     <div v-if="buried && buried.length > 0" class="w-full mb-6">
       <div class="text-sm font-semibold text-gray-600 dark:text-gray-300 mb-2">Buried until tomorrow, daily failure limit reached</div>
       <div class="space-y-1.5">
-        <div
-          v-for="card in buried"
-          :key="`${card.wordId}-${card.readingIndex}`"
-          class="flex items-center justify-between px-3 py-2 rounded-lg bg-sky-50 dark:bg-sky-900/20"
-        >
-          <NuxtLink :to="`/vocabulary/${card.wordId}/${card.readingIndex}`" target="_blank" class="flex items-center gap-2 min-w-0 hover:underline">
+        <div v-for="card in buried" :key="cardRefKey(card)" class="flex items-center justify-between px-3 py-2 rounded-lg bg-sky-50 dark:bg-sky-900/20">
+          <NuxtLink :to="cardRefLink(card)" target="_blank" class="flex items-center gap-2 min-w-0 hover:underline">
             <span class="font-medium text-gray-800 dark:text-gray-200 truncate" lang="ja">{{ card.wordText }}</span>
-            <span v-if="card.reading !== card.wordText" class="text-xs text-gray-400 truncate" lang="ja">{{ card.reading }}</span>
+            <span v-if="shownReading(card)" class="text-xs text-gray-400 truncate" lang="ja">{{ shownReading(card) }}</span>
           </NuxtLink>
           <span class="text-xs px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-900/40 text-sky-700 dark:text-sky-300 shrink-0 ml-2">Buried</span>
         </div>
@@ -293,14 +276,14 @@
       <div class="space-y-1.5">
         <NuxtLink
           v-for="card in hardestCards"
-          :key="`${card.wordId}-${card.readingIndex}`"
-          :to="`/vocabulary/${card.wordId}/${card.readingIndex}`"
+          :key="cardRefKey(card)"
+          :to="cardRefLink(card)"
           target="_blank"
           class="flex items-center justify-between px-3 py-2 rounded-lg bg-gray-50 dark:bg-gray-700/50 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
         >
           <div class="flex items-center gap-2 min-w-0">
             <span class="font-medium text-gray-800 dark:text-gray-200 truncate" lang="ja">{{ card.wordText }}</span>
-            <span v-if="card.reading !== card.wordText" class="text-xs text-gray-400 truncate" lang="ja">{{ card.reading }}</span>
+            <span v-if="shownReading(card)" class="text-xs text-gray-400 truncate" lang="ja">{{ shownReading(card) }}</span>
           </div>
           <div class="flex items-center gap-2 shrink-0 ml-2">
             <span class="text-xs px-1.5 py-0.5 rounded bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-300">Again ×{{ card.againCount }}</span>

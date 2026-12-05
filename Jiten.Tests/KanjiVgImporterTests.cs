@@ -166,15 +166,112 @@ public class KanjiVgImporterTests
         parsed.Components.Select(c => (c.Component, c.Original)).Should().Equal(("亻", "人"), ("木", (string?)null));
     }
 
-    [Theory]
-    [InlineData("06642.svg", "時")]
-    [InlineData("kanji/053ec.svg", "召")]
-    [InlineData("20b9f.svg", "𠮟")]
-    [InlineData("05b57-Kaisho.svg", null)]
-    [InlineData("03042.svg", null)]
-    [InlineData("00041.svg", null)]
-    public void CharacterFromFileName_MapsIdeographsOnly(string fileName, string? expected)
+    [Fact]
+    public void Parse_Time_ReadsStrokeTypesAndTheComponentOfEachStroke()
     {
-        KanjiVgImporter.CharacterFromFileName(fileName).Should().Be(expected);
+        var parsed = Parse("時", """
+            <svg xmlns="http://www.w3.org/2000/svg" width="109" height="109" viewBox="0 0 109 109">
+            <g id="kvg:StrokePaths_06642" style="fill:none;">
+            <g id="kvg:06642" kvg:element="時">
+                <g id="kvg:06642-g1" kvg:element="日" kvg:position="left" kvg:radical="general">
+                    <path id="kvg:06642-s1" kvg:type="㇑" d="M1,1"/>
+                    <path id="kvg:06642-s2" kvg:type="㇕a" d="M2,2"/>
+                </g>
+                <g id="kvg:06642-g2" kvg:element="寺" kvg:position="right" kvg:phon="寺">
+                    <g id="kvg:06642-g3" kvg:element="土">
+                        <path id="kvg:06642-s3" kvg:type="㇐" d="M3,3"/>
+                    </g>
+                    <path id="kvg:06642-s4" d="M4,4"/>
+                </g>
+                <path id="kvg:06642-s5" kvg:type="㇔" d="M5,5"/>
+            </g>
+            </g>
+            </svg>
+            """);
+
+        parsed.Strokes.StrokeTypes.Should().Equal("㇑", "㇕a", "㇐", "", "㇔");
+        parsed.Strokes.StrokeComponents.Should().Equal((short)0, (short)0, (short)2, (short)1, (short)-1);
+    }
+
+    [Fact]
+    public void Parse_SplitComponent_MapsBothPartsToTheSameNode()
+    {
+        var parsed = Parse("衷", """
+            <svg xmlns="http://www.w3.org/2000/svg" width="109" height="109" viewBox="0 0 109 109">
+            <g id="kvg:StrokePaths_08877" style="fill:none;">
+            <g id="kvg:08877" kvg:element="衷">
+                <g id="kvg:08877-g1" kvg:element="衣" kvg:part="1">
+                    <path id="kvg:08877-s1" d="M1,1"/>
+                </g>
+                <g id="kvg:08877-g2" kvg:element="中">
+                    <path id="kvg:08877-s2" d="M2,2"/>
+                </g>
+                <g id="kvg:08877-g3" kvg:element="衣" kvg:part="2">
+                    <path id="kvg:08877-s3" d="M3,3"/>
+                </g>
+            </g>
+            </g>
+            </svg>
+            """);
+
+        parsed.Strokes.StrokeComponents.Should().Equal((short)0, (short)1, (short)0);
+    }
+
+    [Fact]
+    public void ParseVariant_ReadsPathsAndStrokeTypes()
+    {
+        var variant = KanjiVgImporter.ParseVariant("必", "Ten3", new MemoryStream(Encoding.UTF8.GetBytes(Header + Environment.NewLine + """
+            <svg xmlns="http://www.w3.org/2000/svg" width="109" height="109" viewBox="0 0 109 109">
+            <g id="kvg:StrokePaths_05fc5-Ten3" style="fill:none;">
+            <g id="kvg:05fc5-Ten3" kvg:element="必">
+                <path id="kvg:05fc5-Ten3-s1" kvg:type="㇔" d="M1,1"/>
+                <path id="kvg:05fc5-Ten3-s2" kvg:type="㇒" d="M2,2"/>
+            </g>
+            </g>
+            <g id="kvg:StrokeNumbers_05fc5-Ten3" style="font-size:8;fill:#808080">
+                <text transform="matrix(1 0 0 1 9.75 39.13)">1</text>
+            </g>
+            </svg>
+            """)));
+
+        variant.Character.Should().Be("必");
+        variant.Variant.Should().Be("Ten3");
+        variant.Paths.Should().Equal("M1,1", "M2,2");
+        variant.StrokeTypes.Should().Equal("㇔", "㇒");
+    }
+
+    [Theory]
+    [InlineData("06642.svg", "時", null)]
+    [InlineData("kanji/053ec.svg", "召", null)]
+    [InlineData("20b9f.svg", "𠮟", null)]
+    [InlineData("05b57-Kaisho.svg", "字", "Kaisho")]
+    [InlineData("kanji/05fc5-Ten3.svg", "必", "Ten3")]
+    [InlineData("053f3-KaishoVt6HzFstRiLe.svg", "右", "KaishoVt6HzFstRiLe")]
+    public void ParseFileName_SplitsCharacterAndVariant(string fileName, string character, string? variant)
+    {
+        KanjiVgImporter.ParseFileName(fileName).Should().Be(new KanjiVgImporter.KanjiVgFile(character, variant));
+    }
+
+    [Theory]
+    [InlineData("03042.svg")]
+    [InlineData("03042-Kaisho.svg")]
+    [InlineData("00041.svg")]
+    [InlineData("README.md")]
+    public void ParseFileName_SkipsEverythingButIdeographs(string fileName)
+    {
+        KanjiVgImporter.ParseFileName(fileName).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("Kaisho", true)]
+    [InlineData("HzFst", true)]
+    [InlineData("KaishoVt6HzFstRiLe", true)]
+    [InlineData("HyougaiKaishoDg3", true)]
+    [InlineData("NoDot", true)]
+    [InlineData("Gyousho", false)]
+    [InlineData("KaishoXyFst", false)]
+    public void IsKnownVariantSuffix_FlagsMarkersOutsideTheKnownSet(string suffix, bool known)
+    {
+        KanjiVgImporter.IsKnownVariantSuffix(suffix).Should().Be(known);
     }
 }

@@ -1694,6 +1694,9 @@ namespace Jiten.Core.Migrations
                     b.Property<string>("Character")
                         .HasColumnType("text");
 
+                    b.Property<int?>("ComponentOrder")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("FrequencyRank")
                         .HasColumnType("integer");
 
@@ -1730,6 +1733,31 @@ namespace Jiten.Core.Migrations
                         .HasDatabaseName("IX_Kanji_StrokeCount");
 
                     b.ToTable("Kanji", "jmdict");
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.JMDict.KanjiAnchorWord", b =>
+                {
+                    b.Property<string>("KanjiCharacter")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text");
+
+                    b.Property<byte>("ReadingIndex")
+                        .HasColumnType("smallint");
+
+                    b.Property<int>("Source")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("WordId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("KanjiCharacter");
+
+                    b.HasIndex("WordId", "ReadingIndex")
+                        .HasDatabaseName("IX_KanjiAnchorWords_WordId_ReadingIndex");
+
+                    b.ToTable("KanjiAnchorWords", "jmdict");
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.JMDict.KanjiComponent", b =>
@@ -1792,6 +1820,27 @@ namespace Jiten.Core.Migrations
                     b.ToTable("KanjiReadingWords", "jmdict");
                 });
 
+            modelBuilder.Entity("Jiten.Core.Data.JMDict.KanjiStrokeVariant", b =>
+                {
+                    b.Property<string>("Character")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Variant")
+                        .HasColumnType("text");
+
+                    b.PrimitiveCollection<List<string>>("Paths")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.PrimitiveCollection<List<string>>("StrokeTypes")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.HasKey("Character", "Variant");
+
+                    b.ToTable("KanjiStrokeVariants", "jmdict");
+                });
+
             modelBuilder.Entity("Jiten.Core.Data.JMDict.KanjiStrokes", b =>
                 {
                     b.Property<string>("Character")
@@ -1802,6 +1851,14 @@ namespace Jiten.Core.Migrations
                         .HasColumnType("real[]");
 
                     b.PrimitiveCollection<List<string>>("Paths")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.PrimitiveCollection<List<short>>("StrokeComponents")
+                        .IsRequired()
+                        .HasColumnType("smallint[]");
+
+                    b.PrimitiveCollection<List<string>>("StrokeTypes")
                         .IsRequired()
                         .HasColumnType("text[]");
 
@@ -2994,6 +3051,145 @@ namespace Jiten.Core.Migrations
                         .HasDatabaseName("IX_SkippedComparisons_UserPair");
 
                     b.ToTable("SkippedComparisons", "jiten");
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.Speech.SpeechClip", b =>
+                {
+                    b.Property<string>("VoiceId")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<short>("Kind")
+                        .HasColumnType("smallint");
+
+                    b.Property<string>("Hash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("ByteSize")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RecipeVersion")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("WorkerId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("VoiceId", "Kind", "Hash");
+
+                    b.HasIndex("WorkerId")
+                        .HasDatabaseName("IX_SpeechClips_WorkerId");
+
+                    b.ToTable("SpeechClips", "jiten");
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.Speech.SpeechClipReport", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("BeforePath")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Hash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<short>("Kind")
+                        .HasColumnType("smallint");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Take")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("VoiceId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReviewedAt", "CreatedAt")
+                        .HasDatabaseName("IX_SpeechClipReports_Queue");
+
+                    b.HasIndex("UserId", "CreatedAt")
+                        .HasDatabaseName("IX_SpeechClipReports_Reporter");
+
+                    b.HasIndex("VoiceId", "Kind", "Hash")
+                        .HasDatabaseName("IX_SpeechClipReports_Clip");
+
+                    b.ToTable("SpeechClipReports", "jiten");
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.Speech.SpeechVoice", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<short>("Gender")
+                        .HasColumnType("smallint");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("LegacyFallbackVoice")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("SupportsSentences")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("SupportsWords")
+                        .HasColumnType("boolean");
+
+                    b.Property<short>("Tier")
+                        .HasColumnType("smallint");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("SpeechVoices", "jiten");
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.Tag", b =>

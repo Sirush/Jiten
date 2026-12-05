@@ -42,6 +42,8 @@ public class FsrsAutoOptimiseIntegrationTests(JitenWebApplicationFactory factory
 
         body.GetProperty("source").GetString().Should().Be("default");
         body.GetProperty("autoOptimise").GetBoolean().Should().BeTrue();
+        body.GetProperty("autoOptimiseOutcome").GetString().Should().Be("none");
+        body.GetProperty("autoOptimiseCheckedAtUtc").ValueKind.Should().Be(JsonValueKind.Null);
         body.GetProperty("undoHistoryId").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
@@ -63,6 +65,8 @@ public class FsrsAutoOptimiseIntegrationTests(JitenWebApplicationFactory factory
         var settings = await GetSettings();
         settings.GetProperty("source").GetString().Should().Be("auto");
         settings.GetProperty("fittedReviewCount").GetInt32().Should().Be(SeedCards * (Gaps.Length + 1));
+        settings.GetProperty("autoOptimiseOutcome").GetString().Should().Be("accepted");
+        settings.GetProperty("autoOptimiseCheckedAtUtc").ValueKind.Should().Be(JsonValueKind.String);
         (await StoredSettings())!.AutoOptimiseLastOutcome.Should().Be(FsrsAutoOptimiseOutcome.Accepted);
         var undoId = settings.GetProperty("undoHistoryId").GetInt64();
 

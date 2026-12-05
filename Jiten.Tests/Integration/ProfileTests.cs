@@ -102,15 +102,61 @@ public class ProfileTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task HiddenProfileByIdAnswersLikeAMissingOne()
+    public async Task ProfileResponsesNeverCarryTheOwnersId()
     {
-        await factory.ConfigureProfileAsync(TestUsers.UserA, isPublic: true);
-        await SetPrivacy(TestUsers.UserA, """{"profile":"private"}""");
+        const string handle = "IdLeakCheck";
+        await factory.ConfigureProfileAsync(TestUsers.UserA, isPublic: true, isMediaListPublic: true);
+        await SetPrivacy(TestUsers.UserA,
+                         """{"profile":"public","sections":{"library":"everyone","scores":"everyone","pinned":"everyone","vocabulary":"everyone","studyActivity":"everyone","stats":"everyone","activity":"everyone","social":"everyone","favouriteLists":"everyone","milestones":"everyone"}}""");
+        var deck = await SeedDeck("Finished Title");
+        await SetStatus(TestUsers.UserA, deck, DeckStatus.Completed, score: 80);
+        var list = await SeedList(TestUsers.UserA, "Written", CommunityListStatus.Public);
+        await SeedList(TestUsers.UserB, "Favourited", CommunityListStatus.Public, favouritedBy: TestUsers.UserA);
 
-        foreach (var url in new[] { "accomplishments", "accomplishments/global", "accomplishments/vocabulary" })
+        async Task Rename(string userName, string? displayName)
         {
-            (await Get($"/api/user/user/{TestUsers.UserA}/{url}", TestUsers.UserB)).StatusCode.Should().Be(HttpStatusCode.NotFound);
-            (await Get($"/api/user/user/{Guid.NewGuid()}/{url}", TestUsers.UserB)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+            using var scope = factory.Services.CreateScope();
+            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+            var user = await userDb.Users.FirstAsync(u => u.Id == TestUsers.UserA);
+            user.UserName = userName;
+            user.NormalizedUserName = userName.ToUpperInvariant();
+            user.DisplayName = displayName;
+            user.NormalizedDisplayName = displayName?.ToUpperInvariant();
+            await userDb.SaveChangesAsync();
+        }
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+            userDb.UserAccomplishments.Add(new UserAccomplishment { UserId = TestUsers.UserA, MediaType = null, CompletedDeckCount = 1, CompletedUnitCount = 1 });
+            userDb.UserPinnedDecks.Add(new UserPinnedDeck { UserId = TestUsers.UserA, DeckId = deck });
+            await userDb.SaveChangesAsync();
+        }
+
+        await Rename("idleakcheck", handle);
+        try
+        {
+            var urls = new[]
+                       {
+                           "", "/overview", "/stats", "/stats/ladder", "/shared-shelf", "/media-list", "/accomplishments", "/accomplishments/vocabulary",
+                           "/study-heatmap", "/vocabulary-stats", "/kanji-grid"
+                       }.Select(tab => $"/api/user/profile/{handle}{tab}")
+                        .Concat([$"/api/lists/profile/{handle}", $"/api/lists/{list}", "/api/lists"]);
+
+            foreach (var url in urls)
+            foreach (var viewer in new[] { TestUsers.UserB, null })
+            {
+                var response = await Get(url, viewer);
+                if (viewer == null && response.StatusCode == HttpStatusCode.Unauthorized)
+                    continue;
+
+                response.StatusCode.Should().Be(HttpStatusCode.OK, url);
+                (await response.Content.ReadAsStringAsync()).Should().NotContainEquivalentOf(TestUsers.UserA, url);
+            }
+        }
+        finally
+        {
+            await Rename(TestUsers.UserA, null);
         }
     }
 
@@ -756,11 +802,9 @@ public class ProfileTests(JitenWebApplicationFactory factory)
         async Task<int> WordCount(string url, string viewer) =>
             (await (await Get(url, viewer)).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("totalItems").GetInt32();
 
-        foreach (var url in new[] { $"/api/user/profile/{TestUsers.UserA}/accomplishments/vocabulary", $"/api/user/user/{TestUsers.UserA}/accomplishments/vocabulary" })
-        {
-            (await WordCount(url, TestUsers.UserB)).Should().Be(1);
-            (await WordCount(url, TestUsers.UserA)).Should().Be(3);
-        }
+        var url = $"/api/user/profile/{TestUsers.UserA}/accomplishments/vocabulary";
+        (await WordCount(url, TestUsers.UserB)).Should().Be(1);
+        (await WordCount(url, TestUsers.UserA)).Should().Be(3);
     }
 
     [Fact]

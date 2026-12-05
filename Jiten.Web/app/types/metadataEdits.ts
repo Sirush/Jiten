@@ -290,6 +290,7 @@ export interface MetadataHistoryItem {
   status: MetadataEditStatus | null;
   changes: MetadataFieldChange[];
   sources: string[];
+  note: string | null;
   confirmCount: number;
   reviewNote: string | null;
   revertedFields: number[] | null;

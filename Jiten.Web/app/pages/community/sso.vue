@@ -58,7 +58,7 @@
       <template #title>
         <div class="flex flex-col gap-1">
           <span v-if="state === 'needs-name'" class="text-sm font-normal text-muted-color">Joining Jiten Community</span>
-          <h1 class="text-2xl font-semibold">{{ state === 'needs-name' ? 'Choose a display name' : 'Jiten Community' }}</h1>
+          <h1 class="text-2xl font-semibold">{{ state === 'needs-name' ? 'Choose your display name' : 'Jiten Community' }}</h1>
         </div>
       </template>
       <template #content>

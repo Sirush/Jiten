@@ -17,6 +17,12 @@ public static class HttpClientExtensions
         return request;
     }
 
+    public static HttpRequestMessage WithWorker(this HttpRequestMessage request, string token = JitenWebApplicationFactory.WorkerToken)
+    {
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        return request;
+    }
+
     public static HttpRequestMessage WithJsonContent<T>(this HttpRequestMessage request, T content)
     {
         request.Content = JsonContent.Create(content);

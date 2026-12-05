@@ -1,10 +1,14 @@
 <script setup lang="ts">
   import { bind, unbind } from 'wanakana';
+  import { CardType } from '~/types';
+  import { CARD_TYPES } from '~/utils/cardTypes';
+  import { isTypingTarget } from '~/utils/keyboard';
   import type { WriteInMode } from '~/utils/srsWriteIn';
 
   const props = defineProps<{
     mode: WriteInMode; // 'reading' | 'meaning' (never 'srs' here)
     placement: 'inline' | 'bar';
+    cardType?: CardType;
     romajiInput: boolean;
     wrongBehavior: 'Reveal' | 'Retry';
     shake: boolean;
@@ -19,6 +23,7 @@
     submit: [value: string];
     giveUp: [];
     undo: [];
+    change: [];
   }>();
 
   const inputRef = ref<HTMLInputElement | null>(null);
@@ -66,6 +71,17 @@
     }
   }
 
+  /** Runs in the capture phase so that a letter typed while the field has lost focus never reaches the study shortcuts. */
+  function onWindowKeydown(e: KeyboardEvent) {
+    if (props.disabled || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+    if (e.key.length !== 1 || e.key === ' ' || isTypingTarget(e.target)) return;
+    if (document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"]')) return;
+    e.stopPropagation();
+    inputRef.value?.focus();
+  }
+  onMounted(() => window.addEventListener('keydown', onWindowKeydown, true));
+  onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown, true));
+
   // New card: clear the field, refocus.
   watch(
     () => props.cardKey,
@@ -93,13 +109,14 @@
   });
 
   // Kept short so it doesn't clip in the narrow inline field; the romaji/kana hint lives below.
-  const placeholder = computed(() => (props.mode === 'reading' ? 'Type the reading' : 'Type the meaning'));
+  const copy = computed(() => CARD_TYPES[props.cardType ?? CardType.Word].copy);
+  const placeholder = computed(() => (props.mode === 'meaning' ? copy.value.meaningPlaceholder : copy.value.readingPlaceholder));
   const isBar = computed(() => props.placement === 'bar');
 </script>
 
 <template>
   <div class="w-full" :class="isBar ? '' : 'flex flex-col items-center'">
-    <div class="relative" :class="[isBar ? 'w-full' : 'w-full max-w-[24rem]', { 'writein-shake': shake }]">
+    <div class="relative" :class="[isBar ? 'w-full' : 'w-full max-w-[24rem]', { 'answer-shake': shake }]">
       <input
         ref="inputRef"
         type="text"
@@ -110,7 +127,7 @@
         spellcheck="false"
         :placeholder="placeholder"
         :disabled="disabled"
-        :aria-label="mode === 'reading' ? 'Type the reading' : 'Type a meaning'"
+        :aria-label="mode === 'reading' ? copy.readingPlaceholder : 'Type a meaning'"
         class="w-full text-center rounded-xl border-2 bg-surface-50 dark:bg-surface-800 text-surface-800 dark:text-surface-100 placeholder:text-surface-400 dark:placeholder:text-surface-500 outline-none transition-colors disabled:opacity-60"
         :class="[
           isBar ? 'text-2xl py-4 px-14' : 'text-xl py-3 px-12 font-noto-sans',
@@ -119,6 +136,7 @@
             : 'border-surface-300 dark:border-surface-600 focus:border-primary-500 focus:bg-surface-0 dark:focus:bg-surface-900 focus:ring-4 focus:ring-primary-500/15',
         ]"
         @keydown="onKeydown"
+        @input="emit('change')"
       />
       <button
         type="button"
@@ -132,9 +150,9 @@
       </button>
     </div>
 
-    <div v-if="message" class="mt-2 text-center text-sm text-red-500 dark:text-red-400">{{ message }}</div>
-    <div v-else class="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-surface-400 dark:text-surface-400">
-      <span v-if="mode === 'reading'">Romaji, kana or kanji</span>
+    <div v-if="message" class="mt-2 min-h-5 text-center text-sm text-red-700 dark:text-red-400" role="status">{{ message }}</div>
+    <div v-else class="mt-2 flex min-h-5 flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-surface-400 dark:text-surface-400">
+      <span v-if="mode === 'reading'">{{ copy.readingHint }}</span>
       <span class="hidden md:inline">
         Press
         <kbd class="font-sans">Enter</kbd>
@@ -169,32 +187,3 @@
     </div>
   </div>
 </template>
-
-<style scoped>
-  @keyframes writein-shake {
-    0%,
-    100% {
-      transform: translateX(0);
-    }
-    20% {
-      transform: translateX(-7px);
-    }
-    40% {
-      transform: translateX(6px);
-    }
-    60% {
-      transform: translateX(-4px);
-    }
-    80% {
-      transform: translateX(3px);
-    }
-  }
-  .writein-shake {
-    animation: writein-shake 0.45s ease;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .writein-shake {
-      animation: none;
-    }
-  }
-</style>

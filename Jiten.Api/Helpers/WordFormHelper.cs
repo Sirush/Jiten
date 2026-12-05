@@ -118,7 +118,7 @@ public static class WordFormHelper
             return new RedundantImportResult(redundant, 0);
 
         var entries = new List<(FsrsCard Card, IReadOnlyList<PackedReview> Reviews)>();
-        var replay = scheduler ?? await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, enableFuzzing: false);
+        var replay = scheduler ?? await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, CardType.Word, enableFuzzing: false);
         foreach (var card in redundant.Keys)
         {
             var reviews = historyOf(card);
@@ -161,18 +161,18 @@ public static class WordFormHelper
         if (candidates.Count == 0)
             return counts;
 
-        var wordIds = candidates.Select(c => c.WordId).Distinct().ToList();
-        var live = await userContext.FsrsCards
+        var wordIds = candidates.Select(c => c.RequireWordId()).Distinct().ToList();
+        var live = await userContext.WordCards
                                     .AsNoTracking()
-                                    .Where(c => c.UserId == userId && wordIds.Contains(c.WordId))
-                                    .Select(c => new { c.CardId, c.WordId, c.ReadingIndex })
+                                    .Where(c => c.UserId == userId && wordIds.Contains(c.WordId!.Value))
+                                    .Select(c => new { c.CardId, WordId = c.WordId!.Value, c.ReadingIndex })
                                     .ToListAsync();
         var liveCounts = await LoadReviewCounts(userContext, live.Select(c => c.CardId).ToList());
         foreach (var c in live)
             counts[(c.WordId, c.ReadingIndex)] = liveCounts.GetValueOrDefault(c.CardId);
 
         foreach (var card in candidates)
-            counts[(card.WordId, card.ReadingIndex)] = historyOf(card).Count;
+            counts[card.WordKey()] = historyOf(card).Count;
 
         return counts;
     }
@@ -222,12 +222,12 @@ public static class WordFormHelper
 
         foreach (var card in cards.OrderBy(c => c.WordId).ThenBy(c => c.ReadingIndex))
         {
-            var covering = FindCoveringIndex(cache, card.WordId, card.ReadingIndex, cardKeysByWord, historyCounts, dropped);
+            var covering = FindCoveringIndex(cache, card.RequireWordId(), card.ReadingIndex, cardKeysByWord, historyCounts, dropped);
             if (covering == null)
                 continue;
 
             redundant[card] = covering.Value;
-            dropped.Add((card.WordId, card.ReadingIndex));
+            dropped.Add(card.WordKey());
         }
 
         return redundant;
@@ -306,9 +306,9 @@ public static class WordFormHelper
         if (wordIds.Count == 0)
             return 0;
 
-        var candidateWordIds = await userContext.FsrsCards
-                                                .Where(c => c.UserId == userId && wordIds.Contains(c.WordId))
-                                                .GroupBy(c => c.WordId)
+        var candidateWordIds = await userContext.WordCards
+                                                .Where(c => c.UserId == userId && wordIds.Contains(c.WordId!.Value))
+                                                .GroupBy(c => c.WordId!.Value)
                                                 .Where(g => g.Count() > 1 && g.Any(c => c.State == FsrsState.Mastered))
                                                 .Select(g => g.Key)
                                                 .ToListAsync();
@@ -316,15 +316,15 @@ public static class WordFormHelper
         if (candidateWordIds.Count == 0)
             return 0;
 
-        var cards = await userContext.FsrsCards
-                                     .Where(c => c.UserId == userId && candidateWordIds.Contains(c.WordId))
+        var cards = await userContext.WordCards
+                                     .Where(c => c.UserId == userId && candidateWordIds.Contains(c.WordId!.Value))
                                      .ToListAsync();
 
         var reviewCounts = await LoadReviewCounts(userContext, cards.Select(c => c.CardId).ToList());
 
         var toRemove = new List<FsrsCard>();
         var coveringByCardId = new Dictionary<long, byte>();
-        foreach (var group in cards.GroupBy(c => c.WordId))
+        foreach (var group in cards.GroupBy(c => c.RequireWordId()))
         {
             var byIndex = group.ToDictionary(c => c.ReadingIndex);
             foreach (var pair in FindRedundantForms(cache, group.Key, group.ToList(), reviewCounts))
@@ -384,8 +384,8 @@ public static class WordFormHelper
             return 0;
 
         var wordIds = kanaByWord.Keys.ToList();
-        var cards = await userContext.FsrsCards
-                                     .Where(c => c.UserId == userId && wordIds.Contains(c.WordId))
+        var cards = await userContext.WordCards
+                                     .Where(c => c.UserId == userId && wordIds.Contains(c.WordId!.Value))
                                      .ToListAsync();
 
         var reviewCounts = await LoadReviewCounts(userContext, cards.Select(c => c.CardId).ToList());
@@ -525,8 +525,18 @@ public static class WordFormHelper
     {
         var forms = await LoadWordForms(context, wordIds);
         var frequencies = scoped?.Global ?? await LoadWordFormFrequencies(context, wordIds);
+        var definitions = await LoadFirstGlosses(context, wordIds);
 
-        var definitions = new Dictionary<int, string?>();
+        return new WordPresentation(forms, frequencies, definitions, scoped);
+    }
+
+    /// <summary>The first meaning of each word's first sense.</summary>
+    public static async Task<Dictionary<int, string?>> LoadFirstGlosses(JitenDbContext context, List<int> wordIds)
+    {
+        var glosses = new Dictionary<int, string?>();
+        if (wordIds.Count == 0)
+            return glosses;
+
         var rows = await context.Definitions
                                 .AsNoTracking()
                                 .Where(d => wordIds.Contains(d.WordId))
@@ -535,19 +545,18 @@ public static class WordFormHelper
                                 .ToListAsync();
 
         foreach (var row in rows)
-            definitions.TryAdd(row.WordId, row.Meaning);
-
-        return new WordPresentation(forms, frequencies, definitions, scoped);
+            glosses.TryAdd(row.WordId, row.Meaning);
+        return glosses;
     }
 
     public static long EncodeWordKey(int wordId, byte readingIndex)
-        => ((long)wordId << 8) | readingIndex;
+        => WordFormKey.Encode(wordId, readingIndex);
 
     public static long EncodeWordKey(int wordId, short readingIndex)
-        => ((long)wordId << 8) | (byte)readingIndex;
+        => WordFormKey.Encode(wordId, (byte)readingIndex);
 
     public static (int WordId, byte ReadingIndex) DecodeWordKey(long key)
-        => ((int)(key >> 8), (byte)(key & 0xFF));
+        => WordFormKey.Decode(key);
 
     public static async Task<HashSet<long>> GetKanaFormKeys(JitenDbContext context, IEnumerable<int> wordIds)
     {

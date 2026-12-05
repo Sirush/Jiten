@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Jiten.Core;
+using Jiten.Core.Data;
 using Jiten.Core.Data.User;
 using Jiten.Core.Services.SmartDeck;
 using Microsoft.EntityFrameworkCore;
@@ -21,7 +22,7 @@ public class SmartDeckBenchCommands(CliContext context)
         await using var jiten = context.ContextFactory.CreateDbContext();
         await using var user = new UserDbContext(userOptions);
 
-        var userId = options.SmartDeckBenchUser ?? await user.FsrsCards.AsNoTracking()
+        var userId = options.SmartDeckBenchUser ?? await user.WordCards.AsNoTracking()
                                                              .GroupBy(c => c.UserId)
                                                              .OrderByDescending(g => g.Count())
                                                              .Select(g => g.Key)
@@ -32,7 +33,7 @@ public class SmartDeckBenchCommands(CliContext context)
             return;
         }
 
-        Console.WriteLine($"User {userId}, cards {await user.FsrsCards.CountAsync(c => c.UserId == userId)}");
+        Console.WriteLine($"User {userId}, cards {await user.WordCards.CountAsync(c => c.UserId == userId)}");
         Console.WriteLine($"Titles cap {SmartDeckConstants.MaxTitles}, boosted {SmartDeckConstants.BoostedTitles}, words cap {SmartDeckConstants.MaxWords}");
 
         for (var pass = 1; pass <= 2; pass++)
@@ -93,15 +94,15 @@ public class SmartDeckBenchCommands(CliContext context)
 
         sw.Restart();
         var excluded = new HashSet<long>();
-        await foreach (var c in user.FsrsCards.AsNoTracking().Where(c => c.UserId == userId)
-                                   .Select(c => new { c.WordId, c.ReadingIndex }).AsAsyncEnumerable())
-            excluded.Add(SmartDeckScorer.EncodeKey(c.WordId, c.ReadingIndex));
+        await foreach (var c in user.WordCards.AsNoTracking().Where(c => c.UserId == userId)
+                                   .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex }).AsAsyncEnumerable())
+            excluded.Add(WordFormKey.Encode(c.WordId, c.ReadingIndex));
         var setIds = await user.UserWordSetStates.AsNoTracking().Where(s => s.UserId == userId).Select(s => s.SetId).ToListAsync();
         if (setIds.Count > 0)
         {
             var members = await jiten.WordSetMembers.AsNoTracking().Where(m => setIds.Contains(m.SetId))
                                      .Select(m => new { m.WordId, m.ReadingIndex }).ToListAsync();
-            foreach (var m in members) excluded.Add(SmartDeckScorer.EncodeKey(m.WordId, (byte)m.ReadingIndex));
+            foreach (var m in members) excluded.Add(WordFormKey.Encode(m.WordId, (byte)m.ReadingIndex));
         }
         Report("user exclusion keys (cards + word sets, no derivation expansion)", sw, $"{excluded.Count} keys");
 

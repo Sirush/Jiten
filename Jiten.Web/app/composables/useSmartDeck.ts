@@ -10,6 +10,9 @@ export interface SmartDeckSettingsPayload extends Omit<SmartDeckSettings, 'enabl
   posFilter?: string | null;
 }
 
+const NO_RANK_LIMIT = 0;
+const NO_POS_FILTER = '[]';
+
 let inflightStatus: Promise<void> | null = null;
 let statusRequestSeq = 0;
 
@@ -58,9 +61,9 @@ export function useSmartDeck() {
               restTargetPercentage: preview.restTargetPercentage,
               sequenceOverrides: Object.keys(preview.sequenceOverrides).length ? JSON.stringify(preview.sequenceOverrides) : undefined,
               excludeKana: preview.excludeKana,
-              minGlobalFrequency: preview.minGlobalFrequency ?? undefined,
-              maxGlobalFrequency: preview.maxGlobalFrequency ?? undefined,
-              posFilter: preview.posFilter ?? undefined,
+              minGlobalFrequency: preview.minGlobalFrequency || NO_RANK_LIMIT,
+              maxGlobalFrequency: preview.maxGlobalFrequency || NO_RANK_LIMIT,
+              posFilter: preview.posFilter || NO_POS_FILTER,
             }
           : undefined;
         const result = await $api<SmartDeckStatusDto>('srs/smart-deck', { query });

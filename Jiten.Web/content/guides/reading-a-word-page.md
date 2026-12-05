@@ -13,7 +13,7 @@ You can click words in vocabulary lists to access their vocabulary details page.
 
 ## The headword
 
-At the top: the word with furigana, an audio button to hear it (with [your chosen voice](/guides/customising-display)), its global frequency **Rank #**, and the [status control](/guides/tracking-known-words) (if you are logged in) to master, blacklist, or add it to a study deck. If you arrived from a conjugated form via the search bar, a small grey line shows the conjugation chain that led here. Words borrowed from other languages show their etymology, and Japanese-made pseudo-loanwords get a **和製** (wasei) badge.
+At the top: the word with furigana, an audio button to hear it (with [your chosen voice](/settings/audio)), its global frequency **Rank #**, and the [status control](/guides/tracking-known-words) (if you are logged in) to master, blacklist, or add it to a study deck. If you arrived from a conjugated form via the search bar, a small grey line shows the conjugation chain that led here. Words borrowed from other languages show their etymology, and Japanese-made pseudo-loanwords get a **和製** (wasei) badge.
 
 ## Meanings
 

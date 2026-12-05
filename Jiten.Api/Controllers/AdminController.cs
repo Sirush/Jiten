@@ -14,6 +14,7 @@ using Jiten.Core.Data.JMDict;
 using Jiten.Core.Data.Providers;
 using Jiten.Core.WebNovel;
 using Jiten.Parser;
+using Jiten.Parser.Data.Redis;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -1360,13 +1361,12 @@ public partial class AdminController(
     public async Task<IResult> FlushRedisCache()
     {
         var connection = await ConnectionMultiplexer.ConnectAsync(config.GetConnectionString("Redis")!);
-        var redisDb = connection.GetDatabase();
-        redisDb.Execute("FLUSHALL");
+        var deleted = await DictionaryCachePurge.PurgeAsync(connection);
 
         await connection.CloseAsync();
 
-        logger.LogWarning("Admin flushed Redis cache");
-        return Results.Ok();
+        logger.LogWarning("Admin purged dictionary and parser caches from Redis: {Deleted} keys", deleted);
+        return Results.Ok(new { deleted });
     }
 
     [HttpPost("replace-word-reading")]

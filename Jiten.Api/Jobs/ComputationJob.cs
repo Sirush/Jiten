@@ -6,6 +6,7 @@ using Jiten.Api.Services;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Core.Data.Billing;
+using Jiten.Core.Data.FSRS;
 using Jiten.Core.Data.JMDict;
 using Jiten.Core.Services;
 using Microsoft.EntityFrameworkCore;
@@ -110,7 +111,7 @@ public class ComputationJob(
                 return;
 
             // Only compute coverage for users with at least 10 known words or any WordSet subscriptions
-            var hasSufficientFsrsCards = await userContext.FsrsCards.CountAsync(fc => fc.UserId == userId) >= 10;
+            var hasSufficientFsrsCards = await userContext.WordCards.CountAsync(fc => fc.UserId == userId) >= 10;
             var hasWordSetSubscriptions = await userContext.UserWordSetStates.AnyAsync(uwss => uwss.UserId == userId);
 
             if (!hasSufficientFsrsCards && !hasWordSetSubscriptions)
@@ -174,7 +175,7 @@ public class ComputationJob(
 
         await using var ctx = await userContextFactory.CreateDbContextAsync();
 
-        var fsrsEligible = ctx.FsrsCards
+        var fsrsEligible = ctx.WordCards
             .GroupBy(c => c.UserId)
             .Where(g => g.Count() >= 10)
             .Select(g => g.Key);
@@ -270,7 +271,7 @@ public class ComputationJob(
 
         try
         {
-            var hasSufficientFsrsCards = await userContext.FsrsCards.CountAsync(fc => fc.UserId == userId) >= 10;
+            var hasSufficientFsrsCards = await userContext.WordCards.CountAsync(fc => fc.UserId == userId) >= 10;
             var hasWordSetSubscriptions = await userContext.UserWordSetStates.AnyAsync(uwss => uwss.UserId == userId);
 
             if (!hasSufficientFsrsCards && !hasWordSetSubscriptions)
@@ -301,7 +302,7 @@ public class ComputationJob(
 
         try
         {
-            var hasSufficientFsrsCards = await userContext.FsrsCards.CountAsync(fc => fc.UserId == userId) >= 10;
+            var hasSufficientFsrsCards = await userContext.WordCards.CountAsync(fc => fc.UserId == userId) >= 10;
             var hasWordSetSubscriptions = await userContext.UserWordSetStates.AnyAsync(uwss => uwss.UserId == userId);
             if (!hasSufficientFsrsCards && !hasWordSetSubscriptions)
                 return;
@@ -528,6 +529,7 @@ public class ComputationJob(
                         END AS weight
                     FROM "user"."FsrsCards" fc
                     WHERE fc."UserId" = {0}::uuid
+                      AND {{UserDbContext.WordCardSqlFilterOn("fc")}}
                       AND fc."State" NOT IN (0, 4)
 
                     UNION ALL

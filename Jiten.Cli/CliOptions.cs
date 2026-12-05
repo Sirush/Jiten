@@ -1,4 +1,4 @@
-﻿using CommandLine;
+using CommandLine;
 
 namespace Jiten.Cli;
 
@@ -159,12 +159,35 @@ public class CliOptions
     [Option(longName: "import-kanjidic", Required = false, HelpText = "Import KANJIDIC2 kanji dictionary from XML file.")]
     public string? ImportKanjidic { get; set; }
 
+    [Option(longName: "apply-kanji-jlpt-levels", Required = false,
+            HelpText = "Set every kanji's JLPT level to its modern N5-N1 level from Shared/resources/kanji_scale_groups.tsv. Also runs at the end of --import-kanjidic.")]
+    public bool ApplyKanjiJlptLevels { get; set; }
+
     [Option(longName: "populate-word-kanji", Required = false, HelpText = "Populate WordKanji junction table after kanji import.")]
     public bool PopulateWordKanji { get; set; }
 
     [Option(longName: "import-kanjivg", Required = false,
-            HelpText = "Import kanji stroke order and component trees from a KanjiVG main release zip.")]
+            HelpText = "Import kanji stroke order, stroke variants and component trees from a KanjiVG \"all\" release zip.")]
     public string? ImportKanjiVg { get; set; }
+
+    [Option(longName: "generate-anchor-words", Required = false,
+            HelpText = "Dev only: rewrite Shared/resources/kanji_anchor_words.csv from a global frequency list CSV (Word, Form, Rank), keeping rows marked curated or reviewed, then load it.")]
+    public string? GenerateAnchorWords { get; set; }
+
+    [Option(longName: "anchor-word-candidates", Required = false,
+            HelpText = "With --generate-anchor-words: also write each kanji's leading candidate words to this JSON file, for review.")]
+    public string? AnchorWordCandidates { get; set; }
+
+    [Option(longName: "import-anchor-words", Required = false,
+            HelpText = "Load kanji_anchor_words.csv into the database. Also runs at the end of --import-kanjivg.")]
+    public bool ImportAnchorWords { get; set; }
+
+    [Option(longName: "export-kanji-strokes", Required = false,
+            HelpText = "Write kanji stroke paths, stroke types and variants to a JSON file. Limit it with --kanji-characters.")]
+    public string? ExportKanjiStrokes { get; set; }
+
+    [Option(longName: "kanji-characters", Required = false, HelpText = "Kanji to include in --export-kanji-strokes (default: all).")]
+    public string? KanjiCharacters { get; set; }
 
     [Option(longName: "compute-kanji-readings", Required = false, HelpText = "Pre-compute kanji reading associations for the kanji grid.")]
     public bool ComputeKanjiReadings { get; set; }
@@ -234,7 +257,7 @@ public class CliOptions
     [Option(longName: "deconjugate-test", Required = false, HelpText = "Show all deconjugation results for a word.")]
     public string? DeconjugateTest { get; set; }
 
-    [Option(longName: "flush-redis", Required = false, HelpText = "Flush the Redis cache (clears all cached parser results).")]
+    [Option(longName: "flush-redis", Required = false, HelpText = "Purge the dictionary and parser caches from Redis; other keys are kept.")]
     public bool FlushRedis { get; set; }
 
     [Option(longName: "warm-jmdict-cache", Required = false, HelpText = "Run the JMDict Redis prefill to completion (the API does this in the background; the CLI exits too early for it to finish on its own).")]

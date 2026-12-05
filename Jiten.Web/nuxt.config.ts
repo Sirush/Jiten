@@ -101,6 +101,27 @@ export default defineNuxtConfig({
   },
   vite: {
     plugins: [tailwindcss()],
+    $client: {
+      build: {
+        rolldownOptions: {
+          output: {
+            codeSplitting: {
+              // Both groups are limited to what the entry imports statically, so lazily loaded code never lands on every page.
+              groups: [
+                // Only libraries that never import app or Nuxt virtual modules, so the chunk changes on upgrades and not on every deploy.
+                {
+                  name: 'vendor',
+                  test: /node_modules[\\/](vue|@vue|vue-router|pinia|primevue|@primevue|@primeuix|unhead|@unhead|ofetch|ufo|defu|destr|hookable|ohash)[\\/]/,
+                  tags: ['$initial'],
+                  priority: 2,
+                },
+                { name: 'initial', tags: ['$initial'], priority: 1 },
+              ],
+            },
+          },
+        },
+      },
+    },
     build: {
       rollupOptions: {
         external: ['open'],

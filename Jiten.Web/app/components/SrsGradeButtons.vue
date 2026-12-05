@@ -113,9 +113,6 @@
       </button>
     </div>
 
-    <!-- Undo (before flip). Ordered so "Show Answer" lands on the grade buttons' row across the flip:
-         below it normally (spacer holds the row when there is nothing to undo), above it in compact,
-         where the flipped state has no quick-actions row. -->
     <div v-if="!isFlipped && (canUndo || !compact)" class="flex justify-center" :class="compact ? 'order-first' : 'min-h-[36px]'">
       <Button
         v-if="canUndo"

@@ -3,16 +3,18 @@
 A free, open-source platform for Japanese immersion learners. Jiten offers detailed statistics for thousands of Japanese media such as character count and difficulty, pre-built anki decks, vocabulary lists, frequency lists, user coverage, and more.
 
 # Credits
-- [Sudachi.rs](https://github.com/WorksApplications/sudachi.rs) - Morphological analyzer
-- [Nazeka](https://github.com/wareya/nazeka) - Original deconjugation rules, deconjugator
-- [JL](https://github.com/rampaa/JL/tree/master) - Updated deconjugation rules, deconjugator port
-- [Ichiran](https://github.com/tshatrov/ichiran) - Parser tests
+- [Sudachi.rs](https://github.com/WorksApplications/sudachi.rs) - Morphological analyzer (Apache 2.0)
+- [Nazeka](https://github.com/wareya/nazeka) - Original deconjugation rules, deconjugator (Apache 2.0)
+- [JL](https://github.com/rampaa/JL/tree/master) - Updated deconjugation rules, deconjugator port (Apache 2.0)
+- [Ichiran](https://github.com/tshatrov/ichiran) - Parser tests (MIT)
 - [JMDict](https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project) - Dictionary (CC BY-SA 4.0)
-- [JmdictFurigana](https://github.com/Doublevil/JmdictFurigana) - Furigana dictionary for JMDict
-- [Lapis](https://github.com/donkuri/lapis) - Anki notetype
-- [Hatsuon](https://github.com/DJTB/hatsuon) - Pitch accent display
-- [FSRS.Core](https://github.com/TranPhucTien/FSRS.Core) - .NET FSRS Implementation
-- [Kanji Grid](https://github.com/Kuuuube/kanjigrid) - Kanji grouping data (Kanken, WaniKani, RTK, KLC)
+- [JmdictFurigana](https://github.com/Doublevil/JmdictFurigana) - Furigana dictionary for JMDict (CC BY-SA 4.0, same as JMDict)
+- [Lapis](https://github.com/donkuri/lapis) - Anki notetype (GPL-3.0)
+- [Hatsuon](https://github.com/DJTB/hatsuon) - Pitch accent display (MIT)
+- [FSRS.Core](https://github.com/TranPhucTien/FSRS.Core) - .NET FSRS Implementation (MIT)
+- [Kanji Grid](https://github.com/Kuuuube/kanjigrid) - Kanji grouping data (Kanken, WaniKani, RTK, KLC) (AGPL-3.0)
+- [JLPT Resources](https://www.tanos.co.uk/jlpt/) - JLPT kanji levels, unofficial (CC BY)
+- [TheMoeWay](https://learnjapanese.moe) - TMW kanji ranks
 - [KanjiVG](https://kanjivg.tagaini.net) - Kanji stroke order and component data (CC BY-SA 3.0)
 
 # Installation

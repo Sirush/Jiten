@@ -3,6 +3,7 @@ using Jiten.Core.Data.CommunityLists;
 using Jiten.Core.Data.JMDict;
 using Jiten.Core.Data.MetadataEdits;
 using Jiten.Core.Data.Jimaku;
+using Jiten.Core.Data.Speech;
 using Jiten.Core.Data.WebNovel;
 using Jiten.Core.Data.YouTube;
 using Microsoft.Extensions.Configuration;
@@ -44,6 +45,8 @@ public class JitenDbContext : DbContext
     public DbSet<KanjiReadingWord> KanjiReadingWords { get; set; }
     public DbSet<KanjiComponent> KanjiComponents { get; set; }
     public DbSet<KanjiStrokes> KanjiStrokes { get; set; }
+    public DbSet<KanjiStrokeVariant> KanjiStrokeVariants { get; set; }
+    public DbSet<KanjiAnchorWord> KanjiAnchorWords { get; set; }
     public DbSet<JmDictWordComposition> WordCompositions { get; set; }
     public DbSet<JmDictWordDerivation> WordDerivations { get; set; }
     public DbSet<JmDictWordFormRedundancy> WordFormRedundancies { get; set; }
@@ -119,6 +122,10 @@ public class JitenDbContext : DbContext
     public DbSet<ForumTopic> ForumTopics { get; set; }
 
     public DbSet<ParseDataEpoch> ParseDataEpochs { get; set; }
+
+    public DbSet<SpeechVoice> SpeechVoices { get; set; }
+    public DbSet<SpeechClip> SpeechClips { get; set; }
+    public DbSet<SpeechClipReport> SpeechClipReports { get; set; }
 
     public JitenDbContext()
     {
@@ -394,6 +401,45 @@ public class JitenDbContext : DbContext
 
             entity.HasIndex(s => new { s.SyncEnabled, s.NextCheckAt })
                   .HasDatabaseName("IX_YouTubeSources_SyncEnabled_NextCheckAt");
+        });
+
+        modelBuilder.Entity<SpeechVoice>(entity =>
+        {
+            entity.ToTable("SpeechVoices", "jiten");
+            entity.HasKey(v => v.Id);
+            entity.Property(v => v.Id).HasMaxLength(32).ValueGeneratedNever();
+            entity.Property(v => v.Label).HasMaxLength(100).IsRequired();
+            entity.Property(v => v.LegacyFallbackVoice).HasMaxLength(32).IsRequired();
+            entity.Property(v => v.Tier).HasColumnType("smallint");
+            entity.Property(v => v.Gender).HasColumnType("smallint");
+        });
+
+        modelBuilder.Entity<SpeechClip>(entity =>
+        {
+            entity.ToTable("SpeechClips", "jiten");
+            entity.HasKey(c => new { c.VoiceId, c.Kind, c.Hash });
+            entity.Property(c => c.VoiceId).HasMaxLength(32);
+            entity.Property(c => c.Kind).HasColumnType("smallint");
+            entity.Property(c => c.Hash).HasMaxLength(64);
+            entity.Property(c => c.RecipeVersion).HasMaxLength(64).IsRequired();
+            entity.Property(c => c.WorkerId).HasMaxLength(64).IsRequired();
+            entity.HasIndex(c => c.WorkerId).HasDatabaseName("IX_SpeechClips_WorkerId");
+        });
+
+        modelBuilder.Entity<SpeechClipReport>(entity =>
+        {
+            entity.ToTable("SpeechClipReports", "jiten");
+            entity.HasKey(r => r.Id);
+            entity.Property(r => r.VoiceId).HasMaxLength(32);
+            entity.Property(r => r.Kind).HasColumnType("smallint");
+            entity.Property(r => r.Hash).HasMaxLength(64);
+            entity.Property(r => r.UserId).HasMaxLength(64).IsRequired();
+            entity.Property(r => r.Text).HasMaxLength(512).IsRequired();
+            entity.Property(r => r.PayloadJson).IsRequired();
+            entity.Property(r => r.BeforePath).HasMaxLength(128).IsRequired();
+            entity.HasIndex(r => new { r.VoiceId, r.Kind, r.Hash }).HasDatabaseName("IX_SpeechClipReports_Clip");
+            entity.HasIndex(r => new { r.ReviewedAt, r.CreatedAt }).HasDatabaseName("IX_SpeechClipReports_Queue");
+            entity.HasIndex(r => new { r.UserId, r.CreatedAt }).HasDatabaseName("IX_SpeechClipReports_Reporter");
         });
 
         modelBuilder.Entity<JimakuSource>(entity =>
@@ -826,7 +872,37 @@ public class JitenDbContext : DbContext
             {
                 entity.Property(e => e.Paths).HasColumnType("text[]");
                 entity.Property(e => e.NumberPositions).HasColumnType("real[]");
+                entity.Property(e => e.StrokeTypes).HasColumnType("text[]");
+                entity.Property(e => e.StrokeComponents).HasColumnType("smallint[]");
             }
+        });
+
+        modelBuilder.Entity<KanjiStrokeVariant>(entity =>
+        {
+            entity.ToTable("KanjiStrokeVariants", "jmdict");
+            entity.HasKey(e => new { e.Character, e.Variant });
+            entity.Property(e => e.Character).HasColumnType("text").IsRequired();
+            entity.Property(e => e.Variant).HasColumnType("text").IsRequired();
+
+            if (isNpgsql)
+            {
+                entity.Property(e => e.Paths).HasColumnType("text[]");
+                entity.Property(e => e.StrokeTypes).HasColumnType("text[]");
+            }
+        });
+
+        modelBuilder.Entity<KanjiAnchorWord>(entity =>
+        {
+            entity.ToTable("KanjiAnchorWords", "jmdict");
+            entity.HasKey(e => e.KanjiCharacter);
+            entity.Property(e => e.KanjiCharacter)
+                  .HasColumnType("text")
+                  .ValueGeneratedNever()
+                  .IsRequired();
+            entity.Property(e => e.Notes).HasColumnType("text");
+
+            entity.HasIndex(e => new { e.WordId, e.ReadingIndex })
+                  .HasDatabaseName("IX_KanjiAnchorWords_WordId_ReadingIndex");
         });
 
         modelBuilder.Entity<JmDictWordComposition>(entity =>

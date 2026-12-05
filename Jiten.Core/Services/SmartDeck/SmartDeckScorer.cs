@@ -1,3 +1,5 @@
+using Jiten.Core.Data;
+
 namespace Jiten.Core.Services.SmartDeck;
 
 public readonly record struct SmartDeckWordOccurrence(int WordId, byte ReadingIndex, int Occurrences);
@@ -15,8 +17,6 @@ public readonly record struct SmartDeckScoredWord(long Key, double Score)
 
 public static class SmartDeckScorer
 {
-    public static long EncodeKey(int wordId, byte readingIndex) => ((long)wordId << 8) | readingIndex;
-
     /// <summary>score = sum over titles of w_title * sum over parts of w_part * log2(1 + occ). Ties break on frequency rank then WordId. Each part only contributes the words inside its own coverage target.</summary>
     public static List<SmartDeckScoredWord> Score(
         IReadOnlyList<SmartDeckTitleInput> titles,
@@ -39,7 +39,7 @@ public static class SmartDeckScorer
 
                 foreach (var word in CoverageSlice(part.Words, isExcluded, part.TargetPercentage, hasCard))
                 {
-                    var key = EncodeKey(word.WordId, word.ReadingIndex);
+                    var key = WordFormKey.Encode(word.WordId, word.ReadingIndex);
                     var contribution = factor * Math.Log2(1 + word.Occurrences);
                     scores[key] = scores.TryGetValue(key, out var existing) ? existing + contribution : contribution;
                 }
@@ -68,7 +68,7 @@ public static class SmartDeckScorer
         foreach (var word in words)
         {
             total += word.Occurrences;
-            var key = EncodeKey(word.WordId, word.ReadingIndex);
+            var key = WordFormKey.Encode(word.WordId, word.ReadingIndex);
             if (hasCard(key))
             {
                 covered += word.Occurrences;

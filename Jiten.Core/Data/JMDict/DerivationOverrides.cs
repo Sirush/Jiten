@@ -61,9 +61,9 @@ public class DerivationOverrideSet
     public static DerivationOverrideSet Load(string? path = null)
     {
         var set = new DerivationOverrideSet();
-        path ??= ResolveResourcePath("derivation_overrides.json")
+        path ??= SharedResources.Resolve("derivation_overrides.json")
                  ?? throw new MissingOverrideFileException(
-                     "derivation_overrides.json not found. Looked in: " + string.Join(", ", CandidatePaths("derivation_overrides.json")));
+                     "derivation_overrides.json not found. Looked in: " + string.Join(", ", SharedResources.CandidatePaths("derivation_overrides.json")));
 
         if (!File.Exists(path))
             throw new MissingOverrideFileException($"derivation_overrides.json not found at {path}.");
@@ -122,13 +122,4 @@ public class DerivationOverrideSet
 
         return Enum.TryParse<DerivationDirection>(value, ignoreCase: true, out var parsed) ? parsed : null;
     }
-
-    private static string[] CandidatePaths(string fileName) =>
-    [
-        Path.Combine(AppContext.BaseDirectory, "resources", fileName),
-        Path.Combine("Shared", "resources", fileName),
-        Path.Combine("..", "Shared", "resources", fileName)
-    ];
-
-    private static string? ResolveResourcePath(string fileName) => CandidatePaths(fileName).FirstOrDefault(File.Exists);
 }

@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Jiten.Core.Services.Popularity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace Jiten.Core;
@@ -33,11 +34,37 @@ public class UserDbContext : IdentityDbContext<User>
     public DbSet<UserMediaListEntry> UserMediaListEntries { get; set; }
     public DbSet<DeckDownload> DeckDownloads { get; set; }
     public DbSet<UserFsrsSettings> UserFsrsSettings { get; set; }
+    public DbSet<UserKanjiFsrsSettings> UserKanjiFsrsSettings { get; set; }
     public DbSet<FsrsParameterHistory> FsrsParameterHistories { get; set; }
+
+    public IQueryable<FsrsParameterBlock> ParameterBlocks(CardType cardType) => cardType switch
+    {
+        CardType.Word => UserFsrsSettings,
+        CardType.Kanji => UserKanjiFsrsSettings,
+        _ => throw new ArgumentOutOfRangeException(nameof(cardType), cardType, null)
+    };
 
     public DbSet<FsrsCard> FsrsCards { get; set; }
     public DbSet<FsrsReviewLog> FsrsReviewLogs { get; set; }
     public DbSet<FsrsCardArchive> FsrsCardArchives { get; set; }
+    public IQueryable<FsrsCard> WordCards => FsrsCards.WhereWordCards();
+    public IQueryable<FsrsCard> KanjiCards => FsrsCards.WhereKanjiCards();
+    public IQueryable<FsrsCard> CardsOfType(CardType cardType) => FsrsCards.WhereCardType(cardType);
+
+    public IQueryable<FsrsCardArchive> WordCardArchives => FsrsCardArchives.WhereWordCards();
+    public IQueryable<FsrsCardArchive> KanjiCardArchives => FsrsCardArchives.WhereKanjiCards();
+    public IQueryable<FsrsCardArchive> ArchivesOfType(CardType cardType) => FsrsCardArchives.WhereCardType(cardType);
+
+    /// <summary>Filters through the Card navigation rather than from CardsOfType, so callers that read l.Card share its single join.</summary>
+    public IQueryable<FsrsReviewLog> ReviewLogsOf(CardType cardType) => cardType switch
+    {
+        CardType.Word => FsrsReviewLogs.Where(l => l.Card.WordId != null),
+        CardType.Kanji => FsrsReviewLogs.Where(l => l.Card.CardType == CardType.Kanji && l.Card.KanjiCharacter != null),
+        _ => throw new ArgumentOutOfRangeException(nameof(cardType), cardType, null)
+    };
+
+    /// <summary>Raw-SQL form of <see cref="WordCards"/> for a "FsrsCards" row aliased as <paramref name="alias"/>, or unaliased when null.</summary>
+    public static string WordCardSqlFilterOn(string? alias) => alias == null ? "\"WordId\" IS NOT NULL" : $"{alias}.\"WordId\" IS NOT NULL";
     public DbSet<CardBatch> CardBatches { get; set; }
     public DbSet<ReadingCheckRun> ReadingCheckRuns { get; set; }
     public DbSet<UserReviewDaily> UserReviewDailies { get; set; }
@@ -51,8 +78,10 @@ public class UserDbContext : IdentityDbContext<User>
     public DbSet<UserWordSetState> UserWordSetStates { get; set; }
     public DbSet<UserStudyDeck> UserStudyDecks { get; set; }
     public DbSet<UserStudyDeckWord> UserStudyDeckWords { get; set; }
+    public DbSet<UserStudyDeckKanji> UserStudyDeckKanji { get; set; }
     public DbSet<UserExampleSentence> UserExampleSentences { get; set; }
     public DbSet<UserCustomMeaning> UserCustomMeanings { get; set; }
+    public DbSet<UserKanjiNote> UserKanjiNotes { get; set; }
     public DbSet<UserHiddenDefinition> UserHiddenDefinitions { get; set; }
 
     public DbSet<PromoCode> PromoCodes { get; set; }
@@ -62,6 +91,39 @@ public class UserDbContext : IdentityDbContext<User>
     public DbSet<UserFrequencyList> UserFrequencyLists { get; set; }
     public DbSet<UserRoadmap> UserRoadmaps { get; set; }
     public DbSet<UserCardMedia> UserCardMedia { get; set; }
+    public DbSet<UserVoice> UserVoices { get; set; }
+    public DbSet<UserTranscription> UserTranscriptions { get; set; }
+    public DbSet<UserTranscriptionPart> UserTranscriptionParts { get; set; }
+    public DbSet<UserTranscriptionUsage> UserTranscriptionUsages { get; set; }
+
+    private static void ConfigureParameterBlock<T>(EntityTypeBuilder<T> entity, bool isNpgsql, ValueConverter<string, Guid> guidToString)
+        where T : FsrsParameterBlock
+    {
+        entity.HasKey(s => s.UserId);
+        if (isNpgsql)
+        {
+            entity.Property(s => s.UserId).HasConversion(guidToString).HasColumnType("uuid").IsRequired();
+            entity.Property(s => s.ParametersJson).HasColumnType("jsonb").IsRequired();
+            entity.Property(s => s.PreviousParametersJson).HasColumnType("jsonb");
+        }
+        else
+        {
+            entity.Property(s => s.ParametersJson).IsRequired();
+        }
+        entity.Property(s => s.DesiredRetention).HasColumnType("double precision");
+        entity.Ignore(s => s.Parameters);
+
+        entity.HasOne<User>()
+              .WithOne()
+              .HasForeignKey<T>(s => s.UserId)
+              .OnDelete(DeleteBehavior.Cascade);
+    }
+
+    private static readonly string KanjiRowFilter = $"\"CardType\" = {(int)CardType.Kanji}";
+
+    private static readonly string CardKeyCheck =
+        $"(\"CardType\" = {(int)CardType.Word} AND \"WordId\" IS NOT NULL AND \"KanjiCharacter\" IS NULL) OR " +
+        $"(\"CardType\" = {(int)CardType.Kanji} AND \"WordId\" IS NULL AND \"KanjiCharacter\" IS NOT NULL)";
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -197,6 +259,7 @@ public class UserDbContext : IdentityDbContext<User>
                 entity.Property(us => us.GrantedNoticesJson).HasColumnType("jsonb").HasDefaultValue("[]");
                 entity.Property(us => us.MutedNotificationGroupsJson).HasColumnType("jsonb").HasDefaultValue("[]");
                 entity.Property(us => us.OnboardingJson).HasColumnType("jsonb").HasDefaultValue("{}");
+                entity.Property(us => us.AudioJson).HasColumnType("jsonb").HasDefaultValue("{}");
             }
             else
             {
@@ -308,9 +371,14 @@ public class UserDbContext : IdentityDbContext<User>
         modelBuilder.Entity<FsrsCard>(entity =>
         {
             entity.HasKey(c => c.CardId);
+            entity.ToTable(t => t.HasCheckConstraint("CK_FsrsCard_CardKey", CardKeyCheck));
             if (isNpgsql)
                 entity.Property(c => c.UserId).HasConversion(guidToString).HasColumnType("uuid").IsRequired();
             entity.HasIndex(c => new { c.UserId, c.WordId, c.ReadingIndex }).IsUnique();
+            entity.HasIndex(c => new { c.UserId, c.KanjiCharacter })
+                  .IsUnique()
+                  .HasDatabaseName("IX_FsrsCard_UserId_KanjiCharacter")
+                  .HasFilter(KanjiRowFilter);
             entity.HasIndex(c => c.UserId);
             entity.HasIndex(c => new { c.UserId, c.State, c.Due }).HasDatabaseName("IX_FsrsCard_UserId_State_Due");
             entity.HasIndex(c => new { c.UserId, c.SourceBatchId })
@@ -373,12 +441,17 @@ public class UserDbContext : IdentityDbContext<User>
         modelBuilder.Entity<FsrsCardArchive>(entity =>
         {
             entity.HasKey(a => a.ArchiveId);
+            entity.ToTable(t => t.HasCheckConstraint("CK_FsrsCardArchive_CardKey", CardKeyCheck));
             if (isNpgsql)
                 entity.Property(a => a.UserId).HasConversion(guidToString).HasColumnType("uuid").IsRequired();
 
             entity.HasIndex(a => new { a.UserId, a.WordId, a.ReadingIndex })
                   .IsUnique()
                   .HasDatabaseName("IX_FsrsCardArchive_UserId_WordId_ReadingIndex");
+            entity.HasIndex(a => new { a.UserId, a.KanjiCharacter })
+                  .IsUnique()
+                  .HasDatabaseName("IX_FsrsCardArchive_UserId_KanjiCharacter")
+                  .HasFilter(KanjiRowFilter);
             entity.HasIndex(a => new { a.UserId, a.ArchivedAt })
                   .HasDatabaseName("IX_FsrsCardArchive_UserId_ArchivedAt");
             entity.Property(a => a.HistoryMerged).HasDefaultValue(false);
@@ -492,18 +565,7 @@ public class UserDbContext : IdentityDbContext<User>
 
         modelBuilder.Entity<UserFsrsSettings>(entity =>
         {
-            entity.HasKey(ufs => ufs.UserId);
-            if (isNpgsql)
-            {
-                entity.Property(ufs => ufs.UserId).HasConversion(guidToString).HasColumnType("uuid").IsRequired();
-                entity.Property(ufs => ufs.ParametersJson).HasColumnType("jsonb").IsRequired();
-                entity.Property(ufs => ufs.PreviousParametersJson).HasColumnType("jsonb");
-            }
-            else
-            {
-                entity.Property(ufs => ufs.ParametersJson).IsRequired();
-            }
-            entity.Property(ufs => ufs.DesiredRetention).HasColumnType("double precision");
+            ConfigureParameterBlock(entity, isNpgsql, guidToString);
             if (isNpgsql)
             {
                 entity.Property(ufs => ufs.SettingsJson).HasColumnType("jsonb").HasDefaultValue("{}");
@@ -512,13 +574,9 @@ public class UserDbContext : IdentityDbContext<User>
             {
                 entity.Property(ufs => ufs.SettingsJson).HasDefaultValue("{}");
             }
-            entity.Ignore(ufs => ufs.Parameters);
-
-            entity.HasOne<User>()
-                  .WithOne()
-                  .HasForeignKey<UserFsrsSettings>(ufs => ufs.UserId)
-                  .OnDelete(DeleteBehavior.Cascade);
         });
+
+        modelBuilder.Entity<UserKanjiFsrsSettings>(entity => ConfigureParameterBlock(entity, isNpgsql, guidToString));
 
         modelBuilder.Entity<FsrsParameterHistory>(entity =>
         {
@@ -595,6 +653,16 @@ public class UserDbContext : IdentityDbContext<User>
                   .OnDelete(DeleteBehavior.Cascade);
         });
 
+        modelBuilder.Entity<UserStudyDeckKanji>(entity =>
+        {
+            entity.HasKey(k => new { k.UserStudyDeckId, k.KanjiCharacter });
+            entity.HasIndex(k => new { k.UserStudyDeckId, k.SortOrder });
+            entity.HasOne(k => k.StudyDeck)
+                  .WithMany(sd => sd.KanjiList)
+                  .HasForeignKey(k => k.UserStudyDeckId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
+
         modelBuilder.Entity<UserExampleSentence>(entity =>
         {
             entity.HasKey(e => e.UserExampleSentenceId);
@@ -634,6 +702,27 @@ public class UserDbContext : IdentityDbContext<User>
             entity.HasIndex(e => new { e.UserId, e.WordId })
                   .IsUnique()
                   .HasDatabaseName("IX_UserCustomMeaning_UserId_WordId");
+        });
+
+        modelBuilder.Entity<UserKanjiNote>(entity =>
+        {
+            entity.HasKey(e => e.UserKanjiNoteId);
+            if (isNpgsql)
+                entity.Property(e => e.UserId).HasConversion(guidToString).HasColumnType("uuid").IsRequired();
+            entity.Property(e => e.KanjiCharacter).HasMaxLength(2).IsRequired();
+            entity.Property(e => e.Keyword).HasMaxLength(UserKanjiNote.KeywordMaxLength);
+            entity.Property(e => e.Text).HasMaxLength(UserKanjiNote.TextMaxLength);
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql(isNpgsql ? "now() at time zone 'utc'" : "datetime('now')");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql(isNpgsql ? "now() at time zone 'utc'" : "datetime('now')");
+
+            entity.HasOne<User>()
+                  .WithMany()
+                  .HasForeignKey(e => e.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(e => new { e.UserId, e.KanjiCharacter })
+                  .IsUnique()
+                  .HasDatabaseName("IX_UserKanjiNote_UserId_KanjiCharacter");
         });
 
         modelBuilder.Entity<UserHiddenDefinition>(entity =>
@@ -802,6 +891,76 @@ public class UserDbContext : IdentityDbContext<User>
             {
                 entity.HasIndex(f => f.PublicSlug).IsUnique().HasDatabaseName("IX_UserFrequencyList_PublicSlug");
             }
+        });
+
+        modelBuilder.Entity<UserVoice>(entity =>
+        {
+            entity.HasKey(v => v.UserVoiceId);
+            if (isNpgsql)
+                entity.Property(v => v.UserId).HasConversion(guidToString).HasColumnType("uuid").IsRequired();
+            entity.Property(v => v.Name).HasMaxLength(UserVoice.NameMaxLength).IsRequired();
+            entity.HasIndex(v => v.UserId).HasDatabaseName("IX_UserVoice_UserId");
+            entity.HasIndex(v => v.Number).IsUnique().HasDatabaseName("IX_UserVoice_Number");
+        });
+
+        modelBuilder.Entity<UserTranscription>(entity =>
+        {
+            entity.HasKey(t => t.Id);
+            if (isNpgsql)
+                entity.Property(t => t.UserId).HasConversion(guidToString).HasColumnType("uuid").IsRequired();
+            entity.Property(t => t.ExternalId).HasMaxLength(UserTranscription.ExternalIdMaxLength);
+            entity.Property(t => t.Title).HasMaxLength(UserTranscription.TitleMaxLength).IsRequired();
+            entity.Property(t => t.Channel).HasMaxLength(UserTranscription.ChannelMaxLength);
+            entity.Property(t => t.JobId).HasMaxLength(UserTranscription.JobIdMaxLength);
+            entity.Property(t => t.StableStreamId).HasMaxLength(UserTranscription.StreamIdMaxLength);
+            entity.Property(t => t.FailureReason).HasMaxLength(UserTranscription.FailureReasonMaxLength);
+            entity.Ignore(t => t.UsageChannel);
+
+            entity.HasOne<User>()
+                  .WithMany()
+                  .HasForeignKey(t => t.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(t => new { t.UserId, t.CreatedAt }).HasDatabaseName("IX_UserTranscription_UserId_CreatedAt");
+            entity.HasIndex(t => new { t.UserId, t.Source, t.ExternalId }).HasDatabaseName("IX_UserTranscription_UserId_Source_ExternalId");
+
+            if (isNpgsql)
+            {
+                entity.HasIndex(t => t.UserId).HasDatabaseName("IX_UserTranscription_UserId_WaitingFiles")
+                      .HasFilter("\"Method\" <> 1 AND \"Status\" IN (0, 1, 3)");
+                entity.HasIndex(t => t.JobQueuedAt).HasDatabaseName("IX_UserTranscription_JobQueuedAt").HasFilter("\"JobId\" IS NOT NULL");
+                entity.HasIndex(t => t.LastUploadAt).HasDatabaseName("IX_UserTranscription_Active_LastUploadAt").HasFilter("\"Status\" = 2");
+                entity.HasIndex(t => t.UpdatedAt).HasDatabaseName("IX_UserTranscription_Uploading_UpdatedAt").HasFilter("\"Status\" = 0");
+            }
+        });
+
+        modelBuilder.Entity<UserTranscriptionPart>(entity =>
+        {
+            entity.HasKey(p => p.Id);
+            entity.Property(p => p.StreamId).HasMaxLength(UserTranscription.StreamIdMaxLength);
+            entity.Property(p => p.StoragePath).HasMaxLength(512).IsRequired();
+
+            entity.HasOne<UserTranscription>()
+                  .WithMany()
+                  .HasForeignKey(p => p.TranscriptionId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(p => new { p.TranscriptionId, p.Sequence }).HasDatabaseName("IX_UserTranscriptionPart_TranscriptionId_Sequence");
+        });
+
+        modelBuilder.Entity<UserTranscriptionUsage>(entity =>
+        {
+            entity.HasKey(u => u.Id);
+            if (isNpgsql)
+                entity.Property(u => u.UserId).HasConversion(guidToString).HasColumnType("uuid").IsRequired();
+
+            entity.HasOne<User>()
+                  .WithMany()
+                  .HasForeignKey(u => u.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(u => new { u.UserId, u.Hour, u.Channel }).IsUnique().HasDatabaseName("IX_UserTranscriptionUsage_UserId_Hour_Channel");
+            entity.HasIndex(u => u.Hour).HasDatabaseName("IX_UserTranscriptionUsage_Hour");
         });
 
         modelBuilder.Entity<UserCardMedia>(entity =>

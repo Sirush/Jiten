@@ -7,7 +7,7 @@
 <template>
   <div class="legal-doc mx-auto max-w-3xl px-6 py-10 leading-relaxed text-gray-800 dark:text-gray-200">
     <h1 class="mb-2 text-center text-3xl font-bold text-gray-900 dark:text-gray-100">Privacy Policy for Jiten.moe</h1>
-    <p class="mb-10 text-center italic text-gray-500 dark:text-gray-400">Last Updated: 3 October 2026</p>
+    <p class="mb-10 text-center italic text-gray-500 dark:text-gray-400">Last Updated: 2 December 2026</p>
 
     <p>
       Jiten.moe ("we", "our", "us") respects your privacy and is committed to protecting your personal data. This Privacy Policy explains how we collect, use,
@@ -44,6 +44,11 @@
           <b>Discord Link (optional):</b> If you choose to link your Discord account to Jiten, we store your Discord user identifier alongside your account in
           order to grant you server roles. You can unlink at any time, which deletes the stored identifier.
         </li>
+        <li>
+          <b>Voice Recordings (optional, Jiten+):</b> If you create a voice of your own, we store the recordings you make or upload for it, the name you give
+          it, your confirmation that the voice is yours or that you have the speaker's permission, with its date, and the audio clips generated in that
+          voice. See section 7.
+        </li>
       </ul>
     </section>
 
@@ -52,10 +57,13 @@
       <p>We process your personal data on the following legal bases under GDPR:</p>
       <ul>
         <li><b>Contract (art. 6(1)(b)):</b> To provide access to your account and the services you request, and to manage Jiten+ purchases.</li>
-        <li><b>Consent (art. 6(1)(a)):</b> If you opt in to receive newsletters.</li>
         <li>
-          <b>Legitimate Interest (art. 6(1)(f)):</b> To maintain site security, prevent abuse and fraud, and measure aggregate audience with privacy-preserving
-          analytics.
+          <b>Consent (art. 6(1)(a)):</b> If you opt in to receive newsletters, and if you create a voice of your own from voice recordings. You withdraw
+          that consent by deleting the voice.
+        </li>
+        <li>
+          <b>Legitimate Interest (art. 6(1)(f)):</b> To maintain site security, prevent abuse and fraud, measure aggregate audience with privacy-preserving
+          analytics, and keep the record described in section 5 of a voice that has been deleted.
         </li>
         <li><b>Legal Obligation (art. 6(1)(c)):</b> To retain accounting and invoicing records.</li>
       </ul>
@@ -66,6 +74,10 @@
       <p>We use your data for:</p>
       <ul>
         <li>Providing and managing your account and study features.</li>
+        <li>
+          Generating speech in a voice you created, for your account only. Your recordings are not used to train models, and other users cannot hear your
+          voice.
+        </li>
         <li>Sending newsletters (only if you opted in).</li>
         <li>Ensuring the security and performance of the website.</li>
         <li>Taking payment for and managing Jiten+ subscriptions.</li>
@@ -79,6 +91,15 @@
         <li>Account data (username, email) is kept as long as your account is active.</li>
         <li>If you delete your account, we delete or anonymise your data within 30 days, unless retention is required by law.</li>
         <li>Newsletter data is kept until you unsubscribe.</li>
+        <li>
+          Voice recordings, and the clips generated from them, are kept until you delete the voice or your account. Deleting a voice deletes its recordings
+          and its clips.
+        </li>
+        <li>
+          After a voice is deleted, we keep a record of it that contains no audio: the number of the voice, the internal identifier of the account that
+          created it, and the dates on which it was created, confirmed and deleted. This record is kept for five (5) years so that a clip which later
+          surfaces can be traced to the account that made it, and it survives deletion of your account.
+        </li>
         <li>
           Technical request logs and usage data tied to your account (IP address, browser identification, pages visited, features used, API calls and errors)
           are kept for 30 days for security, abuse prevention and debugging, then deleted or reduced to anonymous aggregates.
@@ -126,6 +147,15 @@
         These files are retained if your subscription ends. They are not deleted as a consequence of non-payment. You may view, download and delete them at any
         time, including on the free tier. See article 10 of the <NuxtLink to="/cgv">Terms of Sale</NuxtLink>.
       </p>
+      <p>
+        Where you create a voice of your own using Jiten+, your recordings and the clips generated in that voice are stored on the same network, under
+        access-controlled paths that are never public. To generate speech, the recordings are sent to a GPU server that we rent for that purpose and that
+        holds them only temporarily. Each generated clip carries an inaudible mark containing the number of the voice.
+      </p>
+      <p>
+        If your subscription ends, your recordings are retained. You can still download and delete them, including on the free tier, but the voice can no
+        longer be played until you subscribe again.
+      </p>
     </section>
 
     <section class="mb-10">
@@ -135,6 +165,10 @@
         <li><b>Hosting</b> (Hetzner Online GmbH, Germany, for website operation).</li>
         <li><b>Content delivery</b> (Bunny.net, for serving media and files).</li>
         <li><b>Payment processing</b> (Stripe, as described in section 6).</li>
+        <li>
+          <b>Speech generation</b> (a rented GPU server: if you create a voice of your own, your recordings are processed there to generate audio, as
+          described in section 7).
+        </li>
         <li><b>Email delivery</b> (Mailgun — Sinch group, EU region — for sending newsletters and transactional email).</li>
         <li><b>Sign-in and abuse prevention</b> (Google LLC: optional Google sign-in, and reCAPTCHA on registration, as described in section 10).</li>
         <li>

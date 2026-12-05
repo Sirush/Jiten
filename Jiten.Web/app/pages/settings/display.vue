@@ -19,10 +19,8 @@
     TEXT_SIZE_OPTIONS,
     THEME_OPTIONS,
     TITLE_LANGUAGE_OPTIONS,
-    TTS_VOICE_OPTIONS,
   } from '~/utils/displaySettingOptions';
   import { localiseTitleWithLanguage } from '~/utils/localiseTitle';
-  import { DEFAULT_TTS_VOLUME, resolveTtsVolume } from '~/utils/ttsVolume';
   import { DEFAULT_WORD_STATE_COLOURS, WORD_STATE_COLOUR_KEYS, WORD_STATE_COLOUR_LABELS, wordColourStyle, type WordStateColourKey } from '~/utils/wordState';
   import { DEFAULT_READING_SPEEDS, MAX_READING_SPEED, MIN_READING_SPEED } from '~/utils/displayProfile';
   import { AVERAGE_BAND, difficultyNames } from '~/utils/difficultyColours';
@@ -52,7 +50,6 @@
     displayAllNsfw,
     hideVocabularyDefinitions,
     quickMasterVocabulary,
-    ttsVoice,
     difficultyDisplayStyle,
     difficultyValueDisplayStyle,
     kanjiScale,
@@ -61,7 +58,6 @@
   const auth = useAuthStore();
   const profiles = useDisplayProfileStore();
   const confirm = useConfirm();
-  const { speakWord, isSpeaking, isLoading: isTtsLoading } = useTts(undefined, 'word');
 
   const search = ref('');
   const anyMatch = provideSettingsSearch(search);
@@ -131,11 +127,8 @@
   const kanjiBadge = (kanji: (typeof KANJI_EXAMPLES)[number]) =>
     kanjiScale.value === 'none' ? null : kanjiScaleMembership(kanji.character, kanjiScale.value, kanji.grade);
 
-  const deviceIsDefault = computed(
-    () => resolveTtsVolume(store.ttsVolume) === DEFAULT_TTS_VOLUME && store.customDictionaryFontSize === DEFAULT_DICTIONARY_FONT_SIZE
-  );
+  const deviceIsDefault = computed(() => store.customDictionaryFontSize === DEFAULT_DICTIONARY_FONT_SIZE);
   const resetDevice = () => {
-    store.ttsVolume = DEFAULT_TTS_VOLUME;
     store.customDictionaryFontSize = DEFAULT_DICTIONARY_FONT_SIZE;
   };
 
@@ -199,7 +192,7 @@
           <JapaneseTextPreview />
         </div>
         <div class="grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2">
-          <DisplaySettingRow label="Furigana on words" for="headwordFurigana" description="Word pages and vocabulary lists." keywords="reading ruby kana">
+          <SettingsRow label="Furigana on words" for="headwordFurigana" description="Word pages and vocabulary lists." keywords="reading ruby kana">
             <Select
               v-model="headwordFurigana"
               :options="HEADWORD_FURIGANA_OPTIONS"
@@ -208,8 +201,8 @@
               input-id="headwordFurigana"
               fluid
             />
-          </DisplaySettingRow>
-          <DisplaySettingRow
+          </SettingsRow>
+          <SettingsRow
             label="Furigana in example sentences"
             for="sentenceFurigana"
             description="Example sentences everywhere on the site."
@@ -223,9 +216,9 @@
               input-id="sentenceFurigana"
               fluid
             />
-          </DisplaySettingRow>
+          </SettingsRow>
 
-          <DisplaySettingRow label="Furigana size" keywords="reading ruby kana text font size bigger smaller">
+          <SettingsRow label="Furigana size" keywords="reading ruby kana text font size bigger smaller">
             <SelectButton
               v-model="furiganaSize"
               :options="TEXT_SIZE_OPTIONS"
@@ -235,8 +228,8 @@
               aria-label="Furigana size"
               fluid
             />
-          </DisplaySettingRow>
-          <DisplaySettingRow
+          </SettingsRow>
+          <SettingsRow
             label="Show hidden furigana on hover"
             for="furiganaOnHover"
             description="Readings hidden by the settings above appear while you hover the word."
@@ -244,8 +237,8 @@
             inline
           >
             <ToggleSwitch v-model="furiganaOnHover" input-id="furiganaOnHover" />
-          </DisplaySettingRow>
-          <DisplaySettingRow label="Headword size" keywords="headword text font size bigger smaller">
+          </SettingsRow>
+          <SettingsRow label="Headword size" keywords="headword text font size bigger smaller">
             <SelectButton
               v-model="headwordSize"
               :options="TEXT_SIZE_OPTIONS"
@@ -255,8 +248,8 @@
               aria-label="Word size"
               fluid
             />
-          </DisplaySettingRow>
-          <DisplaySettingRow label="Example sentence size" keywords="text font size bigger smaller">
+          </SettingsRow>
+          <SettingsRow label="Example sentence size" keywords="text font size bigger smaller">
             <SelectButton
               v-model="sentenceSize"
               :options="TEXT_SIZE_OPTIONS"
@@ -266,8 +259,8 @@
               aria-label="Example sentence size"
               fluid
             />
-          </DisplaySettingRow>
-          <DisplaySettingRow
+          </SettingsRow>
+          <SettingsRow
             label="Pitch accent"
             description="Word pages and SRS cards. Numbers also show next to words in vocabulary lists."
             keywords="pitch accent graph diagram number both"
@@ -281,8 +274,8 @@
               aria-label="Pitch accent"
               fluid
             />
-          </DisplaySettingRow>
-          <DisplaySettingRow
+          </SettingsRow>
+          <SettingsRow
             label="Colour readings by pitch"
             for="pitchAccentColours"
             description="Colours the furigana, or the whole word when it’s written in kana."
@@ -299,15 +292,15 @@
                 </li>
               </ul>
             </template>
-          </DisplaySettingRow>
-          <DisplaySettingRow
+          </SettingsRow>
+          <SettingsRow
             class="sm:col-span-2"
             label="Japanese font"
             description="Screen fonts draw some kanji differently from how they are written by hand. Textbook uses the shapes taught in Japanese schools."
             keywords="font typeface mincho serif rounded textbook kyokasho gothic installed system custom"
           >
             <JapaneseFontPicker />
-          </DisplaySettingRow>
+          </SettingsRow>
         </div>
       </div>
     </DisplaySection>
@@ -321,7 +314,7 @@
       @reset="profiles.resetSection('wordColours')"
     >
       <div class="max-w-md">
-        <DisplaySettingRow
+        <SettingsRow
           label="Colour words everywhere"
           for="colourWordsByState"
           :description="
@@ -331,7 +324,7 @@
           inline
         >
           <ToggleSwitch v-model="colourWordsByState" input-id="colourWordsByState" :disabled="!auth.isAuthenticated" />
-        </DisplaySettingRow>
+        </SettingsRow>
       </div>
       <ul class="mt-4 grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2 lg:grid-cols-3" @mouseleave="highlightedColour = null">
         <li
@@ -376,15 +369,15 @@
       @reset="profiles.resetSection('appearance')"
     >
       <div class="grid grid-cols-1 gap-x-6 gap-y-5 md:grid-cols-2">
-        <DisplaySettingRow label="Theme" description="Auto follows your system theme" keywords="dark mode light mode night">
+        <SettingsRow label="Theme" description="Auto follows your system theme" keywords="dark mode light mode night">
           <SelectButton v-model="themeMode" :options="THEME_OPTIONS" option-value="value" :allow-empty="false" aria-label="Theme" fluid>
             <template #option="{ option }">
               <Icon :name="option.icon" size="1.1em" aria-hidden="true" />
               <span>{{ option.label }}</span>
             </template>
           </SelectButton>
-        </DisplaySettingRow>
-        <DisplaySettingRow label="Title language" description="Default title language when available." keywords="name romaji english japanese">
+        </SettingsRow>
+        <SettingsRow label="Title language" description="Default title language when available." keywords="name romaji english japanese">
           <SelectButton
             v-model="titleLanguage"
             :options="TITLE_LANGUAGE_OPTIONS"
@@ -399,16 +392,16 @@
               <li v-for="(title, i) in titleExamples" :key="i" class="truncate font-medium text-surface-900 dark:text-surface-0" :lang="titleLanguage === 0 ? 'ja' : undefined">{{ title }}</li>
             </ul>
           </template>
-        </DisplaySettingRow>
-        <DisplaySettingRow label="Media lists open as" description="Also easily accessible from the media list." keywords="cards compact table grid view layout">
+        </SettingsRow>
+        <SettingsRow label="Media lists open as" description="Also easily accessible from the media list." keywords="cards compact table grid view layout">
           <SelectButton v-model="displayStyle" :options="LIST_VIEW_OPTIONS" option-value="value" :allow-empty="false" aria-label="Media lists open as" fluid>
             <template #option="{ option }">
               <Icon :name="option.icon" size="1.1em" aria-hidden="true" />
               <span>{{ option.label }}</span>
             </template>
           </SelectButton>
-        </DisplaySettingRow>
-        <DisplaySettingRow
+        </SettingsRow>
+        <SettingsRow
           label="Animations"
           description="“Always reduce” stops animations even when your device doesn’t ask for it."
           keywords="motion reduce transitions accessibility"
@@ -422,7 +415,7 @@
             aria-label="Animations"
             fluid
           />
-        </DisplaySettingRow>
+        </SettingsRow>
       </div>
     </DisplaySection>
 
@@ -434,7 +427,7 @@
       @reset="profiles.resetSection('mediaPages')"
     >
       <div class="grid grid-cols-1 gap-x-6 gap-y-5 md:grid-cols-3">
-        <DisplaySettingRow label="Difficulty style" for="difficultyDisplayStyle" keywords="difficulty name value label">
+        <SettingsRow label="Difficulty style" for="difficultyDisplayStyle" keywords="difficulty name value label">
           <Select
             v-model="difficultyDisplayStyle"
             :options="DIFFICULTY_DISPLAY_STYLE_OPTIONS"
@@ -443,8 +436,8 @@
             input-id="difficultyDisplayStyle"
             fluid
           />
-        </DisplaySettingRow>
-        <DisplaySettingRow label="Difficulty value" keywords="difficulty percentage percent number scale">
+        </SettingsRow>
+        <SettingsRow label="Difficulty value" keywords="difficulty percentage percent number scale">
           <SelectButton
             v-model="difficultyValueDisplayStyle"
             :options="DIFFICULTY_VALUE_DISPLAY_STYLE_OPTIONS"
@@ -454,15 +447,15 @@
             aria-label="Difficulty value"
             fluid
           />
-        </DisplaySettingRow>
-        <DisplaySettingRow
+        </SettingsRow>
+        <SettingsRow
           label="Difficulty colours"
           for="difficultyPalette"
           description="Different colour themes to adapt to colour blindness."
           keywords="difficulty colour color blind colorblind deuteranopia protanopia tritanopia palette accessibility"
         >
           <Select v-model="difficultyPalette" :options="DIFFICULTY_PALETTE_OPTIONS" option-label="label" option-value="value" input-id="difficultyPalette" fluid />
-        </DisplaySettingRow>
+        </SettingsRow>
         <ul
           class="flex flex-wrap gap-x-5 gap-y-1 rounded border border-dashed border-surface-300 px-3 py-2 dark:border-surface-600 md:col-span-3"
           aria-label="Example difficulties"
@@ -471,7 +464,7 @@
             <DifficultyDisplay :difficulty="value" :difficulty-raw="value" />
           </li>
         </ul>
-        <DisplaySettingRow
+        <SettingsRow
           label="Reading speed"
           for="readingSpeed"
           description="Characters per hour, for reading time estimates."
@@ -499,7 +492,7 @@
               <span v-if="readingSpeedByDifficulty" class="rounded bg-primary-100 px-1.5 text-xs text-primary-700 dark:bg-primary-900/40 dark:text-primary-300">On</span>
             </button>
           </template>
-        </DisplaySettingRow>
+        </SettingsRow>
         <div
           v-if="bandSpeedsOpen"
           id="readingSpeedsByDifficulty"
@@ -550,13 +543,13 @@
 
     <DisplaySection
       icon="pi pi-book"
-      title="Vocabulary and audio"
+      title="Vocabulary"
       :resettable="!profiles.isSectionDefault('vocabulary')"
       @reset="profiles.resetSection('vocabulary')"
     >
       <div class="grid grid-cols-1 gap-x-8 gap-y-5 md:grid-cols-2 lg:grid-cols-3">
         <div class="row-span-2 grid content-start gap-5 self-start">
-          <DisplaySettingRow
+          <SettingsRow
             label="Hide definitions in lists"
             for="hideVocabularyDefinitions"
             description="Test yourself on vocabulary lists."
@@ -564,8 +557,8 @@
             inline
           >
             <ToggleSwitch v-model="hideVocabularyDefinitions" input-id="hideVocabularyDefinitions" />
-          </DisplaySettingRow>
-          <DisplaySettingRow
+          </SettingsRow>
+          <SettingsRow
             v-if="auth.isAuthenticated"
             label="Master in 1 click"
             for="quickMasterVocabulary"
@@ -574,8 +567,8 @@
             inline
           >
             <ToggleSwitch v-model="quickMasterVocabulary" input-id="quickMasterVocabulary" />
-          </DisplaySettingRow>
-          <DisplaySettingRow
+          </SettingsRow>
+          <SettingsRow
             label="Unblur NSFW sentences"
             for="displayAllNsfw"
             description="Show sentences with possible adult content without a blur."
@@ -583,9 +576,9 @@
             inline
           >
             <ToggleSwitch v-model="displayAllNsfw" input-id="displayAllNsfw" />
-          </DisplaySettingRow>
+          </SettingsRow>
         </div>
-        <DisplaySettingRow
+        <SettingsRow
           label="Kanji level badge"
           for="kanjiScale"
           description="Shown next to each kanji in a kanji breakdown."
@@ -607,21 +600,7 @@
               </li>
             </ul>
           </template>
-        </DisplaySettingRow>
-        <DisplaySettingRow label="Text-to-speech voice" for="ttsVoice" description="Used for headwords and example sentences." keywords="tts audio speech voice">
-          <div class="flex items-center gap-2">
-            <Select v-model="ttsVoice" :options="TTS_VOICE_OPTIONS" option-label="label" option-value="value" input-id="ttsVoice" class="min-w-0 flex-1" />
-            <Button
-              v-if="ttsVoice !== 'system'"
-              :icon="isTtsLoading ? 'pi pi-spin pi-spinner' : 'pi pi-volume-up'"
-              severity="secondary"
-              outlined
-              :class="{ '!text-primary-500': isSpeaking }"
-              aria-label="Preview the voice"
-              @click="speakWord(1002340, 3)"
-            />
-          </div>
-        </DisplaySettingRow>
+        </SettingsRow>
       </div>
     </DisplaySection>
 
@@ -633,10 +612,7 @@
       @reset="resetDevice"
     >
       <div class="grid grid-cols-1 gap-x-8 gap-y-5 md:grid-cols-2">
-        <DisplaySettingRow label="Text-to-speech volume" keywords="tts audio sound loud quiet">
-          <TtsVolumeControl unlabelled />
-        </DisplaySettingRow>
-        <DisplaySettingRow label="Dictionary font size" description="Definitions from your imported Yomitan dictionaries." keywords="yomitan text size">
+        <SettingsRow label="Dictionary font size" description="Definitions from your imported Yomitan dictionaries." keywords="yomitan text size">
           <div class="flex items-center gap-3">
             <DictionaryFontSizeControl />
             <span class="text-sm tabular-nums text-surface-600 dark:text-surface-400">{{ store.customDictionaryFontSize }}px</span>
@@ -646,7 +622,7 @@
               <span lang="ja">たべる【食べる】</span> to eat; to live on (e.g. a salary)
             </p>
           </template>
-        </DisplaySettingRow>
+        </SettingsRow>
       </div>
     </DisplaySection>
   </div>

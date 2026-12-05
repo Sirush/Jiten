@@ -146,7 +146,7 @@ public class SiteStatsBuilder(IDbContextFactory<JitenDbContext> jitenFactory, ID
         await using var userContext = await userFactory.CreateDbContextAsync(ct);
         await using var jitenContext = await jitenFactory.CreateDbContextAsync(ct);
 
-        var fromCards = await userContext.FsrsCards.AsNoTracking()
+        var fromCards = await userContext.WordCards.AsNoTracking()
                                          .Where(c => KnownCardStates.Contains(c.State))
                                          .GroupBy(c => c.UserId)
                                          .Select(g => new { UserId = g.Key, Count = g.Count() })
@@ -175,9 +175,9 @@ public class SiteStatsBuilder(IDbContextFactory<JitenDbContext> jitenFactory, ID
             var setUsers = masteredSets.Select(s => s.UserId).Distinct().ToList();
 
             var carded = new HashSet<(string, int, int)>();
-            var cards = userContext.FsrsCards.AsNoTracking()
-                                   .Where(c => setUsers.Contains(c.UserId) && memberWordIds.Contains(c.WordId))
-                                   .Select(c => new { c.UserId, c.WordId, c.ReadingIndex })
+            var cards = userContext.WordCards.AsNoTracking()
+                                   .Where(c => setUsers.Contains(c.UserId) && memberWordIds.Contains(c.WordId!.Value))
+                                   .Select(c => new { c.UserId, WordId = c.WordId!.Value, c.ReadingIndex })
                                    .AsAsyncEnumerable();
             await foreach (var c in cards.WithCancellation(ct))
                 carded.Add((c.UserId, c.WordId, c.ReadingIndex));
@@ -263,9 +263,9 @@ public class SiteStatsBuilder(IDbContextFactory<JitenDbContext> jitenFactory, ID
             map.TryGetValue(user, out var arr) ? arr : map[user] = new int[FrequencyBands.Length];
 
         var cardedSetForms = new HashSet<(string, int, int)>();
-        var cards = userContext.FsrsCards.AsNoTracking()
-                               .Where(c => activeList.Contains(c.UserId) && bandWordIds.Contains(c.WordId))
-                               .Select(c => new { c.UserId, c.WordId, c.ReadingIndex, c.State })
+        var cards = userContext.WordCards.AsNoTracking()
+                               .Where(c => activeList.Contains(c.UserId) && bandWordIds.Contains(c.WordId!.Value))
+                               .Select(c => new { c.UserId, WordId = c.WordId!.Value, c.ReadingIndex, c.State })
                                .AsAsyncEnumerable();
         await foreach (var c in cards.WithCancellation(ct))
         {
@@ -491,9 +491,9 @@ public class SiteStatsBuilder(IDbContextFactory<JitenDbContext> jitenFactory, ID
 
         var since = utcNow.AddDays(-LogWindowDays);
         var reviews = from l in userContext.FsrsReviewLogs
-                      join c in userContext.FsrsCards on l.CardId equals c.CardId
+                      join c in userContext.WordCards on l.CardId equals c.CardId
                       where l.ReviewDateTime >= since && l.State == FsrsState.Review
-                      select new { l.CardId, c.UserId, c.WordId, c.ReadingIndex, l.ReviewDateTime, l.Rating };
+                      select new { l.CardId, c.UserId, WordId = c.WordId!.Value, c.ReadingIndex, l.ReviewDateTime, l.Rating };
 
         var eligible = await (from r in reviews
                               group r.UserId by new { r.WordId, r.ReadingIndex }

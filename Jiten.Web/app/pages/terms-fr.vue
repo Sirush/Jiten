@@ -13,6 +13,9 @@
       <NuxtLink to="/mentions-legales">Mentions légales</NuxtLink>.
     </p>
     <p class="mb-1 text-center text-gray-600 dark:text-gray-400"><b>Version :</b> {{ doc.version }} — <b>Entrée en vigueur :</b> {{ doc.effectiveDateFr }}</p>
+    <p class="mb-1 text-center text-gray-600 dark:text-gray-400"><b>Dernière mise à jour :</b> {{ doc.lastUpdatedFr }}, précision de l'article 6.1 et des conditions applicables à l'audio
+      généré (articles 5, 6.4 à 6.7 et 8.5)
+    </p>
     <p class="mb-8 text-center italic text-gray-500 dark:text-gray-400">
       <NuxtLink to="/terms">English version available here</NuxtLink>. Pour les consommateurs résidant en France, la version française prévaut.
     </p>
@@ -40,6 +43,10 @@
         <li>
           <b>Données Dérivées</b> : les résultats statistiques et analytiques produits à partir du Matériel Source, notamment les décomptes de mots et de
           caractères, les données de fréquence, les estimations de difficulté, les listes de vocabulaire et les decks d'étude générés.
+        </li>
+        <li>
+          <b>Audio Généré</b> : la parole synthétisée par le Service pour lire à voix haute des mots et des phrases, dans une voix fournie par Jitensoft ou
+          dans une voix créée par un Utilisateur.
         </li>
         <li><b>Contenu Utilisateur</b> : tout élément qu'un Utilisateur soumet, téléverse ou crée au sein du Service.</li>
       </ul>
@@ -131,8 +138,12 @@
           substantielle consiste à retransmettre les réponses de Jiten à des tiers ;
         </li>
         <li>e) créer des Comptes par des moyens automatisés, ni partager, vendre ou céder un Compte ou une clé d'API ;</li>
-        <li>f) mettre en ligne un Contenu Utilisateur illicite, portant atteinte aux droits de tiers, ou que vous n'avez pas le droit de mettre en ligne ;</li>
-        <li>g) utiliser le Service pour harceler autrui ou diffuser des logiciels malveillants.</li>
+        <li>
+          f) mettre en ligne un Contenu Utilisateur illicite, portant atteinte aux droits de tiers, ou que vous n'avez pas le droit de mettre en ligne, y
+          compris l'enregistrement de la voix d'un tiers sans son autorisation ;
+        </li>
+        <li>g) utiliser le Service pour harceler autrui ou diffuser des logiciels malveillants ;</li>
+        <li>h) collecter massivement de l'Audio Généré, par des moyens automatisés ou non, au-delà de ce que requiert votre propre étude.</li>
       </ul>
       <p>Nous pouvons suspendre ou résilier l'accès en cas de manquement au présent article, dans les conditions prévues à l'article 11.</p>
     </section>
@@ -142,7 +153,8 @@
       <p>
         <b>6.1</b> Les Données Dérivées publiées par Jiten, notamment les decks d'étude, listes de vocabulaire et listes de fréquence, sont mises à disposition
         sous licence <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.fr" target="_blank" rel="noopener">CC BY-SA 4.0</a>. Dans les limites de cette
-        licence, <b>l'usage commercial est autorisé</b>, sous réserve d'attribution et de partage dans les mêmes conditions. Rien dans les présentes CGU ne
+        licence, <b>l'usage commercial est autorisé</b>, sous réserve d'attribution et de partage dans les mêmes conditions. La licence ne s'étend pas aux phrases d'exemple ni aux autres
+        expressions de tiers figurant dans ces données, qui relèvent de l'article 7. Rien dans les présentes CGU ne
         restreint ce que vous pouvez faire de données obtenues licitement au titre de cette licence.
       </p>
       <p>
@@ -154,6 +166,26 @@
         <b>6.3</b> L'interface, le code source, les signes distinctifs, les contenus éditoriaux originaux ainsi que la structure et le choix des éléments du
         Corpus demeurent la propriété de Jitensoft ou de ses concédants. Les composants open source sont régis par leurs licences respectives, publiées dans le
         dépôt du projet.
+      </p>
+      <p>
+        <b>6.4</b> L'Audio Généré ne constitue pas des Données Dérivées et n'est pas couvert par la licence prévue à l'article 6.1. Jitensoft vous concède
+        une licence personnelle, non exclusive et incessible vous permettant d'écouter l'Audio Généré au sein du Service et d'en conserver des copies pour
+        votre propre étude, y compris dans vos propres cartes d'étude.
+      </p>
+      <p>
+        <b>6.5</b> Vous ne pouvez pas vendre, concéder en sous-licence, publier ni redistribuer l'Audio Généré, qu'il s'agisse de clips isolés ou d'une
+        collection, ni le proposer en téléchargement à des tiers. Vous ne pouvez pas fournir l'Audio Généré aux utilisateurs d'un autre site, d'une autre
+        application ou d'un autre service, que ce soit en en stockant des copies, en créant des liens vers l'audio hébergé par Jiten ou en l'intégrant, ou
+        en relayant des requêtes par un proxy ou par l'API. Vous ne pouvez pas l'utiliser pour entraîner, ajuster ou évaluer un modèle de parole ou de
+        voix, ni pour imiter une voix. Vous ne pouvez pas retirer ni altérer la marque inaudible qu'il contient.
+      </p>
+      <p>
+        <b>6.6</b> Une extension de navigateur, un module complémentaire Anki ou un outil similaire peut récupérer de l'Audio Généré pour la personne qui
+        l'utilise, au moyen du Compte ou de la clé d'API de cette personne et pour sa propre étude. Il s'agit d'un usage personnel au sens de l'article
+        6.4, qui ne constitue pas un manquement à l'article 6.5.
+      </p>
+      <p>
+        <b>6.7</b> L'Audio Généré est produit par un système automatisé. Il ne s'agit pas de l'enregistrement d'une personne lisant le texte.
       </p>
     </section>
 
@@ -232,13 +264,17 @@
         rétrocompatibles lorsque cela est possible.
       </p>
       <p><b>8.4</b> L'attribution est requise lors de la publication de données obtenues via l'API, dans les conditions de la licence CC BY-SA 4.0.</p>
+      <p>
+        <b>8.5</b> L'API ne peut pas être utilisée pour fournir de l'Audio Généré à des tiers. Un outil peut utiliser l'API pour récupérer de l'Audio Généré
+        pour son propre utilisateur, au moyen de la clé d'API de celui-ci, dans les conditions de l'article 6.6.
+      </p>
     </section>
 
     <section class="mb-10">
       <h2 class="section-title">9. Contenu Utilisateur</h2>
       <p>
         <b>9.1</b> Vous restez propriétaire de votre Contenu Utilisateur, notamment des définitions personnalisées, phrases personnalisées, images et fichiers
-        audio associés aux cartes, notations, notes et demandes de médias.
+        audio associés aux cartes, enregistrements vocaux, notations, notes et demandes de médias.
       </p>
       <p>
         <b>9.2</b> Vous concédez à Jitensoft une licence non exclusive, mondiale et gratuite d'héberger, stocker, reproduire, adapter à des fins techniques et
@@ -248,7 +284,8 @@
       </p>
       <p>
         <b>9.3</b> Vous garantissez détenir les droits nécessaires sur le Contenu Utilisateur que vous mettez en ligne, et notamment le droit de téléverser
-        toute image ou fichier audio associé à une carte d'étude. Vous en êtes seul responsable.
+        toute image ou fichier audio associé à une carte d'étude, et que toute voix que vous enregistrez ou téléversez pour créer votre propre voix est la
+        vôtre ou est utilisée avec l'autorisation de la personne concernée. Vous en êtes seul responsable.
       </p>
       <p><b>9.4</b> Nous pouvons retirer tout Contenu Utilisateur contrevenant aux présentes CGU, dans les conditions de l'article 7.8.</p>
       <p>
@@ -329,7 +366,8 @@
 
     <section class="mb-10">
       <h2 class="section-title">13. Modification des CGU</h2>
-      <p><b>13.1</b> Nous pouvons modifier les présentes CGU. La version et la date figurant en tête du présent document identifient la version en vigueur.</p>
+      <p><b>13.1</b> Nous pouvons modifier les présentes CGU. La version et la date figurant en tête du présent document identifient la version en vigueur. La
+        date de mise à jour, lorsqu'elle figure, indique les précisions non substantielles apportées en application de l'article 13.4.</p>
       <p>
         <b>13.2</b> Pour les modifications affectant substantiellement vos droits ou obligations, nous vous en informerons par courriel ou par un avis visible
         dans le produit au moins trente (30) jours avant leur entrée en vigueur, sauf délai plus court imposé par la loi ou justifié par un risque de sécurité

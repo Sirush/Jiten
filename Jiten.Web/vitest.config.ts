@@ -10,5 +10,6 @@ export default defineConfig({
   test: {
     include: ['test/**/*.spec.ts'],
     environment: 'node',
+    server: { deps: { inline: ['@jitsi/rnnoise-wasm'] } },
   },
 });

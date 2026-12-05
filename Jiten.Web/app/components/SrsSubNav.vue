@@ -51,7 +51,7 @@
       size="small"
       class="sm:!hidden flex-shrink-0 mb-1.5"
       aria-label="Study"
-      @click="startStudy"
+      @click="startStudy()"
     />
     <!-- Desktop: full label -->
     <Button
@@ -60,7 +60,7 @@
       :severity="totalDue > 0 ? 'success' : 'secondary'"
       size="small"
       class="!hidden sm:!inline-flex flex-shrink-0 mb-1.5"
-      @click="startStudy"
+      @click="startStudy()"
     />
   </div>
 </template>

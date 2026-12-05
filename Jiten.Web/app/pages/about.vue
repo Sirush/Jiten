@@ -55,7 +55,12 @@
           <a href="https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project" target="_blank" rel="noopener">JMdict</a>, JMnedict and KANJIDIC,
           property of the Electronic Dictionary Research and Development Group and used under its licence. Kanji stroke order and components come from
           <a href="https://kanjivg.tagaini.net" target="_blank" rel="noopener">KanjiVG</a> by Ulrich Apel, under
-          <a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a>. The textbook font option falls back to
+          <a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a>. The Kanken, WaniKani, RTK and KLC kanji
+          groups come from <a href="https://github.com/Kuuuube/kanjigrid" target="_blank" rel="noopener">Kanji Grid</a> by Kuuube, under
+          <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener">AGPL-3.0</a>, and the JLPT kanji levels from Jonathan Waller's
+          <a href="https://www.tanos.co.uk/jlpt/" target="_blank" rel="noopener">JLPT Resources</a>, under CC BY. Those JLPT levels are unofficial, since the
+          test publishes no kanji list. The TMW kanji ranks come from the
+          <a href="https://learnjapanese.moe" target="_blank" rel="noopener">TheMoeWay</a> Discord server. The textbook font option falls back to
           <a href="https://fonts.google.com/specimen/Klee+One" target="_blank" rel="noopener">Klee One</a> by Fontworks, under the
           <a href="https://openfontlicense.org" target="_blank" rel="noopener">SIL Open Font License 1.1</a>. The media metadata (covers, titles, descriptions,
           release dates, ...) comes from sources such as AniList, VNDB, TMDB, IGDB and Google Books. They are fully listed in the

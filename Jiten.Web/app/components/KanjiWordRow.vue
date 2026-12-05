@@ -3,6 +3,8 @@
 
   defineProps<{
     word: WordSummary;
+    compact?: boolean;
+    newTab?: boolean;
   }>();
 
   const convertToRuby = useConvertToRuby();
@@ -11,16 +13,33 @@
 <template>
   <NuxtLink
     :to="`/vocabulary/${word.wordId}/${word.readingIndex}`"
-    class="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(8rem,auto)_1fr_auto] items-baseline gap-x-4 gap-y-0.5 p-2 rounded-lg hover:bg-surface-100 dark:hover:bg-surface-800 transition-colors"
+    :target="newTab ? '_blank' : undefined"
+    class="rounded-lg hover:bg-surface-100 dark:hover:bg-surface-800 transition-colors"
+    :class="
+      compact
+        ? 'flex min-w-0 items-baseline gap-3 px-2 py-1'
+        : 'grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(8rem,auto)_1fr_auto] items-baseline gap-x-4 gap-y-0.5 p-2'
+    "
   >
-    <span class="text-xl font-medium" lang="ja" v-html="convertToRuby(word.readingFurigana)" />
-    <span
-      v-if="word.mainDefinition"
-      class="order-last sm:order-none col-span-2 sm:col-span-1 text-surface-600 dark:text-surface-400 text-sm max-sm:line-clamp-2 sm:truncate"
-    >
-      {{ word.mainDefinition }}
-    </span>
-    <span v-else class="hidden sm:block" />
-    <Tag v-if="word.frequencyRank" severity="secondary" class="text-xs shrink-0">#{{ word.frequencyRank }}</Tag>
+    <template v-if="compact">
+      <span
+        class="shrink-0 text-lg font-medium"
+        :class="word.isGrammatical ? 'text-surface-500 dark:text-surface-400' : undefined"
+        lang="ja"
+        v-html="convertToRuby(word.readingFurigana || word.reading)"
+      />
+      <span v-if="word.mainDefinition" class="min-w-0 truncate text-sm text-surface-600 dark:text-surface-400">{{ word.mainDefinition }}</span>
+    </template>
+    <template v-else>
+      <span class="text-xl font-medium" lang="ja" v-html="convertToRuby(word.readingFurigana)" />
+      <span
+        v-if="word.mainDefinition"
+        class="order-last sm:order-none col-span-2 sm:col-span-1 text-surface-600 dark:text-surface-400 text-sm max-sm:line-clamp-2 sm:truncate"
+      >
+        {{ word.mainDefinition }}
+      </span>
+      <span v-else class="hidden sm:block" />
+      <Tag v-if="word.frequencyRank" severity="secondary" class="text-xs shrink-0">#{{ word.frequencyRank }}</Tag>
+    </template>
   </NuxtLink>
 </template>

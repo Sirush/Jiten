@@ -215,4 +215,31 @@ public class MetadataEditTrustTests(JitenWebApplicationFactory factory)
         var asUser = await OkAsync(SendAsync(HttpMethod.Get, "/api/metadata-edits/pending", Users.PlusFan));
         asUser["items"]![0]!["checks"].Should().BeNull();
     }
+
+    [Fact]
+    public async Task A_partly_approved_edit_counts_as_rejected_unless_the_doubt_named_only_kept_fields()
+    {
+        var genres = new[] { (int)Genre.Comedy };
+        async Task<long> PendingAsync(object body) => EditId(await SubmitOkAsync(Users.Author, body));
+        var confirmed = await PendingAsync(new { englishTitle = "Kirakira", genres, sources = new[] { Source } });
+        var doubtedWhole = await PendingAsync(new { romajiTitle = "Kirakira", genres, sources = new[] { Source } });
+        var doubtedLeftOut = await PendingAsync(new { releaseDate = "2007-03-29", genres, sources = new[] { Source } });
+        var doubtedKept = await PendingAsync(new { aliases = new[] { "Kirakira" }, genres, sources = new[] { Source } });
+
+        Task CheckAsync(long id, object body) => OkAsync(SendAsync(HttpMethod.Put, $"/api/metadata-edits/{id}/check", Users.Checker, body));
+        await CheckAsync(confirmed, new { verdict = 1 });
+        await CheckAsync(doubtedWhole, new { verdict = 2, note = "Not this" });
+        await CheckAsync(doubtedLeftOut, new { verdict = 2, note = "Not a comedy", fields = new[] { (int)MetadataField.Genres } });
+        await CheckAsync(doubtedKept, new { verdict = 2, note = "Not an alias", fields = new[] { (int)MetadataField.Aliases } });
+
+        foreach (var id in new[] { confirmed, doubtedWhole, doubtedLeftOut, doubtedKept })
+            await OkAsync(SendAsync(HttpMethod.Post, $"/api/metadata-edits/{id}/approve", Users.Editor,
+                                    new { excludeFields = new[] { (int)MetadataField.Genres }, excludeNote = "Not a comedy." }));
+
+        var record = await ContributorAsync(Users.Checker);
+        record["checksConfirmedApproved"]!.GetValue<int>().Should().Be(0);
+        record["checksConfirmedRejected"]!.GetValue<int>().Should().Be(1);
+        record["checksDoubtedApproved"]!.GetValue<int>().Should().Be(1);
+        record["checksDoubtedRejected"]!.GetValue<int>().Should().Be(2);
+    }
 }

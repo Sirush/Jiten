@@ -13,12 +13,13 @@
   <div class="flex flex-col gap-4 py-2">
     <div>
       <h1 class="text-2xl font-bold">Kanji grid</h1>
-      <p class="text-sm text-muted-color">Every kanji, most frequent first, coloured by how well you know the words that use it.</p>
+      <p class="text-sm text-muted-color">Your knowledge of kanji based on the words you know and their different readings.</p>
     </div>
     <Card>
       <template #content>
         <KanjiGrid v-if="handle" :username="handle" />
       </template>
     </Card>
+    <KanjiScaleCredit />
   </div>
 </template>

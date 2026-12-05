@@ -9,7 +9,7 @@ export interface StudyTimerCallbacks {
   // e.g. suppressed on write-in cards).
   active: Ref<boolean> | ComputedRef<boolean>;
   // When true, the countdown freezes (e.g. while the in-study settings dialog is open).
-  suspended?: Ref<boolean>;
+  suspended?: Ref<boolean> | ComputedRef<boolean>;
   // Reveal the current card (flip to the answer).
   onReveal: () => void;
   // Grade the current card.
