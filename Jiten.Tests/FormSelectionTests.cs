@@ -2381,6 +2381,25 @@ public class FormSelectionTests
         formText.Should().Be(name, $"ReadingIndex {match!.ReadingIndex} of word {match.WordId} should be the '{name}' form");
     }
 
+    [Theory]
+    [InlineData(new[] { "寄河景", "寄河", "景" }, new[] { "寄河", "景" })]
+    [InlineData(new[] { "寄河景" }, new string[0])]
+    [InlineData(new[] { "寄河景", "寄河" }, new string[0])]
+    public async Task UnknownFullNameCountsAsItsListedParts(string[] surfaces, string[] expectedNames)
+    {
+        var contextFactory = GetContextFactory();
+        var entries = surfaces.Select(s => new DeckDictionaryEntry { Surface = s, EntryType = DeckDictionaryEntryType.Name }).ToList();
+        var deck = await Jiten.Parser.Parser.ParseTextToDeck(contextFactory, "寄河景がそう言った瞬間から、僕の余生が始まる。",
+                                                             predictDifficulty: false, dictionaryEntries: entries);
+
+        deck.DeckWords.Where(w => w.OriginalText is "寄河景" or "寄河" or "景")
+            .Select(w => w.OriginalText)
+            .Should().BeEquivalentTo(expectedNames);
+        deck.DeckWords.Where(w => w.OriginalText is "寄河" or "景")
+            .SelectMany(w => w.PartsOfSpeech)
+            .Should().NotContain(p => p != PartOfSpeech.Name && p != PartOfSpeech.Unknown);
+    }
+
     [Fact]
     public async Task DiscoveredNameIsCutTheSameWayInALaterPartialParse()
     {

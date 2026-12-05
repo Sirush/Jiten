@@ -12,6 +12,11 @@ describe('notification groups', () => {
 
   it('offers every group except From Jiten as a mute toggle', () => {
     const groups = Object.keys(MUTABLE_NOTIFICATION_GROUPS).map(Number);
-    expect(groups).toEqual([NotificationGroup.MediaRequests, NotificationGroup.MetadataEdits, NotificationGroup.CommunityLists]);
+    expect(groups).toEqual([
+      NotificationGroup.MediaRequests,
+      NotificationGroup.MetadataEdits,
+      NotificationGroup.CommunityLists,
+      NotificationGroup.Transcriptions,
+    ]);
   });
 });

@@ -4,10 +4,12 @@
   const srsStore = useSrsStore();
   const { loaded, totalDue, goalReviewsDone, goalReviewsTarget, goalNewDone, goalNewTarget, nextReviewText, hasStudyDecks, startStudy } = useStudySummary();
 
+  const { hasKanji } = useSrsCardType();
+
   const ready = ref(false);
 
   onMounted(async () => {
-    if (!srsStore.reviewForecast30d) srsStore.fetchReviewForecast30d();
+    if (!srsStore.reviewForecast30d) srsStore.fetchReviewForecast30d(hasKanji.value);
     await srsStore.refreshStudySummary();
     ready.value = true;
   });
@@ -75,7 +77,7 @@
           :severity="totalDue > 0 ? 'success' : 'secondary'"
           size="large"
           class="justify-center"
-          @click="startStudy"
+          @click="startStudy()"
         />
       </div>
     </div>

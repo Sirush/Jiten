@@ -214,9 +214,9 @@ public class DeckWordResolver(JitenDbContext context, UserDbContext userContext,
         return (int)Math.Min(total, int.MaxValue);
     }
 
-    public static void ShuffleInPlace<T>(List<T> items)
+    public static void ShuffleInPlace<T>(List<T> items, Random? random = null)
     {
-        var rng = Random.Shared;
+        var rng = random ?? Random.Shared;
         for (var i = items.Count - 1; i > 0; i--)
         {
             var j = rng.Next(i + 1);
@@ -682,14 +682,18 @@ public class DeckWordResolver(JitenDbContext context, UserDbContext userContext,
         return FilterExcludedWords(words, await BuildExcludedWordKeys(excludeMatureMasteredBlacklisted, excludeAllTrackedWords));
     }
 
-    public async Task<HashSet<long>> GetGlobalDynamicWordKeys(int? minFreq, int? maxFreq, string? posFilter,
+    public async Task<HashSet<long>> GetGlobalDynamicWordKeys(int? minFreq, int? maxFreq, string? posFilter, bool excludeKana = false,
         FrequencyScope scope = default)
     {
         if (scope.FrequencyListId.HasValue)
             return FrequencyListBlobPacker.ToKeySet(
-                await ResolveListWords(scope.FrequencyListId.Value, minFreq, maxFreq, posFilter, false));
+                await ResolveListWords(scope.FrequencyListId.Value, minFreq, maxFreq, posFilter, excludeKana));
 
         var query = BuildGlobalFrequencyQuery(minFreq, maxFreq, posFilter, scope.MediaType);
+
+        if (excludeKana)
+            query = query.Where(wff => context.WordForms
+                .Any(wf => wf.WordId == wff.WordId && wf.ReadingIndex == wff.ReadingIndex && wf.FormType != JmDictFormType.KanaForm));
 
         var keys = await query
             .Select(wff => ((long)wff.WordId << 8) | (byte)wff.ReadingIndex)
@@ -1036,7 +1040,7 @@ public class DeckWordResolver(JitenDbContext context, UserDbContext userContext,
         var userId = currentUserService.UserId!;
         var excluded = new HashSet<long>();
 
-        IQueryable<FsrsCard> cardQuery = userContext.FsrsCards.AsNoTracking()
+        IQueryable<FsrsCard> cardQuery = userContext.WordCards.AsNoTracking()
             .Where(c => c.UserId == userId);
 
         if (excludeMatureMasteredBlacklisted && !excludeAllTrackedWords)
@@ -1048,7 +1052,7 @@ public class DeckWordResolver(JitenDbContext context, UserDbContext userContext,
         }
 
         var cards = await cardQuery
-            .Select(c => new { c.WordId, c.ReadingIndex })
+            .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex })
             .ToListAsync();
 
         foreach (var c in cards)

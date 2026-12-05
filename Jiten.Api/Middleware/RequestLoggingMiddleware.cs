@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Claims;
+using Jiten.Api.Telemetry;
 
 namespace Jiten.Api.Middleware;
 
@@ -30,7 +31,7 @@ public class RequestLoggingMiddleware
         var routeValues = ExtractRouteValues(context);
         var queryParams = ExtractQueryParameters(context);
         var userId = GetUserId(context);
-        var clientIp = GetClientIp(context);
+        var clientIp = ClientIp.Resolve(context);
 
         _logger.LogInformation(
             "Request started: {Method} {Path} | RequestId: {RequestId} | UserId: {UserId} | ClientIp: {ClientIp} | RouteValues: {RouteValues} | Query: {QueryParams}",
@@ -126,27 +127,6 @@ public class RequestLoggingMiddleware
     private static string? GetUserId(HttpContext context)
     {
         return context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-    }
-
-    private static string GetClientIp(HttpContext context)
-    {
-        // Check for forwarded headers (Traefik/proxy)
-        var headers = new[] { "X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP" };
-
-        foreach (var header in headers)
-        {
-            var value = context.Request.Headers[header].FirstOrDefault();
-            if (!string.IsNullOrEmpty(value))
-            {
-                var ip = value.Split(',')[0].Trim();
-                if (!string.IsNullOrEmpty(ip) && ip != "unknown")
-                {
-                    return ip;
-                }
-            }
-        }
-
-        return context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
     }
 }
 

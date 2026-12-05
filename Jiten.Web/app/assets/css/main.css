@@ -263,6 +263,10 @@ a:not(.p-button) {
   @apply text-blue-300 hover:underline;
 }
 
+a:not(.p-button):is(.border, .border-2):hover {
+  text-decoration-line: none;
+}
+
 .fade-enter-active,
 .fade-leave-active {
   transition: opacity 0.1s ease;
@@ -759,4 +763,67 @@ html.dark-mode .prose .shiki span {
 
 .dark-mode .legal-doc th {
   background-color: #1f2937;
+}
+
+.kanji-strokes {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:root {
+  /* 32rem is the height of everything else on the study screen; a larger drawing area would reach under the bottom bar. */
+  --srs-draw-width: min(100%, clamp(11rem, 100dvh - 32rem, 24rem));
+}
+
+@keyframes answer-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-7px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(3px);
+  }
+}
+
+.answer-shake {
+  animation: answer-shake 0.45s ease;
+}
+
+/* Answer side of a study card; enter only, so the next card shows at once. */
+.srs-reveal-enter-active {
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+}
+
+.srs-reveal-enter-from {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .answer-shake {
+    animation: none;
+  }
+
+  .srs-reveal-enter-active {
+    transition: none;
+  }
+
+  .srs-reveal-enter-from {
+    opacity: 1;
+    transform: none;
+  }
 }

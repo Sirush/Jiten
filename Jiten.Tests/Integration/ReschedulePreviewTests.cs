@@ -271,7 +271,7 @@ public class ReschedulePreviewTests(JitenWebApplicationFactory factory)
     {
         using var scope = factory.Services.CreateScope();
         var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-        return await userDb.FsrsCards.AsNoTracking().Where(c => c.UserId == TestUsers.UserA).ToDictionaryAsync(c => c.WordId, c => c.Due);
+        return await userDb.WordCards.AsNoTracking().Where(c => c.UserId == TestUsers.UserA).ToDictionaryAsync(c => c.WordId!.Value, c => c.Due);
     }
 
     private async Task<double?> StoredRetention()

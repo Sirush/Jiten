@@ -6,7 +6,7 @@
   import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Tooltip as ChartTooltip, type ChartOptions, type ChartData } from 'chart.js';
   import { extractApiError } from '~/utils/toast';
   import { formatDateLong, formatDateOmitCurrentYear } from '~/utils/dateFormat';
-  import { fsrsHistoryDetails, fsrsProvenanceLine, fsrsSourceLabel } from '~/utils/fsrsProvenance';
+  import { fsrsHistoryDetails, fsrsLastCheckLine, fsrsProvenanceLine, fsrsSourceLabel } from '~/utils/fsrsProvenance';
   import type {
     FsrsParameterHistoryEntry,
     FsrsParametersResponse,
@@ -16,12 +16,25 @@
     OptimizePreviewResponse,
     ReschedulePreviewResponse,
   } from '~/types';
+  import { CardType } from '~/types';
+  import { CARD_TYPES } from '~/utils/cardTypes';
 
   ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, ChartTooltip);
 
   const { $api } = useNuxtApp();
   const toast = useToast();
   const confirm = useConfirm();
+  const props = defineProps<{
+    cardType: CardType;
+    switching?: boolean;
+  }>();
+
+  const showHistory = defineModel<boolean>('historyOpen', { default: false });
+
+  const isKanji = computed(() => props.cardType === CardType.Kanji);
+  const copy = computed(() => CARD_TYPES[props.cardType].copy);
+  const typeSwitching = ref(!!props.switching);
+  const requestOptions = () => ({ query: { ...CARD_TYPES[props.cardType].query } });
 
   // FSRS-6 and FSRS-7 parameter counts; the server decides which versions it accepts.
   const acceptedCounts = [21, 34];
@@ -37,30 +50,45 @@
   const hasUserEdited = ref(false);
   const optimiseError = ref<string | null>(null);
   const showBreakdown = ref(false);
-  const showAdvanced = ref(false);
   const reviewCount = ref(0);
   const minimumReviews = ref(50);
   const version = ref(6);
   const isSwitchingModel = ref(false);
-  const provenance = ref<Pick<FsrsParametersResponse, 'source' | 'fittedAtUtc' | 'fittedReviewCount' | 'autoOptimise' | 'undoHistoryId'>>({
+  const provenance = ref<
+    Pick<FsrsParametersResponse, 'source' | 'fittedAtUtc' | 'fittedReviewCount' | 'autoOptimise' | 'autoOptimiseCheckedAtUtc' | 'autoOptimiseOutcome' | 'undoHistoryId'>
+  >({
     source: 'default',
     fittedAtUtc: null,
     fittedReviewCount: 0,
     autoOptimise: true,
+    autoOptimiseCheckedAtUtc: null,
+    autoOptimiseOutcome: 'none',
     undoHistoryId: null,
   });
   const isTogglingAuto = ref(false);
   const isRestoring = ref(false);
-  const showHistory = ref(false);
   const history = ref<FsrsParameterHistoryEntry[] | null>(null);
   const historyFailed = ref(false);
 
   const provenanceLine = computed(() => fsrsProvenanceLine(provenance.value.source, provenance.value.fittedAtUtc, provenance.value.fittedReviewCount));
   const usesEditedParameters = computed(() => provenance.value.source === 'edited');
+  const lastCheckLine = computed(() =>
+    provenance.value.autoOptimise && !usesEditedParameters.value
+      ? fsrsLastCheckLine(provenance.value.autoOptimiseOutcome, provenance.value.autoOptimiseCheckedAtUtc)
+      : null,
+  );
   const historyRows = computed(() => (history.value ?? []).map((entry) => ({ entry, details: fsrsHistoryDetails(entry) })));
 
-  const applyProvenance = ({ source, fittedAtUtc, fittedReviewCount, autoOptimise, undoHistoryId }: FsrsParametersResponse) => {
-    provenance.value = { source, fittedAtUtc, fittedReviewCount, autoOptimise, undoHistoryId };
+  const applyProvenance = ({
+    source,
+    fittedAtUtc,
+    fittedReviewCount,
+    autoOptimise,
+    autoOptimiseCheckedAtUtc,
+    autoOptimiseOutcome,
+    undoHistoryId,
+  }: FsrsParametersResponse) => {
+    provenance.value = { source, fittedAtUtc, fittedReviewCount, autoOptimise, autoOptimiseCheckedAtUtc, autoOptimiseOutcome, undoHistoryId };
   };
 
   const applySettingsResponse = (result: FsrsParametersResponse) => {
@@ -197,12 +225,11 @@
 
     return null;
   });
-  const formError = computed(() => retentionError.value ?? validationError.value);
 
   const loadParameters = async (force = false) => {
     try {
       isLoading.value = true;
-      const result = await $api<FsrsParametersResponse>('srs/settings');
+      const result = await $api<FsrsParametersResponse>('srs/settings', requestOptions());
       if (force || !hasUserEdited.value || !parametersCsv.value.trim()) {
         parametersCsv.value = result.parameters;
         hasUserEdited.value = false;
@@ -226,17 +253,73 @@
     }
   };
 
-  onMounted(() => {
-    void loadParameters();
-    void loadHealth();
+  onMounted(async () => {
+    await Promise.all([loadParameters(), loadHealth(), showHistory.value ? loadHistory() : undefined]);
+    typeSwitching.value = false;
+  });
+
+  const retentionSaveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  let pendingRetention: { value: number; options: ReturnType<typeof requestOptions> } | null = null;
+  let retentionTimer: ReturnType<typeof setTimeout> | undefined;
+  let retentionSavedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const setRetention = (value: number | number[] | null) => {
+    if (typeof value !== 'number') return;
+    desiredRetention.value = value;
+    clearTimeout(retentionTimer);
+    pendingRetention = null;
+    if (retentionError.value || isLoading.value) return;
+    pendingRetention = { value, options: requestOptions() };
+    retentionTimer = setTimeout(() => void flushRetention(), 700);
+  };
+
+  /** Sends retention alone: a stale parameter list would replace parameters the nightly refit has saved since. */
+  const saveRetention = async ({ value, options }: NonNullable<typeof pendingRetention>) => {
+    retentionSaveState.value = 'saving';
+    try {
+      const result = await $api<FsrsParametersResponse>('srs/settings', { method: 'PUT', body: { desiredRetention: value }, ...options });
+      isDefault.value = result.isDefault;
+      applyProvenance(result);
+      retentionSaveState.value = 'saved';
+      clearTimeout(retentionSavedTimer);
+      retentionSavedTimer = setTimeout(() => {
+        if (retentionSaveState.value === 'saved') retentionSaveState.value = 'idle';
+      }, 2500);
+    } catch (error: unknown) {
+      retentionSaveState.value = 'error';
+      toast.add({
+        severity: 'error',
+        summary: 'Error',
+        detail: extractApiError(error, 'Could not save the desired retention. Please try again.'),
+        life: 5000,
+      });
+    }
+  };
+
+  let retentionQueue: Promise<void> = Promise.resolve();
+
+  /** Saves run one after another, so an older value can never land last. */
+  function flushRetention() {
+    clearTimeout(retentionTimer);
+    const pending = pendingRetention;
+    pendingRetention = null;
+    if (pending) retentionQueue = retentionQueue.then(() => saveRetention(pending));
+    return retentionQueue;
+  }
+
+  const retryRetention = () => setRetention(desiredRetention.value);
+
+  onBeforeUnmount(() => {
+    void flushRetention();
+    clearTimeout(retentionSavedTimer);
   });
 
   const saveParameters = async () => {
-    if (formError.value) {
+    if (validationError.value) {
       toast.add({
         severity: 'error',
         summary: 'Invalid settings',
-        detail: formError.value,
+        detail: validationError.value,
         life: 5000,
       });
       return;
@@ -244,9 +327,11 @@
 
     try {
       isSaving.value = true;
+      await flushRetention();
       const result = await $api<FsrsParametersResponse>('srs/settings', {
         method: 'PUT',
-        body: { parameters: parametersCsv.value, desiredRetention: desiredRetention.value },
+        body: { parameters: parametersCsv.value },
+        ...requestOptions(),
       });
       applySettingsResponse(result);
       toast.add({
@@ -290,9 +375,12 @@
   const resetParameters = async () => {
     try {
       isResetting.value = true;
+      clearTimeout(retentionTimer);
+      pendingRetention = null;
       const result = await $api<FsrsParametersResponse>('srs/settings', {
         method: 'PUT',
         body: { parameters: '', desiredRetention: defaultDesiredRetention },
+        ...requestOptions(),
       });
       applySettingsResponse(result);
       toast.add({
@@ -331,10 +419,13 @@
   const openReschedulePreview = async () => {
     try {
       isRecomputing.value = true;
-      reschedulePreview.value = await $api<ReschedulePreviewResponse>('srs/settings/reschedule-preview', {
+      await flushRetention();
+      const preview = await $api<ReschedulePreviewResponse>('srs/settings/reschedule-preview', {
         method: 'POST',
         body: { desiredRetentions: previewRetentions() },
+        ...requestOptions(),
       });
+      reschedulePreview.value = preview;
       optimisePreview.value = null;
       previewMode.value = 'reschedule';
       previewVisible.value = true;
@@ -361,6 +452,7 @@
           desiredRetention: choice.desiredRetention,
           reschedule: choice.reschedule,
         },
+        ...requestOptions(),
       });
       applySettingsResponse(result);
       previewVisible.value = false;
@@ -412,9 +504,11 @@
   const switchModel = async (target: number) => {
     try {
       isSwitchingModel.value = true;
+      await flushRetention();
       const result = await $api<FsrsParametersResponse>('srs/settings/model', {
         method: 'POST',
         body: { version: target },
+        ...requestOptions(),
       });
       applySettingsResponse(result);
       showBreakdown.value = false;
@@ -441,10 +535,12 @@
   const optimiseParameters = async () => {
     try {
       isOptimising.value = true;
+      await flushRetention();
       optimiseError.value = null;
       const result = await $api<OptimizePreviewResponse>('srs/settings/optimize/preview', {
         method: 'POST',
         body: { desiredRetentions: previewRetentions() },
+        ...requestOptions(),
       });
       optimisePreview.value = result;
       reschedulePreview.value = result.preview;
@@ -469,7 +565,8 @@
     provenance.value.autoOptimise = value;
     try {
       isTogglingAuto.value = true;
-      applyProvenance(await $api<FsrsParametersResponse>('srs/settings', { method: 'PUT', body: { autoOptimise: value } }));
+      const result = await $api<FsrsParametersResponse>('srs/settings', { method: 'PUT', body: { autoOptimise: value }, ...requestOptions() });
+      applyProvenance(result);
     } catch (error: unknown) {
       provenance.value.autoOptimise = previous;
       toast.add({
@@ -485,7 +582,8 @@
 
   const loadHistory = async () => {
     try {
-      history.value = await $api<FsrsParameterHistoryEntry[]>('srs/settings/history');
+      const entries = await $api<FsrsParameterHistoryEntry[]>('srs/settings/history', requestOptions());
+      history.value = entries;
       historyFailed.value = false;
     } catch {
       historyFailed.value = history.value == null;
@@ -500,6 +598,7 @@
   const restoreHistory = async (id: number) => {
     try {
       isRestoring.value = true;
+      await flushRetention();
       const result = await $api<FsrsParametersResponse>(`srs/settings/history/${id}/restore`, { method: 'POST' });
       applySettingsResponse(result);
       showBreakdown.value = false;
@@ -529,7 +628,8 @@
   const loadHealth = async () => {
     try {
       healthLoading.value = true;
-      health.value = await $api<FsrsHealthResponse>('srs/settings/health');
+      const result = await $api<FsrsHealthResponse>('srs/settings/health', requestOptions());
+      health.value = result;
     } catch {
       health.value = null;
     } finally {
@@ -566,8 +666,7 @@
 
   const confirmRemapHard = () => {
     confirm.require({
-      message:
-        'This rewrites every historical Hard rating to Again and reschedules your cards. Use this only if you have been pressing Hard for cards you actually failed. This cannot be undone.',
+      message: copy.value.remapHardMessage,
       header: 'Remap Hard → Again',
       icon: 'pi pi-exclamation-triangle',
       rejectProps: { label: 'Cancel', severity: 'secondary', outlined: true },
@@ -615,7 +714,10 @@
   const loadWorkloadCurve = async () => {
     try {
       workloadLoading.value = true;
-      workloadCurve.value = await $api<FsrsWorkloadCurveResponse>(`srs/workload-curve?includeNewCards=${includeNewCards.value}`);
+      const result = await $api<FsrsWorkloadCurveResponse>('srs/workload-curve', {
+        query: { includeNewCards: includeNewCards.value, ...CARD_TYPES[props.cardType].query },
+      });
+      workloadCurve.value = result;
     } catch {
       workloadCurve.value = null;
     } finally {
@@ -832,18 +934,29 @@
 </script>
 
 <template>
-  <Card>
-    <template #title>
-      <h3 class="text-lg font-semibold">FSRS Settings</h3>
-    </template>
-    <template #content>
-      <div class="mb-4">
-        <h4 class="text-md font-semibold mb-1">Desired retention</h4>
-        <p class="text-sm text-gray-600 dark:text-gray-300 mb-2">Target recall rate. Higher means you remember more, but review more often.</p>
-        <div class="flex flex-wrap items-center gap-3">
-          <Slider v-model="desiredRetention" :min="sliderMin" :max="sliderMax" :step="0.01" class="w-full sm:w-64" />
+  <div class="relative mt-3">
+    <div v-if="typeSwitching" class="absolute inset-x-0 top-24 flex justify-center">
+      <ProgressSpinner style="width: 2rem; height: 2rem" stroke-width="6" aria-label="Loading settings" />
+    </div>
+    <div class="flex flex-col gap-4" :class="{ invisible: typeSwitching }">
+      <SettingsSrsSection
+        title="Desired Retention"
+        description="Target recall rate. Higher means you remember more, but review more often. A change applies to each card the next time you grade it, or to all of them once you reschedule."
+        keywords="fsrs workload simulation simulate recall target"
+      >
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <Slider
+            :model-value="desiredRetention"
+            :min="sliderMin"
+            :max="sliderMax"
+            :step="0.01"
+            :disabled="isLoading"
+            aria-label="Desired retention"
+            class="w-full sm:w-64"
+            @update:model-value="setRetention"
+          />
           <InputNumber
-            v-model="desiredRetention"
+            :model-value="desiredRetention"
             class="w-28"
             input-class="w-28"
             :min="0.01"
@@ -851,19 +964,18 @@
             :step="0.01"
             :min-fraction-digits="2"
             :max-fraction-digits="4"
+            :disabled="isLoading"
+            aria-label="Desired retention"
+            @update:model-value="setRetention"
           />
-          <Button label="Save" :loading="isSaving" :disabled="!!formError || isLoading || isRecomputing || isResetting" @click="saveParameters" />
+          <span class="flex min-h-6 items-center"><SrsSaveStatus :state="retentionSaveState" @retry="retryRetention" /></span>
         </div>
-        <Message v-if="retentionError" key="retention-error" severity="error" :closable="false" class="mt-2">
+        <Message v-if="retentionError" key="retention-error" severity="error" :closable="false">
           {{ retentionError }}
         </Message>
 
-        <!-- Workload-vs-retention simulation: CPU-heavy, so run on demand via the Simulate button -->
-        <div class="mt-3 rounded-lg border border-surface-200 dark:border-surface-700 bg-surface-50 dark:bg-surface-800/40 p-3">
-          <div>
-            <div class="text-sm font-medium text-gray-700 dark:text-gray-200">Workload simulation</div>
-            <div class="text-[11px] text-gray-400">See how reviews, time and recall change with your desired retention.</div>
-          </div>
+        <SettingsSubsection title="Workload Simulation" keywords="simulate reviews time recall chart">
+          <p class="text-sm text-surface-600 dark:text-surface-400">See how reviews, time and recall change with your desired retention.</p>
 
           <div class="flex items-center gap-2 mt-3">
             <ToggleSwitch v-model="includeNewCards" inputId="includeNewCards" :disabled="workloadLoading" />
@@ -877,7 +989,7 @@
             <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 mt-3">
               <div class="text-sm">
                 <span class="font-semibold text-lg tabular-nums" :class="multiplierColor">{{ multiplierLabel }}×</span>
-                <span class="text-gray-500 dark:text-gray-400"> your current reviews</span>
+                <span class="text-gray-500 dark:text-gray-400"> the reviews of {{ Math.round(baseRetention * 100) }}% retention</span>
               </div>
               <div class="text-sm text-gray-600 dark:text-gray-300">
                 ≈ <span class="font-semibold tabular-nums">{{ reviewsPerDayLabel }}</span> reviews/day,
@@ -885,13 +997,10 @@
                 <span class="font-semibold tabular-nums">{{ recallPctLabel }}%</span> recall
               </div>
             </div>
-            <p class="text-[11px] text-gray-400 mt-1">
-              Relative to your current setting ({{ Math.round(baseRetention * 100) }}%). Projected demand from your current cards{{
-                includeNewCards ? ' plus future new cards' : ''
-              }}
-              — not capped by your daily limit.
+            <p class="text-xs text-surface-600 dark:text-surface-400 mt-1">
+              Projected from your current cards{{ includeNewCards ? ' plus future new cards' : '' }}, not capped by your daily limit.
             </p>
-            <p v-if="speedBreakdown" class="text-[11px] text-gray-400 mt-0.5">Time uses your measured review speed: {{ speedBreakdown }}.</p>
+            <p v-if="speedBreakdown" class="text-xs text-surface-600 dark:text-surface-400 mt-0.5">Time uses your measured review speed: {{ speedBreakdown }}.</p>
 
             <div class="flex rounded-lg bg-surface-100 dark:bg-surface-800 p-0.5 text-xs mt-3 w-fit">
               <button
@@ -911,121 +1020,97 @@
             <div class="mt-2 transition-opacity" :class="{ 'opacity-40': workloadLoading }" style="height: 180px">
               <Line :data="workloadChartData" :options="workloadChartOptions" />
             </div>
-            <p class="text-[11px] text-gray-400 mt-1">{{ metricConfig[chartMetric].caption }}</p>
+            <p class="text-xs text-surface-600 dark:text-surface-400 mt-1">{{ metricConfig[chartMetric].caption }}</p>
           </template>
 
           <p v-else-if="workloadCurve" class="text-sm text-gray-500 dark:text-gray-400 mt-3">Start reviewing to see a workload estimate here.</p>
-        </div>
-      </div>
+        </SettingsSubsection>
+      </SettingsSrsSection>
 
-      <div class="mb-5">
-        <h4 class="text-md font-semibold mb-1">Memory model</h4>
-        <p class="text-sm text-gray-600 dark:text-gray-300 mb-2">
-          The new FSRS-7 learns from reviews done on the same day, like your learning steps and relearning after Again, making it better at predicting short gaps than FSRS-6. Switching will only affect your future reviews until you reschedule or optimise.
-        </p>
-        <div class="flex flex-wrap items-center gap-3">
-          <SelectButton
-            :model-value="version"
-            :options="modelOptions"
-            option-label="label"
-            option-value="value"
-            :allow-empty="false"
-            :disabled="isLoading || isSwitchingModel || isOptimising"
-            aria-label="Memory model"
-            @update:model-value="confirmSwitchModel"
-          />
-          <ProgressSpinner v-if="isSwitchingModel" style="width: 1.5rem; height: 1.5rem" stroke-width="6" aria-label="Switching model" />
-        </div>
-      </div>
-
-      <div class="mb-5">
-        <h4 class="text-md font-semibold mb-1">Optimise parameters</h4>
-        <p class="text-sm text-gray-600 dark:text-gray-300 mb-2">
+      <SettingsSrsSection
+        title="Optimise Parameters"
+        keywords="fsrs optimiser optimize automatic update history undo review health hard again good easy same-day button usage remap"
+      >
+        <p class="-mt-4 text-sm leading-relaxed text-muted-color">
           Analyse your review history to find the optimal FSRS-{{ version }} parameters for your memory patterns. <br />
           The more reviews you have, the more accurate the optimisation will be.<template v-if="!provenance.autoOptimise">
             It is recommended to optimise every time your number of reviews doubles.</template>
-          <br />You currently have {{ formatNumber(reviewCount) }} reviews.
+          <br />You currently have {{ formatNumber(reviewCount) }} {{ copy.reviews }}.
         </p>
 
-        <!-- Review-history health check: a quick read on whether the history is fit to train on -->
-        <div
-          v-if="health && health.totalReviews > 0"
-          class="mb-3 rounded-lg border border-surface-200 dark:border-surface-700 bg-surface-50 dark:bg-surface-800/40 p-3"
-        >
-          <div class="flex items-center gap-2">
-            <i class="pi pi-heart text-sm text-gray-500 dark:text-gray-400" />
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-200">Review history health</span>
-          </div>
-
-          <!-- Button distribution bar -->
-          <div class="mt-3">
-            <div class="flex items-center justify-between text-[11px] text-gray-500 dark:text-gray-400 mb-1">
-              <span>Button usage</span>
-              <span class="tabular-nums">{{ formatNumber(health.totalReviews) }} reviews · {{ Math.round(sameDayPct) }}% same-day</span>
-            </div>
-            <div class="flex h-3 w-full overflow-hidden rounded-full bg-surface-200 dark:bg-surface-700">
-              <div
-                v-for="seg in ratingBreakdown"
-                :key="seg.label"
-                class="h-full"
-                :style="{ width: seg.pct + '%', backgroundColor: seg.color }"
-                :title="`${seg.label}: ${seg.count} (${Math.round(seg.pct)}%)`"
-              />
-            </div>
-            <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2">
-              <div v-for="seg in ratingBreakdown" :key="seg.label" class="flex items-center gap-1.5 text-[11px] text-gray-600 dark:text-gray-300">
-                <span class="inline-block h-2.5 w-2.5 rounded-sm" :style="{ backgroundColor: seg.color }" />
-                <span>{{ seg.label }}</span>
-                <span class="tabular-nums text-gray-400">{{ Math.round(seg.pct) }}%</span>
+        <div class="rounded-lg border border-surface-200 bg-surface-50 p-3 dark:border-surface-700 dark:bg-surface-800/40">
+          <h4 class="mb-3 text-sm font-medium text-gray-700 dark:text-gray-200">Review History Health</h4>
+          <template v-if="health && health.totalReviews > 0">
+            <div>
+              <div class="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400 mb-1">
+                <span>Button usage</span>
+                <span class="tabular-nums">{{ formatNumber(health.totalReviews) }} reviews · {{ Math.round(sameDayPct) }}% same-day</span>
+              </div>
+              <div class="flex h-3 w-full overflow-hidden rounded-full bg-surface-200 dark:bg-surface-700">
+                <div
+                  v-for="seg in ratingBreakdown"
+                  :key="seg.label"
+                  class="h-full"
+                  :style="{ width: seg.pct + '%', backgroundColor: seg.color }"
+                  :title="`${seg.label}: ${seg.count} (${Math.round(seg.pct)}%)`"
+                />
+              </div>
+              <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2">
+                <div v-for="seg in ratingBreakdown" :key="seg.label" class="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300">
+                  <span class="inline-block h-2.5 w-2.5 rounded-sm" :style="{ backgroundColor: seg.color }" />
+                  <span>{{ seg.label }}</span>
+                  <span class="tabular-nums text-gray-400">{{ Math.round(seg.pct) }}%</span>
+                </div>
               </div>
             </div>
-          </div>
 
-          <!-- Insights -->
-          <div v-if="hasHealthInsight" class="mt-3 flex flex-col gap-2">
-            <div
-              v-if="health.likelyHardAsFail"
-              class="flex flex-wrap items-center gap-2 rounded-md bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 px-3 py-2"
-            >
-              <i class="pi pi-exclamation-triangle text-amber-600 dark:text-amber-400 text-sm" />
-              <span class="text-sm text-amber-800 dark:text-amber-200">
-                You press <b>Hard</b> often but almost never <b>Again</b>. If Hard is your "I failed" button, it skews optimisation. Hard should mean "recalled,
-                but with difficulty".
-              </span>
-              <Button label="Remap Hard → Again" size="small" severity="warn" outlined class="ml-auto" :loading="isRemapping" @click="confirmRemapHard" />
+            <div v-if="hasHealthInsight" class="mt-3 flex flex-col gap-2">
+              <div
+                v-if="health.likelyHardAsFail"
+                class="flex flex-wrap items-center gap-2 rounded-md bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 px-3 py-2"
+              >
+                <i class="pi pi-exclamation-triangle text-amber-600 dark:text-amber-400 text-sm" />
+                <span class="text-sm text-amber-800 dark:text-amber-200">
+                  You press <b>Hard</b> often but almost never <b>Again</b>. If Hard is your "I failed" button, it skews optimisation. Hard should mean "recalled,
+                  but with difficulty".
+                </span>
+                <Button label="Remap Hard → Again" size="small" severity="warn" outlined class="ml-auto" :loading="isRemapping" @click="confirmRemapHard" />
+              </div>
+              <div v-if="health.neverUsesHard" class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+                <i class="pi pi-info-circle text-sky-500 text-sm" />
+                You have never pressed <b>Hard</b>. Using it for cards you barely recalled gives the optimiser more to work with.
+              </div>
+              <div v-if="health.neverUsesEasy" class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+                <i class="pi pi-info-circle text-sky-500 text-sm" />
+                You have never pressed <b>Easy</b>. Reserve it for cards that felt effortless.
+              </div>
+              <div v-if="sameDayPct >= 40 && !health.likelyHardAsFail" class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+                <i class="pi pi-info-circle text-sky-500 text-sm" />
+                {{ Math.round(sameDayPct) }}% of your reviews repeat a card the same day. Heavy same-day cramming can make optimisation less representative of
+                long-term memory.
+              </div>
             </div>
-            <div v-if="health.neverUsesHard" class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
-              <i class="pi pi-info-circle text-sky-500 text-sm" />
-              You have never pressed <b>Hard</b>. Using it for cards you barely recalled gives the optimiser more to work with.
-            </div>
-            <div v-if="health.neverUsesEasy" class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
-              <i class="pi pi-info-circle text-sky-500 text-sm" />
-              You have never pressed <b>Easy</b>. Reserve it for cards that felt effortless.
-            </div>
-            <div v-if="sameDayPct >= 40 && !health.likelyHardAsFail" class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
-              <i class="pi pi-info-circle text-sky-500 text-sm" />
-              {{ Math.round(sameDayPct) }}% of your reviews repeat a card the same day. Heavy same-day cramming can make optimisation less representative of
-              long-term memory.
-            </div>
-          </div>
+          </template>
+          <p v-else class="min-h-14 text-sm text-surface-600 dark:text-surface-400">{{ healthLoading ? 'Loading review history' : 'No reviews yet. Study some cards to see this.' }}</p>
         </div>
 
         <Button
-          :label="canOptimise ? 'Optimise' : `Available after ${minimumReviews} reviews`"
+          class="self-start"
+          :label="canOptimise ? 'Optimise' : `Available after ${minimumReviews} ${copy.reviews}`"
           icon="pi pi-sparkles"
           :loading="isOptimising"
           :disabled="!canOptimise || isLoading || isSaving || isRecomputing || isResetting || isSwitchingModel"
           @click="optimiseParameters"
         />
-        <p v-if="!canOptimise && !isLoading" class="text-sm text-surface-500 dark:text-surface-400 mt-2">
-          You have {{ formatNumber(reviewCount) }} of {{ minimumReviews }} reviews needed. Keep studying to unlock optimisation.
+        <p v-if="!canOptimise && !isLoading" class="text-sm text-surface-500 dark:text-surface-400">
+          You have {{ formatNumber(reviewCount) }} of {{ minimumReviews }} {{ copy.reviews }} needed. Keep studying to unlock optimisation.
         </p>
-        <Message v-if="optimiseError" key="optimise-error" severity="error" :closable="false" class="mt-2">
+        <Message v-if="optimiseError" key="optimise-error" severity="error" :closable="false">
           {{ optimiseError }}
         </Message>
 
         <div
-          class="mt-4 rounded-lg border border-surface-200 dark:border-surface-700 bg-surface-50 dark:bg-surface-800/40 p-3"
+          class="rounded-lg border border-surface-200 dark:border-surface-700 bg-surface-50 dark:bg-surface-800/40 p-3"
           :class="{ invisible: isLoading }"
         >
           <div class="flex items-center gap-2">
@@ -1063,6 +1148,10 @@
               {{ showHistory ? 'Hide history' : 'History' }}
             </button>
           </div>
+          <p v-if="lastCheckLine" class="mt-1.5 flex items-center gap-1.5 text-sm text-gray-600 dark:text-gray-300">
+            <i class="pi pi-check-circle text-xs text-gray-400" aria-hidden="true" />
+            {{ lastCheckLine }}
+          </p>
 
           <div v-if="showHistory" class="mt-3">
             <p v-if="historyFailed" class="text-sm text-gray-500 dark:text-gray-400">History could not be loaded. Close and reopen it to try again.</p>
@@ -1098,104 +1187,115 @@
             </ul>
           </div>
         </div>
-      </div>
+      </SettingsSrsSection>
 
-      <div class="border-t border-surface-200 dark:border-surface-700 pt-4">
-        <button class="flex items-center gap-2 text-sm font-medium text-surface-700 dark:text-surface-200 cursor-pointer" @click="showAdvanced = !showAdvanced">
-          <i :class="showAdvanced ? 'pi pi-chevron-down' : 'pi pi-chevron-right'" class="text-xs" />
-          Advanced: edit raw parameters
-        </button>
-      </div>
-
-      <div v-if="showAdvanced" class="mt-4">
-        <h4 class="text-md font-semibold mb-1">FSRS Parameters</h4>
-        <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
-          {{ expectedCount }} comma-separated numbers that control FSRS scheduling. These are set automatically when you optimise, but you can also edit them
-          manually.
+      <SettingsSrsSection title="Reschedule" keywords="fsrs recalculate due dates">
+        <p class="-mt-4 text-sm leading-relaxed text-muted-color">
+          Recalculates every due date from your review history. You will see how many {{ copy.cards }} would become due before anything changes.
         </p>
-        <Textarea v-model="parametersCsv" class="w-full" rows="3" placeholder="0.2172, 1.1771, 3.2602, ..." @update:modelValue="hasUserEdited = true" />
-        <div class="mt-2 text-sm text-surface-600 dark:text-surface-400">
-          Values: <b>{{ valueCount }}</b> / {{ expectedCount }}
-        </div>
-        <Message v-if="formError" key="fsrs-params-error" severity="error" :closable="false" class="mt-2">
-          {{ formError }}
-        </Message>
-        <Message v-else-if="isDefault" key="fsrs-params-default" severity="info" :closable="false" class="mt-2"> Using default FSRS settings. </Message>
+        <Button class="self-start" :label="`Reschedule all ${copy.cards}`" :loading="isRecomputing" :disabled="isLoading || isSaving || isOptimising" @click="openReschedulePreview" />
+      </SettingsSrsSection>
 
-        <div v-if="parsedValues && defaultParameters.length === parameterDescriptions.length" class="mt-3">
-          <button class="text-sm text-primary cursor-pointer underline" @click="showBreakdown = !showBreakdown">
-            {{ showBreakdown ? 'Hide' : 'Show' }} parameter breakdown
-          </button>
-          <div v-if="showBreakdown" class="mt-2 rounded border border-surface-200 dark:border-surface-700 overflow-hidden">
-            <table class="w-full text-sm">
-              <thead>
-                <tr class="bg-surface-50 dark:bg-surface-800">
-                  <th class="text-left px-3 py-2 font-medium">#</th>
-                  <th class="text-left px-3 py-2 font-medium">Parameter</th>
-                  <th class="text-right px-3 py-2 font-medium">Value</th>
-                  <th class="text-right px-3 py-2 font-medium">Default</th>
-                  <th class="text-left px-3 py-2 font-medium hidden md:table-cell">Description</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="(desc, i) in parameterDescriptions" :key="i" class="border-t border-surface-100 dark:border-surface-700 row-hover">
-                  <td class="px-3 py-1.5 text-surface-500 dark:text-surface-400 tabular-nums">{{ i }}</td>
-                  <td class="px-3 py-1.5 font-medium">
-                    <span class="md:hidden">
-                      <Tooltip :content="desc.description">
-                        <span class="cursor-help">{{ desc.label }}</span>
-                      </Tooltip>
-                    </span>
-                    <span class="hidden md:inline">{{ desc.label }}</span>
-                  </td>
-                  <td class="px-3 py-1.5 text-right tabular-nums">
-                    {{ desc.decimals != null ? parsedValues![i].toFixed(desc.decimals) : parsedValues![i].toPrecision(4) }}
-                    <span v-if="desc.unit" class="text-surface-400 ml-0.5">{{ desc.unit }}</span>
-                  </td>
-                  <td class="px-3 py-1.5 text-right tabular-nums text-surface-400">
-                    {{ desc.decimals != null ? defaultParameters[i]!.toFixed(desc.decimals) : defaultParameters[i]!.toPrecision(4) }}
-                    <span v-if="desc.unit" class="ml-0.5">{{ desc.unit }}</span>
-                  </td>
-                  <td class="px-3 py-1.5 text-surface-500 dark:text-surface-400 hidden md:table-cell">{{ desc.description }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="mt-4 flex flex-wrap gap-2">
-          <Button label="Save" :loading="isSaving" :disabled="!!formError || isLoading || isRecomputing || isResetting" @click="saveParameters" />
-          <Button label="Reload" severity="secondary" outlined :disabled="isLoading || isRecomputing || isResetting" @click="loadParameters(true)" />
-          <Button
-            label="Reset to default"
-            severity="secondary"
-            outlined
-            :loading="isResetting"
-            :disabled="isLoading || isRecomputing || isSaving"
-            @click="confirmResetParameters"
+      <SettingsSrsSection
+        title="Memory Model"
+        description="The new FSRS-7 learns from reviews done on the same day, like your learning steps and relearning after Again, making it better at predicting short gaps than FSRS-6. Switching will only affect your future reviews until you reschedule or optimise."
+        keywords="fsrs-7 fsrs-6 version switch"
+      >
+        <div class="flex flex-wrap items-center gap-3">
+          <SelectButton
+            :model-value="version"
+            :options="modelOptions"
+            option-label="label"
+            option-value="value"
+            :allow-empty="false"
+            :disabled="isLoading || isSwitchingModel || isOptimising"
+            aria-label="Memory model"
+            @update:model-value="confirmSwitchModel"
           />
+          <ProgressSpinner v-if="isSwitchingModel" style="width: 1.5rem; height: 1.5rem" stroke-width="6" aria-label="Switching model" />
         </div>
-      </div>
-      <div class="mt-4">
-        <h4 class="text-md font-semibold mb-1">Reschedule</h4>
-        <p class="text-sm text-gray-600 dark:text-gray-300 mb-2">
-          Recalculates every due date from your review history. You will see how many cards would become due before anything changes.
-        </p>
-        <Button label="Reschedule all cards" :loading="isRecomputing" :disabled="isLoading || isSaving || isOptimising" @click="openReschedulePreview" />
-      </div>
 
-      <SettingsFsrsReschedulePreview
-        v-if="reschedulePreview"
-        v-model:visible="previewVisible"
-        :mode="previewMode"
-        :preview="reschedulePreview"
-        :version="optimisePreview?.version ?? version"
-        :review-count="optimisePreview?.reviewCount"
-        :applying="isApplying"
-        @apply="applyPreview"
-      />
-    </template>
-  </Card>
+        <SettingsMore label="Raw Parameters" keywords="edit advanced weights reset breakdown">
+          <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
+            {{ expectedCount }} comma-separated numbers that control FSRS scheduling. These are set automatically when you optimise, but you can also edit them
+            manually.
+          </p>
+          <Textarea v-model="parametersCsv" class="w-full" rows="3" placeholder="0.2172, 1.1771, 3.2602, ..." @update:modelValue="hasUserEdited = true" />
+          <div class="mt-2 text-sm text-surface-600 dark:text-surface-400">
+            Values: <b>{{ valueCount }}</b> / {{ expectedCount }}
+          </div>
+          <Message v-if="validationError" key="fsrs-params-error" severity="error" :closable="false" class="mt-2">
+            {{ validationError }}
+          </Message>
+          <Message v-else-if="isDefault" key="fsrs-params-default" severity="info" :closable="false" class="mt-2"> Using default FSRS settings. </Message>
+
+          <div v-if="parsedValues && defaultParameters.length === parameterDescriptions.length" class="mt-3">
+            <button class="text-sm text-primary cursor-pointer underline" @click="showBreakdown = !showBreakdown">
+              {{ showBreakdown ? 'Hide' : 'Show' }} parameter breakdown
+            </button>
+            <div v-if="showBreakdown" class="mt-2 rounded border border-surface-200 dark:border-surface-700 overflow-hidden">
+              <table class="w-full text-sm">
+                <thead>
+                  <tr class="bg-surface-50 dark:bg-surface-800">
+                    <th class="text-left px-3 py-2 font-medium">#</th>
+                    <th class="text-left px-3 py-2 font-medium">Parameter</th>
+                    <th class="text-right px-3 py-2 font-medium">Value</th>
+                    <th class="text-right px-3 py-2 font-medium">Default</th>
+                    <th class="text-left px-3 py-2 font-medium hidden md:table-cell">Description</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(desc, i) in parameterDescriptions" :key="i" class="border-t border-surface-100 dark:border-surface-700 row-hover">
+                    <td class="px-3 py-1.5 text-surface-500 dark:text-surface-400 tabular-nums">{{ i }}</td>
+                    <td class="px-3 py-1.5 font-medium">
+                      <span class="md:hidden">
+                        <Tooltip :content="desc.description">
+                          <span class="cursor-help">{{ desc.label }}</span>
+                        </Tooltip>
+                      </span>
+                      <span class="hidden md:inline">{{ desc.label }}</span>
+                    </td>
+                    <td class="px-3 py-1.5 text-right tabular-nums">
+                      {{ desc.decimals != null ? parsedValues![i].toFixed(desc.decimals) : parsedValues![i].toPrecision(4) }}
+                      <span v-if="desc.unit" class="text-surface-400 ml-0.5">{{ desc.unit }}</span>
+                    </td>
+                    <td class="px-3 py-1.5 text-right tabular-nums text-surface-400">
+                      {{ desc.decimals != null ? defaultParameters[i]!.toFixed(desc.decimals) : defaultParameters[i]!.toPrecision(4) }}
+                      <span v-if="desc.unit" class="ml-0.5">{{ desc.unit }}</span>
+                    </td>
+                    <td class="px-3 py-1.5 text-surface-500 dark:text-surface-400 hidden md:table-cell">{{ desc.description }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="mt-4 flex flex-wrap gap-2">
+            <Button label="Save" :loading="isSaving" :disabled="!!validationError || isLoading || isRecomputing || isResetting" @click="saveParameters" />
+            <Button label="Reload" severity="secondary" outlined :disabled="isLoading || isRecomputing || isResetting" @click="loadParameters(true)" />
+            <Button
+              label="Reset to default"
+              severity="secondary"
+              outlined
+              :loading="isResetting"
+              :disabled="isLoading || isRecomputing || isSaving"
+              @click="confirmResetParameters"
+            />
+          </div>
+        </SettingsMore>
+      </SettingsSrsSection>
+    </div>
+  </div>
+
+  <SettingsFsrsReschedulePreview
+    v-if="reschedulePreview"
+    v-model:visible="previewVisible"
+    :mode="previewMode"
+    :preview="reschedulePreview"
+    :version="optimisePreview?.version ?? version"
+    :review-count="optimisePreview?.reviewCount"
+    :applying="isApplying"
+    :kanji="isKanji"
+    @apply="applyPreview"
+  />
 </template>
-
-<style scoped></style>

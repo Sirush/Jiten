@@ -306,9 +306,9 @@ public partial class StudyController
         var wordIds = deckWords.Select(w => w.WordId).Distinct().ToList();
         var cards = wordIds.Count == 0
             ? []
-            : await userContext.FsrsCards.AsNoTracking()
-                               .Where(c => c.UserId == userId && wordIds.Contains(c.WordId))
-                               .Select(c => new { c.WordId, c.ReadingIndex, c.State, c.Due, c.LastReview, c.CreatedAt })
+            : await userContext.WordCards.AsNoTracking()
+                               .Where(c => c.UserId == userId && wordIds.Contains(c.WordId!.Value))
+                               .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex, c.State, c.Due, c.LastReview, c.CreatedAt })
                                .ToListAsync();
 
         var now = DateTime.UtcNow;

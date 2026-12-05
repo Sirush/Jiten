@@ -181,9 +181,9 @@ public sealed class ReadingCheckData(
         if (words.Count == 0) return [];
 
         var wordIds = words.Select(c => c.WordId).Distinct().ToList();
-        var wordsWithCards = (await userContext.FsrsCards.AsNoTracking()
-                                               .Where(c => c.UserId == userId && wordIds.Contains(c.WordId))
-                                               .Select(c => c.WordId)
+        var wordsWithCards = (await userContext.WordCards.AsNoTracking()
+                                               .Where(c => c.UserId == userId && wordIds.Contains(c.WordId!.Value))
+                                               .Select(c => c.WordId!.Value)
                                                .Distinct()
                                                .ToListAsync())
             .ToHashSet();

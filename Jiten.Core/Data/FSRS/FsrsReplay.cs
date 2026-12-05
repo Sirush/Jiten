@@ -32,7 +32,7 @@ public static class FsrsReplay
             ? card.State
             : (FsrsState?)null;
 
-        var tempCard = new FsrsCard(card.UserId, card.WordId, card.ReadingIndex);
+        var tempCard = card.CloneUnreviewed();
         var lapses = 0;
         FsrsRating? previousRating = null;
 

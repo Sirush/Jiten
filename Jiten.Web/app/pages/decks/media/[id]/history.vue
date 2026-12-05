@@ -203,6 +203,12 @@
               ><template v-if="i < item.sources.length - 1">, </template>
             </template>
           </p>
+          <p
+            v-if="item.note"
+            class="m-0 border-l-2 border-surface-300 dark:border-surface-600 pl-3 text-sm whitespace-pre-line [overflow-wrap:anywhere]"
+          >
+            {{ item.note }}
+          </p>
           <div v-if="item.publicStatus === 'pending'" class="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span class="text-xs text-muted-color">
               {{ item.confirmCount ? lookedRightText(item.confirmCount) : 'Not checked yet' }}

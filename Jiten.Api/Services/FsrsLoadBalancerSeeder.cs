@@ -4,16 +4,14 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Jiten.Api.Services;
 
-/// <summary>
-/// Builds a load balancer seeded from a user's currently-scheduled review load. Counts are aggregated
-/// per local day in SQL, so only (day, count) rows cross the wire instead of one row per scheduled card.
-/// </summary>
+/// <summary>Seeds from the scheduled load of one card type, since each type has its own daily limits; aggregated per local day in SQL.</summary>
 public static class FsrsLoadBalancerSeeder
 {
-    public static async Task<DictionaryFsrsLoadBalancer> SeedAsync(UserDbContext userContext, string userId, double offsetHours)
+    public static async Task<DictionaryFsrsLoadBalancer> SeedAsync(UserDbContext userContext, string userId, double offsetHours, CardType cardType)
     {
         var now = DateTime.UtcNow;
-        var loadByDay = await userContext.FsrsCards
+        var typedCards = userContext.CardsOfType(cardType);
+        var loadByDay = await typedCards
                                          .AsNoTracking()
                                          .Where(c => c.UserId == userId
                                                      && c.Due > now

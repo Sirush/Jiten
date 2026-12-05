@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Jiten.Core.Data.JMDict;
 
-/// <summary>Materialises <see cref="RedundancyGraphHelper"/> edges into <c>jmdict.WordFormRedundancies</c> so the coverage SQL and the roadmap loader count the same redundant forms the in-process sibling cache does.</summary>
+/// <summary>Materialises <see cref="RedundancyGraphHelper"/> edges into <c>jmdict.WordFormRedundancies</c> so the coverage SQL counts the same redundant forms the in-process sibling cache does.</summary>
 public static class WordFormRedundancyBuilder
 {
     public static async Task<int> Build(IDbContextFactory<JitenDbContext> contextFactory)

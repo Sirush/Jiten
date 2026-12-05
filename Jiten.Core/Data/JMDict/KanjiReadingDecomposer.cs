@@ -15,15 +15,13 @@ public class KanjiReadingDecomposer
 
             foreach (var on in kanji.OnReadings)
             {
-                var hira = KatakanaToHiragana(CleanReading(on));
+                var hira = OnReadingAsHiragana(on);
                 if (hira.Length > 0) readings.Add(hira);
             }
 
             foreach (var kun in kanji.KunReadings)
             {
-                var clean = CleanReading(kun);
-                var dotIndex = clean.IndexOf('.');
-                var stem = dotIndex >= 0 ? clean[..dotIndex] : clean;
+                var stem = KunStem(kun);
                 if (stem.Length > 0) readings.Add(stem);
             }
 
@@ -43,6 +41,31 @@ public class KanjiReadingDecomposer
 
             _kanjiReadings[kanji.Character] = distinct.Distinct().ToList();
         }
+    }
+
+    /// <summary>A KANJIDIC kun reading without its okurigana or affix dashes: た.べる gives た.</summary>
+    public static string KunStem(string kunReading)
+    {
+        var clean = CleanReading(kunReading);
+        var dotIndex = clean.IndexOf('.');
+        return dotIndex >= 0 ? clean[..dotIndex] : clean;
+    }
+
+    public static string OnReadingAsHiragana(string onReading) => KatakanaToHiragana(CleanReading(onReading));
+
+    /// <summary>Maps each base reading (on readings in hiragana, kun stems) and its rendaku, handakuten and geminated forms to the base; a form that is itself a base reading stays its own.</summary>
+    public static Dictionary<string, string> ReadingBases(IEnumerable<string> onReadings, IEnumerable<string> kunReadings)
+    {
+        var bases = onReadings.Select(OnReadingAsHiragana).Concat(kunReadings.Select(KunStem)).Where(r => r.Length > 0).Distinct().ToList();
+        var map = bases.ToDictionary(b => b, b => b);
+        foreach (var b in bases)
+        {
+            var voiced = new[] { ApplyRendaku(b), ApplyHandakuten(b) }.OfType<string>().ToList();
+            foreach (var form in voiced.Prepend(b).Select(ApplyGemination).OfType<string>().Concat(voiced))
+                map.TryAdd(form, b);
+        }
+
+        return map;
     }
 
     public int TotalReadingCandidates => _kanjiReadings.Values.Sum(v => v.Count);
@@ -330,16 +353,7 @@ public class KanjiReadingDecomposer
         return cleaned;
     }
 
-    private static string KatakanaToHiragana(string text)
-    {
-        var chars = text.ToCharArray();
-        for (int i = 0; i < chars.Length; i++)
-        {
-            if (chars[i] is >= 'ァ' and <= 'ヶ')
-                chars[i] = (char)(chars[i] - 0x60);
-        }
-        return new string(chars);
-    }
+    private static string KatakanaToHiragana(string text) => JapaneseTextHelper.KatakanaToHiragana(text);
 
     private static bool IsKana(char c) => JapaneseTextHelper.IsKana(c);
 

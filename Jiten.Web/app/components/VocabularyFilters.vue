@@ -9,6 +9,8 @@
     showDisplayFilter?: boolean;
     sortByWidth?: string;
     search?: string;
+    searchPlaceholder?: string;
+    hideAdvancedFilters?: boolean;
   }>();
 
   const emit = defineEmits<{
@@ -66,6 +68,7 @@
           option-value="value"
           placeholder="Sort by"
           input-id="sortBy"
+          scroll-height="24rem"
           :class="['w-full', sortByWidthClass]"
         />
         <label for="sortBy">Sort by</label>
@@ -79,7 +82,7 @@
     <SearchInput
       v-if="search !== undefined"
       v-model="searchModel"
-      placeholder="Search words or definitions..."
+      :placeholder="searchPlaceholder ?? 'Search words or definitions...'"
       class="flex-1 max-md:min-w-32 md:min-w-48"
     />
 
@@ -122,7 +125,10 @@
 
     <VocabularyDisplayFilter v-if="showDisplayFilter" v-model:tiers="displayTiers" v-model:suspended="suspended" v-model:redundant="redundant" />
 
+    <slot name="filters" />
+
     <VocabularyAdvancedFilters
+      v-if="!hideAdvancedFilters"
       v-model:include-pos="includePos"
       v-model:exclude-pos="excludePos"
       v-model:hide-kana-only="hideKanaOnly"

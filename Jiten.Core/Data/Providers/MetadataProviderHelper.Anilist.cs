@@ -311,7 +311,7 @@ public static partial class MetadataProviderHelper
         return new Metadata
                {
                    OriginalTitle = media.Title.Native, RomajiTitle = media.Title.Romaji, EnglishTitle = media.Title.English,
-                   ReleaseDate = media.ReleaseDate, Links =
+                   ReleaseDate = media.ReleaseDate, Description = Regex.Replace(media.Description ?? "", "<.*?>", "").Trim(), Links =
                    [
                        new Link { LinkType = LinkType.Anilist, Url = $"https://anilist.co/anime/{media.Id}" },
                        new Link { LinkType = LinkType.Mal, Url = $"https://myanimelist.net/anime/{media.IdMal}" }

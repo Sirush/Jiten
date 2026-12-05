@@ -54,11 +54,11 @@ public static class FrequencyListBlobPacker
 
     public static HashSet<long> ToKeySet(IEnumerable<(int WordId, byte ReadingIndex, int Rank)> entries)
     {
-        return entries.Select(e => ((long)e.WordId << 8) | e.ReadingIndex).ToHashSet();
+        return entries.Select(e => WordFormKey.Encode(e.WordId, e.ReadingIndex)).ToHashSet();
     }
 
     public static HashSet<long> DecodeToKeySet(byte[]? blob)
     {
-        return Unpack(blob).Select(e => ((long)e.WordId << 8) | e.ReadingIndex).ToHashSet();
+        return Unpack(blob).Select(e => WordFormKey.Encode(e.WordId, e.ReadingIndex)).ToHashSet();
     }
 }

@@ -194,29 +194,17 @@
     }
   }
 
-  const strokesByCharacter = ref<Record<string, string[]>>({});
-  const requestedStrokes = new Set<string>();
-
-  /** Asks once per character; ones without KanjiVG data stay absent and draw filled. */
-  async function loadStrokes(characters: string[]) {
-    const missing = characters.filter((c) => !requestedStrokes.has(c));
-    if (!missing.length) return;
-    missing.forEach((c) => requestedStrokes.add(c));
-    try {
-      const found = await $api<Record<string, string[]>>('kanji/strokes', { query: { characters: missing.join('') } });
-      strokesByCharacter.value = { ...strokesByCharacter.value, ...found };
-    } catch {
-      missing.forEach((c) => requestedStrokes.delete(c));
-    }
-  }
+  const kanjiStrokes = useKanjiStrokes();
+  /** Characters without KanjiVG data have no paths and draw filled. */
+  const strokesOf = (character: string) => kanjiStrokes.diagramOf(character)?.paths;
 
   const currentCharacter = computed(() => avatarCharacter(avatarKanji.value.trim() || null, name.value));
   onMounted(() => {
-    watch(currentCharacter, (c) => void loadStrokes([c]), { immediate: true });
+    watch(currentCharacter, (c) => void kanjiStrokes.load([c]), { immediate: true });
     watch(
       avatarStyle,
       (style) => {
-        if (style === 'stroke') void loadStrokes(PREMADE_AVATARS.map((p) => p.kanji));
+        if (style === 'stroke') void kanjiStrokes.load(PREMADE_AVATARS.map((p) => p.kanji));
       },
       { immediate: true }
     );
@@ -332,7 +320,7 @@
                 :kanji="avatarKanji || null"
                 :colour="avatarColour"
                 :avatar-style="avatarStyle"
-                :strokes="strokesByCharacter[currentCharacter]"
+                :strokes="strokesOf(currentCharacter)"
                 :size="72"
                 framed
                 class="-mb-6"
@@ -361,7 +349,7 @@
                     :kanji="item.kanji"
                     :colour="item.colour"
                     :avatar-style="avatarStyle"
-                    :strokes="strokesByCharacter[item.kanji]"
+                    :strokes="strokesOf(item.kanji)"
                     :size="40"
                     class="!h-full !w-full"
                     aria-hidden="true"
@@ -407,7 +395,7 @@
                     :kanji="avatarKanji || null"
                     :colour="avatarColour"
                     :avatar-style="option.value"
-                    :strokes="strokesByCharacter[currentCharacter]"
+                    :strokes="strokesOf(currentCharacter)"
                     :size="44"
                     aria-hidden="true"
                   />

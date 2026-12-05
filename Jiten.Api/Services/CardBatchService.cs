@@ -62,11 +62,11 @@ public class CardBatchService(
 
     public async Task<CardBatchSeedResult> SeedAsync(string userId, IReadOnlyCollection<FsrsCard> cards, CardBatchDetails details)
     {
-        var requestedCards = cards.DistinctBy(c => (c.WordId, c.ReadingIndex)).ToList();
+        var requestedCards = cards.DistinctBy(c => c.WordKey()).ToList();
         if (requestedCards.Count == 0)
             return new CardBatchSeedResult(null, 0, 0, 0);
 
-        var requested = requestedCards.Select(c => (c.WordId, c.ReadingIndex)).ToList();
+        var requested = requestedCards.Select(c => c.WordKey()).ToList();
 
         var wordIds = requested.Select(f => f.WordId).Distinct().ToList();
 
@@ -78,15 +78,15 @@ public class CardBatchService(
                          .Select(f => (f.WordId, (byte)f.ReadingIndex))
                          .ToHashSet();
 
-        var existing = (await userContext.FsrsCards
+        var existing = (await userContext.WordCards
                                          .AsNoTracking()
-                                         .Where(c => c.UserId == userId && wordIds.Contains(c.WordId))
-                                         .Select(c => new { c.WordId, c.ReadingIndex })
+                                         .Where(c => c.UserId == userId && wordIds.Contains(c.WordId!.Value))
+                                         .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex })
                                          .ToListAsync())
                        .Select(c => (c.WordId, c.ReadingIndex))
                        .ToHashSet();
 
-        var toInsert = requestedCards.Where(c => validForms.Contains((c.WordId, c.ReadingIndex)) && !existing.Contains((c.WordId, c.ReadingIndex)))
+        var toInsert = requestedCards.Where(c => validForms.Contains(c.WordKey()) && !existing.Contains(c.WordKey()))
                                      .ToList();
         var states = toInsert.Select(c => c.State).Distinct().ToList();
         var batch = await BeginAsync(userId, details, states.Count == 1 ? states[0] : null);
@@ -110,9 +110,9 @@ public class CardBatchService(
         var inserted = await CompleteAsync(batch);
         var insertedWords = inserted == 0
             ? 0
-            : await userContext.FsrsCards
+            : await userContext.WordCards
                                .Where(c => c.UserId == userId && c.SourceBatchId == batch.BatchId)
-                               .Select(c => c.WordId)
+                               .Select(c => c.WordId!.Value)
                                .Distinct()
                                .CountAsync();
 
@@ -203,14 +203,14 @@ public class CardBatchService(
                                  .ToListAsync();
 
         var liveIds = batches.Where(b => !b.Undone).Select(b => (Guid?)b.BatchId).ToList();
-        var wordCounts = await userContext.FsrsCards
+        var wordCounts = await userContext.WordCards
                                           .Where(c => c.UserId == userId && liveIds.Contains(c.SourceBatchId))
                                           .GroupBy(c => c.SourceBatchId)
-                                          .Select(g => new { BatchId = g.Key, Words = g.Select(c => c.WordId).Distinct().Count() })
+                                          .Select(g => new { BatchId = g.Key, Words = g.Select(c => c.WordId!.Value).Distinct().Count() })
                                           .ToDictionaryAsync(g => g.BatchId!.Value, g => g.Words);
-        var removableCounts = await RemovableCards(userId, liveIds)
+        var removableCounts = await RemovableCards(userId, liveIds, userContext.WordCards)
                                     .GroupBy(c => c.SourceBatchId)
-                                    .Select(g => new { BatchId = g.Key, Count = g.Select(c => c.WordId).Distinct().Count() })
+                                    .Select(g => new { BatchId = g.Key, Count = g.Select(c => c.WordId!.Value).Distinct().Count() })
                                     .ToDictionaryAsync(g => g.BatchId!.Value, g => g.Count);
 
         var deckIds = batches.Select(b => b.Details.DeckId).OfType<int>().Distinct().ToList();
@@ -257,7 +257,7 @@ public class CardBatchService(
 
             await CardArchiveService.ArchiveByQueryAsync(userContext, userId, RemovableCards(userId, batchId).Where(c => c.ReviewLogs.Any()),
                                                          CardArchiveReason.ImportUndo);
-            removedWords = await RemovableCards(userId, batchId).Select(c => c.WordId).Distinct().CountAsync();
+            removedWords = await RemovableCards(userId, [batchId], userContext.WordCards).Select(c => c.WordId!.Value).Distinct().CountAsync();
             removed = await RemovableCards(userId, batchId).ExecuteDeleteAsync();
 
             kept = await CountBatchWords(userId, batchId);
@@ -275,14 +275,14 @@ public class CardBatchService(
     }
 
     private Task<int> CountBatchWords(string userId, Guid batchId)
-        => userContext.FsrsCards.Where(c => c.UserId == userId && c.SourceBatchId == batchId).Select(c => c.WordId).Distinct().CountAsync();
+        => userContext.WordCards.Where(c => c.UserId == userId && c.SourceBatchId == batchId).Select(c => c.WordId!.Value).Distinct().CountAsync();
 
     private IQueryable<FsrsCard> RemovableCards(string userId, Guid batchId)
         => RemovableCards(userId, [batchId]);
 
     /// <summary>The batches' cards the user has not touched since: no review after the batch, and still in the state it wrote when it wrote one.</summary>
-    private IQueryable<FsrsCard> RemovableCards(string userId, List<Guid?> batchIds)
-        => userContext.FsrsCards.Where(c => c.UserId == userId
+    private IQueryable<FsrsCard> RemovableCards(string userId, List<Guid?> batchIds, IQueryable<FsrsCard>? cards = null)
+        => (cards ?? userContext.FsrsCards).Where(c => c.UserId == userId
                                             && batchIds.Contains(c.SourceBatchId)
                                             && userContext.CardBatches.Any(b => b.BatchId == c.SourceBatchId
                                                                                 && !c.ReviewLogs.Any(l => l.ReviewDateTime > b.CreatedAt)

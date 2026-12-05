@@ -1155,7 +1155,7 @@
   });
   const bulkAlreadyCount = computed(() => planSteps.value.length - bulkStepsToAdd.value.length);
   const studyDeckCap = computed(() => limits.value.studyDecks);
-  const bulkFitCount = computed(() => Math.max(0, Math.min(bulkStepsToAdd.value.length, studyDeckCap.value - srsStore.studyDecks.length)));
+  const bulkFitCount = computed(() => Math.max(0, Math.min(bulkStepsToAdd.value.length, studyDeckCap.value - srsStore.studyDeckUsage)));
   const bulkOverCap = computed(() => bulkFitCount.value < bulkStepsToAdd.value.length);
   // Anything but TopDeck draws new cards across every deck at once, which throws away the plan's ordering.
   const bulkGatheringWarning = computed(() => srsStore.studySettings.newCardGathering !== 'TopDeck');

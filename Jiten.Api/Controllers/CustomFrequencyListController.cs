@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using Jiten.Api.Authorization;
+using Jiten.Api.Helpers;
 using Jiten.Api.Jobs;
 using Jiten.Api.Services;
 using Jiten.Core;
@@ -508,15 +509,8 @@ public class CustomFrequencyListController(
         if (bytes is null)
             return Results.NotFound();
 
-        var fileName = $"{SafeFileName(list.Name)}.{(isCsv ? "csv" : "zip")}";
+        var fileName = $"{DownloadFileName.From(list.Name, "frequency-list")}.{(isCsv ? "csv" : "zip")}";
         return Results.File(bytes, isCsv ? "text/csv" : "application/zip", fileName);
-    }
-
-    private static string SafeFileName(string name)
-    {
-        var invalid = Path.GetInvalidFileNameChars();
-        var cleaned = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim().TrimEnd('.');
-        return string.IsNullOrEmpty(cleaned) ? "frequency-list" : cleaned;
     }
 
     // ---- Delete -------------------------------------------------------------

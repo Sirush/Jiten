@@ -27,7 +27,7 @@ public class FsrsReplayTests
             ? card.State
             : (FsrsState?)null;
 
-        var tempCard = new FsrsCard(card.UserId, card.WordId, card.ReadingIndex);
+        var tempCard = card.CloneUnreviewed();
         var lapses = 0;
         for (var i = 0; i < logs.Count; i++)
         {

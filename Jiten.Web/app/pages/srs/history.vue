@@ -1,50 +1,36 @@
 <script setup lang="ts">
-  import { FsrsRating, type RecentReviewDto } from '~/types';
+  import { CardType, type RecentKanjiReviewDto, type RecentReviewDto } from '~/types';
   import { stripRuby } from '~/utils/stripRuby';
-  import { formatDateShort } from '~/utils/dateFormat';
+  import { cardRefOfRow, kanjiPageLink } from '~/utils/studyCard';
 
   definePageMeta({ middleware: ['auth'] });
-  useHead({ title: 'Review History' });
-
   const route = useRoute();
+  const router = useRouter();
+  const { isKanji, cardTypeQuery, typeTitle } = useSrsCardType();
+
+  const pageTitle = computed(() => typeTitle((type) => `${type} Review History`, 'Review History'));
+  useHead({ title: pageTitle });
 
   const offset = computed(() => (route.query.offset ? Number(route.query.offset) : 0));
   const limit = computed(() => (route.query.limit ? Number(route.query.limit) : undefined));
 
-  const { data: response, status } = await useApiFetchPaginated<RecentReviewDto[]>('srs/review-history', {
-    query: { offset, limit },
-    watch: [offset, limit],
+  const cardType = computed(() => cardTypeQuery.value.cardType);
+
+  const { data: response, status } = await useApiFetchPaginated<RecentReviewDto[] | RecentKanjiReviewDto[]>('srs/review-history', {
+    query: { offset, limit, cardType },
+    watch: [offset, limit, cardType],
   });
 
+  watch(cardType, () => {
+    if (route.query.offset) router.replace({ query: { ...route.query, offset: undefined } });
+  });
+
+  const reviewsOf = <T extends RecentKanjiReviewDto | RecentReviewDto>(type: CardType) =>
+    (response.value?.data ?? []).filter((review) => cardRefOfRow(review).type === type) as T[];
+  const kanjiReviews = computed(() => reviewsOf<RecentKanjiReviewDto>(CardType.Kanji));
+  const wordReviews = computed(() => reviewsOf<RecentReviewDto>(CardType.Word));
+
   const { start, end, totalItems, previousLink, nextLink, currentPage, totalPages, pageLinkFor, pageSize } = usePagination(response);
-
-  function ratingLabel(rating: FsrsRating) {
-    return { [FsrsRating.Again]: 'Again', [FsrsRating.Hard]: 'Hard', [FsrsRating.Good]: 'Good', [FsrsRating.Easy]: 'Easy' }[rating] ?? '';
-  }
-
-  function ratingColor(rating: FsrsRating) {
-    return (
-      {
-        [FsrsRating.Again]: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
-        [FsrsRating.Hard]: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400',
-        [FsrsRating.Good]: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
-        [FsrsRating.Easy]: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
-      }[rating] ?? ''
-    );
-  }
-
-  function formatDateTime(dateStr: string) {
-    const d = new Date(dateStr);
-    return (
-      formatDateShort(d) +
-      ' ' +
-      d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-    );
-  }
-
-  function formatDuration(ms: number) {
-    return (ms / 1000).toFixed(1) + 's';
-  }
 
   function wordDisplay(review: RecentReviewDto) {
     return review.wordText ? stripRuby(review.wordText) : `${review.wordId}`;
@@ -55,7 +41,8 @@
   <div class="container mx-auto p-2 md:p-4">
     <SrsSubNav />
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4 min-h-[2.5rem]">
-      <h1 class="text-2xl font-bold">Review History</h1>
+      <h1 class="text-xl sm:text-2xl font-bold">{{ pageTitle }}</h1>
+      <SrsCardTypeSwitch />
     </div>
 
     <PaginationControls
@@ -85,26 +72,24 @@
     </div>
 
     <template v-else-if="response?.data?.length">
-      <div
-        class="rounded-xl border border-surface-200 dark:border-surface-700 bg-surface-0 dark:bg-surface-900 shadow-sm overflow-hidden divide-y divide-surface-100 dark:divide-surface-800"
-      >
-        <div
-          v-for="(review, i) in response.data"
-          :key="i"
-          class="flex items-center gap-2 text-sm py-2 px-3 row-hover"
-        >
-          <span class="text-surface-500 dark:text-surface-400 text-sm min-w-0">{{ formatDateTime(review.reviewDateTime) }}</span>
+      <SrsReviewRows v-if="isKanji" :reviews="kanjiReviews" show-state>
+        <template #link="{ review }">
+          <NuxtLink
+            :to="kanjiPageLink(review.character)"
+            class="font-medium text-xl leading-none text-primary hover:underline shrink-0"
+            v-bind="japaneseTextAttrs(review.character)"
+          >
+            {{ review.character }}
+          </NuxtLink>
+        </template>
+      </SrsReviewRows>
+      <SrsReviewRows v-else :reviews="wordReviews">
+        <template #link="{ review }">
           <NuxtLink :to="`/vocabulary/${review.wordId}/${review.readingIndex}/reviews`" class="font-medium text-sm text-primary hover:underline truncate">
             {{ wordDisplay(review) }}
           </NuxtLink>
-          <span class="text-surface-400 text-sm shrink-0 w-[40px] text-right ml-auto">
-            {{ review.reviewDuration != null ? formatDuration(review.reviewDuration) : '' }}
-          </span>
-          <span class="px-1.5 py-0.5 rounded text-sm font-medium w-[48px] text-center shrink-0" :class="ratingColor(review.rating)">
-            {{ ratingLabel(review.rating) }}
-          </span>
-        </div>
-      </div>
+        </template>
+      </SrsReviewRows>
     </template>
 
     <div

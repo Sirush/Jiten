@@ -619,24 +619,24 @@
 
   const flushRedisCache = async () => {
     try {
-      const data = await $api(`/admin/flush-redis-cache`, {
+      const data = await $api<{ deleted: number }>(`/admin/flush-redis-cache`, {
         method: 'POST',
       });
 
       toast.add({
         severity: 'success',
         summary: 'Success',
-        detail: `FLUSHALL done`,
+        detail: `${data.deleted} cache keys purged`,
         life: 5000,
       });
     } catch (error) {
       toast.add({
         severity: 'error',
         summary: 'Error',
-        detail: 'Failed to FLUSHALL',
+        detail: 'Purging the caches failed',
         life: 5000,
       });
-      console.error('Error with FLUSHALL:', error);
+      console.error('Error purging Redis caches:', error);
     }
   };
 
@@ -1476,12 +1476,12 @@
       </Card>
 
       <Card class="shadow-md">
-        <template #title>Flush Redis Cache</template>
+        <template #title>Purge Parser Caches</template>
         <template #content>
-          <p class="mb-4">Instantly flush the redis cache, for parser changes.</p>
+          <p class="mb-4">Purge the dictionary and parser caches from Redis after a parser change.</p>
 
           <div class="flex justify-center">
-            <Button label="Flush Redis Cache" icon="pi pi-table" class="p-button-warning" @click="flushRedisCache" />
+            <Button label="Purge Parser Caches" icon="pi pi-table" class="p-button-warning" @click="flushRedisCache" />
           </div>
         </template>
       </Card>

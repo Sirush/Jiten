@@ -566,6 +566,9 @@ namespace Jiten.Core.Migrations.UserDb
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("CardId"));
 
+                    b.Property<int>("CardType")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -576,6 +579,9 @@ namespace Jiten.Core.Migrations.UserDb
 
                     b.Property<DateTime>("Due")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("KanjiCharacter")
+                        .HasColumnType("text");
 
                     b.Property<int>("Lapses")
                         .HasColumnType("integer");
@@ -607,12 +613,17 @@ namespace Jiten.Core.Migrations.UserDb
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
-                    b.Property<int>("WordId")
+                    b.Property<int?>("WordId")
                         .HasColumnType("integer");
 
                     b.HasKey("CardId");
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("UserId", "KanjiCharacter")
+                        .IsUnique()
+                        .HasDatabaseName("IX_FsrsCard_UserId_KanjiCharacter")
+                        .HasFilter("\"CardType\" = 1");
 
                     b.HasIndex("UserId", "SourceBatchId")
                         .HasDatabaseName("IX_FsrsCard_UserId_SourceBatchId")
@@ -624,7 +635,10 @@ namespace Jiten.Core.Migrations.UserDb
                     b.HasIndex("UserId", "WordId", "ReadingIndex")
                         .IsUnique();
 
-                    b.ToTable("FsrsCards", "user");
+                    b.ToTable("FsrsCards", "user", t =>
+                        {
+                            t.HasCheckConstraint("CK_FsrsCard_CardKey", "(\"CardType\" = 0 AND \"WordId\" IS NOT NULL AND \"KanjiCharacter\" IS NULL) OR (\"CardType\" = 1 AND \"WordId\" IS NULL AND \"KanjiCharacter\" IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.FSRS.FsrsCardArchive", b =>
@@ -640,6 +654,9 @@ namespace Jiten.Core.Migrations.UserDb
 
                     b.Property<DateTime>("CardCreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("CardType")
+                        .HasColumnType("integer");
 
                     b.Property<byte?>("CoveringReadingIndex")
                         .HasColumnType("smallint");
@@ -662,6 +679,9 @@ namespace Jiten.Core.Migrations.UserDb
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(false);
+
+                    b.Property<string>("KanjiCharacter")
+                        .HasColumnType("text");
 
                     b.Property<int>("Lapses")
                         .HasColumnType("integer");
@@ -699,7 +719,7 @@ namespace Jiten.Core.Migrations.UserDb
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
-                    b.Property<int>("WordId")
+                    b.Property<int?>("WordId")
                         .HasColumnType("integer");
 
                     b.HasKey("ArchiveId");
@@ -707,11 +727,19 @@ namespace Jiten.Core.Migrations.UserDb
                     b.HasIndex("UserId", "ArchivedAt")
                         .HasDatabaseName("IX_FsrsCardArchive_UserId_ArchivedAt");
 
+                    b.HasIndex("UserId", "KanjiCharacter")
+                        .IsUnique()
+                        .HasDatabaseName("IX_FsrsCardArchive_UserId_KanjiCharacter")
+                        .HasFilter("\"CardType\" = 1");
+
                     b.HasIndex("UserId", "WordId", "ReadingIndex")
                         .IsUnique()
                         .HasDatabaseName("IX_FsrsCardArchive_UserId_WordId_ReadingIndex");
 
-                    b.ToTable("FsrsCardArchives", "user");
+                    b.ToTable("FsrsCardArchives", "user", t =>
+                        {
+                            t.HasCheckConstraint("CK_FsrsCardArchive_CardKey", "(\"CardType\" = 0 AND \"WordId\" IS NOT NULL AND \"KanjiCharacter\" IS NULL) OR (\"CardType\" = 1 AND \"WordId\" IS NULL AND \"KanjiCharacter\" IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.FSRS.FsrsReviewLog", b =>
@@ -756,6 +784,9 @@ namespace Jiten.Core.Migrations.UserDb
                     b.Property<int>("CorrectCount")
                         .HasColumnType("integer");
 
+                    b.Property<int>("KanjiReviewCount")
+                        .HasColumnType("integer");
+
                     b.Property<int>("NewCardCount")
                         .HasColumnType("integer");
 
@@ -777,6 +808,9 @@ namespace Jiten.Core.Migrations.UserDb
                         .HasColumnType("bigint");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("CardType")
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
@@ -1025,6 +1059,9 @@ namespace Jiten.Core.Migrations.UserDb
                     b.Property<double?>("DesiredRetention")
                         .HasColumnType("double precision");
 
+                    b.Property<int?>("KanjiNewCardCursorStudyDeckId")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("NewCardCursorStudyDeckId")
                         .HasColumnType("integer");
 
@@ -1069,6 +1106,90 @@ namespace Jiten.Core.Migrations.UserDb
                     b.HasKey("UserId", "WordId");
 
                     b.ToTable("UserHiddenDefinitions", "user");
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.User.UserKanjiFsrsSettings", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("AutoOptimise")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("AutoOptimiseAttemptedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("AutoOptimiseAttemptedReviewCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("AutoOptimiseLastOutcome")
+                        .HasColumnType("integer");
+
+                    b.Property<double?>("DesiredRetention")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateTime?>("ParametersFittedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("ParametersFittedReviewCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ParametersJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("ParametersSource")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PreviousParametersJson")
+                        .HasColumnType("jsonb");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("UserKanjiFsrsSettings", "user");
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.User.UserKanjiNote", b =>
+                {
+                    b.Property<int>("UserKanjiNoteId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("UserKanjiNoteId"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now() at time zone 'utc'");
+
+                    b.Property<string>("KanjiCharacter")
+                        .IsRequired()
+                        .HasMaxLength(2)
+                        .HasColumnType("character varying(2)");
+
+                    b.Property<string>("Keyword")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Text")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now() at time zone 'utc'");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("UserKanjiNoteId");
+
+                    b.HasIndex("UserId", "KanjiCharacter")
+                        .IsUnique()
+                        .HasDatabaseName("IX_UserKanjiNote_UserId_KanjiCharacter");
+
+                    b.ToTable("UserKanjiNotes", "user");
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.User.UserStudyDeck", b =>
@@ -1118,6 +1239,27 @@ namespace Jiten.Core.Migrations.UserDb
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
+
+                    b.Property<bool>("KanjiIncludeComponents")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("KanjiIncludeRare")
+                        .HasColumnType("boolean");
+
+                    b.Property<short?>("KanjiOrder")
+                        .HasColumnType("smallint");
+
+                    b.Property<short?>("KanjiRangeFrom")
+                        .HasColumnType("smallint");
+
+                    b.Property<short?>("KanjiRangeTo")
+                        .HasColumnType("smallint");
+
+                    b.Property<short?>("KanjiSource")
+                        .HasColumnType("smallint");
+
+                    b.Property<string>("KanjiSourceDeckIds")
+                        .HasColumnType("text");
 
                     b.Property<int>("MaxFrequency")
                         .HasColumnType("integer");
@@ -1179,6 +1321,24 @@ namespace Jiten.Core.Migrations.UserDb
                     b.ToTable("UserStudyDecks", "user");
                 });
 
+            modelBuilder.Entity("Jiten.Core.Data.User.UserStudyDeckKanji", b =>
+                {
+                    b.Property<int>("UserStudyDeckId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("KanjiCharacter")
+                        .HasColumnType("text");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.HasKey("UserStudyDeckId", "KanjiCharacter");
+
+                    b.HasIndex("UserStudyDeckId", "SortOrder");
+
+                    b.ToTable("UserStudyDeckKanji", "user");
+                });
+
             modelBuilder.Entity("Jiten.Core.Data.User.UserStudyDeckWord", b =>
                 {
                     b.Property<int>("UserStudyDeckId")
@@ -1204,6 +1364,281 @@ namespace Jiten.Core.Migrations.UserDb
                     b.HasIndex("UserStudyDeckId", "SortOrder");
 
                     b.ToTable("UserStudyDeckWords", "user");
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.User.UserTranscription", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<double>("AudioSeconds")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("Changes")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Channel")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<bool>("Complete")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CoveredRanges")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<double>("DeclaredSeconds")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("ExternalId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("FailureReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("JobId")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<DateTime?>("JobQueuedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("JobSequence")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("LastSegmentSequence")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("LastUploadAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("LineCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Lines")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Method")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("NextLineId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PartCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("QueuedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("ReceivedBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Source")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("StableStreamId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<double?>("StableUntil")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Terms")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<long>("TotalBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JobQueuedAt")
+                        .HasDatabaseName("IX_UserTranscription_JobQueuedAt")
+                        .HasFilter("\"JobId\" IS NOT NULL");
+
+                    b.HasIndex("LastUploadAt")
+                        .HasDatabaseName("IX_UserTranscription_Active_LastUploadAt")
+                        .HasFilter("\"Status\" = 2");
+
+                    b.HasIndex("UpdatedAt")
+                        .HasDatabaseName("IX_UserTranscription_Uploading_UpdatedAt")
+                        .HasFilter("\"Status\" = 0");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_UserTranscription_UserId_WaitingFiles")
+                        .HasFilter("\"Method\" <> 1 AND \"Status\" IN (0, 1, 3)");
+
+                    b.HasIndex("UserId", "CreatedAt")
+                        .HasDatabaseName("IX_UserTranscription_UserId_CreatedAt");
+
+                    b.HasIndex("UserId", "Source", "ExternalId")
+                        .HasDatabaseName("IX_UserTranscription_UserId_Source_ExternalId");
+
+                    b.ToTable("UserTranscriptions", "user");
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.User.UserTranscriptionPart", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("Bytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("JobIndex")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Role")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Sent")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("StoragePath")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<string>("StreamId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<double>("TimestampOffset")
+                        .HasColumnType("double precision");
+
+                    b.Property<Guid>("TranscriptionId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TranscriptionId", "Sequence")
+                        .HasDatabaseName("IX_UserTranscriptionPart_TranscriptionId_Sequence");
+
+                    b.ToTable("UserTranscriptionParts", "user");
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.User.UserTranscriptionUsage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<double>("AudioSeconds")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("Channel")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Failures")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("Hour")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Refusals")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Transcriptions")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Hour")
+                        .HasDatabaseName("IX_UserTranscriptionUsage_Hour");
+
+                    b.HasIndex("UserId", "Hour", "Channel")
+                        .IsUnique()
+                        .HasDatabaseName("IX_UserTranscriptionUsage_UserId_Hour_Channel");
+
+                    b.ToTable("UserTranscriptionUsages", "user");
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.User.UserVoice", b =>
+                {
+                    b.Property<int>("UserVoiceId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("UserVoiceId"));
+
+                    b.Property<int>("ClipCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("ConsentedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<double>("DurationSeconds")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateTime?>("KeptAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int?>("Number")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("UserVoiceId");
+
+                    b.HasIndex("Number")
+                        .IsUnique()
+                        .HasDatabaseName("IX_UserVoice_Number");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_UserVoice_UserId");
+
+                    b.ToTable("UserVoices", "user");
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.UserAccomplishment", b =>
@@ -1597,6 +2032,12 @@ namespace Jiten.Core.Migrations.UserDb
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("AudioJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasDefaultValue("{}");
+
                     b.Property<string>("DismissedNoticesJson")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -1969,6 +2410,24 @@ namespace Jiten.Core.Migrations.UserDb
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Jiten.Core.Data.User.UserKanjiFsrsSettings", b =>
+                {
+                    b.HasOne("Jiten.Core.Data.Authentication.User", null)
+                        .WithOne()
+                        .HasForeignKey("Jiten.Core.Data.User.UserKanjiFsrsSettings", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.User.UserKanjiNote", b =>
+                {
+                    b.HasOne("Jiten.Core.Data.Authentication.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Jiten.Core.Data.User.UserStudyDeck", b =>
                 {
                     b.HasOne("Jiten.Core.Data.Authentication.User", null)
@@ -1976,6 +2435,17 @@ namespace Jiten.Core.Migrations.UserDb
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.User.UserStudyDeckKanji", b =>
+                {
+                    b.HasOne("Jiten.Core.Data.User.UserStudyDeck", "StudyDeck")
+                        .WithMany("KanjiList")
+                        .HasForeignKey("UserStudyDeckId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("StudyDeck");
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.User.UserStudyDeckWord", b =>
@@ -1987,6 +2457,33 @@ namespace Jiten.Core.Migrations.UserDb
                         .IsRequired();
 
                     b.Navigation("StudyDeck");
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.User.UserTranscription", b =>
+                {
+                    b.HasOne("Jiten.Core.Data.Authentication.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.User.UserTranscriptionPart", b =>
+                {
+                    b.HasOne("Jiten.Core.Data.User.UserTranscription", null)
+                        .WithMany()
+                        .HasForeignKey("TranscriptionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.User.UserTranscriptionUsage", b =>
+                {
+                    b.HasOne("Jiten.Core.Data.Authentication.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.UserAccomplishment", b =>
@@ -2169,6 +2666,8 @@ namespace Jiten.Core.Migrations.UserDb
 
             modelBuilder.Entity("Jiten.Core.Data.User.UserStudyDeck", b =>
                 {
+                    b.Navigation("KanjiList");
+
                     b.Navigation("Words");
                 });
 #pragma warning restore 612, 618

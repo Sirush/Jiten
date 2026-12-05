@@ -121,6 +121,19 @@ public class KanaRedundancyPickerTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task StudyMoreCount_AgreesWithThePicker()
+    {
+        await SetWordSetState(WordSetStateType.Mastered);
+        await AddDeckWith((Word, 2));
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/api/srs/study-more-count?mode=extraNew&extraNewCards=10").WithUser(TestUsers.UserA);
+        var response = await _client.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("count").GetInt32().Should().Be(0);
+    }
+
+    [Fact]
     public async Task WordPage_ShowsTheMasteredSetCoverAsRedundant()
     {
         await SetWordSetState(WordSetStateType.Mastered);

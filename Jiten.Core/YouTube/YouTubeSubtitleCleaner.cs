@@ -217,9 +217,10 @@ public static partial class YouTubeSubtitleCleaner
         return (int)Math.Round((hours * 3600 + minutes * 60 + seconds) * 1000);
     }
 
-    private static string FormatSrtTime(int ms)
+    /// <summary>SRT separates the milliseconds with a comma, WebVTT with a full stop.</summary>
+    public static string FormatSrtTime(int ms, char separator = ',')
     {
         var t = TimeSpan.FromMilliseconds(ms);
-        return $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00},{t.Milliseconds:000}";
+        return string.Create(CultureInfo.InvariantCulture, $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00}{separator}{t.Milliseconds:000}");
     }
 }

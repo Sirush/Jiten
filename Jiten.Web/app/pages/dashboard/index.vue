@@ -84,6 +84,18 @@
         metadataEdits,
         { title: 'Request Activity', description: 'Request activity and user contributions', icon: 'pi pi-inbox', to: '/dashboard/request-activity' },
         { title: 'Community Lists', description: 'Review reports, unlist or restore lists, see views', icon: 'pi pi-list', to: '/dashboard/lists' },
+        {
+          title: 'Audio Reports',
+          description: 'Compare reported audio with its replacement, regenerate or restore',
+          icon: 'pi pi-volume-up',
+          to: '/dashboard/speech-reports',
+        },
+        {
+          title: 'Transcriptions',
+          description: 'Audio hours per user and day, queue state and refusals',
+          icon: 'pi pi-align-left',
+          to: '/dashboard/transcriptions',
+        },
         { title: 'Polls', description: 'Create polls, publish them and read the results', icon: 'pi pi-chart-bar', to: '/dashboard/polls' },
       ],
     },
@@ -124,7 +136,10 @@
 
     <div class="grid grid-cols-1 items-start gap-x-8 gap-y-6 sm:grid-cols-2 xl:grid-cols-4">
       <section v-for="group in groups" :key="group.id" :aria-labelledby="`dashboard-${group.id}`">
-        <h2 :id="`dashboard-${group.id}`" class="mb-1 border-b border-surface-200 pb-2 text-xs font-semibold uppercase tracking-wider text-surface-500 dark:border-surface-700 dark:text-surface-400">
+        <h2
+          :id="`dashboard-${group.id}`"
+          class="mb-1 border-b border-surface-200 pb-2 text-xs font-semibold uppercase tracking-wider text-surface-500 dark:border-surface-700 dark:text-surface-400"
+        >
           {{ group.title }}
         </h2>
         <ul class="-mx-2 flex flex-col">

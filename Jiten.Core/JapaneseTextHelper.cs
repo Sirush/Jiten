@@ -130,6 +130,8 @@ public static class JapaneseTextHelper
 
     public static bool IsKanjiOrIterationMark(char c) => IsKanji(c) || c == '々';
 
+    public static bool IsKanjiOrIterationMark(Rune r) => IsKanji(r) || r.Value == '々';
+
     public static bool IsKanji(Rune r)
     {
         int value = r.Value;

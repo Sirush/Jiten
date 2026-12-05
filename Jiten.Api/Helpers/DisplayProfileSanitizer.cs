@@ -59,7 +59,6 @@ public static partial class DisplayProfileSanitizer
         ["hideAlternativeTitles"] = IsBool,
         ["mediaCardSectionLayout"] = IsSectionLayout,
         ["quickMasterVocabulary"] = IsBool,
-        ["ttsVoice"] = StringIn("female", "female2", "male", "male2", "asmr", "system", "random"),
         ["difficultyDisplayStyle"] = IntIn(0, 1, 2),
         ["difficultyValueDisplayStyle"] = IntIn(1, 2),
         ["difficultyPalette"] = StringIn("default", "redGreen", "blueYellow"),

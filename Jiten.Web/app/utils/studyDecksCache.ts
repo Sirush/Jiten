@@ -1,4 +1,4 @@
-import type { StudyDeckDto } from '~/types';
+import { StudyDeckType, type StudyDeckDto } from '~/types';
 import { decodeJwtPayload } from '~/utils/jwt';
 
 const KEY_PREFIX = 'jiten.studyDecks.v1.';
@@ -10,11 +10,13 @@ export const STUDY_DECKS_FRESH_MS = 5 * 60 * 1000;
 export const UNVERIFIED_VERSION = -1;
 
 export const OVERVIEW_VERSION_HEADER = 'X-Overview-Version';
+export const HIDDEN_STUDY_DECKS_HEADER = 'X-Hidden-Study-Decks';
 
 export interface CachedStudyDecks {
   version: number;
   savedAt: number;
   decks: StudyDeckDto[];
+  hiddenDeckCount?: number;
 }
 
 /** The JWT subject, so one browser never shows a previous account's decks. */
@@ -27,6 +29,15 @@ export function parseOverviewVersion(header: string | null): number | null {
   if (header === null || header.trim() === '') return null;
   const version = Number(header);
   return Number.isSafeInteger(version) && version >= 0 ? version : null;
+}
+
+export function parseHiddenDeckCount(header: string | null): number {
+  return parseOverviewVersion(header) ?? 0;
+}
+
+/** Decks that count towards the plan's study deck limit: the Smart Deck is free, hidden decks are not. */
+export function countStudyDeckUsage(decks: StudyDeckDto[], hiddenDeckCount: number): number {
+  return decks.filter((d) => d.deckType !== StudyDeckType.Smart).length + hiddenDeckCount;
 }
 
 export function parseCachedStudyDecks(raw: string | null): CachedStudyDecks | null {

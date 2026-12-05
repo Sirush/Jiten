@@ -6,5 +6,6 @@ public enum StudyDeckType
     GlobalDynamic = 1,
     StaticWordList = 2,
     Smart = 3,
-    MediaGroup = 4
+    MediaGroup = 4,
+    KanjiDynamic = 5
 }

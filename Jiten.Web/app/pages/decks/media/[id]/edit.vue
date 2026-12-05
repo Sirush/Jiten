@@ -554,7 +554,7 @@
     </section>
 
     <section v-else-if="!viewer.hasDisplayName" :class="[sectionClass, 'p-5 flex flex-col gap-3 max-w-xl']" aria-labelledby="display-name-heading">
-      <h1 id="display-name-heading" class="m-0 text-xl font-bold">Choose a display name first</h1>
+      <h1 id="display-name-heading" class="m-0 text-xl font-bold">Choose your display name first</h1>
       <p class="m-0 text-sm text-muted-color">Edits are public. Your display name will be shown next to them in the deck history and the review queue.</p>
       <DisplayNameForm submit-label="Continue" submit-icon="pi pi-arrow-right" submit-icon-pos="right" stacked @saved="viewer.hasDisplayName = true" />
     </section>

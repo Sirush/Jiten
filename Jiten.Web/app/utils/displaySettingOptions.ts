@@ -61,16 +61,6 @@ export const TITLE_LANGUAGE_OPTIONS = [
   { label: 'English', value: 2 },
 ];
 
-export const TTS_VOICE_OPTIONS = [
-  { label: 'Female 1', value: 'female' },
-  { label: 'Female 2', value: 'female2' },
-  { label: 'Male 1', value: 'male' },
-  { label: 'Male 2', value: 'male2' },
-  { label: 'ASMR', value: 'asmr' },
-  { label: 'System', value: 'system' },
-  { label: 'Random', value: 'random' },
-];
-
 export const DIFFICULTY_DISPLAY_STYLE_OPTIONS = [
   { label: 'Name only', value: 0 },
   { label: 'Name and value', value: 1 },

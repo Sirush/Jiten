@@ -25,6 +25,7 @@ public class ReviewRollupJob(
     private sealed class DayCounters
     {
         public int ReviewCount;
+        public int KanjiReviewCount;
         public int CorrectCount;
         public int NewCardCount;
         public long TotalDurationMs;
@@ -88,6 +89,7 @@ public class ReviewRollupJob(
                                                                  UserId = userId,
                                                                  LocalDate = kv.Key,
                                                                  ReviewCount = kv.Value.ReviewCount,
+                                                                 KanjiReviewCount = kv.Value.KanjiReviewCount,
                                                                  CorrectCount = kv.Value.CorrectCount,
                                                                  NewCardCount = kv.Value.NewCardCount,
                                                                  TotalDurationMs = kv.Value.TotalDurationMs
@@ -149,15 +151,18 @@ public class ReviewRollupJob(
 
         while (true)
         {
-            var cardIds = await ctx.FsrsCards.AsNoTracking()
-                                   .Where(c => c.UserId == userId && c.CardId > lastCardId)
-                                   .OrderBy(c => c.CardId)
-                                   .Select(c => c.CardId)
-                                   .Take(CardBatchSize)
-                                   .ToListAsync();
+            var cards = await ctx.FsrsCards.AsNoTracking()
+                                 .Where(c => c.UserId == userId && c.CardId > lastCardId)
+                                 .OrderBy(c => c.CardId)
+                                 .Select(c => new { c.CardId, c.CardType })
+                                 .Take(CardBatchSize)
+                                 .ToListAsync();
 
-            if (cardIds.Count == 0)
+            if (cards.Count == 0)
                 break;
+
+            var cardIds = cards.Select(c => c.CardId).ToList();
+            var kanjiCardIds = cards.Where(c => c.CardType == CardType.Kanji).Select(c => c.CardId).ToHashSet();
 
             var logs = await ctx.FsrsReviewLogs.AsNoTracking()
                                 .Where(l => cardIds.Contains(l.CardId))
@@ -167,10 +172,11 @@ public class ReviewRollupJob(
             foreach (var byCard in logs.GroupBy(l => l.CardId))
             {
                 var first = true;
+                var isKanji = kanjiCardIds.Contains(byCard.Key);
                 foreach (var log in byCard.OrderBy(l => l.ReviewDateTime))
                 {
                     Add(days, ReviewRollupHelper.LocalDateOf(log.ReviewDateTime, timezone),
-                        log.Rating != FsrsRating.Again, first, log.ReviewDuration ?? 0);
+                        isKanji, log.Rating != FsrsRating.Again, first, log.ReviewDuration ?? 0);
                     first = false;
                 }
             }
@@ -202,10 +208,11 @@ public class ReviewRollupJob(
                     continue;
 
                 var first = true;
+                var isKanji = row.CardType == CardType.Kanji;
                 foreach (var review in reviews)
                 {
                     Add(days, ReviewRollupHelper.LocalDateOf(review.ReviewDateTime, timezone),
-                        review.Rating != FsrsRating.Again, first, review.ReviewDuration ?? 0);
+                        isKanji, review.Rating != FsrsRating.Again, first, review.ReviewDuration ?? 0);
                     first = false;
                 }
             }
@@ -214,12 +221,13 @@ public class ReviewRollupJob(
         }
     }
 
-    private static void Add(Dictionary<DateOnly, DayCounters> days, DateOnly date, bool correct, bool isFirst, int durationMs)
+    private static void Add(Dictionary<DateOnly, DayCounters> days, DateOnly date, bool isKanji, bool correct, bool isFirst, int durationMs)
     {
         if (!days.TryGetValue(date, out var counters))
             days[date] = counters = new DayCounters();
 
         counters.ReviewCount++;
+        if (isKanji) counters.KanjiReviewCount++;
         if (correct) counters.CorrectCount++;
         if (isFirst) counters.NewCardCount++;
         counters.TotalDurationMs += durationMs;

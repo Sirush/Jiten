@@ -1,9 +1,10 @@
 <script setup lang="ts">
-  import type { StudyMoreParams, StudyMoreMode } from '~/types';
+  import type { StudyMoreParams, StudyMoreMode, StudySessionMode } from '~/types';
 
   const props = defineProps<{
     visible: boolean;
     reviewBudgetHit: boolean;
+    sessionMode?: StudySessionMode;
   }>();
 
   const emit = defineEmits<{
@@ -146,12 +147,12 @@
 
     isLoadingCount.value = true;
     try {
-      const result = await $api<{ count: number }>(`srs/study-more-count?${params}`, {
-        signal: countAbortController.signal,
-      });
-      previewCount.value = result.count;
-    } catch (e: any) {
-      if (e?.name !== 'AbortError') previewCount.value = null;
+      const signal = countAbortController.signal;
+      params.set('sessionMode', props.sessionMode ?? 'Words');
+      const { count } = await $api<{ count: number }>(`srs/study-more-count?${params}`, { signal });
+      previewCount.value = count;
+    } catch (e) {
+      if ((e as { name?: string } | null)?.name !== 'AbortError') previewCount.value = null;
     } finally {
       isLoadingCount.value = false;
     }

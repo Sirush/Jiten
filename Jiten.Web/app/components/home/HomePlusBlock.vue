@@ -9,6 +9,8 @@
     'i+1 sentences for any word',
     'a Smart Deck that selects the best words for what you are currently immersing in',
     'richer cards with images and audio',
+    'natural voices, including your own',
+    'subtitles from any audio or video file',
     'custom frequency lists',
     'a personalised immersion plan',
     'your coverage journey',

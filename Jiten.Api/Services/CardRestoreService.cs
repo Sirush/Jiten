@@ -13,6 +13,13 @@ public record CardRestoreOutcome(
     bool HistoryTruncated,
     string? Error);
 
+public record KanjiRestoreOutcome(
+    string Character,
+    bool Restored,
+    int ReviewsRestored,
+    bool HistoryTruncated,
+    string? Error);
+
 /// <summary>
 /// Puts archived cards and their history back into the collection
 /// </summary>
@@ -25,19 +32,10 @@ public static class CardRestoreService
         UserDbContext userCtx, JitenDbContext jitenCtx, string userId,
         IReadOnlyList<(int WordId, byte ReadingIndex)> keys)
     {
-        var outcomes = new List<CardRestoreOutcome>(keys.Count);
         if (keys.Count == 0)
-            return outcomes;
+            return [];
 
-        var keySet = keys.ToHashSet();
-        var wordIds = keySet.Select(k => k.WordId).Distinct().ToList();
-
-        var rows = (await userCtx.FsrsCardArchives
-                                 .Where(a => a.UserId == userId && wordIds.Contains(a.WordId))
-                                 .ToListAsync())
-                   .Where(a => keySet.Contains((a.WordId, a.ReadingIndex)))
-                   .ToDictionary(a => (a.WordId, a.ReadingIndex));
-
+        var wordIds = keys.Select(k => k.WordId).Distinct().ToList();
         var readingCounts = await jitenCtx.WordForms
                                           .AsNoTracking()
                                           .Where(wf => wordIds.Contains(wf.WordId))
@@ -45,65 +43,98 @@ public static class CardRestoreService
                                           .Select(g => new { WordId = g.Key, ReadingCount = g.Count() })
                                           .ToDictionaryAsync(w => w.WordId, w => w.ReadingCount);
 
-        var liveCards = (await userCtx.FsrsCards
-                                      .Include(c => c.ReviewLogs)
-                                      .Where(c => c.UserId == userId && wordIds.Contains(c.WordId))
-                                      .ToListAsync())
-                        .Where(c => keySet.Contains((c.WordId, c.ReadingIndex)))
-                        .ToDictionary(c => (c.WordId, c.ReadingIndex));
+        var results = await RestoreCardsAsync(userCtx, userId, CardType.Word, keys.Select(k => CardKey.ForWord(k.WordId, k.ReadingIndex)).ToList(),
+                                              key => !readingCounts.TryGetValue(key.WordId, out var readingCount)
+                                                  ? "This word no longer exists in JMdict"
+                                                  : key.ReadingIndex >= readingCount
+                                                      ? "This form no longer exists in JMdict"
+                                                      : null);
+        return results.Select(r => new CardRestoreOutcome(r.Key.WordId, r.Key.ReadingIndex, r.Restored, r.ReviewsRestored, r.HistoryTruncated, r.Error))
+                      .ToList();
+    }
 
-        var settings = await FsrsSettingsHelper.LoadAsync(userCtx, userId);
-        var scheduler = FsrsSettingsHelper.CreateScheduler(settings, enableFuzzing: true);
-        var replayScheduler = FsrsSettingsHelper.CreateScheduler(settings, enableFuzzing: false);
+    /// <summary>Replays under the kanji FSRS parameters.</summary>
+    public static async Task<List<KanjiRestoreOutcome>> RestoreKanjiAsync(
+        UserDbContext userCtx, IKanjiDeckResolver kanjiCatalog, string userId, IReadOnlyList<string> characters)
+    {
+        if (characters.Count == 0)
+            return [];
 
-        foreach (var key in keys.Distinct())
+        var known = await kanjiCatalog.Describe(characters);
+        var results = await RestoreCardsAsync(userCtx, userId, CardType.Kanji, characters.Select(CardKey.ForKanji).ToList(),
+                                              key => known.ContainsKey(key.KanjiCharacter) ? null : "This kanji no longer exists");
+        return results.Select(r => new KanjiRestoreOutcome(r.Key.KanjiCharacter, r.Restored, r.ReviewsRestored, r.HistoryTruncated, r.Error))
+                      .ToList();
+    }
+
+    private readonly record struct RestoreResult(CardKey Key, bool Restored, int ReviewsRestored, bool HistoryTruncated, string? Error);
+
+    /// <param name="goneReason">Why a key can no longer hold a card, or null when it still can.</param>
+    private static async Task<List<RestoreResult>> RestoreCardsAsync(UserDbContext ctx, string userId, CardType cardType,
+                                                                     IReadOnlyList<CardKey> keys, Func<CardKey, string?> goneReason)
+    {
+        var distinct = keys.Distinct().ToList();
+        var rows = await CardArchiveService.LoadExistingAsync(ctx, userId, distinct);
+        var liveCards = await LoadLiveCardsAsync(ctx, userId, cardType, distinct);
+
+        var settings = await FsrsSettingsHelper.LoadAsync(ctx, userId);
+        var parameterBlock = await FsrsSettingsHelper.ParameterBlockFor(ctx, userId, cardType, settings);
+        var scheduler = FsrsSettingsHelper.CreateScheduler(settings, parameterBlock, enableFuzzing: true);
+        var replayScheduler = FsrsSettingsHelper.CreateScheduler(settings, parameterBlock, enableFuzzing: false);
+
+        var results = new List<RestoreResult>(distinct.Count);
+        foreach (var key in distinct)
         {
             if (!rows.TryGetValue(key, out var row))
             {
-                outcomes.Add(new CardRestoreOutcome(key.WordId, key.ReadingIndex, false, 0, false, "Not in the archive"));
+                results.Add(new RestoreResult(key, false, 0, false, "Not in the archive"));
                 continue;
             }
 
-            if (!readingCounts.TryGetValue(key.WordId, out var readingCount))
+            if (goneReason(key) is { } gone)
             {
-                outcomes.Add(new CardRestoreOutcome(key.WordId, key.ReadingIndex, false, 0, false,
-                                                    "This word no longer exists in JMdict"));
-                continue;
-            }
-
-            if (key.ReadingIndex >= readingCount)
-            {
-                outcomes.Add(new CardRestoreOutcome(key.WordId, key.ReadingIndex, false, 0, false,
-                                                    "This form no longer exists in JMdict"));
+                results.Add(new RestoreResult(key, false, 0, false, gone));
                 continue;
             }
 
             var (reviews, corrupt) = CardArchiveService.ReadReviews(row);
             if (corrupt)
             {
-                outcomes.Add(new CardRestoreOutcome(key.WordId, key.ReadingIndex, false, 0, true,
-                                                    "The stored history could not be read"));
+                results.Add(new RestoreResult(key, false, 0, true, "The stored history could not be read"));
                 continue;
             }
 
-            var truncated = row.HistoryTruncated;
-            int restoredCount;
+            var restoredCount = liveCards.TryGetValue(key, out var liveCard)
+                ? RestoreOntoLiveCard(ctx, liveCard, reviews, scheduler, replayScheduler)
+                : RestoreAsNewCard(ctx, userId, row, reviews, scheduler, replayScheduler);
 
-            if (liveCards.TryGetValue(key, out var liveCard))
-                restoredCount = RestoreOntoLiveCard(userCtx, liveCard, reviews, scheduler, replayScheduler);
-            else
-                restoredCount = RestoreAsNewCard(userCtx, userId, row, reviews, scheduler, replayScheduler);
-
-            userCtx.FsrsCardArchives.Remove(row);
-            outcomes.Add(new CardRestoreOutcome(key.WordId, key.ReadingIndex, true, restoredCount, truncated, null));
+            ctx.FsrsCardArchives.Remove(row);
+            results.Add(new RestoreResult(key, true, restoredCount, row.HistoryTruncated, null));
         }
 
-        return outcomes;
+        return results;
     }
 
-    /// <summary>
-    /// Puts the history of auto-restorable removals back onto cards the caller is about to insert
-    /// </summary>
+    private static async Task<Dictionary<CardKey, FsrsCard>> LoadLiveCardsAsync(UserDbContext ctx, string userId, CardType cardType,
+                                                                                IReadOnlyCollection<CardKey> keys)
+    {
+        var keySet = keys.ToHashSet();
+        var query = ctx.CardsOfType(cardType).Include(c => c.ReviewLogs).Where(c => c.UserId == userId);
+        if (cardType == CardType.Kanji)
+        {
+            var characters = keySet.Select(k => k.KanjiCharacter).Distinct().ToList();
+            query = query.Where(c => characters.Contains(c.KanjiCharacter!));
+        }
+        else
+        {
+            var wordIds = keySet.Select(k => k.WordId).Distinct().ToList();
+            query = query.Where(c => wordIds.Contains(c.WordId!.Value));
+        }
+
+        return (await query.ToListAsync()).Where(c => keySet.Contains(CardKey.Of(c))).ToDictionary(CardKey.Of);
+    }
+
+    /// <summary>Puts the history of auto-restorable removals back onto word cards the caller is about to insert; kanji cards have no system removals.</summary>
     public static async Task<int> AutoRestoreAsync(UserDbContext ctx, string userId, IReadOnlyList<FsrsCard> newCards,
                                                    bool restoreSchedule = true,
                                                    Func<FsrsCard, IEnumerable<DateTime>>? pendingReviewTimes = null)
@@ -111,16 +142,16 @@ public static class CardRestoreService
         if (newCards.Count == 0)
             return 0;
 
-        var keySet = newCards.Select(c => (c.WordId, c.ReadingIndex)).ToHashSet();
+        var keySet = newCards.Select(c => c.WordKey()).ToHashSet();
         var wordIds = keySet.Select(k => k.WordId).Distinct().ToList();
 
-        var rows = (await ctx.FsrsCardArchives
-                             .Where(a => a.UserId == userId && wordIds.Contains(a.WordId)
+        var rows = (await ctx.WordCardArchives
+                             .Where(a => a.UserId == userId && wordIds.Contains(a.WordId!.Value)
                                          && (a.Reason == CardArchiveReason.KanaRedundancy
                                              || a.Reason == CardArchiveReason.FormPrune))
                              .ToListAsync())
-                   .Where(a => keySet.Contains((a.WordId, a.ReadingIndex)))
-                   .ToDictionary(a => (a.WordId, a.ReadingIndex));
+                   .Where(a => keySet.Contains(a.WordKey()))
+                   .ToDictionary(a => a.WordKey());
 
         if (rows.Count == 0)
             return 0;
@@ -129,7 +160,7 @@ public static class CardRestoreService
 
         foreach (var card in newCards)
         {
-            if (!rows.TryGetValue((card.WordId, card.ReadingIndex), out var row))
+            if (!rows.TryGetValue(card.WordKey(), out var row))
                 continue;
 
             var (reviews, corrupt) = CardArchiveService.ReadReviews(row);
@@ -169,19 +200,18 @@ public static class CardRestoreService
     private static int RestoreAsNewCard(UserDbContext ctx, string userId, FsrsCardArchive row, List<PackedReview> reviews,
                                         FsrsScheduler scheduler, FsrsScheduler replayScheduler)
     {
-        var card = new FsrsCard(userId, row.WordId, row.ReadingIndex)
-                   {
-                       State = row.State,
-                       Step = row.Step,
-                       Stability = row.Stability,
-                       Difficulty = row.Difficulty,
-                       StabilityFast = row.StabilityFast,
-                       Due = row.Due,
-                       LastReview = row.LastReview,
-                       Lapses = row.Lapses,
-                       CreatedAt = row.CardCreatedAt,
-                       Source = row.Source
-                   };
+        var card = FsrsCard.For(userId, CardKey.Of(row), row.State);
+        if (card.State == row.State)
+            card.Step = row.Step;
+
+        card.Stability = row.Stability;
+        card.Difficulty = row.Difficulty;
+        card.StabilityFast = row.StabilityFast;
+        card.Due = row.Due;
+        card.LastReview = row.LastReview;
+        card.Lapses = row.Lapses;
+        card.CreatedAt = row.CardCreatedAt;
+        card.Source = row.Source;
 
         foreach (var review in CardArchiveService.DistinctBySecond(reviews))
             card.ReviewLogs.Add(new FsrsReviewLog

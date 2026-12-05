@@ -84,7 +84,7 @@
 
 <template>
   <div :class="compact ? 'flex flex-col gap-1 text-sm' : 'flex flex-col divide-y divide-surface-200 dark:divide-surface-700 text-sm'">
-    <div v-for="row in rows" :key="row.field" :class="compact ? 'min-w-0 [overflow-wrap:anywhere]' : 'flex flex-col gap-1 py-2 first:pt-0 last:pb-0 min-w-0'">
+    <div v-for="row in rows" :key="row.field" :class="compact ? 'min-w-0 [overflow-wrap:anywhere]' : 'flex flex-col gap-1 py-2 first:pt-0 last:pb-0 min-w-0 [overflow-wrap:anywhere]'">
       <span :class="compact ? 'font-medium mr-1' : 'font-medium'">{{ row.label }}<template v-if="compact">:</template></span>
 
       <template v-if="row.view.kind === 'scalar'">

@@ -2,6 +2,8 @@
   import { storeToRefs } from 'pinia';
   import type { KanjiStrokes } from '~/types';
   import { useJitenStore } from '~/stores/jitenStore';
+  import { WRITING_BOX } from '~/utils/kanjiWriting/geometry';
+  import { pathStart } from '~/utils/kanjiWriting/path';
 
   const props = defineProps<{
     strokes: KanjiStrokes;
@@ -14,12 +16,7 @@
   const { kanjiStrokeStepsOpen: open, kanjiStrokeStepsZoom: storedZoom } = storeToRefs(useJitenStore());
   const zoom = computed(() => Math.min(Math.max(storedZoom.value, 0), FRAME_SIZES.length - 1));
 
-  const startPoint = (d: string) => {
-    const match = /^M\s*(-?[\d.]+)[,\s]+(-?[\d.]+)/.exec(d);
-    return match ? { x: Number(match[1]), y: Number(match[2]) } : null;
-  };
-
-  const steps = computed(() => props.strokes.paths.map((d, i) => ({ index: i, start: startPoint(d) })));
+  const steps = computed(() => props.strokes.paths.map((d, i) => ({ index: i, start: pathStart(d) })));
 </script>
 
 <template>
@@ -64,17 +61,14 @@
       <ol class="flex flex-wrap gap-1.5" :aria-label="`Stroke order for ${character}, one stroke per step`">
         <li v-for="step in steps" :key="step.index">
           <svg
-            viewBox="0 0 109 109"
+            :viewBox="`0 0 ${WRITING_BOX} ${WRITING_BOX}`"
             class="rounded-md border border-surface-200 dark:border-surface-700 bg-surface-0 dark:bg-surface-900"
             :class="FRAME_SIZES[zoom]"
             role="img"
             :aria-label="`Stroke ${step.index + 1}`"
           >
-            <g class="text-surface-200 dark:text-surface-700" stroke="currentColor" stroke-width="0.75" stroke-dasharray="3 3">
-              <line x1="54.5" y1="0" x2="54.5" y2="109" />
-              <line x1="0" y1="54.5" x2="109" y2="54.5" />
-            </g>
-            <g fill="none" stroke="currentColor" :stroke-width="zoom === 0 ? 5 : 4" stroke-linecap="round" stroke-linejoin="round">
+            <KanjiStrokeGrid coarse />
+            <g class="kanji-strokes" :style="{ strokeWidth: zoom === 0 ? 5 : 4 }">
               <path v-for="i in step.index" :key="i" :d="strokes.paths[i - 1]" class="text-surface-400 dark:text-surface-500" />
               <path :d="strokes.paths[step.index]" class="text-surface-900 dark:text-surface-0" />
             </g>

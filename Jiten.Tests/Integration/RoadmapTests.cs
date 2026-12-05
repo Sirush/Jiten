@@ -461,6 +461,8 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
             await jitenDb.SaveChangesAsync();
         }
 
+        factory.Services.GetRequiredService<IDerivationLinkCache>().Reload();
+
         using var readScope = factory.Services.CreateScope();
         var loader = readScope.ServiceProvider.GetRequiredService<IRoadmapDataLoader>();
 
@@ -507,16 +509,9 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
                 new JmDictWordForm { WordId = 401, ReadingIndex = 0, Text = "すごい", FormType = JmDictFormType.KanaForm },
                 new JmDictWordForm { WordId = 401, ReadingIndex = 1, Text = "スゴイ", FormType = JmDictFormType.KanaForm });
             await jitenDb.SaveChangesAsync();
-
-            await jitenDb.WordFormRedundancies.ExecuteDeleteAsync();
-            jitenDb.WordFormRedundancies.AddRange(
-                new JmDictWordFormRedundancy { WordId = 400, SourceReadingIndex = 0, TargetReadingIndex = 1 },
-                new JmDictWordFormRedundancy { WordId = 400, SourceReadingIndex = 0, TargetReadingIndex = 2 },
-                new JmDictWordFormRedundancy { WordId = 400, SourceReadingIndex = 0, TargetReadingIndex = 3 },
-                new JmDictWordFormRedundancy { WordId = 401, SourceReadingIndex = 0, TargetReadingIndex = 1 },
-                new JmDictWordFormRedundancy { WordId = 401, SourceReadingIndex = 1, TargetReadingIndex = 0 });
-            await jitenDb.SaveChangesAsync();
         }
+
+        factory.Services.GetRequiredService<IWordFormSiblingCache>().Reload();
 
         using var readScope = factory.Services.CreateScope();
         var loader = readScope.ServiceProvider.GetRequiredService<IRoadmapDataLoader>();

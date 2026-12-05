@@ -41,6 +41,27 @@ public class FsrsAutoOptimiseTests
         => IsDue(total, baseline).Should().Be(due);
 
     [Fact]
+    public void KanjiFirstFit_NeedsTwoHundredReviews()
+    {
+        FsrsAutoOptimiseJob.IsDue(Options.For(CardType.Kanji), FsrsParametersSource.Default, true, 0, 199).Should().BeFalse();
+        FsrsAutoOptimiseJob.IsDue(Options.For(CardType.Kanji), FsrsParametersSource.Default, true, 0, 200).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(400, 599, false)]
+    [InlineData(400, 600, true)]
+    [InlineData(2000, 2499, false)]
+    [InlineData(2000, 2500, true)]
+    [InlineData(20_000, 20_999, false)]
+    [InlineData(20_000, 21_000, true)]
+    public void KanjiGrowth_IsAQuarterBetweenTwoHundredAndOneThousand(int baseline, int total, bool due)
+        => FsrsAutoOptimiseJob.IsDue(Options.For(CardType.Kanji), FsrsParametersSource.Default, true, baseline, total).Should().Be(due);
+
+    [Fact]
+    public void WordThresholds_AreTheTopLevelOptions()
+        => Options.For(CardType.Word).Should().BeSameAs(Options);
+
+    [Fact]
     public void V7EvaluateLoss_MatchesTheLossTheOptimiserReports()
     {
         var items = SyntheticItems(300);

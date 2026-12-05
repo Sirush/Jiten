@@ -8,6 +8,7 @@
     version: number;
     reviewCount?: number;
     applying: boolean;
+    kanji?: boolean;
   }>();
 
   const emit = defineEmits<{
@@ -31,7 +32,10 @@
   const savedRetention = computed(() => props.preview.options[0]?.desiredRetention);
   const willReschedule = computed(() => props.mode === 'reschedule' || reschedule.value);
 
-  const header = computed(() => (props.mode === 'optimise' ? 'Review optimised parameters' : 'Reschedule all cards'));
+  const header = computed(() => {
+    if (props.mode === 'optimise') return 'Review optimised parameters';
+    return props.kanji ? 'Reschedule all kanji cards' : 'Reschedule all cards';
+  });
   const applyLabel = computed(() => {
     if (props.mode === 'reschedule') return 'Reschedule';
     return reschedule.value ? 'Save and reschedule' : 'Save parameters';
@@ -54,8 +58,9 @@
   <Dialog v-model:visible="visible" modal :closable="!applying" :close-on-escape="!applying" :header="header" class="w-[95vw] sm:w-[32rem]">
     <div class="flex flex-col gap-4">
       <p v-if="mode === 'optimise'" class="text-sm text-gray-600 dark:text-gray-300">
-        New FSRS-{{ version }} parameters fitted to your {{ count(reviewCount ?? 0) }} reviews. They won't be saved until you confirm.
+        New FSRS-{{ version }} parameters fitted to your {{ count(reviewCount ?? 0) }} {{ kanji ? 'kanji ' : '' }}reviews. They won't be saved until you confirm.
       </p>
+      <p v-else-if="kanji" class="text-sm text-gray-600 dark:text-gray-300">Every kanji card's due date is recalculated from its review history with your current parameters.</p>
       <p v-else class="text-sm text-gray-600 dark:text-gray-300">Every card's due date is recalculated from its review history with your current parameters.</p>
 
       <div>
@@ -100,7 +105,7 @@
       <div v-if="mode === 'optimise'">
         <div class="flex items-center gap-2">
           <Checkbox v-model="reschedule" input-id="rescheduleAfterOptimise" :binary="true" :disabled="applying" />
-          <label for="rescheduleAfterOptimise" class="text-sm cursor-pointer">Reschedule all my cards now</label>
+          <label for="rescheduleAfterOptimise" class="text-sm cursor-pointer">{{ kanji ? 'Reschedule all my kanji cards now' : 'Reschedule all my cards now' }}</label>
         </div>
         <p v-if="!reschedule" class="text-[11px] text-gray-500 dark:text-gray-400 mt-1.5">
           Due dates stay as they are. New reviews use the new parameters, and you can reschedule later from this page.

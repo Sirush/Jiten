@@ -3,12 +3,12 @@
   import type { CardLayoutBlock, CardMediaDto, ExampleSentenceBlockOptions, StudyCardDto, Word } from '~/types';
   import { useSrsStore } from '~/stores/srsStore';
   import { stripRubyMarkup } from '~/utils/stripRubyMarkup';
-  import { displayKeyName } from '~/composables/useStudyKeyboard';
   import { resolveCardLayout } from '~/utils/cardLayout';
   import { buildCardAudioPlan, resolveSentenceAudioSource } from '~/utils/cardAudioPlan';
   import { isTtsMuted } from '~/utils/ttsVolume';
   import { cardBlockRegistry } from '~/components/srs/card-blocks/cardBlockRegistry';
   import { exampleSentenceDefaults, resolveOptions } from '~/components/srs/card-blocks/cardBlockOptions';
+  import type { StudyCardHandle } from '~/utils/studyCard';
   import { provideCardContext, type CardContext } from '~/components/srs/card-blocks/useCardContext';
 
   const props = defineProps<{
@@ -72,14 +72,8 @@
   const wordData = ref<Word | null>(null);
   const wordLoadFailed = ref(false);
   const wordLoading = computed(() => !wordData.value && !wordLoadFailed.value);
-  const showMenu = ref(false);
   const backgroundMediaRef = ref<{ openPreview: () => void } | null>(null);
-
-  function onClickOutsideMenu() {
-    showMenu.value = false;
-  }
-  onMounted(() => document.addEventListener('click', onClickOutsideMenu));
-  onUnmounted(() => document.removeEventListener('click', onClickOutsideMenu));
+  const cardKey = computed(() => `${props.card.wordId}-${props.card.readingIndex}`);
   let abortController: AbortController | null = null;
 
   async function fetchWordData() {
@@ -97,10 +91,9 @@
   }
 
   watch(
-    () => `${props.card.wordId}-${props.card.readingIndex}`,
+    cardKey,
     () => {
       wordData.value = null;
-      showMenu.value = false;
       fetchWordData();
     },
     { immediate: true }
@@ -114,9 +107,11 @@
   }
   // Dictionary cycling is driven by the study page's rebindable keybinds (dictPrev/dictNext); the
   // definitions block registers its cycler here so this delegation survives the block extraction.
-  defineExpose({
-    cycleDictionary: (direction: 1 | -1) => dictCycler.value?.(direction),
+  defineExpose<StudyCardHandle>({
+    cycleDictionary: (direction) => dictCycler.value?.(direction),
     replayAudio: () => startAutoAudio(props.isFlipped ? 'flip' : 'front', true),
+    unfinishedAnswer: () => null,
+    onKey: () => false,
   });
 
   const cardExample = computed(() => srsStore.getCardExample(props.card.wordId, props.card.readingIndex));
@@ -202,7 +197,7 @@
   }
 
   watch(
-    () => `${props.card.wordId}-${props.card.readingIndex}`,
+    cardKey,
     () => {
       exampleRevealed.value = false;
       occExpanded.value = false;
@@ -295,29 +290,6 @@
     });
   }
 
-  // Resolves once the current word audio (TTS or custom clip) has finished. Waits briefly for playback
-  // to start first, since server-side TTS fetches its audio before the playing state flips on.
-  function afterWordAudio(): Promise<void> {
-    return new Promise((resolve) => {
-      let started = false;
-      const stopWatch = watch(wordAudio.isWordPlaying, (playing) => {
-        if (playing) {
-          started = true;
-        } else if (started) {
-          stopWatch();
-          clearTimeout(timer);
-          resolve();
-        }
-      });
-      const timer = setTimeout(() => {
-        if (!started) {
-          stopWatch();
-          resolve();
-        }
-      }, 1500);
-    });
-  }
-
   function wait(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
@@ -359,7 +331,7 @@
         if (!current()) return;
       } else if (slot === 'headword') {
         playHeadwordAudio();
-        await afterWordAudio();
+        await afterPlayback(wordAudio.isWordPlaying);
         if (!current()) return;
       } else {
         playExample(example!);
@@ -399,7 +371,7 @@
   });
 
   watch(
-    () => `${props.card.wordId}-${props.card.readingIndex}`,
+    cardKey,
     () => {
       wordAudio.stop();
       imageRetried.value = false;
@@ -434,19 +406,12 @@
     if (source === 'tts') playExample(example!);
   }
 
-  const backRef = ref<HTMLElement | null>(null);
-  const answerAnnouncement = ref('');
+  const { backRef, answerAnnouncement } = useAnswerReveal(() => props.isFlipped);
 
   watch(
     () => props.isFlipped,
     (flipped) => {
-      if (!flipped) {
-        answerAnnouncement.value = '';
-        return;
-      }
-      answerAnnouncement.value = 'Answer revealed';
-      nextTick(() => backRef.value?.focus({ preventScroll: true }));
-      startAutoAudio('flip');
+      if (flipped) startAutoAudio('flip');
     }
   );
 
@@ -528,31 +493,12 @@
           >
             <i class="pi pi-image text-sm" />
           </button>
-          <button
-            type="button"
-            class="inline-flex h-9 w-9 items-center justify-center rounded-xl transition-colors cursor-pointer"
-            :class="
-              showBackgroundImage
-                ? 'text-surface-600 hover:bg-black/5 focus-visible:bg-black/5 dark:text-white dark:hover:bg-white/10 dark:focus-visible:bg-white/10'
-                : 'text-surface-400 hover:bg-surface-100 hover:text-surface-600 dark:hover:bg-surface-800 dark:hover:text-surface-300'
-            "
-            aria-label="Card options"
-            title="Card options"
-            @pointerdown.stop
-            @click.stop="showMenu = !showMenu"
-          >
-            <i class="pi pi-ellipsis-h text-sm" />
-          </button>
-          <div
-            v-if="showMenu"
-            class="absolute right-4 top-10 z-10 bg-surface-0 dark:bg-surface-800 border border-surface-200 dark:border-surface-700 rounded-lg shadow-lg py-1 min-w-[160px]"
-            @pointerdown.stop
-          >
+          <SrsCardOptionsMenu v-slot="{ close }" :card-key="cardKey" :background-image="showBackgroundImage">
             <NuxtLink
               :to="`/vocabulary/${card.wordId}/${card.readingIndex}`"
               target="_blank"
               class="flex items-center gap-2 px-3 py-2 text-sm hover:bg-surface-100 dark:hover:bg-surface-700 transition-colors"
-              @click="showMenu = false"
+              @click="close"
             >
               <i class="pi pi-external-link text-xs" />
               Open vocabulary page
@@ -561,12 +507,12 @@
               :to="`/vocabulary/${card.wordId}/${card.readingIndex}/reviews`"
               target="_blank"
               class="flex items-center gap-2 px-3 py-2 text-sm hover:bg-surface-100 dark:hover:bg-surface-700 transition-colors"
-              @click="showMenu = false"
+              @click="close"
             >
               <i class="pi pi-history text-xs" />
               Review history
             </NuxtLink>
-          </div>
+          </SrsCardOptionsMenu>
         </div>
 
         <!-- Front (always visible) -->
@@ -593,15 +539,12 @@
             </div>
           </template>
 
-          <div v-if="!isFlipped && !inputPhase" class="text-sm text-surface-500 dark:text-surface-300 mt-6">
-            <span class="md:hidden">Tap to reveal</span>
-            <span class="hidden md:inline">Click or press {{ displayKeyName(srsStore.studySettings.keybinds.flipCard) }} to reveal</span>
-          </div>
+          <SrsRevealHint v-if="!isFlipped && !inputPhase" />
         </div>
       </div>
 
       <!-- Back (shown when flipped) -->
-      <Transition name="reveal">
+      <Transition name="srs-reveal">
         <div
           v-if="isFlipped"
           ref="backRef"
@@ -625,26 +568,3 @@
 </template>
 
 <style scoped src="../assets/css/srsCardBackground.css" />
-
-<style scoped>
-  /* Reveal animation for the answer side (enter only, so card advance stays snappy). */
-  .reveal-enter-active {
-    transition:
-      opacity 0.18s ease,
-      transform 0.18s ease;
-  }
-  .reveal-enter-from {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .reveal-enter-active {
-      transition: none;
-    }
-    .reveal-enter-from {
-      opacity: 1;
-      transform: none;
-    }
-  }
-</style>

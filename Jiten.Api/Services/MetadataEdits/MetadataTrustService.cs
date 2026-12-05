@@ -219,7 +219,7 @@ public sealed class MetadataTrustService(JitenDbContext db, UserDbContext userDb
         return new MetadataContributorRecord(viewer, level, blocked, counted, accepted, revertTimes.Count, checkStats, reason);
     }
 
-    /// <summary>Each check with the outcome it is judged against; a field-level doubt counts as rejected when an editor left those fields out.</summary>
+    /// <summary>Each check with the outcome it is judged against; a partly approved edit counts as rejected, except for a doubt aimed only at fields the editor kept.</summary>
     private async Task<ILookup<string, CheckRow>> CheckRowsAsync(List<string> userIds, CancellationToken ct)
     {
         var rows = await db.MetadataEditChecks.AsNoTracking()
@@ -231,22 +231,28 @@ public sealed class MetadataTrustService(JitenDbContext db, UserDbContext userDb
                                         })
                            .ToListAsync(ct);
 
-        var doubtedSubmissions = rows.Where(c => c.Verdict == MetadataEditVerdict.Doubt && c.Fields != MetadataField.None)
-                                     .Select(c => c.SubmissionId).Distinct().ToList();
-        var leftOut = doubtedSubmissions.Count == 0
+        var approvedSubmissions = rows.Where(c => c.Status == MetadataEditStatus.Approved).Select(c => c.SubmissionId).Distinct().ToList();
+        var leftOut = approvedSubmissions.Count == 0
             ? new Dictionary<Guid, MetadataField>()
             : (await db.MetadataEdits.AsNoTracking()
-                       .Where(e => doubtedSubmissions.Contains(e.SubmissionId) && e.Status == MetadataEditStatus.Rejected)
+                       .Where(e => approvedSubmissions.Contains(e.SubmissionId) && e.Status == MetadataEditStatus.Rejected)
                        .Select(e => new { e.SubmissionId, e.Fields })
                        .ToListAsync(ct))
               .GroupBy(e => e.SubmissionId)
               .ToDictionary(g => g.Key, g => MetadataFields.Of(g.Select(e => e.Fields)));
 
+        MetadataEditStatus JudgedStatus(MetadataEditStatus status, MetadataEditVerdict verdict, MetadataField doubted, Guid submissionId)
+        {
+            var partlyRejected = leftOut.GetValueOrDefault(submissionId);
+            if (status != MetadataEditStatus.Approved || partlyRejected == MetadataField.None)
+                return status;
+            if (verdict == MetadataEditVerdict.Doubt && doubted != MetadataField.None && (partlyRejected & doubted) == MetadataField.None)
+                return MetadataEditStatus.Approved;
+            return MetadataEditStatus.Rejected;
+        }
+
         return rows.Select(c => new CheckRow(c.UserId, c.Verdict, c.CreatedAt, c.CheckIp, c.EditIp, c.AuthorId,
-                                             c.Verdict == MetadataEditVerdict.Doubt && c.Status == MetadataEditStatus.Approved &&
-                                             c.Fields != MetadataField.None && (leftOut.GetValueOrDefault(c.SubmissionId) & c.Fields) != MetadataField.None
-                                                 ? MetadataEditStatus.Rejected
-                                                 : c.Status))
+                                             JudgedStatus(c.Status, c.Verdict, c.Fields, c.SubmissionId)))
                    .ToLookup(c => c.UserId);
     }
 

@@ -21,7 +21,7 @@ namespace Jiten.Api.Controllers;
 [ApiController]
 [Route("api/srs")]
 [Authorize]
-public class SrsController(
+public partial class SrsController(
     JitenDbContext context,
     UserDbContext userContext,
     ICurrentUserService currentUserService,
@@ -33,6 +33,8 @@ public class SrsController(
     IFrequencySourceResolver frequencySource,
     IBackgroundJobClient backgroundJobs,
     ICardBatchService cardBatches,
+    ICardChangeNotifier cardChanges,
+    IKanjiDeckResolver kanjiDeckResolver,
     ILogger<SrsController> logger) : ControllerBase
 {
     [HttpPost("undo-review")]
@@ -46,26 +48,36 @@ public class SrsController(
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
 
-        if (!debounceService.TryAcquire("undo", userId, request.WordId, request.ReadingIndex))
+        var key = CardKey.ForWord(request.WordId, request.ReadingIndex);
+        if (!debounceService.TryAcquire("undo", userId, key))
             return Results.StatusCode(StatusCodes.Status429TooManyRequests);
 
+        var (response, cardDeleted) = await UndoLastReview(userId, key);
+        if (cardDeleted != null)
+            logger.LogInformation("User undid SRS review: WordId={WordId}, ReadingIndex={ReadingIndex}, CardDeleted={CardDeleted}",
+                                  request.WordId, request.ReadingIndex, cardDeleted);
+        return response;
+    }
+
+    /// <summary>A card left without reviews is deleted, since its first review created it.</summary>
+    private async Task<(IResult Response, bool? CardDeleted)> UndoLastReview(string userId, CardKey key)
+    {
+        var cardType = key.Type;
         await using var transaction = await userContext.Database.BeginTransactionAsync();
 
-        var card = await userContext.FsrsCards
+        var card = await CardQuery(userId, key)
             .Include(c => c.ReviewLogs)
-            .FirstOrDefaultAsync(c => c.UserId == userId
-                                      && c.WordId == request.WordId
-                                      && c.ReadingIndex == request.ReadingIndex);
+            .FirstOrDefaultAsync();
 
         if (card == null)
-            return Results.NotFound("Card not found");
+            return (Results.NotFound("Card not found"), null);
 
         var lastLog = card.ReviewLogs
             .OrderByDescending(l => l.ReviewDateTime)
             .FirstOrDefault();
 
         if (lastLog == null)
-            return Results.BadRequest("No review to undo");
+            return (Results.BadRequest("No review to undo"), null);
 
         userContext.FsrsReviewLogs.Remove(lastLog);
 
@@ -77,6 +89,7 @@ public class SrsController(
         var cardDeleted = false;
 
         var undoSettings = await LoadUserSettings(userId);
+        var parameterBlock = await FsrsSettingsHelper.ParameterBlockFor(userContext, userId, cardType, undoSettings);
 
         var keepTerminalState = IsSetAfterLastReview(card.State);
 
@@ -89,7 +102,7 @@ public class SrsController(
         }
         else if (remainingLogs.Count > 0)
         {
-            var scheduler = FsrsSettingsHelper.CreateScheduler(undoSettings, enableFuzzing: false);
+            var scheduler = FsrsSettingsHelper.CreateScheduler(undoSettings, parameterBlock, enableFuzzing: false);
 
             FsrsReplay.Recompute(card, remainingLogs, scheduler, scheduler, preserveTerminalState: keepTerminalState);
         }
@@ -100,20 +113,18 @@ public class SrsController(
             userContext, userId,
             ReviewRollupHelper.LocalDateOf(DateTime.SpecifyKind(lastLog.ReviewDateTime, DateTimeKind.Utc),
                                            ResolveTimeZone(GetStudySettings(undoSettings).Timezone)),
+            cardType,
             reviewDelta: -1,
             correctDelta: lastLog.Rating != FsrsRating.Again ? -1 : 0,
             newCardDelta: remainingLogs.Count == 0 ? -1 : 0,
             durationDeltaMs: -(lastLog.ReviewDuration ?? 0));
 
-        await CoverageDirtyHelper.MarkCoverageDirty(userContext, userId);
+        await cardChanges.MarkPending(userId, cardType);
         await userContext.SaveChangesAsync();
         await transaction.CommitAsync();
-        await sessionService.BumpStudyOverviewVersion(userId);
+        await cardChanges.Committed(userId, cardType);
 
-        logger.LogInformation("User undid SRS review: WordId={WordId}, ReadingIndex={ReadingIndex}, CardDeleted={CardDeleted}",
-                              request.WordId, request.ReadingIndex, cardDeleted);
-
-        return Results.Json(new { success = true, cardDeleted });
+        return (Results.Json(new { success = true, cardDeleted }), cardDeleted);
     }
 
     /// <summary>
@@ -132,40 +143,54 @@ public class SrsController(
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
 
-        if (!Enum.IsDefined(request.Rating))
-            return Results.BadRequest($"Invalid rating: {(int)request.Rating}. Must be 1 (Again), 2 (Hard), 3 (Good), or 4 (Easy).");
+        return await ClaimAndReview(userId, CardKey.ForWord(request.WordId, request.ReadingIndex), request.Rating, request.ReviewDuration,
+                                    request.SessionId, request.ClientRequestId);
+    }
 
-        if (!string.IsNullOrEmpty(request.SessionId) && !await sessionService.ValidateSession(request.SessionId, userId))
+    /// <summary>Idempotency and duplicate handling shared by every single-card review endpoint.</summary>
+    private async Task<IResult> ClaimAndReview(string userId, CardKey key, FsrsRating rating, int? reviewDuration, string? sessionId,
+                                               string? clientRequestId)
+    {
+        var subject = key.Type switch
+        {
+            CardType.Word => "word",
+            CardType.Kanji => "kanji",
+            _ => throw new ArgumentOutOfRangeException(nameof(key), key.Type, "Unknown card type.")
+        };
+        if (!Enum.IsDefined(rating))
+            return Results.BadRequest($"Invalid rating: {(int)rating}. Must be 1 (Again), 2 (Hard), 3 (Good), or 4 (Easy).");
+
+        if (!string.IsNullOrEmpty(sessionId) && !await sessionService.ValidateSession(sessionId, userId))
             return Results.Unauthorized();
 
-        var hasIdempotency = !string.IsNullOrEmpty(request.ClientRequestId);
-        var idempotencyScope = !string.IsNullOrEmpty(request.SessionId) ? request.SessionId : $"user:{userId}";
+        var hasIdempotency = !string.IsNullOrEmpty(clientRequestId);
+        var idempotencyScope = !string.IsNullOrEmpty(sessionId) ? sessionId : $"user:{userId}";
 
         if (hasIdempotency)
         {
-            var claim = await sessionService.TryClaimReview(idempotencyScope, request.ClientRequestId!);
+            var claim = await sessionService.TryClaimReview(idempotencyScope, clientRequestId!);
             if (claim.Status == ReviewClaimStatus.Completed)
                 return Results.Content(claim.ResultJson!, "application/json");
             if (claim.Status == ReviewClaimStatus.InFlight)
                 return DuplicateInFlight();
         }
-        else if (!debounceService.TryAcquire("review", userId, request.WordId, request.ReadingIndex))
+        else if (!debounceService.TryAcquire("review", userId, key))
         {
-            return DuplicateJustRecorded();
+            return DuplicateJustRecorded(subject);
         }
 
         try
         {
-            return await ReviewClaimed(request, userId, hasIdempotency, idempotencyScope);
+            return await ReviewInTransaction(userId, key, rating, reviewDuration, hasIdempotency, idempotencyScope, clientRequestId);
         }
         catch (DbUpdateException ex) when (ex.IsUniqueViolation())
         {
-            if (hasIdempotency) await sessionService.ReleaseReviewClaim(idempotencyScope, request.ClientRequestId!);
-            return DuplicateJustRecorded();
+            if (hasIdempotency) await sessionService.ReleaseReviewClaim(idempotencyScope, clientRequestId!);
+            return DuplicateJustRecorded(subject);
         }
         catch
         {
-            if (hasIdempotency) await sessionService.ReleaseReviewClaim(idempotencyScope, request.ClientRequestId!);
+            if (hasIdempotency) await sessionService.ReleaseReviewClaim(idempotencyScope, clientRequestId!);
             throw;
         }
     }
@@ -189,35 +214,89 @@ public class SrsController(
     }
 
     // 409, not 429: a duplicate must not be retried as if it were a rate limit.
-    private static IResult DuplicateJustRecorded()
-        => Results.Conflict(new { error_message = "A review for this word was just recorded. Duplicate ignored." });
+    private static IResult DuplicateJustRecorded(string subject = "word")
+        => Results.Conflict(new { error_message = $"A review for this {subject} was just recorded. Duplicate ignored." });
 
     private static IResult DuplicateInFlight()
         => Results.Conflict(new { error_message = "This review is still being recorded. Duplicate ignored." });
 
-    private async Task<IResult> ReviewClaimed(SrsReviewRequest request, string userId, bool hasIdempotency, string idempotencyScope)
+    private IQueryable<FsrsCard> CardQuery(string userId, CardKey key)
     {
+        var wordId = key.WordId;
+        var readingIndex = key.ReadingIndex;
+        var character = key.KanjiCharacter;
+        return key.Type switch
+        {
+            CardType.Word => userContext.WordCards.Where(c => c.UserId == userId && c.WordId == wordId && c.ReadingIndex == readingIndex),
+            CardType.Kanji => userContext.KanjiCards.Where(c => c.UserId == userId && c.KanjiCharacter == character),
+            _ => throw new ArgumentOutOfRangeException(nameof(key), key.Type, "Unknown card type.")
+        };
+    }
+
+    /// <summary>The card a first review creates, or null for a kanji missing from the dictionary, which answers 404.</summary>
+    private async Task<FsrsCard?> CreateReviewedCard(string userId, CardKey key)
+    {
+        var exists = key.Type switch
+        {
+            CardType.Word => true,
+            CardType.Kanji => (await kanjiDeckResolver.Describe([key.KanjiCharacter])).ContainsKey(key.KanjiCharacter),
+            _ => throw new ArgumentOutOfRangeException(nameof(key), key.Type, "Unknown card type.")
+        };
+        if (!exists)
+            return null;
+
+        var card = FsrsCard.For(userId, key);
+        card.Source = CardSource.Review;
+        return card;
+    }
+
+    private void LogReviewed(CardKey key, FsrsRating rating, FsrsCard card, bool autoBuried, bool leechSuspended)
+    {
+        switch (key.Type)
+        {
+            case CardType.Word:
+                logger.LogInformation("User reviewed SRS card: WordId={WordId}, ReadingIndex={ReadingIndex}, Rating={Rating}, NewState={NewState}, AutoBuried={AutoBuried}, LeechSuspended={LeechSuspended}",
+                                      key.WordId, key.ReadingIndex, rating, card.State, autoBuried, leechSuspended);
+                break;
+            case CardType.Kanji:
+                logger.LogInformation("User reviewed kanji card: Kanji={Kanji}, Rating={Rating}, NewState={NewState}, AutoBuried={AutoBuried}, LeechSuspended={LeechSuspended}",
+                                      key.KanjiCharacter, rating, card.State, autoBuried, leechSuspended);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(key), key.Type, "Unknown card type.");
+        }
+    }
+
+    /// <summary>The one review transaction for every card type, so terminal-state refusal, log state, leech and bury handling, the rollup and load balancing never diverge.</summary>
+    private async Task<IResult> ReviewInTransaction(string userId, CardKey key, FsrsRating rating, int? reviewDuration, bool hasIdempotency,
+                                                    string idempotencyScope, string? clientRequestId)
+    {
+        var cardType = key.Type;
         await using var transaction = await userContext.Database.BeginTransactionAsync();
 
-        var card = await userContext.FsrsCards.FirstOrDefaultAsync(c => c.UserId == userId &&
-                                                                        c.WordId == request.WordId &&
-                                                                        c.ReadingIndex == request.ReadingIndex);
+        var card = await CardQuery(userId, key).FirstOrDefaultAsync();
 
         var userSettings = await LoadUserSettings(userId);
-        var (parameters, version) = FsrsSettingsHelper.ResolveParameters(userSettings);
-        var desiredRetention = GetDesiredRetention(userSettings);
+        var parameterBlock = await FsrsSettingsHelper.ParameterBlockFor(userContext, userId, cardType, userSettings);
+        var (parameters, _) = FsrsSettingsHelper.ResolveParameters(parameterBlock);
+        var desiredRetention = GetDesiredRetention(parameterBlock);
         var studySettings = GetStudySettings(userSettings);
-        var loadBalancer = await BuildLoadBalancer(userId, studySettings);
+        var loadBalancer = await BuildLoadBalancer(userId, studySettings, cardType);
         var easyDays = BuildEasyDaysPolicy(studySettings);
         var scheduler = FsrsSettingsHelper.CreateScheduler(studySettings, parameters, desiredRetention, enableFuzzing: true,
                                                            loadBalancer, easyDays);
         if (card == null)
         {
-            card = new FsrsCard(userId, request.WordId, request.ReadingIndex) { Source = CardSource.Review };
+            card = await CreateReviewedCard(userId, key);
+            if (card == null)
+            {
+                if (hasIdempotency) await sessionService.ReleaseReviewClaim(idempotencyScope, clientRequestId!);
+                return Results.NotFound("Card not found");
+            }
         }
         else if (IsTerminalState(card.State))
         {
-            if (hasIdempotency) await sessionService.ReleaseReviewClaim(idempotencyScope, request.ClientRequestId!);
+            if (hasIdempotency) await sessionService.ReleaseReviewClaim(idempotencyScope, clientRequestId!);
             return Results.BadRequest($"Card is {card.State} and cannot be reviewed. Release it first.");
         }
 
@@ -227,14 +306,14 @@ public class SrsController(
         var isFirstReview = card.CardId == 0 || !await userContext.FsrsReviewLogs.AnyAsync(l => l.CardId == card.CardId);
 
         var previousState = card.State;
-        var cardAndLog = scheduler.ReviewCard(card, request.Rating, reviewedAt, request.ReviewDuration);
+        var cardAndLog = scheduler.ReviewCard(card, rating, reviewedAt, reviewDuration);
 
         var leechSuspended = false;
         FsrsRating? previousRating = null;
-        if (request.Rating == FsrsRating.Again && previousState == FsrsState.Review && !isFirstReview
+        if (rating == FsrsRating.Again && previousState == FsrsState.Review && !isFirstReview
             && (await LastRatings([card.CardId])).TryGetValue(card.CardId, out var lastRating))
             previousRating = lastRating;
-        var isLapse = FsrsReplay.IsLapse(previousState, previousRating, request.Rating);
+        var isLapse = FsrsReplay.IsLapse(previousState, previousRating, rating);
         var threshold = studySettings.LeechThreshold;
         var wasLeech = LeechHelper.IsLeech(card.Lapses, scheduler.GetStabilityDays(card), threshold);
 
@@ -244,7 +323,7 @@ public class SrsController(
         var leechDetected = (isLapse && LeechHelper.IsNotifyStep(cardAndLog.UpdatedCard.Lapses, threshold))
                             || (!wasLeech && isLeech);
 
-        if (LeechHelper.ShouldSuspend(studySettings.LeechAction, request.Rating, isLeech))
+        if (LeechHelper.ShouldSuspend(studySettings.LeechAction, rating, isLeech))
         {
             cardAndLog.UpdatedCard.State = FsrsState.Suspended;
             leechSuspended = true;
@@ -252,7 +331,7 @@ public class SrsController(
         }
 
         var autoBuried = false;
-        if (request.Rating == FsrsRating.Again && !leechSuspended && studySettings.AgainBuryThreshold > 0)
+        if (rating == FsrsRating.Again && !leechSuspended && studySettings.AgainBuryThreshold > 0)
         {
             var dayStartUtc = ComputeLocalMidnightUtc(reviewedAt, studySettings.Timezone, daysAhead: 0);
             var againsToday = card.CardId == 0
@@ -285,17 +364,18 @@ public class SrsController(
         await ReviewRollupHelper.ApplyDeltaAsync(
             userContext, userId,
             ReviewRollupHelper.LocalDateOf(reviewedAt, ResolveTimeZone(studySettings.Timezone)),
+            cardType,
             reviewDelta: 1,
-            correctDelta: request.Rating != FsrsRating.Again ? 1 : 0,
+            correctDelta: rating != FsrsRating.Again ? 1 : 0,
             newCardDelta: isFirstReview ? 1 : 0,
-            durationDeltaMs: request.ReviewDuration ?? 0);
+            durationDeltaMs: reviewDuration ?? 0);
 
-        await CoverageDirtyHelper.MarkCoverageDirty(userContext, userId);
+        await cardChanges.MarkPending(userId, cardType);
         if (isFirstReview)
-            await AdvanceNewCardCursor(userId, request.WordId, request.ReadingIndex);
+            await AdvanceNewCardCursor(userId, key);
         await userContext.SaveChangesAsync();
         await transaction.CommitAsync();
-        await sessionService.BumpStudyOverviewVersion(userId);
+        await cardChanges.Committed(userId, cardType);
 
         var previewScheduler = FsrsSettingsHelper.CreateScheduler(studySettings, parameters, desiredRetention, enableFuzzing: false);
         var outcomes = previewScheduler.PreviewOutcomes(cardAndLog.UpdatedCard, DateTime.UtcNow);
@@ -316,10 +396,9 @@ public class SrsController(
         };
 
         if (hasIdempotency)
-            await sessionService.StoreCachedReviewResult(idempotencyScope, request.ClientRequestId!, System.Text.Json.JsonSerializer.Serialize(resultObj));
+            await sessionService.StoreCachedReviewResult(idempotencyScope, clientRequestId!, System.Text.Json.JsonSerializer.Serialize(resultObj));
 
-        logger.LogInformation("User reviewed SRS card: WordId={WordId}, ReadingIndex={ReadingIndex}, Rating={Rating}, NewState={NewState}, AutoBuried={AutoBuried}, LeechSuspended={LeechSuspended}",
-                              request.WordId, request.ReadingIndex, request.Rating, cardAndLog.UpdatedCard.State, autoBuried, leechSuspended);
+        LogReviewed(key, rating, cardAndLog.UpdatedCard, autoBuried, leechSuspended);
         return Results.Json(resultObj);
     }
 
@@ -360,7 +439,7 @@ public class SrsController(
                 return DuplicateInFlight();
         }
         // The reader sends no per-card id, so an id-less resend inside the window is the duplicate.
-        else if (!debounceService.TryAcquire("batch-review", userId, 0, 0))
+        else if (!debounceService.TryAcquire("batch-review", userId, null))
         {
             return DuplicateJustRecorded();
         }
@@ -406,10 +485,10 @@ public class SrsController(
         await using var transaction = await userContext.Database.BeginTransactionAsync();
 
         var wordIds = deduped.Keys.Select(k => k.WordId).Distinct().ToList();
-        var existingCards = await userContext.FsrsCards
-            .Where(c => c.UserId == userId && wordIds.Contains(c.WordId))
+        var existingCards = await userContext.WordCards
+            .Where(c => c.UserId == userId && wordIds.Contains(c.WordId!.Value))
             .ToListAsync();
-        var existingMap = existingCards.ToDictionary(c => (c.WordId, c.ReadingIndex));
+        var existingMap = existingCards.ToDictionary(c => c.WordKey());
 
         var existingCardIds = existingCards.Select(c => c.CardId).ToList();
         var reviewedBefore = (await userContext.FsrsReviewLogs
@@ -433,7 +512,7 @@ public class SrsController(
 
         var lastRatings = await LastRatings(existingCards
                                             .Where(c => c.State == FsrsState.Review
-                                                        && deduped.GetValueOrDefault((c.WordId, c.ReadingIndex)) == FsrsRating.Again)
+                                                        && deduped.GetValueOrDefault(c.WordKey()) == FsrsRating.Again)
                                             .Select(c => c.CardId)
                                             .ToList());
 
@@ -514,6 +593,7 @@ public class SrsController(
         await ReviewRollupHelper.ApplyDeltaAsync(
             userContext, userId,
             ReviewRollupHelper.LocalDateOf(now, ResolveTimeZone(studySettings.Timezone)),
+            CardType.Word,
             reviewDelta: processed,
             correctDelta: deduped.Count(r => r.Value != FsrsRating.Again
                                              && !(existingMap.TryGetValue(r.Key, out var c) && IsTerminalState(c.State))),
@@ -565,30 +645,34 @@ public class SrsController(
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
 
-        var card = await userContext.FsrsCards
-            .Include(c => c.ReviewLogs)
-            .AsNoTracking()
-            .FirstOrDefaultAsync(c => c.UserId == userId
-                                      && c.WordId == wordId
-                                      && c.ReadingIndex == readingIndex);
+        return Results.Ok(await ReviewHistoryOf(userId, CardKey.ForWord(wordId, readingIndex)));
+    }
 
+    private async Task<ReviewHistoryDto> ReviewHistoryOf(string userId, CardKey key)
+    {
+        var card = await CardQuery(userId, key).Include(c => c.ReviewLogs).AsNoTracking().FirstOrDefaultAsync();
         if (card == null)
-            return Results.Ok(new ReviewHistoryDto());
+            return new ReviewHistoryDto();
 
-        var scheduler = FsrsSettingsHelper.CreateScheduler(await LoadUserSettings(userId), enableFuzzing: false);
+        return ToReviewHistory(card, await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, key.Type, enableFuzzing: false));
+    }
 
-        return Results.Ok(new ReviewHistoryDto
+    private static CardStateDto ToCardState(FsrsCard card, FsrsScheduler scheduler)
+        => new()
         {
-            Card = new CardStateDto
-            {
-                State = (int)card.State,
-                Stability = card.Stability != null ? scheduler.GetStabilityDays(card) : null,
-                Difficulty = card.Difficulty,
-                Due = card.Due,
-                LastReview = card.LastReview,
-                CreatedAt = card.CreatedAt,
-                Lapses = card.Lapses,
-            },
+            State = (int)card.State,
+            Stability = card.Stability != null ? scheduler.GetStabilityDays(card) : null,
+            Difficulty = card.Difficulty,
+            Due = card.Due,
+            LastReview = card.LastReview,
+            CreatedAt = card.CreatedAt,
+            Lapses = card.Lapses,
+        };
+
+    private static ReviewHistoryDto ToReviewHistory(FsrsCard card, FsrsScheduler scheduler)
+        => new()
+        {
+            Card = ToCardState(card, scheduler),
             Reviews = card.ReviewLogs
                 .OrderByDescending(l => l.ReviewDateTime)
                 .Select(l => new ReviewLogDto
@@ -598,13 +682,14 @@ public class SrsController(
                     ReviewDuration = l.ReviewDuration,
                 })
                 .ToList()
-        });
-    }
+        };
 
     [HttpGet("review-history")]
-    [SwaggerOperation(Summary = "Get paginated review history across all cards")]
+    [SwaggerOperation(Summary = "Get paginated review history across all cards of one type",
+                      Description = "Word rows carry the word; with cardType=Kanji the rows carry the kanji character instead.")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<IResult> GetRecentReviews([FromQuery] int offset = 0, [FromQuery] int limit = 100)
+    public async Task<IResult> GetRecentReviews([FromQuery] int offset = 0, [FromQuery] int limit = 100,
+                                                [FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
@@ -612,11 +697,14 @@ public class SrsController(
         offset = Math.Max(0, offset);
         limit = Math.Clamp(limit, 1, 100);
 
-        var totalCount = await userContext.FsrsReviewLogs
+        if (cardType == CardType.Kanji)
+            return await GetRecentKanjiReviews(userId, offset, limit);
+
+        var totalCount = await userContext.ReviewLogsOf(CardType.Word)
             .Where(l => l.Card.UserId == userId)
             .CountAsync();
 
-        var logs = await userContext.FsrsReviewLogs
+        var logs = await userContext.ReviewLogsOf(CardType.Word)
             .AsNoTracking()
             .Where(l => l.Card.UserId == userId)
             .OrderByDescending(l => l.ReviewDateTime)
@@ -624,7 +712,7 @@ public class SrsController(
             .Take(limit)
             .Select(l => new
             {
-                l.Card.WordId,
+                WordId = l.Card.WordId!.Value,
                 l.Card.ReadingIndex,
                 l.Rating,
                 l.ReviewDateTime,
@@ -656,10 +744,11 @@ public class SrsController(
 
     [HttpGet("settings")]
     [SwaggerOperation(Summary = "Get FSRS settings",
-                      Description = "Get the user's FSRS settings.")]
+                      Description = "Get the user's FSRS settings for one card type (words by default).")]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<IResult> GetParameters()
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IResult> GetParameters([FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null)
@@ -667,14 +756,14 @@ public class SrsController(
             return Results.Unauthorized();
         }
 
-        var userSettings = await LoadUserSettings(userId);
-        var liveReviewCount = await userContext.FsrsReviewLogs.CountAsync(r => r.Card.UserId == userId);
+        var block = await FsrsSettingsHelper.LoadParameterBlockAsync(userContext, userId, cardType);
+        var liveReviewCount = await userContext.ReviewLogsOf(cardType).CountAsync(r => r.Card.UserId == userId);
         // Counts archived history too, so the "N of M reviews" gate matches the corpus the optimizer trains on.
-        var archivedReviewCount = await userContext.FsrsCardArchives
+        var archivedReviewCount = await userContext.ArchivesOfType(cardType)
                                                    .Where(a => a.UserId == userId)
                                                    .SumAsync(a => (int?)a.ReviewCount) ?? 0;
 
-        var response = await BuildParametersResponseAsync<FsrsParametersResponse>(userSettings, userId);
+        var response = await BuildParametersResponseAsync<FsrsParametersResponse>(block, userId, cardType);
         response.ReviewCount = liveReviewCount + archivedReviewCount;
         response.MinimumReviewsForOptimize = FsrsOptimizer.MinimumReviews;
         return Results.Ok(response);
@@ -686,7 +775,7 @@ public class SrsController(
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<IResult> UpdateParameters(UpdateFsrsParametersRequest request)
+    public async Task<IResult> UpdateParameters(UpdateFsrsParametersRequest request, [FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null)
@@ -694,7 +783,7 @@ public class SrsController(
             return Results.Unauthorized();
         }
 
-        var settings = await userContext.UserFsrsSettings.FirstOrDefaultAsync(s => s.UserId == userId);
+        var settings = await FsrsSettingsHelper.FindParameterBlockAsync(userContext, userId, cardType);
         var previous = FsrsParameterProvenance.Capture(settings);
         var (currentParameters, currentVersion) = FsrsSettingsHelper.ResolveParameters(settings);
         var currentDesiredRetention = GetDesiredRetention(settings);
@@ -739,10 +828,7 @@ public class SrsController(
         var needsRow = !(parametersAreDefault && desiredRetentionIsDefault && !switchesModel) || request.AutoOptimise == false;
 
         if (settings == null && needsRow)
-        {
-            settings = new UserFsrsSettings { UserId = userId };
-            userContext.UserFsrsSettings.Add(settings);
-        }
+            settings = FsrsSettingsHelper.AddParameterBlock(userContext, userId, cardType);
 
         if (settings != null)
         {
@@ -763,10 +849,10 @@ public class SrsController(
         }
 
         if (switchesModel)
-            await recomputeJob.RecomputeMemoryStates(userId);
+            await recomputeJob.RecomputeMemoryStates(userId, cardType);
         if (parametersChanged || nextDesiredRetention != currentDesiredRetention)
             await sessionService.BumpStudyOverviewVersion(userId);
-        return Results.Ok(await BuildParametersResponseAsync<FsrsParametersResponse>(settings, userId));
+        return Results.Ok(await BuildParametersResponseAsync<FsrsParametersResponse>(settings, userId, cardType));
     }
 
     [HttpPost("settings/optimize")]
@@ -776,21 +862,21 @@ public class SrsController(
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<IResult> OptimizeParameters([FromQuery] bool reschedule = true)
+    public async Task<IResult> OptimizeParameters([FromQuery] bool reschedule = true, [FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null)
             return Results.Unauthorized();
 
-        var settings = await userContext.UserFsrsSettings.FirstOrDefaultAsync(s => s.UserId == userId);
+        var settings = await FsrsSettingsHelper.FindParameterBlockAsync(userContext, userId, cardType);
         var desiredRetention = GetDesiredRetention(settings);
         var (_, version) = FsrsSettingsHelper.ResolveParameters(settings);
 
-        var (error, result) = await RunOptimizer(userId, version);
+        var (error, result) = await RunOptimizer(userId, cardType, version);
         if (error != null)
             return error;
 
-        await SaveAndReschedule(userId, settings, result!.Parameters, desiredRetention, reschedule);
+        await SaveAndReschedule(userId, cardType, settings, result!.Parameters, desiredRetention, reschedule);
 
         return Results.Ok(new
         {
@@ -811,19 +897,20 @@ public class SrsController(
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<IResult> PreviewOptimizeParameters(ReschedulePreviewRequest request)
+    public async Task<IResult> PreviewOptimizeParameters(ReschedulePreviewRequest request, [FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null)
             return Results.Unauthorized();
 
         var settings = await LoadUserSettings(userId);
-        var desiredRetention = GetDesiredRetention(settings);
+        var block = await FsrsSettingsHelper.ParameterBlockFor(userContext, userId, cardType, settings);
+        var desiredRetention = GetDesiredRetention(block);
         if (ResolvePreviewRetentions(request, desiredRetention) is not { } retentions)
             return Results.BadRequest(new { error = PreviewRetentionsError });
 
-        var (_, version) = FsrsSettingsHelper.ResolveParameters(settings);
-        var (error, result) = await RunOptimizer(userId, version);
+        var (_, version) = FsrsSettingsHelper.ResolveParameters(block);
+        var (error, result) = await RunOptimizer(userId, cardType, version);
         if (error != null)
             return error;
 
@@ -835,7 +922,7 @@ public class SrsController(
             ReviewCount = result.ReviewCount,
             Version = (int)version,
             DesiredRetention = desiredRetention,
-            Preview = await recomputeJob.PreviewDueCounts(userId, result.Parameters, retentions, ReviewScopeFor(userId, settings))
+            Preview = await recomputeJob.PreviewDueCounts(userId, cardType, result.Parameters, retentions, ReviewScopeFor(userId, settings, cardType))
         });
     }
 
@@ -846,17 +933,19 @@ public class SrsController(
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<IResult> PreviewReschedule(ReschedulePreviewRequest request)
+    public async Task<IResult> PreviewReschedule(ReschedulePreviewRequest request, [FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null)
             return Results.Unauthorized();
 
         var settings = await LoadUserSettings(userId);
-        if (ResolvePreviewRetentions(request, GetDesiredRetention(settings)) is not { } retentions)
+        var block = await FsrsSettingsHelper.ParameterBlockFor(userContext, userId, cardType, settings);
+        if (ResolvePreviewRetentions(request, GetDesiredRetention(block)) is not { } retentions)
             return Results.BadRequest(new { error = PreviewRetentionsError });
 
-        return Results.Ok(await recomputeJob.PreviewDueCounts(userId, GetParameters(settings), retentions, ReviewScopeFor(userId, settings)));
+        return Results.Ok(await recomputeJob.PreviewDueCounts(userId, cardType, GetParameters(block), retentions,
+                                                              ReviewScopeFor(userId, settings, cardType)));
     }
 
     [HttpPost("settings/apply")]
@@ -867,7 +956,7 @@ public class SrsController(
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IResult> ApplySettings(ApplyFsrsSettingsRequest request)
+    public async Task<IResult> ApplySettings(ApplyFsrsSettingsRequest request, [FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null)
@@ -876,7 +965,7 @@ public class SrsController(
         if (!IsDesiredRetentionValid(request.DesiredRetention))
             return Results.BadRequest(new { error = "Desired retention must be between 0 and 1." });
 
-        var settings = await userContext.UserFsrsSettings.FirstOrDefaultAsync(s => s.UserId == userId);
+        var settings = await FsrsSettingsHelper.FindParameterBlockAsync(userContext, userId, cardType);
         if (request.Parameters != null)
         {
             if (request.Parameters.Any(value => !double.IsFinite(value))
@@ -888,17 +977,22 @@ public class SrsController(
                 return Results.Conflict(new { error = "Your memory model changed since this preview. Please optimise again." });
         }
 
-        settings = await SaveAndReschedule(userId, settings, request.Parameters, request.DesiredRetention, request.Reschedule);
+        settings = await SaveAndReschedule(userId, cardType, settings, request.Parameters, request.DesiredRetention, request.Reschedule);
 
-        var response = await BuildParametersResponseAsync<FsrsApplyResponse>(settings, userId);
+        var response = await BuildParametersResponseAsync<FsrsApplyResponse>(settings, userId, cardType);
         response.Rescheduled = request.Reschedule;
         return Results.Ok(response);
     }
 
-    private Func<List<(int WordId, byte ReadingIndex)>, Task<HashSet<long>>>? ReviewScopeFor(string userId, UserFsrsSettings? settings)
-        => GetStudySettings(settings).ReviewFrom == StudyReviewFrom.StudyDecksOnly
-            ? keys => studyDeckReviewScope.BuildDeckReviewFilter(userId, keys)
+    private Func<List<(int WordId, byte ReadingIndex)>, Task<ReviewScopeFilter>>? ReviewScopeFor(string userId, UserFsrsSettings? settings, CardType cardType)
+    {
+        var studySettings = GetStudySettings(settings);
+        return StudyDeckReviewScope.ReviewsLimitedToStudyDecks(studySettings)
+            ? wordCards => studyDeckReviewScope.BuildReviewFilter(userId, studySettings, cardType, wordCards)
             : null;
+    }
+
+
 
     private const int MaxPreviewRetentions = 6;
     private const string PreviewRetentionsError = "Pick up to 6 desired retentions, each between 0 and 1.";
@@ -920,24 +1014,21 @@ public class SrsController(
         return retentions;
     }
 
-    private async Task<(IResult? Error, FsrsOptimizationResult? Result)> RunOptimizer(string userId, FsrsVersion version)
+    private async Task<(IResult? Error, FsrsOptimizationResult? Result)> RunOptimizer(string userId, CardType cardType, FsrsVersion version)
     {
-        var (error, result) = await FsrsOptimisationService.OptimiseAsync(userContext, userId, version);
+        var (error, result) = await FsrsOptimisationService.OptimiseAsync(userContext, userId, cardType, version);
         return error != null ? (Results.BadRequest(new { error }), null) : (null, result);
     }
 
-    /// <param name="settings">The tracked settings row, or null when the user has none yet.</param>
+    /// <param name="settings">The tracked parameter block of <paramref name="cardType"/>, or null when the user has none yet.</param>
     /// <param name="parameters">Optimiser output; null keeps the stored parameters.</param>
-    /// <returns>The saved settings row.</returns>
+    /// <returns>The saved parameter block.</returns>
     /// <remarks>Without a reschedule, memory states are still rebuilt: they only mean something under the parameters that produced them.</remarks>
-    private async Task<UserFsrsSettings> SaveAndReschedule(string userId, UserFsrsSettings? settings, double[]? parameters, double desiredRetention, bool reschedule)
+    private async Task<FsrsParameterBlock> SaveAndReschedule(string userId, CardType cardType, FsrsParameterBlock? settings, double[]? parameters,
+                                                             double desiredRetention, bool reschedule)
     {
         var previous = FsrsParameterProvenance.Capture(settings);
-        if (settings == null)
-        {
-            settings = new UserFsrsSettings { UserId = userId };
-            userContext.UserFsrsSettings.Add(settings);
-        }
+        settings ??= FsrsSettingsHelper.AddParameterBlock(userContext, userId, cardType);
         if (parameters != null)
         {
             settings.Parameters = parameters;
@@ -949,13 +1040,13 @@ public class SrsController(
         var (resolvedParameters, _) = FsrsSettingsHelper.ResolveParameters(settings);
         if (reschedule)
         {
-            var studySettings = GetStudySettings(settings);
-            await recomputeJob.RecomputeUserSrs(userId, resolvedParameters, desiredRetention,
+            var studySettings = GetStudySettings(settings as UserFsrsSettings ?? await LoadUserSettings(userId));
+            await recomputeJob.RecomputeUserSrs(userId, cardType, resolvedParameters, desiredRetention,
                                                 studySettings.LoadBalancing, BuildEasyDaysPolicy(studySettings));
         }
         else if (parameters != null)
         {
-            await recomputeJob.RecomputeMemoryStates(userId);
+            await recomputeJob.RecomputeMemoryStates(userId, cardType);
         }
         await sessionService.BumpStudyOverviewVersion(userId);
         return settings;
@@ -967,7 +1058,7 @@ public class SrsController(
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<IResult> SwitchModel(SwitchFsrsModelRequest request)
+    public async Task<IResult> SwitchModel(SwitchFsrsModelRequest request, [FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null)
@@ -977,16 +1068,12 @@ public class SrsController(
             return Results.BadRequest("Version must be 6 or 7.");
 
         var target = (FsrsVersion)request.Version;
-        var settings = await userContext.UserFsrsSettings.FirstOrDefaultAsync(s => s.UserId == userId);
+        var settings = await FsrsSettingsHelper.FindParameterBlockAsync(userContext, userId, cardType);
         var (currentParameters, currentVersion) = FsrsSettingsHelper.ResolveParameters(settings);
 
         if (currentVersion != target)
         {
-            if (settings == null)
-            {
-                settings = new UserFsrsSettings { UserId = userId };
-                userContext.UserFsrsSettings.Add(settings);
-            }
+            settings ??= FsrsSettingsHelper.AddParameterBlock(userContext, userId, cardType);
 
             var snapshot = FsrsParameterProvenance.Capture(settings);
             var previous = ParseStoredParameters(settings.PreviousParametersJson);
@@ -1002,12 +1089,12 @@ public class SrsController(
                                                                       : FsrsParametersSource.Default);
             await userContext.SaveChangesAsync();
 
-            logger.LogInformation("User {UserId} switched FSRS model {From} -> {To}", userId, (int)currentVersion, (int)target);
-            await recomputeJob.RecomputeMemoryStates(userId);
+            logger.LogInformation("User {UserId} switched FSRS model of {CardType} cards {From} -> {To}", userId, cardType, (int)currentVersion, (int)target);
+            await recomputeJob.RecomputeMemoryStates(userId, cardType);
             await sessionService.BumpStudyOverviewVersion(userId);
         }
 
-        return Results.Ok(await BuildParametersResponseAsync<FsrsParametersResponse>(settings, userId));
+        return Results.Ok(await BuildParametersResponseAsync<FsrsParametersResponse>(settings, userId, cardType));
     }
 
     private static double[]? ParseStoredParameters(string? json)
@@ -1028,16 +1115,17 @@ public class SrsController(
 
     [HttpGet("settings/history")]
     [SwaggerOperation(Summary = "FSRS parameter history",
-                      Description = "The user's last parameter sets, newest first, with where each came from.")]
+                      Description = "The user's last parameter sets of one card type (words by default), newest first, with where each came from.")]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<IResult> GetParameterHistory()
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IResult> GetParameterHistory([FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null)
             return Results.Unauthorized();
 
-        var rows = await FsrsParameterProvenance.Ordered(userContext, userId).AsNoTracking().ToListAsync();
+        var rows = await FsrsParameterProvenance.Ordered(userContext, userId, cardType).AsNoTracking().ToListAsync();
         var current = FsrsParameterProvenance.Current(rows);
         var history = Enumerable.Reverse(rows).Select(h => new FsrsParameterHistoryDto
         {
@@ -1059,7 +1147,7 @@ public class SrsController(
     [HttpPost("settings/history/{id:long}/restore")]
     [EnableRateLimiting("compute")]
     [SwaggerOperation(Summary = "Restore FSRS parameters from history",
-                      Description = "Puts an earlier parameter set back in force and rebuilds memory states. Due dates do not move.")]
+                      Description = "Puts an earlier parameter set back in force for the card type it belongs to and rebuilds those cards' memory states. Due dates do not move.")]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -1070,7 +1158,14 @@ public class SrsController(
         if (userId == null)
             return Results.Unauthorized();
 
-        var rows = await FsrsParameterProvenance.Ordered(userContext, userId).ToListAsync();
+        var cardType = await userContext.FsrsParameterHistories
+                                        .Where(h => h.Id == id && h.UserId == userId)
+                                        .Select(h => (CardType?)h.CardType)
+                                        .FirstOrDefaultAsync();
+        if (cardType == null)
+            return Results.NotFound();
+
+        var rows = await FsrsParameterProvenance.Ordered(userContext, userId, cardType.Value).ToListAsync();
         var target = rows.FirstOrDefault(h => h.Id == id);
         if (target == null)
             return Results.NotFound();
@@ -1079,12 +1174,8 @@ public class SrsController(
         if (FsrsSettingsHelper.ResolveStoredJson(target.ParametersJson).Parameters is not { } restored)
             return Results.BadRequest(new { error = "These parameters can no longer be restored." });
 
-        var settings = await userContext.UserFsrsSettings.FirstOrDefaultAsync(s => s.UserId == userId);
-        if (settings == null)
-        {
-            settings = new UserFsrsSettings { UserId = userId };
-            userContext.UserFsrsSettings.Add(settings);
-        }
+        var settings = await FsrsSettingsHelper.FindParameterBlockAsync(userContext, userId, cardType.Value)
+                       ?? FsrsSettingsHelper.AddParameterBlock(userContext, userId, cardType.Value);
 
         var (currentParameters, currentVersion) = FsrsSettingsHelper.ResolveParameters(settings);
         if (FsrsVersions.FromParameterCount(restored.Length) != currentVersion)
@@ -1094,23 +1185,24 @@ public class SrsController(
         FsrsParameterProvenance.SetSource(settings, target.Source, target.ReviewCount, target.CreatedAtUtc);
 
         var now = DateTime.UtcNow;
-        FsrsParameterProvenance.StampAttempt(settings, now, await FsrsOptimisationService.LifetimeReviewTotalAsync(userContext, userId),
+        FsrsParameterProvenance.StampAttempt(settings, now, await FsrsOptimisationService.LifetimeReviewTotalAsync(userContext, userId, cardType.Value),
                                              FsrsAutoOptimiseOutcome.None);
         FsrsParameterProvenance.MarkRestored(rows, target, now);
         await userContext.SaveChangesAsync();
 
-        logger.LogInformation("User {UserId} restored FSRS parameters from history row {HistoryId} ({Source})", userId, id, target.Source);
-        await recomputeJob.RecomputeMemoryStates(userId);
+        logger.LogInformation("User {UserId} restored FSRS parameters of {CardType} cards from history row {HistoryId} ({Source})",
+                              userId, cardType.Value, id, target.Source);
+        await recomputeJob.RecomputeMemoryStates(userId, cardType.Value);
         await sessionService.BumpStudyOverviewVersion(userId);
 
-        return Results.Ok(await BuildParametersResponseAsync<FsrsParametersResponse>(settings, userId));
+        return Results.Ok(await BuildParametersResponseAsync<FsrsParametersResponse>(settings, userId, cardType.Value));
     }
 
-    private async Task<T> BuildParametersResponseAsync<T>(UserFsrsSettings? settings, string userId) where T : FsrsParametersResponse, new()
+    private async Task<T> BuildParametersResponseAsync<T>(FsrsParameterBlock? settings, string userId, CardType cardType) where T : FsrsParametersResponse, new()
     {
         var (parameters, version) = FsrsSettingsHelper.ResolveParameters(settings);
         var desiredRetention = GetDesiredRetention(settings);
-        var rows = await FsrsParameterProvenance.Ordered(userContext, userId).AsNoTracking().ToListAsync();
+        var rows = await FsrsParameterProvenance.Ordered(userContext, userId, cardType).AsNoTracking().ToListAsync();
         return new T
         {
             Parameters = SerializeParametersCsv(parameters),
@@ -1122,6 +1214,8 @@ public class SrsController(
             FittedAtUtc = settings?.ParametersFittedAtUtc,
             FittedReviewCount = settings?.ParametersFittedReviewCount ?? 0,
             AutoOptimise = settings?.AutoOptimise ?? true,
+            AutoOptimiseCheckedAtUtc = settings?.AutoOptimiseAttemptedAtUtc,
+            AutoOptimiseOutcome = settings?.AutoOptimiseLastOutcome ?? FsrsAutoOptimiseOutcome.None,
             UndoHistoryId = FsrsParameterProvenance.UndoTarget(rows)?.Id
         };
     }
@@ -1130,13 +1224,14 @@ public class SrsController(
     private static bool SameDisplayedParameters(double[] next, double[] current)
         => SerializeParametersCsv(next.Length == 0 ? FsrsVersions.DefaultParameters(FsrsVersions.Unoptimised) : next) == SerializeParametersCsv(current);
 
-    /// <summary>Corrected grades are a new history, so the nightly refit may run on them without waiting for growth. Does not save.</summary>
+    /// <summary>Corrected grades are a new history for every card type, so the nightly refit may run on them without waiting for growth. Does not save.</summary>
     private async Task ResetAutoOptimiseClock(string userId)
     {
-        var settings = await userContext.UserFsrsSettings.FirstOrDefaultAsync(s => s.UserId == userId);
-        if (settings == null)
-            return;
-        FsrsParameterProvenance.StampAttempt(settings, null, 0, FsrsAutoOptimiseOutcome.None);
+        foreach (var cardType in Enum.GetValues<CardType>())
+        {
+            if (await FsrsSettingsHelper.FindParameterBlockAsync(userContext, userId, cardType) is { } settings)
+                FsrsParameterProvenance.StampAttempt(settings, null, 0, FsrsAutoOptimiseOutcome.None);
+        }
     }
 
     [HttpGet("settings/health")]
@@ -1145,7 +1240,8 @@ public class SrsController(
                                     + "imported-history breakdown, and grade-usage patterns that corrupt parameter training.")]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<IResult> GetHealth()
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IResult> GetHealth([FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null)
@@ -1154,7 +1250,7 @@ public class SrsController(
         // Loaded into memory (like the optimizer) so the same-day grouping stays provider-agnostic
         // across Postgres and the SQLite integration harness. Health reads the user's whole grading
         // history, so removed cards' reviews count too.
-        var logs = await CardArchiveService.LoadAllReviewsAsync(userContext, userId);
+        var logs = await CardArchiveService.LoadAllReviewsAsync(userContext, userId, cardType);
         return Results.Ok(FsrsOptimisationService.ComputeHealth(logs));
     }
 
@@ -1185,6 +1281,9 @@ public class SrsController(
             query = query.Where(r => r.ReviewDateTime <= to);
         }
 
+        List<CardType> remappedCardTypes = request.Reschedule
+            ? await query.Select(r => r.Card.CardType).Distinct().OrderBy(t => t).ToListAsync()
+            : [];
         var toRemap = await query.ToListAsync();
         foreach (var log in toRemap)
             log.Rating = FsrsRating.Again;
@@ -1199,15 +1298,8 @@ public class SrsController(
             await userContext.SaveChangesAsync();
         }
 
-        if (request.Reschedule && toRemap.Count > 0)
-        {
-            var userSettings = await LoadUserSettings(userId);
-            var parameters = GetParameters(userSettings);
-            var desiredRetention = GetDesiredRetention(userSettings);
-            var studySettings = GetStudySettings(userSettings);
-            await recomputeJob.RecomputeUserSrs(userId, parameters, desiredRetention,
-                                                studySettings.LoadBalancing, BuildEasyDaysPolicy(studySettings));
-        }
+        foreach (var cardType in remappedCardTypes)
+            await RescheduleWithStoredParameters(userId, cardType);
         await sessionService.BumpStudyOverviewVersion(userId);
 
         logger.LogInformation("User remapped Hard→Again reviews: UserId={UserId}, Count={Count}, Archived={Archived}, Rescheduled={Rescheduled}",
@@ -1261,10 +1353,11 @@ public class SrsController(
     [HttpPost("settings/recompute")]
     [EnableRateLimiting("compute")]
     [SwaggerOperation(Summary = "Recompute FSRS scheduling",
-                      Description = "Recompute scheduling for all cards using the stored settings (or defaults).")]
+                      Description = "Recompute scheduling for all cards of one type (words by default) using that type's stored settings (or defaults).")]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<IResult> RecomputeParameters()
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IResult> RecomputeParameters([FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null)
@@ -1272,15 +1365,19 @@ public class SrsController(
             return Results.Unauthorized();
         }
 
-        var userSettings = await LoadUserSettings(userId);
-        var (parameters, version) = FsrsSettingsHelper.ResolveParameters(userSettings);
-        var desiredRetention = GetDesiredRetention(userSettings);
-        var studySettings = GetStudySettings(userSettings);
-        await recomputeJob.RecomputeUserSrs(userId, parameters, desiredRetention,
-                                            studySettings.LoadBalancing, BuildEasyDaysPolicy(studySettings));
+        await RescheduleWithStoredParameters(userId, cardType);
         await sessionService.BumpStudyOverviewVersion(userId);
 
         return Results.Ok(new { success = true });
+    }
+
+    private async Task RescheduleWithStoredParameters(string userId, CardType cardType)
+    {
+        var userSettings = await LoadUserSettings(userId);
+        var block = await FsrsSettingsHelper.ParameterBlockFor(userContext, userId, cardType, userSettings);
+        var studySettings = GetStudySettings(userSettings);
+        await recomputeJob.RecomputeUserSrs(userId, cardType, GetParameters(block), GetDesiredRetention(block),
+                                            studySettings.LoadBalancing, BuildEasyDaysPolicy(studySettings));
     }
 
     [HttpPost("settings/recompute-batch")]
@@ -1289,7 +1386,9 @@ public class SrsController(
                       Description = "Recompute scheduling in batches for progress tracking.")]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<IResult> RecomputeParametersBatch([FromQuery] long lastCardId = 0, [FromQuery] int batchSize = 500)
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IResult> RecomputeParametersBatch([FromQuery] long lastCardId = 0, [FromQuery] int batchSize = 500,
+                                                        [FromQuery] CardType cardType = CardType.Word)
     {
         var userId = currentUserService.UserId;
         if (userId == null)
@@ -1303,10 +1402,9 @@ public class SrsController(
         }
 
         var userSettings = await LoadUserSettings(userId);
-        var (parameters, version) = FsrsSettingsHelper.ResolveParameters(userSettings);
-        var desiredRetention = GetDesiredRetention(userSettings);
+        var block = await FsrsSettingsHelper.ParameterBlockFor(userContext, userId, cardType, userSettings);
         var studySettings = GetStudySettings(userSettings);
-        var result = await recomputeJob.RecomputeUserSrsBatch(userId, parameters, desiredRetention, lastCardId, batchSize,
+        var result = await recomputeJob.RecomputeUserSrsBatch(userId, cardType, GetParameters(block), GetDesiredRetention(block), lastCardId, batchSize,
                                                               studySettings.LoadBalancing, null, BuildEasyDaysPolicy(studySettings));
         await sessionService.BumpStudyOverviewVersion(userId);
 
@@ -1325,12 +1423,12 @@ public class SrsController(
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
 
-        if (!debounceService.TryAcquire("state", userId, request.WordId, request.ReadingIndex))
+        if (!debounceService.TryAcquire("state", userId, CardKey.ForWord(request.WordId, request.ReadingIndex)))
         {
             return Results.StatusCode(StatusCodes.Status429TooManyRequests);
         }
 
-        var card = await userContext.FsrsCards.FirstOrDefaultAsync(c =>
+        var card = await userContext.WordCards.FirstOrDefaultAsync(c =>
                                                                        c.UserId == userId &&
                                                                        c.WordId == request.WordId &&
                                                                        c.ReadingIndex == request.ReadingIndex);
@@ -1403,15 +1501,6 @@ public class SrsController(
                 }
                 break;
 
-            case "forget-add":
-                if (card != null)
-                {
-                    await CardArchiveService.ArchiveCardsAsync(userContext, userId, [card], CardArchiveReason.Forget);
-                    userContext.FsrsCards.Remove(card);
-                }
-
-                break;
-
             case "suspend-add":
                 if (card == null)
                 {
@@ -1434,40 +1523,10 @@ public class SrsController(
 
                 break;
 
-            case "bury-add":
-                if (card != null)
-                {
-                    var burySettings = GetStudySettings(await LoadUserSettings(userId));
-                    card.Due = BuryDue(DateTime.UtcNow, burySettings.Timezone);
-                }
-                break;
-
-            case "bury-remove":
-                if (card != null)
-                {
-                    // The client hands back the due date it held before burying. Burying only ever pushes a
-                    // card forward, so a value later than the current due is not a restore and is discarded.
-                    var restored = request.RestoreDue?.ToUniversalTime();
-                    card.Due = restored < card.Due ? restored.Value : DateTime.UtcNow;
-                }
-                break;
-
-            case "reset-schedule":
-                if (card != null)
-                {
-                    ResetCardSchedule(card);
-                }
-                break;
-
-            case "clear-lapses":
-                if (card != null)
-                {
-                    card.Lapses = 0;
-                }
-                break;
-
             default:
-                return Results.BadRequest($"Invalid state: {request.State}");
+                if (!await ApplyCommonCardAction(userId, card, request.State, request.RestoreDue))
+                    return Results.BadRequest($"Invalid state: {request.State}");
+                break;
         }
 
         // Only a card this request just created can carry archived history back; an existing one already has it.
@@ -1501,6 +1560,26 @@ public class SrsController(
     {
         var hasReviews = await userContext.FsrsReviewLogs.AnyAsync(l => l.CardId == card.CardId);
         return ReleaseCard(card, hasReviews);
+    }
+
+    private static FsrsState HeldStateOf(string action)
+        => action.StartsWith("neverForget", StringComparison.Ordinal) ? FsrsState.Mastered
+            : action.StartsWith("blacklist", StringComparison.Ordinal) ? FsrsState.Blacklisted
+            : FsrsState.Suspended;
+
+    private async Task<int> ReleaseHeldCards(IEnumerable<FsrsCard> cards, FsrsState held)
+    {
+        var releasing = cards.Where(c => c.State == held).ToList();
+        var releasingIds = releasing.Select(c => c.CardId).ToList();
+        var reviewed = (await userContext.FsrsReviewLogs
+                                         .Where(l => releasingIds.Contains(l.CardId))
+                                         .Select(l => l.CardId)
+                                         .Distinct()
+                                         .ToListAsync()).ToHashSet();
+
+        foreach (var card in releasing)
+            ReleaseCard(card, reviewed.Contains(card.CardId));
+        return releasing.Count;
     }
 
     private bool ReleaseCard(FsrsCard card, bool hasReviews)
@@ -1542,6 +1621,106 @@ public class SrsController(
         card.Lapses = 0;
     }
 
+    /// <summary>The quick actions every card type shares; false for any other state. Each is a no-op without a card.</summary>
+    private async Task<bool> ApplyCommonCardAction(string userId, FsrsCard? card, string state, DateTime? restoreDue)
+    {
+        switch (state)
+        {
+            case "forget-add":
+                if (card != null)
+                    await ForgetCards(userId, [card], CardArchiveReason.Forget);
+                return true;
+
+            case "bury-add":
+                if (card != null)
+                    card.Due = BuryDue(DateTime.UtcNow, GetStudySettings(await LoadUserSettings(userId)).Timezone);
+                return true;
+
+            case "bury-remove":
+                if (card != null)
+                    UnburyCard(card, restoreDue);
+                return true;
+
+            case "reset-schedule" or "clear-lapses":
+                if (card != null)
+                    ApplyScheduleEdit(card, state);
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>Null for a state other than reset-schedule or clear-lapses; otherwise how many cards changed.</summary>
+    private static int? ApplyBulkScheduleEdit(IEnumerable<FsrsCard> cards, string state)
+    {
+        if (state is not ("reset-schedule" or "clear-lapses"))
+            return null;
+
+        var changed = 0;
+        foreach (var card in cards)
+        {
+            if (ApplyScheduleEdit(card, state))
+                changed++;
+        }
+
+        return changed;
+    }
+
+    /// <summary>False when clearing lapses on a card that has none.</summary>
+    private static bool ApplyScheduleEdit(FsrsCard card, string state)
+    {
+        if (state == "reset-schedule")
+        {
+            ResetCardSchedule(card);
+            return true;
+        }
+
+        if (card.Lapses <= 0)
+            return false;
+        card.Lapses = 0;
+        return true;
+    }
+
+    /// <summary>Burying only pushes a card forward, so a restore date later than the current due is not a restore and is discarded.</summary>
+    private static void UnburyCard(FsrsCard card, DateTime? restoreDue)
+    {
+        var restored = restoreDue?.ToUniversalTime();
+        card.Due = restored < card.Due ? restored.Value : DateTime.UtcNow;
+    }
+
+    private async Task ForgetCards(string userId, IReadOnlyList<FsrsCard> cards, CardArchiveReason reason)
+    {
+        await CardArchiveService.ArchiveCardsAsync(userContext, userId, cards, reason);
+        userContext.FsrsCards.RemoveRange(cards);
+    }
+
+    /// <summary>Puts the cards into <paramref name="target"/> and builds unsaved cards for the requested keys that have none.</summary>
+    private static (int Changed, List<FsrsCard> Created) HoldCards(string userId, IReadOnlyCollection<FsrsCard> cards, IEnumerable<CardKey> requested,
+                                                                   FsrsState target, CardSource source)
+    {
+        var changed = 0;
+        foreach (var card in cards.Where(c => c.State != target))
+        {
+            card.State = target;
+            changed++;
+        }
+
+        var existing = cards.Select(CardKey.Of).ToHashSet();
+        var created = requested.Where(existing.Add).Select(key => NewHeldCard(userId, key, source, target)).ToList();
+        return (changed, created);
+    }
+
+    /// <summary>A card created by a quick action in <paramref name="state"/>; a mastered one counts as reviewed now.</summary>
+    private static FsrsCard NewHeldCard(string userId, CardKey key, CardSource source, FsrsState state)
+    {
+        var card = FsrsCard.For(userId, key, state);
+        if (state == FsrsState.Mastered)
+            card.LastReview = card.Due;
+        card.Source = source;
+        return card;
+    }
+
     [HttpPost("set-vocabulary-state-bulk")]
     [SwaggerOperation(Summary = "Set vocabulary state for multiple cards",
                       Description = "Applies one state action to a list of cards in a single request.")]
@@ -1562,10 +1741,10 @@ public class SrsController(
         var items = request.Items.DistinctBy(i => (i.WordId, i.ReadingIndex)).ToList();
         var requestedPairs = items.Select(i => (i.WordId, i.ReadingIndex)).ToHashSet();
         var wordIds = items.Select(i => i.WordId).Distinct().ToList();
-        var cards = (await userContext.FsrsCards
-                                      .Where(c => c.UserId == userId && wordIds.Contains(c.WordId))
+        var cards = (await userContext.WordCards
+                                      .Where(c => c.UserId == userId && wordIds.Contains(c.WordId!.Value))
                                       .ToListAsync())
-                    .Where(c => requestedPairs.Contains((c.WordId, c.ReadingIndex)))
+                    .Where(c => requestedPairs.Contains(c.WordKey()))
                     .ToList();
 
         var affected = 0;
@@ -1577,29 +1756,11 @@ public class SrsController(
             case "blacklist-add":
             case "suspend-add":
             {
-                var target = request.State switch
-                {
-                    "neverForget-add" => FsrsState.Mastered,
-                    "blacklist-add" => FsrsState.Blacklisted,
-                    _ => FsrsState.Suspended,
-                };
-
-                foreach (var card in cards.Where(c => c.State != target))
-                {
-                    card.State = target;
-                    affected++;
-                }
-
-                var existingPairs = cards.Select(c => (c.WordId, c.ReadingIndex)).ToHashSet();
-                foreach (var item in items.Where(i => !existingPairs.Contains((i.WordId, i.ReadingIndex))))
-                {
-                    var created = target == FsrsState.Mastered
-                        ? new FsrsCard(userId, item.WordId, item.ReadingIndex,
-                                       due: DateTime.UtcNow, lastReview: DateTime.UtcNow, state: target)
-                        : new FsrsCard(userId, item.WordId, item.ReadingIndex, state: target);
-                    created.Source = CardSource.MassAction;
-                    createdCards.Add(created);
-                }
+                var target = HeldStateOf(request.State);
+                var (changed, held) = HoldCards(userId, cards, items.Select(i => CardKey.ForWord(i.WordId, i.ReadingIndex)), target,
+                                                CardSource.MassAction);
+                affected += changed;
+                createdCards.AddRange(held);
 
                 if (target == FsrsState.Mastered)
                 {
@@ -1628,52 +1789,20 @@ public class SrsController(
             case "blacklist-remove":
             case "suspend-remove":
             {
-                var held = request.State switch
-                {
-                    "neverForget-remove" => FsrsState.Mastered,
-                    "blacklist-remove" => FsrsState.Blacklisted,
-                    _ => FsrsState.Suspended,
-                };
-                var releasing = cards.Where(c => c.State == held).ToList();
-                var releasingIds = releasing.Select(c => c.CardId).ToList();
-                var reviewed = (await userContext.FsrsReviewLogs
-                                                 .Where(l => releasingIds.Contains(l.CardId))
-                                                 .Select(l => l.CardId)
-                                                 .Distinct()
-                                                 .ToListAsync()).ToHashSet();
-
-                foreach (var card in releasing)
-                {
-                    ReleaseCard(card, reviewed.Contains(card.CardId));
-                    affected++;
-                }
+                affected += await ReleaseHeldCards(cards, HeldStateOf(request.State));
                 break;
             }
 
-            case "reset-schedule":
-                foreach (var card in cards)
-                {
-                    ResetCardSchedule(card);
-                    affected++;
-                }
-                break;
-
-            case "clear-lapses":
-                foreach (var card in cards.Where(c => c.Lapses > 0))
-                {
-                    card.Lapses = 0;
-                    affected++;
-                }
-                break;
-
             case "forget-add":
-                await CardArchiveService.ArchiveCardsAsync(userContext, userId, cards, CardArchiveReason.BulkForget);
-                userContext.FsrsCards.RemoveRange(cards);
+                await ForgetCards(userId, cards, CardArchiveReason.BulkForget);
                 affected = cards.Count;
                 break;
 
             default:
-                return Results.BadRequest($"Invalid state: {request.State}");
+                if (ApplyBulkScheduleEdit(cards, request.State) is not { } edited)
+                    return Results.BadRequest($"Invalid state: {request.State}");
+                affected = edited;
+                break;
         }
 
         var autoRestored = await CardRestoreService.AutoRestoreAsync(userContext, userId, createdCards);
@@ -1698,10 +1827,10 @@ public class SrsController(
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
 
-        var validationError = ValidateMassActionRequest(request, previewOnly: true);
+        var validationError = ValidateMassAction(request, allowDelete: true, previewOnly: true);
         if (validationError != null) return Results.BadRequest(validationError);
 
-        var query = await BuildMassActionQuery(userId, request);
+        var query = await BuildMassActionQuery(userId, request, CardType.Word);
         var totalCount = await query.CountAsync();
 
         var limit = Math.Clamp(request.Limit, 1, 100);
@@ -1712,7 +1841,7 @@ public class SrsController(
             .ThenBy(c => c.CardId)
             .Skip(offset)
             .Take(limit)
-            .Select(c => new { c.WordId, c.ReadingIndex, c.State, c.Due, c.CreatedAt })
+            .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex, c.State, c.Due, c.CreatedAt })
             .ToListAsync();
 
         var wordIds = cards.Select(c => c.WordId).Distinct().ToList();
@@ -1755,103 +1884,14 @@ public class SrsController(
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
 
-        var validationError = ValidateMassActionRequest(request, previewOnly: false);
+        var validationError = ValidateMassAction(request, allowDelete: true, previewOnly: false);
         if (validationError != null) return Results.BadRequest(validationError);
 
-        var query = await BuildMassActionQuery(userId, request);
-        int affected;
-
-        switch (request.Action)
-        {
-            case "change-state":
-            {
-                var target = (FsrsState)request.TargetState!.Value;
-                affected = target switch
-                {
-                    FsrsState.Learning => await query.ExecuteUpdateAsync(s => s
-                        .SetProperty(c => c.State, FsrsState.Learning)
-                        .SetProperty(c => c.Step, 0)
-                        .SetProperty(c => c.Due, DateTime.UtcNow)),
-                    _ => await query.ExecuteUpdateAsync(s => s
-                        .SetProperty(c => c.State, target))
-                };
-                break;
-            }
-
-            case "push-due":
-            {
-                var days = request.PushDays!.Value;
-
-                if (request.StaggerBatchSize is > 0)
-                {
-                    var cardIds = await query.OrderBy(c => c.Due).ThenBy(c => c.CardId).Select(c => c.CardId).ToListAsync();
-                    var batchSize = request.StaggerBatchSize.Value;
-                    affected = 0;
-
-                    for (var i = 0; i < cardIds.Count; i += batchSize)
-                    {
-                        var batch = cardIds.GetRange(i, Math.Min(batchSize, cardIds.Count - i));
-                        var extraDays = i / batchSize;
-                        var totalDays = days + extraDays;
-
-                        affected += await userContext.FsrsCards
-                            .Where(c => batch.Contains(c.CardId))
-                            .ExecuteUpdateAsync(s => s
-                                .SetProperty(c => c.Due, c => c.Due.AddDays(totalDays)));
-                    }
-                }
-                else
-                {
-                    affected = await query.ExecuteUpdateAsync(s => s
-                        .SetProperty(c => c.Due, c => c.Due.AddDays(days)));
-                }
-
-                break;
-            }
-
-            case "delete-cards":
-            {
-                // ExecuteDeleteAsync bypasses the change tracker, so the archive rows must be committed
-                // alongside it rather than by a later SaveChanges.
-                await using var deleteTransaction = await userContext.Database.BeginTransactionAsync();
-                await CardArchiveService.ArchiveByQueryAsync(userContext, userId, query, CardArchiveReason.MassAction);
-                await userContext.SaveChangesAsync();
-                affected = await query.ExecuteDeleteAsync();
-                await deleteTransaction.CommitAsync();
-                break;
-            }
-
-            case "reset-schedule":
-                affected = await query.ExecuteUpdateAsync(s => s
-                    .SetProperty(c => c.State, FsrsState.Learning)
-                    .SetProperty(c => c.Step, 0)
-                    .SetProperty(c => c.Stability, (double?)null)
-                    .SetProperty(c => c.Difficulty, (double?)null)
-                    .SetProperty(c => c.StabilityFast, (double?)null)
-                    .SetProperty(c => c.Due, DateTime.UtcNow)
-                    .SetProperty(c => c.LastReview, (DateTime?)null)
-                    .SetProperty(c => c.Lapses, 0));
-                break;
-
-            case "clear-lapses":
-                affected = await query.ExecuteUpdateAsync(s => s.SetProperty(c => c.Lapses, 0));
-                break;
-
-            case "restore-state":
-                affected = await query.Where(c => c.Stability > 0)
-                                      .ExecuteUpdateAsync(s => s
-                                                              .SetProperty(c => c.State, FsrsState.Review)
-                                                              .SetProperty(c => c.Due, DateTime.UtcNow));
-                affected += await query.Where(c => c.Stability == null || c.Stability <= 0)
-                                       .ExecuteUpdateAsync(s => s
-                                                               .SetProperty(c => c.State, FsrsState.Learning)
-                                                               .SetProperty(c => c.Step, 0)
-                                                               .SetProperty(c => c.Due, DateTime.UtcNow));
-                break;
-
-            default:
-                return Results.BadRequest($"Invalid action: {request.Action}");
-        }
+        var query = await BuildMassActionQuery(userId, request, CardType.Word);
+        var affected = request.Action == "delete-cards"
+            ? await ArchiveAndDeleteCards(userId, query)
+            : await ApplyMassAction(userId, query, request.Action, request.TargetState, request.PushDays, request.StaggerBatchSize);
+        if (affected == null) return Results.BadRequest($"Invalid action: {request.Action}");
 
         await CoverageDirtyHelper.MarkCoverageDirty(userContext, userId);
         await sessionService.BumpStudyOverviewVersion(userId);
@@ -1926,10 +1966,10 @@ public class SrsController(
         if (pairs.Count == 0) return Results.Json(new { success = true, affectedCount = 0 });
 
         var wordIds = pairs.Select(p => p.WordId).Distinct().ToList();
-        var existing = await userContext.FsrsCards
-            .Where(c => c.UserId == userId && wordIds.Contains(c.WordId))
+        var existing = await userContext.WordCards
+            .Where(c => c.UserId == userId && wordIds.Contains(c.WordId!.Value))
             .ToListAsync();
-        var existingDict = existing.ToDictionary(c => (c.WordId, c.ReadingIndex));
+        var existingDict = existing.ToDictionary(c => c.WordKey());
 
         var batch = await cardBatches.BeginAsync(userId,
                                                  CardBatchDetails.Of(request.Direction == "components-to-compound"
@@ -2059,9 +2099,9 @@ public class SrsController(
             return (new List<(int, byte, string)>(), (0, 0, 0));
 
         var wordIds = pairs.Select(p => p.WordId).Distinct().ToList();
-        var cards = await userContext.FsrsCards
-            .Where(c => c.UserId == userId && wordIds.Contains(c.WordId))
-            .Select(c => new { c.WordId, c.ReadingIndex, c.State, c.Due, c.LastReview })
+        var cards = await userContext.WordCards
+            .Where(c => c.UserId == userId && wordIds.Contains(c.WordId!.Value))
+            .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex, c.State, c.Due, c.LastReview })
             .ToListAsync();
         var cardDict = cards.ToDictionary(c => (c.WordId, c.ReadingIndex));
 
@@ -2115,12 +2155,12 @@ public class SrsController(
     private async Task<(HashSet<(int WordId, byte ReadingIndex)> Known, HashSet<(int WordId, byte ReadingIndex)> Blocked)>
         LoadKnownAndBlockedSets(string userId)
     {
-        var raw = await userContext.FsrsCards
+        var raw = await userContext.WordCards
             .Where(c => c.UserId == userId
                         && (c.State == FsrsState.Mastered
                             || c.State == FsrsState.Blacklisted
                             || (c.State == FsrsState.Review && c.LastReview != null)))
-            .Select(c => new { c.WordId, c.ReadingIndex, c.State, c.Due, c.LastReview })
+            .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex, c.State, c.Due, c.LastReview })
             .ToListAsync();
 
         var known = new HashSet<(int, byte)>();
@@ -2161,9 +2201,9 @@ public class SrsController(
             .Where(w => wordIds.Contains(w.WordId))
             .ToDictionaryAsync(w => w.WordId);
 
-        var cardStates = await userContext.FsrsCards
-            .Where(c => c.UserId == userId && wordIds.Contains(c.WordId))
-            .Select(c => new { c.WordId, c.ReadingIndex, c.State })
+        var cardStates = await userContext.WordCards
+            .Where(c => c.UserId == userId && wordIds.Contains(c.WordId!.Value))
+            .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex, c.State })
             .ToListAsync();
         var stateDict = cardStates
             .ToDictionary(c => (c.WordId, c.ReadingIndex), c => c.State);
@@ -2189,73 +2229,227 @@ public class SrsController(
         }).ToList();
     }
 
-    private async Task<IQueryable<FsrsCard>> BuildMassActionQuery(string userId, MassActionRequest request)
+    private async Task<IQueryable<FsrsCard>> BuildMassActionQuery(string userId, MassActionRequest request, CardType cardType)
     {
-        var query = userContext.FsrsCards.Where(c => c.UserId == userId);
+        var query = await FilterCards(userContext.CardsOfType(cardType).Where(c => c.UserId == userId), userId, CardQueryFilter.Of(request));
+        return ScopeToAction(query, request.Action, cardType);
+    }
 
-        if (request.Action == "clear-lapses")
-            query = query.Where(c => c.Lapses > 0);
+    /// <summary>Restoring kanji only touches held cards; restoring words resets every matching card.</summary>
+    private static IQueryable<FsrsCard> ScopeToAction(IQueryable<FsrsCard> query, string action, CardType cardType) => action switch
+    {
+        "clear-lapses" => query.Where(c => c.Lapses > 0),
+        "restore-state" when cardType == CardType.Kanji => query.Where(c => HeldKanjiStates.Contains(c.State)),
+        _ => query
+    };
 
-        if (request.StateFilter is { Length: > 0 })
+    private sealed record CardQueryFilter(int[]? StateFilter, string? DateType, DateOnly? DateFrom, DateOnly? DateTo,
+                                          int? MinLapses, int? MaxLapses)
+    {
+        public static CardQueryFilter Of(CardFilter filter)
+            => new(filter.StateFilter, filter.DateType, filter.DateFrom, filter.DateTo, (filter as ILapseRangeFilter)?.MinLapses,
+                   (filter as ILapseRangeFilter)?.MaxLapses);
+
+        public bool IsSet => StateFilter is { Length: > 0 }
+                             || DateType != null && (DateFrom.HasValue || DateTo.HasValue)
+                             || MinLapses.HasValue
+                             || MaxLapses.HasValue;
+
+        public string? Validate()
         {
-            var states = request.StateFilter.Select(s => (FsrsState)s).ToList();
+            if (StateFilter != null && StateFilter.Any(s => !Enum.IsDefined((FsrsState)s)))
+                return "Invalid state filter.";
+
+            if (DateType is not (null or "created" or "due" or "lastReview"))
+                return $"Invalid date type: {DateType}";
+
+            if (DateFrom.HasValue && DateTo.HasValue && DateFrom > DateTo)
+                return "DateFrom must not be after DateTo.";
+
+            if (MinLapses is < 0 || MaxLapses is < 0 || MinLapses > MaxLapses)
+                return "Lapse limits must not be negative, and MinLapses must not exceed MaxLapses.";
+
+            return null;
+        }
+    }
+
+    private async Task<IQueryable<FsrsCard>> FilterCards(IQueryable<FsrsCard> query, string userId, CardQueryFilter filter)
+    {
+        if (filter.StateFilter is { Length: > 0 })
+        {
+            var states = filter.StateFilter.Select(s => (FsrsState)s).ToList();
             query = query.Where(c => states.Contains(c.State));
         }
 
-        if (request.DateType is "created" or "due")
+        if (filter.MinLapses is { } min)
+            query = query.Where(c => c.Lapses >= min);
+
+        if (filter.MaxLapses is { } max)
+            query = query.Where(c => c.Lapses <= max);
+
+        if (filter.DateType is "created" or "due" or "lastReview")
         {
-            var isCreated = request.DateType == "created";
             var timezone = GetStudySettings(await LoadUserSettings(userId)).Timezone;
-            if (request.DateFrom.HasValue)
+            if (filter.DateFrom.HasValue)
             {
-                var from = FsrsSettingsHelper.LocalDateStartUtc(request.DateFrom.Value, timezone);
-                query = isCreated
-                    ? query.Where(c => c.CreatedAt >= from)
-                    : query.Where(c => c.Due >= from);
+                var from = FsrsSettingsHelper.LocalDateStartUtc(filter.DateFrom.Value, timezone);
+                query = filter.DateType switch
+                {
+                    "created" => query.Where(c => c.CreatedAt >= from),
+                    "due" => query.Where(c => c.Due >= from),
+                    _ => query.Where(c => c.LastReview >= from)
+                };
             }
 
-            if (request.DateTo.HasValue)
+            if (filter.DateTo.HasValue)
             {
-                var to = FsrsSettingsHelper.LocalDateStartUtc(request.DateTo.Value.AddDays(1), timezone);
-                query = isCreated
-                    ? query.Where(c => c.CreatedAt < to)
-                    : query.Where(c => c.Due < to);
+                var to = FsrsSettingsHelper.LocalDateStartUtc(filter.DateTo.Value.AddDays(1), timezone);
+                query = filter.DateType switch
+                {
+                    "created" => query.Where(c => c.CreatedAt < to),
+                    "due" => query.Where(c => c.Due < to),
+                    _ => query.Where(c => c.LastReview < to)
+                };
             }
         }
 
         return query;
     }
 
-    private static string? ValidateMassActionRequest(MassActionRequest request, bool previewOnly)
+    /// <summary>The archive rows commit in the delete's own transaction, since ExecuteDeleteAsync bypasses the change tracker.</summary>
+    private async Task<int> ArchiveAndDeleteCards(string userId, IQueryable<FsrsCard> query)
     {
-        if (request.Action is not ("change-state" or "push-due" or "delete-cards" or "reset-schedule" or "restore-state" or "clear-lapses"))
-            return $"Invalid action: {request.Action}";
+        await using var transaction = await userContext.Database.BeginTransactionAsync();
+        await CardArchiveService.ArchiveByQueryAsync(userContext, userId, query, CardArchiveReason.MassAction);
+        await userContext.SaveChangesAsync();
+        var deleted = await query.ExecuteDeleteAsync();
+        await transaction.CommitAsync();
+        return deleted;
+    }
 
-        if (!previewOnly)
+    /// <summary>Null for an action it does not know. Staggered pushes and restore-state are all-or-nothing.</summary>
+    private async Task<int?> ApplyMassAction(string userId, IQueryable<FsrsCard> query, string action, int? targetState, int? pushDays,
+                                             int? staggerBatchSize)
+    {
+        int affected;
+
+        switch (action)
         {
-            switch (request.Action)
+            case "change-state":
             {
-                case "change-state":
-                    if (request.TargetState is not ((int)FsrsState.Learning or (int)FsrsState.Blacklisted
-                        or (int)FsrsState.Mastered or (int)FsrsState.Suspended))
-                        return "Invalid target state. Must be Learning, Blacklisted, Mastered, or Suspended.";
-                    break;
-
-                case "push-due":
-                    if (request.PushDays is null or < -365 or > 365)
-                        return "PushDays is required and must be between -365 and 365.";
-                    if (request.StaggerBatchSize is < 1 or > 10000)
-                        return "StaggerBatchSize must be between 1 and 10000.";
-                    break;
-
-                case "delete-cards" or "reset-schedule" or "restore-state":
-                    var hasFilter = (request.StateFilter is { Length: > 0 })
-                                    || request.DateFrom.HasValue
-                                    || request.DateTo.HasValue;
-                    if (!hasFilter)
-                        return "At least one filter is required for this action.";
-                    break;
+                var target = (FsrsState)targetState!.Value;
+                affected = target switch
+                {
+                    FsrsState.Learning => await query.ExecuteUpdateAsync(s => s
+                        .SetProperty(c => c.State, FsrsState.Learning)
+                        .SetProperty(c => c.Step, 0)
+                        .SetProperty(c => c.Due, DateTime.UtcNow)),
+                    _ => await query.ExecuteUpdateAsync(s => s.SetProperty(c => c.State, target))
+                };
+                break;
             }
+
+            case "push-due":
+            {
+                var days = pushDays!.Value;
+
+                if (staggerBatchSize is > 0)
+                {
+                    var cardIds = await query.OrderBy(c => c.Due).ThenBy(c => c.CardId).Select(c => c.CardId).ToListAsync();
+                    var batchSize = staggerBatchSize.Value;
+                    affected = 0;
+
+                    await using var transaction = await userContext.Database.BeginTransactionAsync();
+                    for (var i = 0; i < cardIds.Count; i += batchSize)
+                    {
+                        var batch = cardIds.GetRange(i, Math.Min(batchSize, cardIds.Count - i));
+                        var totalDays = days + i / batchSize;
+
+                        affected += await userContext.FsrsCards
+                                                    .Where(c => c.UserId == userId && batch.Contains(c.CardId))
+                                                    .ExecuteUpdateAsync(s => s.SetProperty(c => c.Due, c => c.Due.AddDays(totalDays)));
+                    }
+
+                    await transaction.CommitAsync();
+                }
+                else
+                {
+                    affected = await query.ExecuteUpdateAsync(s => s.SetProperty(c => c.Due, c => c.Due.AddDays(days)));
+                }
+
+                break;
+            }
+
+            case "reset-schedule":
+                affected = await query.ExecuteUpdateAsync(s => s
+                    .SetProperty(c => c.State, FsrsState.Learning)
+                    .SetProperty(c => c.Step, 0)
+                    .SetProperty(c => c.Stability, (double?)null)
+                    .SetProperty(c => c.Difficulty, (double?)null)
+                    .SetProperty(c => c.StabilityFast, (double?)null)
+                    .SetProperty(c => c.Due, DateTime.UtcNow)
+                    .SetProperty(c => c.LastReview, (DateTime?)null)
+                    .SetProperty(c => c.Lapses, 0));
+                break;
+
+            case "clear-lapses":
+                affected = await query.ExecuteUpdateAsync(s => s.SetProperty(c => c.Lapses, 0));
+                break;
+
+            case "restore-state":
+            {
+                await using var transaction = await userContext.Database.BeginTransactionAsync();
+                affected = await query.Where(c => c.Stability > 0)
+                                      .ExecuteUpdateAsync(s => s
+                                                              .SetProperty(c => c.State, FsrsState.Review)
+                                                              .SetProperty(c => c.Due, DateTime.UtcNow));
+                affected += await query.Where(c => c.Stability == null || c.Stability <= 0)
+                                       .ExecuteUpdateAsync(s => s
+                                                               .SetProperty(c => c.State, FsrsState.Learning)
+                                                               .SetProperty(c => c.Step, 0)
+                                                               .SetProperty(c => c.Due, DateTime.UtcNow));
+                await transaction.CommitAsync();
+                break;
+            }
+
+            default:
+                return null;
+        }
+
+        return affected;
+    }
+
+    private static string? ValidateMassAction(MassActionRequest request, bool allowDelete, bool previewOnly)
+    {
+        var action = request.Action;
+        var filter = CardQueryFilter.Of(request);
+        if (action is not ("change-state" or "push-due" or "reset-schedule" or "restore-state" or "clear-lapses")
+            && !(allowDelete && action == "delete-cards"))
+            return $"Invalid action: {action}";
+
+        if (filter.Validate() is { } filterError)
+            return filterError;
+
+        if (previewOnly)
+            return null;
+
+        if (action is "delete-cards" or "reset-schedule" or "restore-state" && !filter.IsSet)
+            return "At least one filter is required for this action.";
+
+        switch (action)
+        {
+            case "change-state":
+                if (request.TargetState is not ((int)FsrsState.Learning or (int)FsrsState.Blacklisted
+                    or (int)FsrsState.Mastered or (int)FsrsState.Suspended))
+                    return "Invalid target state. Must be Learning, Blacklisted, Mastered, or Suspended.";
+                break;
+
+            case "push-due":
+                if (request.PushDays is null or < -365 or > 365)
+                    return "PushDays is required and must be between -365 and 365.";
+                if (request.StaggerBatchSize is < 1 or > 10000)
+                    return "StaggerBatchSize must be between 1 and 10000.";
+                break;
         }
 
         return null;
@@ -2264,16 +2458,25 @@ public class SrsController(
     private Task<UserFsrsSettings?> LoadUserSettings(string userId) => FsrsSettingsHelper.LoadAsync(userContext, userId);
 
     /// <summary>Only cards served by a rotating study batch carry a hint; grades from elsewhere leave the cursor alone.</summary>
-    private async Task AdvanceNewCardCursor(string userId, int wordId, byte readingIndex)
+    private async Task AdvanceNewCardCursor(string userId, CardKey key)
     {
-        var nextDeckId = await sessionService.TakeNewCardCursorHint(userId, WordFormHelper.EncodeWordKey(wordId, readingIndex));
+        var nextDeckId = await sessionService.TakeNewCardCursorHint(userId, key.CursorHint);
         if (nextDeckId == null) return;
 
-        var updated = await userContext.UserFsrsSettings
-            .Where(s => s.UserId == userId)
-            .ExecuteUpdateAsync(s => s.SetProperty(x => x.NewCardCursorStudyDeckId, nextDeckId));
+        var settings = userContext.UserFsrsSettings.Where(s => s.UserId == userId);
+        var updated = key.Type switch
+        {
+            CardType.Word => await settings.ExecuteUpdateAsync(s => s.SetProperty(x => x.NewCardCursorStudyDeckId, nextDeckId)),
+            CardType.Kanji => await settings.ExecuteUpdateAsync(s => s.SetProperty(x => x.KanjiNewCardCursorStudyDeckId, nextDeckId)),
+            _ => throw new ArgumentOutOfRangeException(nameof(key), key.Type, "Unknown card type.")
+        };
         if (updated == 0)
-            userContext.UserFsrsSettings.Add(new UserFsrsSettings { UserId = userId, NewCardCursorStudyDeckId = nextDeckId });
+            userContext.UserFsrsSettings.Add(key.Type switch
+            {
+                CardType.Word => new UserFsrsSettings { UserId = userId, NewCardCursorStudyDeckId = nextDeckId },
+                CardType.Kanji => new UserFsrsSettings { UserId = userId, KanjiNewCardCursorStudyDeckId = nextDeckId },
+                _ => throw new ArgumentOutOfRangeException(nameof(key), key.Type, "Unknown card type.")
+            });
     }
 
     private static bool AreParametersDefault(double[] parameters) => FsrsVersions.FollowsUnoptimised(parameters);
@@ -2290,11 +2493,11 @@ public class SrsController(
 
     private static bool IsDesiredRetentionValid(double desiredRetention) => FsrsSettingsHelper.IsDesiredRetentionValid(desiredRetention);
 
-    private static double[] GetParameters(UserFsrsSettings? settings) => FsrsSettingsHelper.GetParameters(settings);
+    private static double[] GetParameters(FsrsParameterBlock? settings) => FsrsSettingsHelper.GetParameters(settings);
 
-    private static double GetDesiredRetention(UserFsrsSettings? settings) => FsrsSettingsHelper.GetDesiredRetention(settings);
+    private static double GetDesiredRetention(FsrsParameterBlock? settings) => FsrsSettingsHelper.GetDesiredRetention(settings);
 
-    private static bool TryGetStoredParameters(UserFsrsSettings? settings, out double[] parameters)
+    private static bool TryGetStoredParameters(FsrsParameterBlock? settings, out double[] parameters)
         => FsrsSettingsHelper.TryGetStoredParameters(settings, out parameters);
 
     private static bool TryParseParametersCsv(string? csv, out double[] parameters, out FsrsVersion version, out string error)
@@ -2353,11 +2556,11 @@ public class SrsController(
     /// due dates settle on the least-busy day within their fuzz window. Returns null when load balancing
     /// is disabled, leaving the scheduler on plain random fuzz.
     /// </summary>
-    private async Task<IFsrsLoadBalancer?> BuildLoadBalancer(string userId, StudySettingsDto studySettings)
+    private async Task<IFsrsLoadBalancer?> BuildLoadBalancer(string userId, StudySettingsDto studySettings, CardType cardType = CardType.Word)
     {
         if (!studySettings.LoadBalancing) return null;
         return await FsrsLoadBalancerSeeder.SeedAsync(userContext, userId,
-                                                      ResolveOffsetHours(DateTime.UtcNow, studySettings.Timezone));
+                                                      ResolveOffsetHours(DateTime.UtcNow, studySettings.Timezone), cardType);
     }
 
     private static EasyDaysPolicy? BuildEasyDaysPolicy(StudySettingsDto studySettings)
@@ -2381,7 +2584,7 @@ public class SrsController(
 
         var decks = await userContext.UserStudyDecks
             .AsNoTracking()
-            .Where(sd => sd.UserId == userId && sd.IsActive)
+            .Where(sd => sd.UserId == userId && sd.IsActive && sd.DeckType != StudyDeckType.KanjiDynamic)
             .OrderBy(sd => sd.SortOrder)
             .Select(sd => new { sd.UserStudyDeckId, sd.Name, DeckType = (int)sd.DeckType })
             .ToListAsync();

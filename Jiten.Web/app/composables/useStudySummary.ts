@@ -1,4 +1,7 @@
 import { useSrsStore } from '~/stores/srsStore';
+import type { StudySessionMode } from '~/types';
+import { formatNextReview } from '~/utils/nextReview';
+import { newCardTarget, offeredCards, offeredReviews } from '~/utils/srsSessionMode';
 
 /**
  * Shared read model over `srsStore.dueSummary`. The due count drives the header badge, the SRS
@@ -14,39 +17,29 @@ export function useStudySummary() {
   const totalDue = computed(() => {
     const ds = srsStore.dueSummary;
     if (!ds) return 0;
-    return Math.min(ds.reviewsDue, ds.reviewBudgetLeft) + ds.newCardsAvailable;
+    return offeredCards(ds);
   });
 
   const goalReviewsDone = computed(() => srsStore.dueSummary?.reviewsToday ?? 0);
   const goalReviewsTarget = computed(() => {
     const ds = srsStore.dueSummary;
     if (!ds) return 0;
-    return ds.reviewsToday + Math.min(ds.reviewsDue, ds.reviewBudgetLeft);
+    return ds.reviewsToday + offeredReviews(ds);
   });
   const goalNewDone = computed(() => srsStore.dueSummary?.newCardsToday ?? 0);
-  const goalNewTarget = computed(() => srsStore.studySettings.newCardsPerDay);
+  const goalNewTarget = computed(() => newCardTarget(srsStore.sessionMode, srsStore.studySettings));
 
-  const nextReviewText = computed(() => {
-    const ds = srsStore.dueSummary;
-    if (!ds?.nextReviewAt) return null;
-    const next = new Date(ds.nextReviewAt);
-    const diffMs = next.getTime() - Date.now();
-    if (diffMs <= 0) return 'now';
-    const diffMin = Math.floor(diffMs / 60000);
-    if (diffMin < 60) return `${diffMin}m`;
-    const diffHr = Math.floor(diffMin / 60);
-    if (diffHr < 24) return `${diffHr}h ${diffMin % 60}m`;
-    return `${Math.floor(diffHr / 24)}d ${diffHr % 24}h`;
-  });
+  const nextReviewText = computed(() => formatNextReview(srsStore.dueSummary?.nextReviewAt));
 
   // Either source is authoritative when it says decks exist; only agreement on "none" hides the banner,
   // so a summary that lands before the deck list can't flash the "add your first deck" invitation.
   const hasStudyDecks = computed(() => srsStore.studyDecks.length > 0 || (srsStore.dueSummary?.hasStudyDecks ?? false));
   const isCaughtUp = computed(() => loaded.value && totalDue.value === 0);
 
-  function startStudy() {
+  /** Without a mode the session holds everything due. */
+  function startStudy(mode?: StudySessionMode) {
     srsStore.resetSession();
-    router.push('/srs/study');
+    router.push(mode ? { path: '/srs/study', query: { mode: mode.toLowerCase() } } : '/srs/study');
   }
 
   return {

@@ -73,8 +73,13 @@
     return formatBytes(full);
   });
 
+  const { ownVoices, maxOwnVoices, load: loadVoices } = useTtsVoices();
+  const voicesLoaded = computed(() => ownVoices.value !== null);
+  const keptOwnVoices = computed(() => (ownVoices.value ?? []).filter((voice) => voice.status === 'active').length);
+
   const boostBalance = ref<BoostBalance | null>(null);
   onMounted(async () => {
+    void loadVoices({ own: true });
     boostBalance.value = await fetchBoostBalance();
   });
 
@@ -148,6 +153,44 @@
         <p class="jp-tile__body text-gray-600 dark:text-gray-300">
           On any vocabulary page, get i+1, i+2 or i+3 sentences from real media, favourite them to use them during your studies.
         </p>
+      </div>
+
+      <div class="jp-tile border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
+        <div class="jp-tile__head">
+          <Icon name="material-symbols:record-voice-over-outline-rounded" class="jp-tile__icon" />
+          <h3 class="jp-tile__title text-gray-900 dark:text-white">Voices</h3>
+        </div>
+        <p class="jp-tile__body text-gray-600 dark:text-gray-300">
+          Access 14 premium voices or clone your own.
+        </p>
+        <dl class="mt-3 text-sm">
+          <div class="flex items-baseline justify-between gap-3 border-b border-gray-100 dark:border-gray-800 py-1.5">
+            <dt class="text-gray-700 dark:text-gray-300">My voices</dt>
+            <dd class="tabular-nums font-semibold text-primary-600 dark:text-primary-300">
+              <Skeleton v-if="!voicesLoaded" width="3.5rem" height="1rem" /><template v-else>{{ keptOwnVoices }} of {{ maxOwnVoices }}</template>
+            </dd>
+          </div>
+        </dl>
+        <div class="jp-tile__actions">
+          <NuxtLink to="/settings/audio">
+            <Button label="Choose voices" size="small" severity="secondary" />
+          </NuxtLink>
+        </div>
+      </div>
+
+      <div class="jp-tile border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
+        <div class="jp-tile__head">
+          <Icon name="material-symbols:subtitles-outline-rounded" class="jp-tile__icon" />
+          <h3 class="jp-tile__title text-gray-900 dark:text-white">Transcription</h3>
+        </div>
+        <p class="jp-tile__body text-gray-600 dark:text-gray-300">
+          Turn a video or audio file into Japanese subtitles. Download them as SRT, VTT or text.
+        </p>
+        <div class="jp-tile__actions">
+          <NuxtLink to="/transcribe">
+            <Button label="Transcribe a file" size="small" severity="secondary" />
+          </NuxtLink>
+        </div>
       </div>
 
       <div class="jp-tile border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">

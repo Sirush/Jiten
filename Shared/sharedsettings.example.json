@@ -104,5 +104,10 @@
       "deck": 0,
       "list": 0
     }
+  },
+  "Worker": {
+    "Tokens": [
+      { "Id": "local", "TokenSha256": "" }
+    ]
   }
 }

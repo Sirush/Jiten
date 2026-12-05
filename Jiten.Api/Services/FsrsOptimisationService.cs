@@ -39,10 +39,11 @@ public static class FsrsOptimisationService
         return items;
     }
 
-    /// <summary>Optimises on the user's live and archived reviews; returns an error message when the history is too thin.</summary>
-    public static async Task<(string? Error, FsrsOptimizationResult? Result)> OptimiseAsync(UserDbContext userContext, string userId, FsrsVersion version)
+    /// <summary>Optimises on the user's live and archived reviews of one card type; returns an error message when the history is too thin.</summary>
+    public static async Task<(string? Error, FsrsOptimizationResult? Result)> OptimiseAsync(UserDbContext userContext, string userId, CardType cardType,
+                                                                                         FsrsVersion version)
     {
-        var reviews = await CardArchiveService.LoadAllReviewsAsync(userContext, userId);
+        var reviews = await CardArchiveService.LoadAllReviewsAsync(userContext, userId, cardType);
         if (reviews.Count < FsrsOptimizer.MinimumReviews)
             return ($"At least {FsrsOptimizer.MinimumReviews} reviews are required to optimise parameters. You have {reviews.Count}.", null);
 
@@ -103,7 +104,9 @@ public static class FsrsOptimisationService
     private static bool IsLikelyHardAsFail(int total, int hard, int again)
         => total >= FsrsOptimizer.MinimumReviews && hard >= total * 0.18 && again <= total * 0.02;
 
-    /// <summary>Lifetime review total from the daily rollup, the measure the nightly refit compares growth against.</summary>
-    public static async Task<int> LifetimeReviewTotalAsync(UserDbContext userContext, string userId)
-        => await userContext.UserReviewDailies.Where(d => d.UserId == userId).SumAsync(d => (int?)d.ReviewCount) ?? 0;
+    /// <summary>Lifetime review total of one card type from the daily rollup, the measure the nightly refit compares growth against.</summary>
+    public static async Task<int> LifetimeReviewTotalAsync(UserDbContext userContext, string userId, CardType cardType)
+    {
+        return await userContext.UserReviewDailies.Where(d => d.UserId == userId).Select(CardTypeRules.ReviewCountOf(cardType)).SumAsync();
+    }
 }

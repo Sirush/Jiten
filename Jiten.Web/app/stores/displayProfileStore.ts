@@ -16,11 +16,10 @@ import {
 } from '~/utils/displayProfile';
 import { isDefaultMediaCardStatColumns, sanitiseMediaCardStatColumns, type MediaCardStatColumns } from '~/utils/mediaCardStats';
 import { copySectionLayout } from '~/utils/mediaCardSections';
-import { onSettingChangedInOtherTab, readJarCookie, registerSettingResync } from '~/utils/settingsTabSync';
+import { readJarCookie, registerSettingResync } from '~/utils/settingsTabSync';
+import { createAccountSyncedSettings } from '~/utils/accountSyncedSettings';
 
 const ENDPOINT = 'user/settings/display-profiles';
-const SAVE_DEBOUNCE_MS = 800;
-const REFRESH_AFTER_MS = 60_000;
 
 interface ProfileDto {
   id: string;
@@ -44,23 +43,20 @@ export const useDisplayProfileStore = defineStore('displayProfile', () => {
   const displayStyle = useDisplayStyleStore();
   const { $api } = useNuxtApp();
 
-  // Per device: two browsers on one account can sit on different profiles.
+  /** Per device, so two browsers on one account can sit on different profiles. */
   const activeIdCookie = useCookie<string | null>('jiten-display-profile', { maxAge: 60 * 60 * 24 * 365, path: '/', watch: true });
 
   const profiles = ref<DisplayProfile[]>([]);
-  const status = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
-  const saveState = ref<'saved' | 'saving' | 'error'>('saved');
   const localOffer = ref<LocalSettingsOffer | null>(null);
-  // Session-scoped, so the offer made at sign-in survives a reload but not a closed tab.
+  /** Session-scoped, so the offer made at sign-in survives a reload but not a closed tab. */
   const OFFER_KEY = 'jiten-display-local-offer';
+  /** Session storage can be unavailable in private modes; the offer then lasts until the next reload. */
   const saveOffer = (offer: LocalSettingsOffer | null) => {
     localOffer.value = offer;
     try {
       if (offer) sessionStorage.setItem(OFFER_KEY, JSON.stringify(offer));
       else sessionStorage.removeItem(OFFER_KEY);
-    } catch {
-      // Storage can be unavailable in private modes; the offer then lasts until the next reload.
-    }
+    } catch {}
   };
   const restoreOffer = (active: DisplayProfile) => {
     try {
@@ -76,11 +72,6 @@ export const useDisplayProfileStore = defineStore('displayProfile', () => {
   const activeId = computed(() => activeIdCookie.value ?? null);
   const activeProfile = computed(() => profiles.value.find((p) => p.id === activeId.value) ?? null);
   const canCreate = computed(() => profiles.value.length < MAX_DISPLAY_PROFILES);
-
-  let lastSyncedKey = '';
-  let lastFetchAt = 0;
-  let saveTimer: ReturnType<typeof setTimeout> | null = null;
-  let stopWatch: (() => void) | null = null;
 
   function readValues(): DisplayValues {
     return {
@@ -115,7 +106,6 @@ export const useDisplayProfileStore = defineStore('displayProfile', () => {
       hideAlternativeTitles: jiten.hideAlternativeTitles,
       mediaCardSectionLayout: copySectionLayout(jiten.mediaCardSectionLayout),
       quickMasterVocabulary: jiten.quickMasterVocabulary,
-      ttsVoice: jiten.ttsVoice,
       difficultyDisplayStyle: jiten.difficultyDisplayStyle,
       difficultyValueDisplayStyle: jiten.difficultyValueDisplayStyle,
       difficultyPalette: jiten.difficultyPalette,
@@ -162,7 +152,6 @@ export const useDisplayProfileStore = defineStore('displayProfile', () => {
     jiten.hideAlternativeTitles = v.hideAlternativeTitles;
     jiten.mediaCardSectionLayout = copySectionLayout(v.mediaCardSectionLayout);
     jiten.quickMasterVocabulary = v.quickMasterVocabulary;
-    jiten.ttsVoice = v.ttsVoice;
     jiten.difficultyDisplayStyle = v.difficultyDisplayStyle;
     jiten.difficultyValueDisplayStyle = v.difficultyValueDisplayStyle;
     jiten.difficultyPalette = v.difficultyPalette;
@@ -171,11 +160,9 @@ export const useDisplayProfileStore = defineStore('displayProfile', () => {
     jiten.mediaCardStatColumns = statColumns ? statColumns.map((column) => [...column]) : null;
   }
 
-  const snapshotKey = () => JSON.stringify([readValues(), readStatColumns()]);
-
   function applyProfile(profile: DisplayProfile) {
     applyValues(profile.values, profile.statColumns);
-    lastSyncedKey = snapshotKey();
+    sync.markSynced();
   }
 
   async function putProfile(id: string, name: string, values: Partial<DisplayValues>, statColumns: MediaCardStatColumns | null): Promise<DisplayProfile> {
@@ -186,86 +173,50 @@ export const useDisplayProfileStore = defineStore('displayProfile', () => {
     return saved;
   }
 
-  async function saveActiveNow() {
-    const profile = activeProfile.value;
-    if (!profile) return;
-    const key = snapshotKey();
-    if (key === lastSyncedKey) return;
-
-    saveState.value = 'saving';
-    try {
-      await putProfile(profile.id, profile.name, readValues(), readStatColumns());
-      lastSyncedKey = key;
-      saveState.value = 'saved';
-    } catch (error) {
-      console.error('Failed to save display profile', error);
-      saveState.value = 'error';
-    }
-  }
-
-  function scheduleSave() {
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      saveTimer = null;
-      saveActiveNow();
-    }, SAVE_DEBOUNCE_MS);
-  }
-
-  function startWatching() {
-    stopWatch?.();
-    stopWatch = watch(
-      snapshotKey,
-      (key) => {
-        if (key !== lastSyncedKey) scheduleSave();
-      },
-      { flush: 'post' }
-    );
-  }
+  const sync = createAccountSyncedSettings<{ profiles: ProfileDto[] }>({
+    label: 'display profiles',
+    snapshotKey: () => JSON.stringify([readValues(), readStatColumns()]),
+    fetch: () => $api<{ profiles: ProfileDto[] }>(ENDPOINT),
+    canSave: () => activeProfile.value !== null,
+    put: () => {
+      const profile = activeProfile.value!;
+      return putProfile(profile.id, profile.name, readValues(), readStatColumns());
+    },
+  });
+  const { status } = sync;
 
   async function init(): Promise<boolean> {
-    if (status.value === 'loading') return false;
-    status.value = 'loading';
-    // A browser with no active-profile cookie has never synced, so its local settings may be worth keeping.
+    /** A browser with no active-profile cookie has never synced, so its local settings may be worth keeping. */
     const firstSyncOnThisBrowser = !activeIdCookie.value;
-    let offerMade = false;
 
-    try {
-      const response = await $api<{ profiles: ProfileDto[] }>(ENDPOINT);
+    const offerMade = await sync.init(async (response) => {
       profiles.value = response.profiles.map(fromDto);
-      lastFetchAt = Date.now();
 
       if (profiles.value.length === 0) {
         const created = await putProfile(newDisplayProfileId(), 'Default', readValues(), readStatColumns());
         activeIdCookie.value = created.id;
-        lastSyncedKey = snapshotKey();
-      } else {
-        const active = pickActiveProfile(profiles.value, activeIdCookie.value)!;
-        activeIdCookie.value = active.id;
-        const local = { values: readValues(), statColumns: readStatColumns() };
-        if (firstSyncOnThisBrowser && localSettingsWorthKeeping(local, active)) {
-          saveOffer(local);
-          offerMade = true;
-        } else if (!firstSyncOnThisBrowser) {
-          restoreOffer(active);
-        }
-        applyProfile(active);
+        sync.markSynced();
+        return false;
       }
 
-      status.value = 'ready';
-      startWatching();
-    } catch (error) {
-      console.error('Failed to load display profiles', error);
-      status.value = 'error';
-    }
-    return offerMade;
+      const active = pickActiveProfile(profiles.value, activeIdCookie.value)!;
+      activeIdCookie.value = active.id;
+      const local = { values: readValues(), statColumns: readStatColumns() };
+      let offered = false;
+      if (firstSyncOnThisBrowser && localSettingsWorthKeeping(local, active)) {
+        saveOffer(local);
+        offered = true;
+      } else if (!firstSyncOnThisBrowser) {
+        restoreOffer(active);
+      }
+      applyProfile(active);
+      return offered;
+    });
+    return offerMade ?? false;
   }
 
-  /** Picks up edits made on another device, unless this one has an edit still waiting to save. */
   async function refresh(force = false) {
-    if (status.value !== 'ready' || saveTimer || (!force && Date.now() - lastFetchAt < REFRESH_AFTER_MS)) return;
-    try {
-      const response = await $api<{ profiles: ProfileDto[] }>(ENDPOINT);
-      lastFetchAt = Date.now();
+    await sync.refresh((response) => {
       const previous = activeProfile.value;
       profiles.value = response.profiles.map(fromDto);
       const active = pickActiveProfile(profiles.value, activeIdCookie.value);
@@ -274,46 +225,31 @@ export const useDisplayProfileStore = defineStore('displayProfile', () => {
         activeIdCookie.value = active.id;
         applyProfile(active);
       }
-    } catch (error) {
-      console.error('Failed to refresh display profiles', error);
-    }
+    }, force);
   }
 
   if (import.meta.client) {
-    // The tab that made the change saves it; saving it again here would only repeat the same PUT.
-    onSettingChangedInOtherTab(() => {
-      if (status.value === 'ready' && !saveTimer) lastSyncedKey = snapshotKey();
-    });
     registerSettingResync(() => {
       const jar = readJarCookie('jiten-display-profile');
       if (typeof jar === 'string' && jar !== activeIdCookie.value) activeIdCookie.value = jar;
     });
-    // Another tab switched to a profile created after this tab last fetched the list.
+    /** Another tab switched to a profile created after this tab last fetched the list. */
     watch(activeId, (id) => {
       if (id && status.value === 'ready' && !profiles.value.some((p) => p.id === id)) refresh(true);
     });
   }
 
   function reset() {
-    stopWatch?.();
-    stopWatch = null;
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = null;
+    sync.reset();
     profiles.value = [];
     saveOffer(null);
-    status.value = 'idle';
-    saveState.value = 'saved';
     activeIdCookie.value = null;
   }
 
   async function switchTo(id: string) {
     const target = profiles.value.find((p) => p.id === id);
     if (!target || target.id === activeId.value) return;
-    if (saveTimer) {
-      clearTimeout(saveTimer);
-      saveTimer = null;
-      await saveActiveNow();
-    }
+    await sync.flushPendingSave();
     activeIdCookie.value = target.id;
     applyProfile(target);
   }
@@ -330,7 +266,7 @@ export const useDisplayProfileStore = defineStore('displayProfile', () => {
     if (!profile || !trimmed || trimmed === profile.name) return;
     const isActive = id === activeId.value;
     await putProfile(id, trimmed, isActive ? readValues() : profile.values, isActive ? readStatColumns() : profile.statColumns);
-    if (isActive) lastSyncedKey = snapshotKey();
+    if (isActive) sync.markSynced();
   }
 
   async function remove(id: string) {
@@ -357,7 +293,7 @@ export const useDisplayProfileStore = defineStore('displayProfile', () => {
     applyValues(DEFAULT_DISPLAY_VALUES, null);
   }
 
-  // The media card stat columns live outside DisplayValues, so they reset with the section that edits them.
+  /** The media card stat columns live outside DisplayValues, so they reset with the section that edits them. */
   function isSectionDefault(section: DisplaySectionId): boolean {
     const values = readValues();
     const keysDefault = DISPLAY_SECTION_KEYS[section].every((key) => JSON.stringify(values[key]) === JSON.stringify(DEFAULT_DISPLAY_VALUES[key]));
@@ -373,7 +309,7 @@ export const useDisplayProfileStore = defineStore('displayProfile', () => {
   return {
     profiles,
     status,
-    saveState,
+    saveState: sync.saveState,
     localOffer,
     activeId,
     activeProfile,
@@ -393,6 +329,6 @@ export const useDisplayProfileStore = defineStore('displayProfile', () => {
     resetToDefaults,
     isSectionDefault,
     resetSection,
-    saveActiveNow,
+    saveActiveNow: sync.saveNow,
   };
 });

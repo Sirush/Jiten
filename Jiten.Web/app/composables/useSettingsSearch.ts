@@ -58,6 +58,12 @@ export function useSettingsSearchGroup(title: () => (string | null | undefined)[
   return computed(() => parent.showAll.value || ownMatch.value);
 }
 
+/** Whether the enclosing settings page is being searched right now. */
+export function useSettingsSearchActive() {
+  const parent = inject(SEARCH_SCOPE_KEY, null);
+  return computed(() => !!parent && parent.query.value.trim() !== '');
+}
+
 /** A single searchable setting. */
 export function useSettingsSearchItem(texts: () => (string | null | undefined)[]) {
   const parent = inject(SEARCH_SCOPE_KEY, null);

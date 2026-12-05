@@ -177,9 +177,9 @@
             aria-labelledby="display-name-heading"
             class="flex max-w-xl flex-col gap-3 rounded-lg border border-surface-200 bg-surface-0 p-5 dark:border-surface-700 dark:bg-surface-900"
           >
-            <h2 id="display-name-heading" class="m-0 text-lg font-bold">Choose a display name</h2>
+            <h2 id="display-name-heading" class="m-0 text-lg font-bold">Choose your display name</h2>
             <p class="m-0 text-sm text-muted-color">
-              You'll be the only one able to access your profile until you pick one. Your login username stays private.
+              You'll be the only one able to access your profile until you pick one.
             </p>
             <DisplayNameForm submit-label="Save" stacked @saved="onDisplayNameSaved" />
           </section>

@@ -24,6 +24,12 @@ public class FsrsParametersResponse
     public int FittedReviewCount { get; set; }
     public bool AutoOptimise { get; set; } = true;
 
+    /// <summary>When the nightly refit last looked at these parameters; a manual change also stamps it, with outcome none.</summary>
+    public DateTime? AutoOptimiseCheckedAtUtc { get; set; }
+
+    [JsonConverter(typeof(CamelCaseEnumConverter<FsrsAutoOptimiseOutcome>))]
+    public FsrsAutoOptimiseOutcome AutoOptimiseOutcome { get; set; }
+
     public long? UndoHistoryId { get; set; }
 }
 

@@ -13,6 +13,9 @@
       <NuxtLink to="/mentions-legales">Legal notice</NuxtLink>.
     </p>
     <p class="mb-1 text-center text-gray-600 dark:text-gray-400"><b>Version:</b> {{ doc.version }} — <b>Effective:</b> {{ doc.effectiveDate }}</p>
+    <p class="mb-1 text-center text-gray-600 dark:text-gray-400"><b>Last updated:</b> {{ doc.lastUpdated }}, clarification of article 6.1 and of the terms for generated audio
+      (articles 5, 6.4 to 6.7 and 8.5)
+    </p>
     <p class="mb-8 text-center italic text-gray-500 dark:text-gray-400">
       <NuxtLink to="/terms-fr">Version française disponible ici</NuxtLink>. For consumers resident in France, the French version prevails.
     </p>
@@ -40,6 +43,10 @@
         <li>
           <b>Derived Data</b>: statistical and analytical output produced from Source Material, including word and character counts, frequency data, difficulty
           estimates, vocabulary lists and generated study decks.
+        </li>
+        <li>
+          <b>Generated Audio</b>: speech synthesised by the Service to read words and sentences aloud, in a voice supplied by Jitensoft or in a voice a
+          User has created.
         </li>
         <li><b>User Content</b>: material a User submits, uploads or creates within the Service.</li>
       </ul>
@@ -118,8 +125,12 @@
           Jiten's responses to third parties;
         </li>
         <li>e) create Accounts by automated means, or share, sell or transfer an Account or API key;</li>
-        <li>f) upload User Content that is unlawful, that infringes the rights of others, or that you do not have the right to upload;</li>
-        <li>g) use the Service to harass any person or to distribute malware.</li>
+        <li>
+          f) upload User Content that is unlawful, that infringes the rights of others, or that you do not have the right to upload, including a
+          recording of another person's voice without that person's permission;
+        </li>
+        <li>g) use the Service to harass any person or to distribute malware;</li>
+        <li>h) collect Generated Audio in bulk, by automated means or otherwise, beyond what your own study requires.</li>
       </ul>
       <p>We may suspend or terminate access for breach of this article, in accordance with article 11.</p>
     </section>
@@ -129,8 +140,9 @@
       <p>
         <b>6.1</b> Derived Data published by Jiten, including study decks, vocabulary lists and frequency lists, is licensed under
         <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. Within that licence,
-        <b>commercial use is permitted</b>, subject to attribution and share-alike. Nothing in these Terms restricts what you may do with data you have lawfully
-        obtained under that licence.
+        <b>commercial use is permitted</b>, subject to attribution and share-alike. The licence does not extend to example sentences or other third-party
+        expression included in that data, which article 7 governs. Nothing in these Terms restricts what you may do with data you have lawfully obtained under
+        that licence.
       </p>
       <p>
         <b>6.2</b> The restrictions in article 5 apply to <i>access to the Service</i>, not to <i>use of licensed data</i>. You may use a downloaded deck in a
@@ -139,6 +151,23 @@
       <p>
         <b>6.3</b> The interface, source code, branding, original editorial content and the structure and selection of the Corpus remain the property of
         Jitensoft or its licensors. Open-source components are governed by their own licences, published in the project repository.
+      </p>
+      <p>
+        <b>6.4</b> Generated Audio is not Derived Data and is not covered by the licence in article 6.1. Jitensoft grants you a personal, non-exclusive,
+        non-transferable licence to listen to Generated Audio within the Service and to keep copies for your own study, including in your own flashcards.
+      </p>
+      <p>
+        <b>6.5</b> You may not sell, sublicense, publish or redistribute Generated Audio, whether as single clips or as a collection, nor make it available
+        for download by others. You may not serve Generated Audio to the users of another website, application or service, whether by storing copies, by
+        linking to or embedding audio hosted by Jiten, or by relaying requests through a proxy or through the API. You may not use it to train, tune or
+        evaluate a speech or voice model, or to imitate a voice. You may not remove or alter the inaudible mark it carries.
+      </p>
+      <p>
+        <b>6.6</b> A browser extension, Anki add-on or similar tool may retrieve Generated Audio for the person using it, under that person's own Account or
+        API key and for that person's own study. This is personal use within article 6.4 and is not a breach of article 6.5.
+      </p>
+      <p>
+        <b>6.7</b> Generated Audio is produced by an automated system. It is not a recording of a person speaking the text.
       </p>
     </section>
 
@@ -209,13 +238,17 @@
       </p>
       <p><b>8.3</b> Rate limits, quotas and endpoint availability may change. We will give reasonable notice of breaking changes where practicable.</p>
       <p><b>8.4</b> Attribution is required when publishing data obtained through the API, on the terms of the CC BY-SA 4.0 licence.</p>
+      <p>
+        <b>8.5</b> The API may not be used to supply Generated Audio to third parties. A tool may use the API to retrieve Generated Audio for its own user,
+        under that user's own API key, as article 6.6 provides.
+      </p>
     </section>
 
     <section class="mb-10">
       <h2 class="section-title">9. User Content</h2>
       <p>
-        <b>9.1</b> You retain ownership of your User Content, including custom meanings, custom sentences, uploaded card images and audio, ratings, notes and
-        media requests.
+        <b>9.1</b> You retain ownership of your User Content, including custom meanings, custom sentences, uploaded card images and audio, voice recordings,
+        ratings, notes and media requests.
       </p>
       <p>
         <b>9.2</b> You grant Jitensoft a non-exclusive, worldwide, royalty-free licence to host, store, reproduce, adapt for technical purposes and display your
@@ -224,7 +257,8 @@
       </p>
       <p>
         <b>9.3</b> You warrant that you hold the necessary rights in User Content you upload, and in particular that you have the right to upload any image or
-        audio you attach to a study card. You are solely responsible for that material.
+        audio you attach to a study card, and that any voice you record or upload to create a voice of your own is yours or is used with the speaker's
+        permission. You are solely responsible for that material.
       </p>
       <p><b>9.4</b> We may remove User Content that breaches these Terms, in accordance with article 7.8.</p>
       <p>
@@ -296,7 +330,8 @@
 
     <section class="mb-10">
       <h2 class="section-title">13. Changes to these Terms</h2>
-      <p><b>13.1</b> We may amend these Terms. The version and date at the head of this document identify the current version.</p>
+      <p><b>13.1</b> We may amend these Terms. The version and date at the head of this document identify the current version. The
+        update date, where shown, records non-material clarifications made under article 13.4.</p>
       <p>
         <b>13.2</b> For changes that materially affect your rights or obligations, we will give notice by email or by a prominent in-product notice at least
         thirty (30) days before the change takes effect, except where a shorter period is required by law or to address a security or legal risk.

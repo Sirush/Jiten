@@ -1,3 +1,5 @@
+using Jiten.Core.Data.FSRS;
+
 namespace Jiten.Core.Data.User;
 
 /// <summary>One stored parameter set per change, newest last; a restore stamps the rows it undoes.</summary>
@@ -5,6 +7,7 @@ public class FsrsParameterHistory
 {
     public long Id { get; set; }
     public string UserId { get; set; } = string.Empty;
+    public CardType CardType { get; set; }
     public string ParametersJson { get; set; } = "[]";
     public int Version { get; set; }
     public FsrsParametersSource Source { get; set; }

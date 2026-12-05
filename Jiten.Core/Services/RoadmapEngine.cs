@@ -1,3 +1,4 @@
+using Jiten.Core.Data;
 using Jiten.Core.Data.Billing;
 
 namespace Jiten.Core.Services;
@@ -73,7 +74,7 @@ public sealed record RoadmapEngineDrill(
 public static class RoadmapEngine
 {
     /// <summary>ReadingIndex is a byte on DeckWord, so 8 bits is exact, not a lossy hash.</summary>
-    public static long PackKey(int wordId, int readingIndex) => ((long)wordId << 8) | (byte)readingIndex;
+    public static long PackKey(int wordId, int readingIndex) => WordFormKey.Encode(wordId, (byte)readingIndex);
 
     public static int UnpackWordId(long key) => (int)(key >> 8);
 

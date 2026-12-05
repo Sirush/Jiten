@@ -361,9 +361,9 @@ public class SmartDeckBuilder(
         // One conductor set for kana and derivation covers, the same one the study-batch picker uses.
         var known = new List<(int WordId, byte ReadingIndex)>();
 
-        await foreach (var c in userContext.FsrsCards.AsNoTracking()
+        await foreach (var c in userContext.WordCards.AsNoTracking()
                                           .Where(c => c.UserId == userId)
-                                          .Select(c => new { c.WordId, c.ReadingIndex })
+                                          .Select(c => new { WordId = c.WordId!.Value, c.ReadingIndex })
                                           .AsAsyncEnumerable().WithCancellation(ct))
         {
             var cardKey = WordFormHelper.EncodeWordKey(c.WordId, c.ReadingIndex);

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-  import Breadcrumb from 'primevue/breadcrumb';
   import { useSrsStore } from '~/stores/srsStore';
   import { type Word, DeckOrder, KnownState, SortOrder, StudyDeckType } from '~/types';
   import { useAuthStore } from '~/stores/authStore';
@@ -19,6 +18,7 @@
   const toast = useToast();
   const confirm = useConfirm();
   const localiseTitle = useLocaliseTitle();
+  const { wordList } = useAddToListTargets();
 
   const deckId = Number(route.params.id);
 
@@ -36,13 +36,6 @@
   const deckName = computed(() => presentation.value?.title ?? 'Vocabulary');
 
   useHead(() => ({ title: `${deckName.value} - Vocabulary` }));
-
-  const breadcrumbHome = { icon: 'pi pi-home', route: '/' };
-  const breadcrumbItems = computed(() => [
-    { label: 'Decks', route: '/srs/decks' },
-    { label: deckName.value, route: presentation.value?.link ?? undefined },
-    { label: 'Vocabulary' },
-  ]);
 
   const { fetched: planFetched, hasFeature } = useJitenPlus();
   const hasSentenceOrder = computed(() => deck.value?.deckType === StudyDeckType.MediaDeck && deck.value.order === DeckOrder.SentenceUnlock);
@@ -245,35 +238,18 @@
     refresh();
   }
 
-  const selectedKeys = ref(new Set<string>());
   const bulkLoading = ref(false);
 
   const wordKey = (w: Word) => `${w.wordId}-${w.mainReading.readingIndex}`;
   const pageWords = computed(() => response.value?.data ?? []);
-  const selectedWords = computed(() => pageWords.value.filter((w) => selectedKeys.value.has(wordKey(w))));
-  const allOnPageSelected = computed(() => pageWords.value.length > 0 && pageWords.value.every((w) => selectedKeys.value.has(wordKey(w))));
-
-  watch(
-    () => response.value?.data,
-    (data) => {
-      const onPage = new Set((data ?? []).map(wordKey));
-      for (const key of [...selectedKeys.value]) if (!onPage.has(key)) selectedKeys.value.delete(key);
-    }
-  );
-
-  function toggleSelect(word: Word) {
-    const key = wordKey(word);
-    if (selectedKeys.value.has(key)) selectedKeys.value.delete(key);
-    else selectedKeys.value.add(key);
-  }
-
-  function toggleSelectAll() {
-    if (allOnPageSelected.value) {
-      for (const w of pageWords.value) selectedKeys.value.delete(wordKey(w));
-    } else {
-      for (const w of pageWords.value) selectedKeys.value.add(wordKey(w));
-    }
-  }
+  const {
+    selected: selectedKeys,
+    selectedOnPage: selectedWords,
+    allOnPage: allOnPageSelected,
+    toggle: toggleSelect,
+    togglePage: toggleSelectAll,
+    clear: clearSelection,
+  } = usePageSelection(pageWords, wordKey);
 
   const knownStatesAfter: Partial<Record<BulkCardAction, KnownState[]>> = {
     'neverForget-add': [KnownState.Mastered],
@@ -289,6 +265,12 @@
   function describeWord(word: Word): BulkCardInfo {
     return { wordId: word.wordId, readingIndex: word.mainReading.readingIndex, status: bulkStatusFromKnownStates(word.knownStates) };
   }
+
+  const wordListTarget = (words: Word[]) =>
+    wordList(
+      words.map((w) => ({ wordId: w.wordId, readingIndex: w.mainReading.readingIndex })),
+      'word'
+    );
 
   function replacePageWords(statesByKey: Map<string, KnownState[] | undefined>) {
     if (!response.value || statesByKey.size === 0) return;
@@ -339,7 +321,7 @@
               currentOffset: response.value.currentOffset,
             };
           }
-          selectedKeys.value.clear();
+          clearSelection();
           toast.add({ severity: 'info', summary: `${result.removed} word${result.removed !== 1 ? 's' : ''} removed`, life: 2500 });
         } catch {
           toast.add({ severity: 'error', summary: 'Failed to remove words', life: 3000 });
@@ -355,17 +337,7 @@
   <div class="container mx-auto p-2 md:p-4 pb-24">
     <SrsSubNav />
     <div class="flex flex-col gap-2">
-      <Breadcrumb :home="breadcrumbHome" :model="breadcrumbItems" class="!bg-transparent !p-0 !text-xs !gap-1 overflow-x-auto">
-        <template #item="{ item }">
-          <NuxtLink v-if="item.route" :to="item.route" class="flex items-center gap-1 text-primary hover:underline">
-            <span v-if="item.icon" :class="item.icon" />
-            <span v-if="item.label" class="truncate max-w-[45vw] md:max-w-xs">{{ item.label }}</span>
-          </NuxtLink>
-          <span v-else class="flex items-center gap-1 text-muted-color">
-            <span v-if="item.label" class="truncate max-w-[45vw] md:max-w-xs">{{ item.label }}</span>
-          </span>
-        </template>
-      </Breadcrumb>
+      <SrsDeckBreadcrumb :deck-name="deckName" :deck-link="presentation?.link" section="Vocabulary" />
       <div class="flex items-center justify-between gap-2 min-h-[2.5rem]">
         <h1 class="text-lg font-bold md:text-2xl truncate">
           <span v-bind="japaneseTextAttrs(deckName)">{{ deckName }}</span>
@@ -459,8 +431,8 @@
       :apply-optimistic="applyBulkOptimistic"
       :extra-actions="extraBulkActions"
       :busy="bulkLoading"
-      noun="word"
-      @clear="selectedKeys.clear()"
+      :add-to-list-target="wordListTarget"
+      @clear="clearSelection()"
     />
   </div>
 </template>
