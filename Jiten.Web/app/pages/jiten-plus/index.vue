@@ -95,6 +95,21 @@
     description: 'Get useful extras while helping support Jiten. Everything free stays free.',
   });
 
+  const heroFeatures = [
+    'Sentence stats',
+    'i+1 sentences',
+    'Card images & audio',
+    'Natural voices',
+    'Voice cloning',
+    'Transcription',
+    'Frequency lists',
+    'Smart Deck',
+    'Immersion plans',
+    'Coverage journey',
+    'Higher limits',
+    'Request boosts',
+  ];
+
   const faq = [
     {
       q: 'Can I cancel a subscription anytime?',
@@ -103,6 +118,14 @@
     {
       q: 'What happens to my data if I cancel?',
       a: "Your existing uploads will remain available. You simply won't be able to add new uploads until you resubscribe.",
+    },
+    {
+      q: 'Is there a limit on transcription?',
+      a: 'There is no monthly quota. A daily fair use limit applies, and it will never be lower than 10 hours of audio a day.',
+    },
+    {
+      q: 'What happens to my own voices if I cancel?',
+      a: 'Your voices stay in your account and your recordings stay downloadable. Playing them needs an active Jiten+ membership.',
     },
     {
       q: 'What if prices go up later?',
@@ -144,38 +167,12 @@
             gives you extra tools to personalize your learning while helping cover server costs and keep Jiten growing. Everything that's free today stays free,
             forever.
           </p>
-          <ul class="mt-5 flex flex-wrap items-center justify-center gap-y-2.5 gap-x-6 text-sm font-medium text-gray-700 dark:text-gray-200">
-            <li class="inline-flex items-center gap-1.5">
-              <Icon name="material-symbols:check-circle-rounded" class="text-primary-500" />
-              Sentence stats for every title
-            </li>
-            <li class="inline-flex items-center gap-1.5">
-              <Icon name="material-symbols:check-circle-rounded" class="text-primary-500" />
-              i+1 sentences for any word
-            </li>
-            <li class="inline-flex items-center gap-1.5">
-              <Icon name="material-symbols:check-circle-rounded" class="text-primary-500" />
-              Richer cards with images &amp; audio
-            </li>
-            <li class="inline-flex items-center gap-1.5">
-              <Icon name="material-symbols:check-circle-rounded" class="text-primary-500" />
-              Custom frequency lists
-            </li>
-            <li class="inline-flex items-center gap-1.5">
-              <Icon name="material-symbols:check-circle-rounded" class="text-primary-500" />
-              Smart Deck
-            </li>
-            <li class="inline-flex items-center gap-1.5">
-              <Icon name="material-symbols:check-circle-rounded" class="text-primary-500" />
-              Personalised immersion plans
-            </li>
-            <li class="inline-flex items-center gap-1.5">
-              <Icon name="material-symbols:check-circle-rounded" class="text-primary-500" />
-              Your coverage journey
-            </li>
-            <li class="inline-flex items-center gap-1.5">
-              <Icon name="material-symbols:check-circle-rounded" class="text-primary-500" />
-              Higher limits &amp; monthly boosts
+          <ul
+            class="mx-auto mt-5 grid w-fit grid-cols-[repeat(2,auto)] gap-x-6 gap-y-2.5 text-left text-sm font-medium text-gray-700 sm:grid-cols-[repeat(4,auto)] dark:text-gray-200"
+          >
+            <li v-for="item in heroFeatures" :key="item" class="flex items-center gap-1.5">
+              <Icon name="material-symbols:check-circle-rounded" class="shrink-0 text-primary-500" aria-hidden="true" />
+              {{ item }}
             </li>
           </ul>
           <div class="mt-6 flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
@@ -209,9 +206,18 @@
 
             <div class="mt-10 flex flex-col items-center gap-3 text-center">
               <p class="max-w-xl text-gray-700 dark:text-gray-300">
-                Plus a Smart Deck, card images and audio, custom frequency lists, immersion plans, your coverage journey and higher limits.
+                Plus natural voices, audio transcription, a Smart Deck, card images and audio, custom frequency lists, immersion plans, your coverage journey
+                and higher limits.
               </p>
-              <Button as="a" href="#more-in-jiten-plus" label="See the other features" icon="pi pi-arrow-down" icon-pos="right" outlined class="!bg-white dark:!bg-gray-900" />
+              <Button
+                as="a"
+                href="#more-in-jiten-plus"
+                label="See the other features"
+                icon="pi pi-arrow-down"
+                icon-pos="right"
+                outlined
+                class="!bg-white dark:!bg-gray-900"
+              />
             </div>
           </JitenPlusSentenceShowcase>
         </div>
@@ -231,6 +237,10 @@
             <span class="jp-note__role text-gray-500 dark:text-gray-400">Creator of Jiten</span>
           </p>
         </section>
+
+        <div class="mt-10">
+          <JitenPlusAudioShowcase />
+        </div>
 
         <!-- What you get -->
         <section id="more-in-jiten-plus" class="mt-14 max-w-4xl mx-auto scroll-mt-20">
