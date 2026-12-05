@@ -12,6 +12,7 @@ public sealed class InMemoryWorkerJobQueue(IOptions<WorkerOptions> options, Time
     private readonly Dictionary<string, HashSet<string>> _outstanding = new();
     private readonly Dictionary<string, List<long>> _recent = new();
     private readonly Dictionary<string, long> _failedUntil = new();
+    private readonly HashSet<string> _rejected = new();
     private readonly Dictionary<string, (byte[] Bytes, long Until)> _parked = new();
     private readonly Dictionary<string, long> _liveUntil = new();
 
@@ -27,7 +28,7 @@ public sealed class InMemoryWorkerJobQueue(IOptions<WorkerOptions> options, Time
         lock (_lock)
         {
             var now = Now;
-            PruneSoon(job.Voice, now);
+            PruneSoon(job.Lane, now);
 
             if (_failedUntil.TryGetValue(job.Id, out var until) && until > now)
                 return Task.FromResult(EnqueueOutcome.RecentlyFailed);
@@ -66,7 +67,7 @@ public sealed class InMemoryWorkerJobQueue(IOptions<WorkerOptions> options, Time
 
                 _jobs[job.Id] = new Job
                 {
-                    Id = job.Id, Kind = job.Kind, Voice = job.Voice, Payload = job.PayloadJson, Target = job.Target, Class = jobClass,
+                    Id = job.Id, Kind = job.Kind, Lane = job.Lane, Payload = job.PayloadJson, Target = job.Target, Class = jobClass,
                     Score = score, State = WorkerJobState.Queued
                 };
                 signal = true;
@@ -80,7 +81,7 @@ public sealed class InMemoryWorkerJobQueue(IOptions<WorkerOptions> options, Time
         return Task.FromResult(outcome);
     }
 
-    public Task<IReadOnlyList<LeasedWorkerJob>> LeaseAsync(string workerId, IReadOnlyCollection<string> voices, int max)
+    public async Task<IReadOnlyList<LeasedWorkerJob>> LeaseAsync(string workerId, IReadOnlyCollection<string> lanes, int max)
     {
         var failed = new List<string>();
         var leased = new List<LeasedWorkerJob>();
@@ -91,7 +92,7 @@ public sealed class InMemoryWorkerJobQueue(IOptions<WorkerOptions> options, Time
             {
                 if (job.Attempts >= _options.MaxAttempts)
                 {
-                    MarkFailed(job.Id, now);
+                    MarkFailed(job.Id, now, rejected: false);
                     failed.Add(job.Id);
                 }
                 else
@@ -101,13 +102,13 @@ public sealed class InMemoryWorkerJobQueue(IOptions<WorkerOptions> options, Time
                 }
             }
 
-            foreach (var voice in voices) PruneSoon(voice, now);
+            foreach (var lane in lanes) PruneSoon(lane, now);
 
             foreach (var jobClass in new[] { WorkerJobClass.Waiting, WorkerJobClass.Soon, WorkerJobClass.Bulk })
             {
                 var take = WorkerJobScoring.LeaseBatch(jobClass, max, _options);
                 var ordered = _jobs.Values
-                                   .Where(j => j.State == WorkerJobState.Queued && j.Class == jobClass && voices.Contains(j.Voice))
+                                   .Where(j => j.State == WorkerJobState.Queued && j.Class == jobClass && lanes.Contains(j.Lane))
                                    .OrderBy(j => j.Score).ThenBy(j => j.Id, StringComparer.Ordinal)
                                    .ToList();
                 if (ordered.Count == 0) continue;
@@ -126,15 +127,31 @@ public sealed class InMemoryWorkerJobQueue(IOptions<WorkerOptions> options, Time
             }
         }
 
-        foreach (var id in failed) Signals.SignalOutcome(id, WorkerJobSignal.Failed);
-        return Task.FromResult<IReadOnlyList<LeasedWorkerJob>>(leased);
+        foreach (var id in failed) await Signals.SignalFailedAsync(id);
+        return leased;
     }
+
+    public Task SubscribeAsync() => Task.CompletedTask;
 
     public Task<WorkerJobState> GetStateAsync(string jobId)
     {
         lock (_lock)
-            return Task.FromResult(_jobs.TryGetValue(jobId, out var job) ? job.State : WorkerJobState.None);
+            return Task.FromResult(StateOf(jobId));
     }
+
+    public Task<IReadOnlyList<WorkerJobState>> GetStatesAsync(IReadOnlyList<string> jobIds)
+    {
+        lock (_lock)
+            return Task.FromResult<IReadOnlyList<WorkerJobState>>(jobIds.Select(StateOf).ToList());
+    }
+
+    public Task<bool> WasRejectedAsync(string jobId)
+    {
+        lock (_lock)
+            return Task.FromResult(_rejected.Contains(jobId) && _failedUntil.TryGetValue(jobId, out var until) && until > Now);
+    }
+
+    private WorkerJobState StateOf(string jobId) => _jobs.TryGetValue(jobId, out var job) ? job.State : WorkerJobState.None;
 
     public Task<bool> IsLeasedToAsync(string jobId, string workerId)
     {
@@ -157,12 +174,12 @@ public sealed class InMemoryWorkerJobQueue(IOptions<WorkerOptions> options, Time
         return Task.FromResult<string?>(target);
     }
 
-    public Task<bool> FailAsync(string jobId, string workerId, bool retryable)
+    public async Task<bool> FailAsync(string jobId, string workerId, bool retryable)
     {
         var failed = false;
         lock (_lock)
         {
-            if (!IsLeasedTo(jobId, workerId, out var job)) return Task.FromResult(false);
+            if (!IsLeasedTo(jobId, workerId, out var job)) return false;
             if (retryable && job.Attempts < _options.MaxAttempts)
             {
                 job.State = WorkerJobState.Queued;
@@ -170,14 +187,14 @@ public sealed class InMemoryWorkerJobQueue(IOptions<WorkerOptions> options, Time
             }
             else
             {
-                MarkFailed(jobId, Now);
+                MarkFailed(jobId, Now, rejected: !retryable);
                 failed = true;
             }
         }
 
-        if (failed) Signals.SignalOutcome(jobId, WorkerJobSignal.Failed);
+        if (failed) await Signals.SignalFailedAsync(jobId);
         else Signals.SignalJobs();
-        return Task.FromResult(true);
+        return true;
     }
 
     public Task<bool> ReleaseAsync(string jobId, string workerId)
@@ -226,26 +243,26 @@ public sealed class InMemoryWorkerJobQueue(IOptions<WorkerOptions> options, Time
             return Task.FromResult(_parked.TryGetValue(jobId, out var parked) && parked.Until > Now);
     }
 
-    public Task<long> GetQueuedCountAsync(string voice, WorkerJobClass jobClass)
+    public Task<long> GetQueuedCountAsync(string lane, WorkerJobClass jobClass)
     {
         lock (_lock)
-            return Task.FromResult((long)_jobs.Values.Count(j => j.Voice == voice && j.Class == jobClass && j.State == WorkerJobState.Queued));
+            return Task.FromResult((long)_jobs.Values.Count(j => j.Lane == lane && j.Class == jobClass && j.State == WorkerJobState.Queued));
     }
 
-    public Task RecordPollAsync(IReadOnlyCollection<string> voices)
+    public Task RecordPollAsync(IReadOnlyCollection<string> lanes)
     {
         lock (_lock)
         {
             var until = Now + _options.LiveWindowSeconds * 1000L;
-            foreach (var voice in voices) _liveUntil[voice] = until;
+            foreach (var lane in lanes) _liveUntil[lane] = until;
         }
         return Task.CompletedTask;
     }
 
-    public Task<bool> IsVoiceLiveAsync(string voice)
+    public Task<bool> IsLaneLiveAsync(string lane)
     {
         lock (_lock)
-            return Task.FromResult(_liveUntil.TryGetValue(voice, out var until) && until > Now);
+            return Task.FromResult(_liveUntil.TryGetValue(lane, out var until) && until > Now);
     }
 
     private long Score(long now, WorkerRequester? requester, int recentJobs) =>
@@ -258,16 +275,18 @@ public sealed class InMemoryWorkerJobQueue(IOptions<WorkerOptions> options, Time
         return false;
     }
 
-    private void MarkFailed(string jobId, long now)
+    private void MarkFailed(string jobId, long now, bool rejected)
     {
         _jobs.Remove(jobId);
         _failedUntil[jobId] = now + _options.FailedCooldownSeconds * 1000L;
+        if (rejected) _rejected.Add(jobId);
+        else _rejected.Remove(jobId);
     }
 
-    private void PruneSoon(string voice, long now)
+    private void PruneSoon(string lane, long now)
     {
         var cutoff = now - _options.SoonMaxAgeSeconds * 1000L;
-        foreach (var job in _jobs.Values.Where(j => j.Voice == voice && j.Class == WorkerJobClass.Soon
+        foreach (var job in _jobs.Values.Where(j => j.Lane == lane && j.Class == WorkerJobClass.Soon
                                                     && j.State == WorkerJobState.Queued && j.Score <= cutoff).ToList())
             _jobs.Remove(job.Id);
     }
@@ -276,7 +295,7 @@ public sealed class InMemoryWorkerJobQueue(IOptions<WorkerOptions> options, Time
     {
         public required string Id { get; init; }
         public required string Kind { get; init; }
-        public required string Voice { get; init; }
+        public required string Lane { get; init; }
         public required string Payload { get; init; }
         public required string Target { get; init; }
         public WorkerJobClass Class { get; set; }

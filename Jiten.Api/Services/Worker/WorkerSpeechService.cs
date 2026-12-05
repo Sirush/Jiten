@@ -58,11 +58,10 @@ public sealed class WorkerSpeechService(
     IHttpClientFactory httpClientFactory,
     UserVoiceService userVoices,
     TimeProvider time,
-    ILogger<WorkerSpeechService> logger)
+    ILogger<WorkerSpeechService> logger) : IWorkerJobHandler
 {
-    private static readonly TimeSpan LeasePollInterval = TimeSpan.FromSeconds(2);
-    private const int MaxLeaseBatch = 32;
     private const int MaxRecipeVersionLength = 64;
+    private const int MaxAdvertisedVoices = 64;
 
     private readonly WorkerOptions _options = options.Value;
 
@@ -207,7 +206,7 @@ public sealed class WorkerSpeechService(
         var parked = await queue.GetParkedResultAsync(jobId);
         if (parked != null) return parked;
 
-        if (!await queue.IsVoiceLiveAsync(request.QueueVoice))
+        if (!await queue.IsLaneLiveAsync(request.QueueVoice))
         {
             await queue.EnqueueAsync(request.ToSpec(), classWithoutWorker, requester, bypassCap);
             return null;
@@ -303,54 +302,25 @@ public sealed class WorkerSpeechService(
         }
     }
 
-    /// <summary>A poll the worker abandoned never keeps a job: jobs leased as the abort lands go back unchanged.</summary>
-    public async Task<IReadOnlyList<LeasedWorkerJob>> HoldLeaseAsync(string workerId, IReadOnlyCollection<string> capabilities,
-                                                                     IReadOnlyCollection<string> voices, int max, int waitSeconds,
-                                                                     CancellationToken ct)
+    public string Capability => WorkerJobKinds.SpeechCapability;
+
+    public IEnumerable<string> Lanes(IReadOnlyCollection<string> voices) => voices.Where(SpeechVoiceIds.IsValid).Distinct().Take(MaxAdvertisedVoices);
+
+    /// <summary>Speech job ids are the voice, the clip kind letter and the hash, with an optional take suffix.</summary>
+    public bool Owns(string jobId)
     {
-        var canSpeak = capabilities.Contains(WorkerJobKinds.SpeechCapability) && voices.Count > 0;
-        var deadline = time.GetUtcNow() + TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 0, _options.MaxLeaseWaitSeconds));
-        var liveRefresh = TimeSpan.FromSeconds(_options.LiveWindowSeconds / 3.0);
-        DateTimeOffset? liveRecordedAt = null;
-        max = Math.Clamp(max, 1, MaxLeaseBatch);
-
-        while (true)
-        {
-            ct.ThrowIfCancellationRequested();
-            var wake = queue.Signals.NextJobsSignal;
-            if (canSpeak)
-            {
-                var now = time.GetUtcNow();
-                if (liveRecordedAt == null || now - liveRecordedAt >= liveRefresh)
-                {
-                    await queue.RecordPollAsync(voices);
-                    liveRecordedAt = now;
-                }
-
-                var jobs = await queue.LeaseAsync(workerId, voices, max);
-                if (jobs.Count > 0)
-                {
-                    if (!ct.IsCancellationRequested) return jobs;
-                    foreach (var job in jobs) await queue.ReleaseAsync(job.Id, workerId);
-                    ct.ThrowIfCancellationRequested();
-                }
-            }
-
-            var remaining = deadline - time.GetUtcNow();
-            if (remaining <= TimeSpan.Zero) return [];
-
-            try
-            {
-                await wake.WaitAsync(remaining < LeasePollInterval ? remaining : LeasePollInterval, time, ct);
-            }
-            catch (TimeoutException)
-            {
-            }
-        }
+        var parts = jobId.Split('.');
+        return parts.Length >= 3 && SpeechVoiceIds.IsValid(parts[0]) && parts[1] is "w" or "s";
     }
 
+    public int MaxResultBytes => _options.MaxResultBytes;
+
+    public Task<byte[]?> ReadInputAsync(string jobId, string workerId, int index, CancellationToken ct) => Task.FromResult<byte[]?>(null);
+
+    public Task OnJobFailedAsync(string jobId, CancellationToken ct) => Task.CompletedTask;
+
     public async Task<(ResultAcceptance Acceptance, string? Error)> AcceptResultAsync(string jobId, string workerId, byte[] audio,
-                                                                                     string? recipeVersion)
+                                                                                     string? recipeVersion, CancellationToken ct)
     {
         if (!await queue.IsLeasedToAsync(jobId, workerId)) return (ResultAcceptance.NotLeased, null);
 

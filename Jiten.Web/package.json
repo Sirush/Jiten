@@ -46,6 +46,7 @@
     "hatsuon": "2.0.0",
     "jszip": "3.10.2",
     "libheif-js": "1.23.5",
+    "mediabunny": "1.66.5",
     "nuxt": "4.6.4",
     "nuxt-vue3-google-signin": "0.0.13",
     "patch-package": "8.0.1",

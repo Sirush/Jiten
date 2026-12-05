@@ -318,6 +318,7 @@ export enum NotificationType {
   MetadataEditApproved = 30,
   MetadataEditRejected = 31,
   MetadataEditReverted = 32,
+  TranscriptionReady = 40,
 }
 
 export enum NotificationGroup {
@@ -325,6 +326,7 @@ export enum NotificationGroup {
   MediaRequests = 1,
   MetadataEdits = 2,
   CommunityLists = 3,
+  Transcriptions = 4,
 }
 
 export enum RequestAction {

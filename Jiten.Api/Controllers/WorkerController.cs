@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Jiten.Api.Dtos;
-using Jiten.Api.Services;
+using Jiten.Api.Helpers;
 using Jiten.Api.Services.UserVoices;
 using Jiten.Api.Services.Worker;
 using Microsoft.AspNetCore.Authorization;
@@ -18,13 +18,13 @@ namespace Jiten.Api.Controllers;
 [ApiExplorerSettings(IgnoreApi = true)]
 [ServiceFilter(typeof(WorkerTokenFilter))]
 public class WorkerController(
-    WorkerSpeechService speech,
+    WorkerJobRouter router,
+    WorkerLeaseService leases,
     UserVoiceService userVoices,
     IWorkerJobQueue queue,
     IOptions<WorkerOptions> options,
     ILogger<WorkerController> logger) : ControllerBase
 {
-    private const int MaxAdvertisedVoices = 64;
     private const int MaxFailReasonLength = 500;
 
     private string WorkerId => (string)HttpContext.Items[WorkerTokenFilter.WorkerIdItem]!;
@@ -32,10 +32,8 @@ public class WorkerController(
     [HttpPost("lease")]
     public async Task<IActionResult> Lease([FromBody] WorkerLeaseRequest request, CancellationToken ct)
     {
-        var capabilities = request.Capabilities ?? [];
-        var voices = (request.Voices ?? []).Where(SpeechVoiceIds.IsValid).Distinct().Take(MaxAdvertisedVoices).ToList();
-
-        var jobs = await speech.HoldLeaseAsync(WorkerId, capabilities, voices, request.Max, request.WaitSeconds, ct);
+        var lanes = router.Lanes(request.Capabilities ?? [], request.Voices ?? []);
+        var jobs = await leases.HoldAsync(WorkerId, lanes, request.Max, request.WaitSeconds, ct);
         return Ok(new
         {
             jobs = jobs.Select(j => new
@@ -49,10 +47,13 @@ public class WorkerController(
     }
 
     [HttpPost("jobs/{id}/result")]
-    public async Task<IActionResult> Result(string id)
+    public async Task<IActionResult> Result(string id, CancellationToken ct)
     {
-        var body = await ReadBodyAsync(options.Value.MaxResultBytes);
-        var (acceptance, error) = await speech.AcceptResultAsync(id, WorkerId, body, Request.Headers["X-Recipe-Version"].FirstOrDefault());
+        var handler = router.For(id);
+        if (handler == null) return Conflict();
+
+        var body = await Request.ReadBodyUpToAsync(handler.MaxResultBytes, ct);
+        var (acceptance, error) = await handler.AcceptResultAsync(id, WorkerId, body, Request.Headers["X-Recipe-Version"].FirstOrDefault(), ct);
         return acceptance switch
         {
             ResultAcceptance.Accepted => NoContent(),
@@ -78,14 +79,13 @@ public class WorkerController(
         return await queue.ExtendAsync(id, WorkerId, seconds) ? NoContent() : Conflict();
     }
 
-    /// <summary>Never reads the whole body before checking its size.</summary>
-    private async Task<byte[]> ReadBodyAsync(int max)
+    /// <summary>Job inputs reach the worker through here, one at a time, only for a job it holds.</summary>
+    [HttpGet("jobs/{id}/inputs/{index:int}")]
+    public async Task<IActionResult> GetInput(string id, int index, CancellationToken ct)
     {
-        var buffer = new byte[Math.Min(Request.ContentLength ?? max + 1L, max + 1L)];
-        var total = 0;
-        int read;
-        while (total < buffer.Length && (read = await Request.Body.ReadAsync(buffer.AsMemory(total))) > 0) total += read;
-        return total == buffer.Length ? buffer : buffer[..total];
+        var input = router.For(id) is { } handler ? await handler.ReadInputAsync(id, WorkerId, index, ct) : null;
+        if (input == null) return NotFound();
+        return input.Length == 0 ? StatusCode(StatusCodes.Status410Gone) : File(input, "application/octet-stream");
     }
 
     /// <summary>The worker holds no storage credential, so the recordings a user voice is cloned from reach it through here, for a job it holds.</summary>

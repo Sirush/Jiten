@@ -92,6 +92,9 @@ public class UserDbContext : IdentityDbContext<User>
     public DbSet<UserRoadmap> UserRoadmaps { get; set; }
     public DbSet<UserCardMedia> UserCardMedia { get; set; }
     public DbSet<UserVoice> UserVoices { get; set; }
+    public DbSet<UserTranscription> UserTranscriptions { get; set; }
+    public DbSet<UserTranscriptionPart> UserTranscriptionParts { get; set; }
+    public DbSet<UserTranscriptionUsage> UserTranscriptionUsages { get; set; }
 
     private static void ConfigureParameterBlock<T>(EntityTypeBuilder<T> entity, bool isNpgsql, ValueConverter<string, Guid> guidToString)
         where T : FsrsParameterBlock
@@ -898,6 +901,66 @@ public class UserDbContext : IdentityDbContext<User>
             entity.Property(v => v.Name).HasMaxLength(UserVoice.NameMaxLength).IsRequired();
             entity.HasIndex(v => v.UserId).HasDatabaseName("IX_UserVoice_UserId");
             entity.HasIndex(v => v.Number).IsUnique().HasDatabaseName("IX_UserVoice_Number");
+        });
+
+        modelBuilder.Entity<UserTranscription>(entity =>
+        {
+            entity.HasKey(t => t.Id);
+            if (isNpgsql)
+                entity.Property(t => t.UserId).HasConversion(guidToString).HasColumnType("uuid").IsRequired();
+            entity.Property(t => t.ExternalId).HasMaxLength(UserTranscription.ExternalIdMaxLength);
+            entity.Property(t => t.Title).HasMaxLength(UserTranscription.TitleMaxLength).IsRequired();
+            entity.Property(t => t.Channel).HasMaxLength(UserTranscription.ChannelMaxLength);
+            entity.Property(t => t.JobId).HasMaxLength(UserTranscription.JobIdMaxLength);
+            entity.Property(t => t.StableStreamId).HasMaxLength(UserTranscription.StreamIdMaxLength);
+            entity.Property(t => t.FailureReason).HasMaxLength(UserTranscription.FailureReasonMaxLength);
+            entity.Ignore(t => t.UsageChannel);
+
+            entity.HasOne<User>()
+                  .WithMany()
+                  .HasForeignKey(t => t.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(t => new { t.UserId, t.CreatedAt }).HasDatabaseName("IX_UserTranscription_UserId_CreatedAt");
+            entity.HasIndex(t => new { t.UserId, t.Source, t.ExternalId }).HasDatabaseName("IX_UserTranscription_UserId_Source_ExternalId");
+
+            if (isNpgsql)
+            {
+                entity.HasIndex(t => t.UserId).HasDatabaseName("IX_UserTranscription_UserId_WaitingFiles")
+                      .HasFilter("\"Method\" <> 1 AND \"Status\" IN (0, 1, 3)");
+                entity.HasIndex(t => t.JobQueuedAt).HasDatabaseName("IX_UserTranscription_JobQueuedAt").HasFilter("\"JobId\" IS NOT NULL");
+                entity.HasIndex(t => t.LastUploadAt).HasDatabaseName("IX_UserTranscription_Active_LastUploadAt").HasFilter("\"Status\" = 2");
+                entity.HasIndex(t => t.UpdatedAt).HasDatabaseName("IX_UserTranscription_Uploading_UpdatedAt").HasFilter("\"Status\" = 0");
+            }
+        });
+
+        modelBuilder.Entity<UserTranscriptionPart>(entity =>
+        {
+            entity.HasKey(p => p.Id);
+            entity.Property(p => p.StreamId).HasMaxLength(UserTranscription.StreamIdMaxLength);
+            entity.Property(p => p.StoragePath).HasMaxLength(512).IsRequired();
+
+            entity.HasOne<UserTranscription>()
+                  .WithMany()
+                  .HasForeignKey(p => p.TranscriptionId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(p => new { p.TranscriptionId, p.Sequence }).HasDatabaseName("IX_UserTranscriptionPart_TranscriptionId_Sequence");
+        });
+
+        modelBuilder.Entity<UserTranscriptionUsage>(entity =>
+        {
+            entity.HasKey(u => u.Id);
+            if (isNpgsql)
+                entity.Property(u => u.UserId).HasConversion(guidToString).HasColumnType("uuid").IsRequired();
+
+            entity.HasOne<User>()
+                  .WithMany()
+                  .HasForeignKey(u => u.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(u => new { u.UserId, u.Hour, u.Channel }).IsUnique().HasDatabaseName("IX_UserTranscriptionUsage_UserId_Hour_Channel");
+            entity.HasIndex(u => u.Hour).HasDatabaseName("IX_UserTranscriptionUsage_Hour");
         });
 
         modelBuilder.Entity<UserCardMedia>(entity =>

@@ -7,6 +7,7 @@ public sealed class WorkerSignals
 {
     private TaskCompletionSource _jobs = NewSource();
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<OutcomeWaiter, byte>> _waiters = new();
+    private Func<string, Task>? _failureListener;
 
     /// <summary>Read before checking the queue, so a job enqueued between the check and the wait still wakes the caller.</summary>
     public Task NextJobsSignal => Volatile.Read(ref _jobs).Task;
@@ -24,6 +25,16 @@ public sealed class WorkerSignals
     {
         if (!_waiters.TryRemove(jobId, out var set)) return;
         foreach (var waiter in set.Keys) waiter.Complete(signal);
+    }
+
+    /// <summary>Runs on every instance for every job that ended failed, so the listener must be idempotent.</summary>
+    public void ListenForFailures(Func<string, Task> listener) => Volatile.Write(ref _failureListener, listener);
+
+    /// <summary>Wakes the job's waiters, then completes once the failure listener has handled the job.</summary>
+    public Task SignalFailedAsync(string jobId)
+    {
+        SignalOutcome(jobId, WorkerJobSignal.Failed);
+        return Volatile.Read(ref _failureListener)?.Invoke(jobId) ?? Task.CompletedTask;
     }
 
     private void Unregister(OutcomeWaiter waiter)

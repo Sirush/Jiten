@@ -39,7 +39,7 @@ public enum WorkerJobSignal
 public sealed record WorkerRequester(string Id, RequesterTier Tier);
 
 /// <summary>The target is opaque to the queue and never sent to a worker; it comes back on completion to say where the result goes.</summary>
-public sealed record WorkerJobSpec(string Id, string Kind, string Voice, string PayloadJson, string Target = "");
+public sealed record WorkerJobSpec(string Id, string Kind, string Lane, string PayloadJson, string Target = "");
 
 public sealed record LeasedWorkerJob(string Id, string Kind, string PayloadJson, int LeaseSeconds);
 
@@ -48,6 +48,14 @@ public static class WorkerJobKinds
     public const string SpeechCapability = "speech";
     public const string SpeechWord = "speech.word";
     public const string SpeechSentence = "speech.sentence";
+
+    public const string TranscribeCapability = "transcribe";
+    public const string Transcribe = "transcribe";
+
+    /// <summary>Transcription jobs queue under this name in their own lane; the leading character keeps it from ever matching a voice id, which is the lane of a speech job.</summary>
+    public const string TranscribeLane = "+transcribe";
+
+    public const string TranscribeJobPrefix = "tr.";
 }
 
 public static class WorkerJobScoring

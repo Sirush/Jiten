@@ -90,6 +90,12 @@
           icon: 'pi pi-volume-up',
           to: '/dashboard/speech-reports',
         },
+        {
+          title: 'Transcriptions',
+          description: 'Audio hours per user and day, queue state and refusals',
+          icon: 'pi pi-align-left',
+          to: '/dashboard/transcriptions',
+        },
         { title: 'Polls', description: 'Create polls, publish them and read the results', icon: 'pi pi-chart-bar', to: '/dashboard/polls' },
       ],
     },

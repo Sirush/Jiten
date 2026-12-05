@@ -29,7 +29,8 @@ public enum NotificationType
     CommunityListMilestone = 12,
     MetadataEditApproved = 30,
     MetadataEditRejected = 31,
-    MetadataEditReverted = 32
+    MetadataEditReverted = 32,
+    TranscriptionReady = 40
 }
 
 /// <summary>Mirrors NotificationGroup in Jiten.Web/app/types/enums.ts.</summary>
@@ -38,7 +39,8 @@ public enum NotificationGroup
     FromJiten = 0,
     MediaRequests = 1,
     MetadataEdits = 2,
-    CommunityLists = 3
+    CommunityLists = 3,
+    Transcriptions = 4
 }
 
 public static class NotificationGroups
@@ -48,7 +50,7 @@ public static class NotificationGroups
         [NotificationType.General, NotificationType.SiteUpdate, NotificationType.RequestAdminComment];
 
     public static readonly NotificationGroup[] Mutable =
-        [NotificationGroup.MediaRequests, NotificationGroup.MetadataEdits, NotificationGroup.CommunityLists];
+        [NotificationGroup.MediaRequests, NotificationGroup.MetadataEdits, NotificationGroup.CommunityLists, NotificationGroup.Transcriptions];
 
     public static NotificationGroup Of(NotificationType type) => type switch
     {
@@ -57,6 +59,7 @@ public static class NotificationGroups
         NotificationType.MetadataEditApproved or NotificationType.MetadataEditRejected or NotificationType.MetadataEditReverted
             => NotificationGroup.MetadataEdits,
         NotificationType.CommunityListMilestone => NotificationGroup.CommunityLists,
+        NotificationType.TranscriptionReady => NotificationGroup.Transcriptions,
         NotificationType.General or NotificationType.SiteUpdate or NotificationType.RequestAdminComment => NotificationGroup.FromJiten,
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Every notification type needs a group.")
     };

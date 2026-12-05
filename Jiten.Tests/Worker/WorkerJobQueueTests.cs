@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using FluentAssertions;
 using Jiten.Api.Services.Worker;
 
@@ -503,8 +504,8 @@ public class WorkerJobQueueTests
 
         await h.Queue.RecordPollAsync(["a"]);
 
-        (await h.Queue.IsVoiceLiveAsync("a")).Should().BeTrue();
-        (await h.Queue.IsVoiceLiveAsync("b")).Should().BeFalse();
+        (await h.Queue.IsLaneLiveAsync("a")).Should().BeTrue();
+        (await h.Queue.IsLaneLiveAsync("b")).Should().BeFalse();
     }
 
     [Fact]
@@ -514,9 +515,9 @@ public class WorkerJobQueueTests
 
         await h.Queue.RecordPollAsync(["a"]);
         h.Time.Advance(TimeSpan.FromSeconds(29));
-        (await h.Queue.IsVoiceLiveAsync("a")).Should().BeTrue();
+        (await h.Queue.IsLaneLiveAsync("a")).Should().BeTrue();
         h.Time.Advance(TimeSpan.FromSeconds(2));
-        (await h.Queue.IsVoiceLiveAsync("a")).Should().BeFalse();
+        (await h.Queue.IsLaneLiveAsync("a")).Should().BeFalse();
     }
 
     [Theory]
@@ -530,5 +531,48 @@ public class WorkerJobQueueTests
         await h.Queue.EnqueueAsync(Job("x"), WorkerJobClass.Waiting, null);
 
         await wake.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Theory]
+    [MemberData(nameof(WorkerQueueHarness.Implementations), MemberType = typeof(WorkerQueueHarness))]
+    public async Task FailedJobs_ReachTheFailureListener_AndARefusalIsToldFromSpentAttempts(string implementation)
+    {
+        await using var h = WorkerQueueHarness.Create(implementation);
+        var heard = new ConcurrentQueue<string>();
+        var both = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Queue.Signals.ListenForFailures(id =>
+        {
+            heard.Enqueue(id);
+            if (heard.Count == 2) both.TrySetResult();
+            return Task.CompletedTask;
+        });
+        await h.Queue.SubscribeAsync();
+        await EnqueueInOrderAsync(h, WorkerJobClass.Waiting, Job("refused"), Job("spent"));
+
+        (await LeaseIdsAsync(h, 1)).Should().Equal("refused");
+        (await h.Queue.FailAsync("refused", "w", retryable: false)).Should().BeTrue();
+        for (var attempt = 0; attempt < new WorkerOptions().MaxAttempts; attempt++)
+        {
+            (await LeaseIdsAsync(h, 1)).Should().Equal("spent");
+            (await h.Queue.FailAsync("spent", "w", retryable: true)).Should().BeTrue();
+        }
+
+        await both.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        heard.Should().BeEquivalentTo("refused", "spent");
+        (await h.Queue.WasRejectedAsync("refused")).Should().BeTrue();
+        (await h.Queue.WasRejectedAsync("spent")).Should().BeFalse();
+    }
+
+    [Theory]
+    [MemberData(nameof(WorkerQueueHarness.Implementations), MemberType = typeof(WorkerQueueHarness))]
+    public async Task States_AreReadInTheOrderAsked(string implementation)
+    {
+        await using var h = WorkerQueueHarness.Create(implementation);
+        await EnqueueInOrderAsync(h, WorkerJobClass.Waiting, Job("leased"), Job("queued"));
+        (await LeaseIdsAsync(h, 1)).Should().Equal("leased");
+
+        (await h.Queue.GetStatesAsync(["queued", "missing", "leased"]))
+            .Should().Equal(WorkerJobState.Queued, WorkerJobState.None, WorkerJobState.Leased);
+        (await h.Queue.GetStatesAsync([])).Should().BeEmpty();
     }
 }

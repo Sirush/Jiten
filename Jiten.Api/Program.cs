@@ -10,6 +10,7 @@ using Jiten.Api.Helpers;
 using Jiten.Api.Jobs;
 using Jiten.Core.Data.FSRS;
 using Jiten.Api.Services;
+using Jiten.Api.Services.Transcription;
 using Jiten.Api.Services.Notices;
 using Jiten.Api.Telemetry;
 using Jiten.Api.Authentication;
@@ -153,9 +154,14 @@ builder.Services.AddSingleton<Jiten.Api.Services.Worker.IWorkerJobQueue, Jiten.A
 builder.Services.AddSingleton<Jiten.Api.Services.Worker.SpeechVoiceCatalog>();
 builder.Services.AddSingleton<Jiten.Api.Services.UserVoices.UserVoiceService>();
 builder.Services.AddSingleton<Jiten.Api.Services.Worker.WorkerSpeechService>();
+builder.Services.AddSingleton<Jiten.Api.Services.Worker.IWorkerJobHandler>(sp => sp.GetRequiredService<Jiten.Api.Services.Worker.WorkerSpeechService>());
+builder.Services.AddSingleton<Jiten.Api.Services.Worker.WorkerJobRouter>();
+builder.Services.AddSingleton<Jiten.Api.Services.Worker.WorkerLeaseService>();
+builder.Services.AddHostedService<Jiten.Api.Services.Worker.WorkerJobRouterStartup>();
 builder.Services.AddScoped<Jiten.Api.Services.Worker.SpeechClipReportService>();
 builder.Services.AddSingleton<Jiten.Api.Services.Worker.WorkerTokenAuthenticator>();
 builder.Services.AddScoped<Jiten.Api.Controllers.WorkerTokenFilter>();
+builder.Services.AddTranscription(builder.Configuration);
 
 builder.Services.AddWebNovelSources();
 
@@ -1021,7 +1027,7 @@ builder.Services.AddCors(options =>
             .AllowAnyMethod()
             .WithExposedHeaders("Retry-After", Jiten.Api.Controllers.StudyController.OverviewVersionHeader,
                                  Jiten.Api.Controllers.StudyController.HiddenStudyDecksHeader,
-                                 Jiten.Api.Controllers.TtsController.FallbackHeader)
+                                 Jiten.Api.Controllers.TtsController.FallbackHeader, "Content-Disposition")
             // Chromium caps preflight caching at 2 hours; origin or header changes take up to this long to reach cached clients.
             .SetPreflightMaxAge(TimeSpan.FromHours(2));
     });
@@ -1046,6 +1052,7 @@ builder.Services.AddScoped<ComputationJob>();
 builder.Services.AddScoped<SpeechBulkTopUpJob>();
 builder.Services.AddScoped<SpeechSampleJob>();
 builder.Services.AddScoped<UserVoiceRecordPurgeJob>();
+builder.Services.AddScoped<TranscriptionSweepJob>();
 builder.Services.AddScoped<UserVoiceFileDeletionJob>();
 builder.Services.AddScoped<SrsRecomputeJob>();
 builder.Services.AddScoped<FsrsModelMigrationJob>();
@@ -1345,6 +1352,11 @@ if (!app.Environment.IsEnvironment("Testing"))
         "speech-samples",
         job => job.Run(),
         "*/5 * * * *");
+
+    recurringJobs.AddOrUpdate<TranscriptionSweepJob>(
+        "transcription-sweep",
+        job => job.Run(),
+        "* * * * *");
 
     recurringJobs.AddOrUpdate<UserVoiceRecordPurgeJob>(
         "user-voice-record-purge",

@@ -20,14 +20,14 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
     private const string EnqueueScript = PruneSoonLua + "\n" + """
         local p = ARGV[1]
         local id = ARGV[2]
-        local voice = ARGV[4]
+        local lane = ARGV[4]
         local cls = tonumber(ARGV[6])
         local now = tonumber(ARGV[7])
         local requester = ARGV[8]
         local window = tonumber(ARGV[12])
         local jk = p .. 'job:' .. id
 
-        prune_soon(p, voice, ARGV[13])
+        prune_soon(p, lane, ARGV[13])
 
         if redis.call('EXISTS', p .. 'failed:' .. id) == 1 then return 3 end
 
@@ -48,8 +48,8 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
           if cls > old then
             redis.call('HSET', jk, 'cls', cls, 'score', score)
             if j[2] == 'q' then
-              redis.call('ZREM', p .. 'q:' .. old .. ':' .. voice, id)
-              redis.call('ZADD', p .. 'q:' .. cls .. ':' .. voice, score, id)
+              redis.call('ZREM', p .. 'q:' .. old .. ':' .. lane, id)
+              redis.call('ZADD', p .. 'q:' .. cls .. ':' .. lane, score, id)
               redis.call('PUBLISH', p .. 'signal', 'jobs')
             end
           end
@@ -66,9 +66,9 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
             redis.call('ZADD', ok, now, id)
             redis.call('PEXPIRE', ok, 3600000)
           end
-          redis.call('HSET', jk, 'kind', ARGV[3], 'voice', voice, 'payload', ARGV[5], 'target', ARGV[15], 'cls', cls, 'score', score,
+          redis.call('HSET', jk, 'kind', ARGV[3], 'lane', lane, 'payload', ARGV[5], 'target', ARGV[15], 'cls', cls, 'score', score,
                      'attempts', 0, 'state', 'q', 'worker', '')
-          redis.call('ZADD', p .. 'q:' .. cls .. ':' .. voice, score, id)
+          redis.call('ZADD', p .. 'q:' .. cls .. ':' .. lane, score, id)
           redis.call('PUBLISH', p .. 'signal', 'jobs')
           result = 0
         end
@@ -89,7 +89,7 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
         for _, id in ipairs(expired) do
           redis.call('ZREM', lk, id)
           local jk = p .. 'job:' .. id
-          local j = redis.call('HMGET', jk, 'attempts', 'cls', 'voice', 'score')
+          local j = redis.call('HMGET', jk, 'attempts', 'cls', 'lane', 'score')
           if j[1] then
             if tonumber(j[1]) >= tonumber(ARGV[6]) then
               redis.call('DEL', jk)
@@ -102,9 +102,9 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
           end
         end
 
-        local voices = {}
+        local lanes = {}
         for i = 11, #ARGV do
-          voices[#voices + 1] = ARGV[i]
+          lanes[#lanes + 1] = ARGV[i]
           prune_soon(p, ARGV[i], ARGV[8])
         end
 
@@ -116,7 +116,7 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
           if cls == 0 then take = tonumber(ARGV[10]) end
           while taken < take do
             local bestId, bestScore, bestKey = nil, nil, nil
-            for _, v in ipairs(voices) do
+            for _, v in ipairs(lanes) do
               local qk = p .. 'q:' .. cls .. ':' .. v
               local top = redis.call('ZRANGE', qk, 0, 0, 'WITHSCORES')
               if top[1] then
@@ -164,7 +164,7 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
         local p = ARGV[1]
         local id = ARGV[2]
         local jk = p .. 'job:' .. id
-        local j = redis.call('HMGET', jk, 'state', 'worker', 'attempts', 'cls', 'voice', 'score')
+        local j = redis.call('HMGET', jk, 'state', 'worker', 'attempts', 'cls', 'lane', 'score')
         if j[1] ~= 'l' or j[2] ~= ARGV[3] then return 0 end
         redis.call('ZREM', p .. 'leases', id)
         if ARGV[4] == '1' and tonumber(j[3]) < tonumber(ARGV[5]) then
@@ -173,7 +173,9 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
           redis.call('PUBLISH', p .. 'signal', 'jobs')
         else
           redis.call('DEL', jk)
-          redis.call('SET', p .. 'failed:' .. id, '1', 'PX', ARGV[6])
+          local why = '1'
+          if ARGV[4] ~= '1' then why = 'r' end
+          redis.call('SET', p .. 'failed:' .. id, why, 'PX', ARGV[6])
           redis.call('PUBLISH', p .. 'signal', 'fail:' .. id)
         end
         return 1
@@ -183,7 +185,7 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
         local p = ARGV[1]
         local id = ARGV[2]
         local jk = p .. 'job:' .. id
-        local j = redis.call('HMGET', jk, 'state', 'worker', 'cls', 'voice', 'score')
+        local j = redis.call('HMGET', jk, 'state', 'worker', 'cls', 'lane', 'score')
         if j[1] ~= 'l' or j[2] ~= ARGV[3] then return 0 end
         redis.call('ZREM', p .. 'leases', id)
         redis.call('HINCRBY', jk, 'attempts', -1)
@@ -206,7 +208,7 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
         local p = ARGV[1]
         local id = ARGV[2]
         local jk = p .. 'job:' .. id
-        local j = redis.call('HMGET', jk, 'cls', 'state', 'voice', 'score')
+        local j = redis.call('HMGET', jk, 'cls', 'state', 'lane', 'score')
         if j[1] ~= '2' then return 0 end
         redis.call('HSET', jk, 'cls', 1)
         if j[2] == 'q' then
@@ -250,7 +252,7 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
 
         var result = await Db.ScriptEvaluateAsync(EnqueueScript, values:
         [
-            _prefix, job.Id, job.Kind, job.Voice, job.PayloadJson, (int)jobClass, now, requester?.Id ?? "",
+            _prefix, job.Id, job.Kind, job.Lane, job.PayloadJson, (int)jobClass, now, requester?.Id ?? "",
             handicap, WorkerJobScoring.PenaltyMs(_options), cap, _options.SpamWindowSeconds * 1000L, SoonCutoff(now), scoreOffsetMs, job.Target
         ]);
 
@@ -263,10 +265,10 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
         };
     }
 
-    public async Task<IReadOnlyList<LeasedWorkerJob>> LeaseAsync(string workerId, IReadOnlyCollection<string> voices, int max)
+    public async Task<IReadOnlyList<LeasedWorkerJob>> LeaseAsync(string workerId, IReadOnlyCollection<string> lanes, int max)
     {
         await EnsureSubscribedAsync();
-        if (voices.Count == 0) return [];
+        if (lanes.Count == 0) return [];
 
         var now = Now;
         var args = new List<RedisValue>
@@ -276,7 +278,7 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
             WorkerJobScoring.LeaseBatch(WorkerJobClass.Soon, max, _options),
             WorkerJobScoring.LeaseBatch(WorkerJobClass.Bulk, max, _options)
         };
-        args.AddRange(voices.Select(v => (RedisValue)v));
+        args.AddRange(lanes.Select(v => (RedisValue)v));
 
         var result = (RedisResult[])(await Db.ScriptEvaluateAsync(LeaseScript, values: args.ToArray()))!;
         var jobs = new List<LeasedWorkerJob>(result.Length / 3);
@@ -285,11 +287,20 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
         return jobs;
     }
 
-    public async Task<WorkerJobState> GetStateAsync(string jobId)
+    public async Task<WorkerJobState> GetStateAsync(string jobId) => ToState(await Db.HashGetAsync(JobKey(jobId), "state"));
+
+    public async Task<IReadOnlyList<WorkerJobState>> GetStatesAsync(IReadOnlyList<string> jobIds)
     {
-        var state = await Db.HashGetAsync(JobKey(jobId), "state");
-        return state.IsNull ? WorkerJobState.None : state == "l" ? WorkerJobState.Leased : WorkerJobState.Queued;
+        if (jobIds.Count == 0) return [];
+        var db = Db;
+        var states = await Task.WhenAll(jobIds.Select(id => db.HashGetAsync(JobKey(id), "state")));
+        return states.Select(ToState).ToList();
     }
+
+    private static WorkerJobState ToState(RedisValue state) =>
+        state.IsNull ? WorkerJobState.None : state == "l" ? WorkerJobState.Leased : WorkerJobState.Queued;
+
+    public async Task<bool> WasRejectedAsync(string jobId) => await Db.StringGetAsync(_prefix + "failed:" + jobId) == "r";
 
     public async Task<bool> IsLeasedToAsync(string jobId, string workerId)
     {
@@ -341,19 +352,21 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
 
     public Task<bool> IsParkedAsync(string jobId) => Db.KeyExistsAsync(_prefix + "result:" + jobId);
 
-    public Task<long> GetQueuedCountAsync(string voice, WorkerJobClass jobClass) =>
-        Db.SortedSetLengthAsync($"{_prefix}q:{(int)jobClass}:{voice}");
+    public Task<long> GetQueuedCountAsync(string lane, WorkerJobClass jobClass) =>
+        Db.SortedSetLengthAsync($"{_prefix}q:{(int)jobClass}:{lane}");
 
-    public async Task RecordPollAsync(IReadOnlyCollection<string> voices)
+    public async Task RecordPollAsync(IReadOnlyCollection<string> lanes)
     {
         var db = Db;
         var live = TimeSpan.FromSeconds(_options.LiveWindowSeconds);
-        await Task.WhenAll(voices.Select(v => db.StringSetAsync(_prefix + "live:" + v, "1", live)));
+        await Task.WhenAll(lanes.Select(v => db.StringSetAsync(_prefix + "live:" + v, "1", live)));
     }
 
-    public Task<bool> IsVoiceLiveAsync(string voice) => Db.KeyExistsAsync(_prefix + "live:" + voice);
+    public Task<bool> IsLaneLiveAsync(string lane) => Db.KeyExistsAsync(_prefix + "live:" + lane);
 
     private string JobKey(string jobId) => _prefix + "job:" + jobId;
+
+    public Task SubscribeAsync() => EnsureSubscribedAsync();
 
     private async Task EnsureSubscribedAsync()
     {
@@ -377,11 +390,23 @@ public sealed class RedisWorkerJobQueue : IWorkerJobQueue
         {
             if (message == "jobs") Signals.SignalJobs();
             else if (message.StartsWith("done:", StringComparison.Ordinal)) Signals.SignalOutcome(message[5..], WorkerJobSignal.Done);
-            else if (message.StartsWith("fail:", StringComparison.Ordinal)) Signals.SignalOutcome(message[5..], WorkerJobSignal.Failed);
+            else if (message.StartsWith("fail:", StringComparison.Ordinal)) _ = RelayFailureAsync(message[5..]);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Worker signal handling failed for {Message}", message);
+        }
+    }
+
+    private async Task RelayFailureAsync(string jobId)
+    {
+        try
+        {
+            await Task.Run(() => Signals.SignalFailedAsync(jobId));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Handling the failure of job {JobId} failed", jobId);
         }
     }
 }

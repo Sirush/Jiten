@@ -2,26 +2,28 @@ using FluentAssertions;
 using Jiten.Api.Services.Worker;
 using Jiten.Parser.Tests.Integration.Infrastructure;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Jiten.Tests.Worker;
 
 public class WorkerLeaseHoldTests
 {
-    private static readonly string[] Speech = [WorkerJobKinds.SpeechCapability];
     private static readonly string[] VoiceA = ["a"];
 
     private static WorkerJobSpec Job(string id) => new(id, WorkerJobKinds.SpeechWord, "a", "{}");
 
     private static InMemoryWorkerJobQueue NewQueue() => new(Options.Create(new WorkerOptions()), TimeProvider.System);
 
+    private static WorkerLeaseService NewLeases(IWorkerJobQueue queue) => new(queue, Options.Create(new WorkerOptions()), new FakeTimeProvider());
+
     [Fact]
     public async Task AbortedPoll_LeasesNothing()
     {
         var queue = NewQueue();
         await queue.EnqueueAsync(Job("x"), WorkerJobClass.Waiting, null);
-        var service = WorkerTestServices.CreateSpeechService(new WorkerOptions(), queue);
+        var leases = NewLeases(queue);
 
-        var act = () => service.HoldLeaseAsync("w1", Speech, VoiceA, 1, 5, new CancellationToken(true));
+        var act = () => leases.HoldAsync("w1", VoiceA, 1, 5, new CancellationToken(true));
 
         await act.Should().ThrowAsync<OperationCanceledException>();
         (await queue.GetStateAsync("x")).Should().Be(WorkerJobState.Queued);
@@ -33,9 +35,9 @@ public class WorkerLeaseHoldTests
         using var cts = new CancellationTokenSource();
         var queue = new AbortingQueue(NewQueue(), cts);
         await queue.EnqueueAsync(Job("x"), WorkerJobClass.Waiting, null);
-        var service = WorkerTestServices.CreateSpeechService(new WorkerOptions(), queue);
+        var leases = NewLeases(queue);
 
-        var act = () => service.HoldLeaseAsync("w1", Speech, VoiceA, 1, 5, cts.Token);
+        var act = () => leases.HoldAsync("w1", VoiceA, 1, 5, cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
         (await queue.GetStateAsync("x")).Should().Be(WorkerJobState.Queued);
@@ -57,7 +59,10 @@ public class WorkerLeaseHoldTests
             return jobs;
         }
 
+        public Task SubscribeAsync() => inner.SubscribeAsync();
         public Task<WorkerJobState> GetStateAsync(string jobId) => inner.GetStateAsync(jobId);
+        public Task<IReadOnlyList<WorkerJobState>> GetStatesAsync(IReadOnlyList<string> jobIds) => inner.GetStatesAsync(jobIds);
+        public Task<bool> WasRejectedAsync(string jobId) => inner.WasRejectedAsync(jobId);
         public Task<bool> IsLeasedToAsync(string jobId, string workerId) => inner.IsLeasedToAsync(jobId, workerId);
         public Task<string?> CompleteAsync(string jobId, string workerId, byte[] result) => inner.CompleteAsync(jobId, workerId, result);
         public Task<bool> FailAsync(string jobId, string workerId, bool retryable) => inner.FailAsync(jobId, workerId, retryable);
@@ -66,8 +71,8 @@ public class WorkerLeaseHoldTests
         public Task DemoteToSoonAsync(string jobId) => inner.DemoteToSoonAsync(jobId);
         public Task<byte[]?> GetParkedResultAsync(string jobId) => inner.GetParkedResultAsync(jobId);
         public Task<bool> IsParkedAsync(string jobId) => inner.IsParkedAsync(jobId);
-        public Task<long> GetQueuedCountAsync(string voice, WorkerJobClass jobClass) => inner.GetQueuedCountAsync(voice, jobClass);
-        public Task RecordPollAsync(IReadOnlyCollection<string> voices) => inner.RecordPollAsync(voices);
-        public Task<bool> IsVoiceLiveAsync(string voice) => inner.IsVoiceLiveAsync(voice);
+        public Task<long> GetQueuedCountAsync(string lane, WorkerJobClass jobClass) => inner.GetQueuedCountAsync(lane, jobClass);
+        public Task RecordPollAsync(IReadOnlyCollection<string> lanes) => inner.RecordPollAsync(lanes);
+        public Task<bool> IsLaneLiveAsync(string lane) => inner.IsLaneLiveAsync(lane);
     }
 }

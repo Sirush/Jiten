@@ -36,7 +36,7 @@ public class SpeechBulkTopUpJob(
         IReadOnlyList<TopWord>? topWords = null;
         foreach (var voice in voices)
         {
-            if (!await queue.IsVoiceLiveAsync(voice.Id)) continue;
+            if (!await queue.IsLaneLiveAsync(voice.Id)) continue;
 
             var queued = await queue.GetQueuedCountAsync(voice.Id, WorkerJobClass.Bulk);
             if (queued * 2 >= _options.BulkQueueTarget) continue;

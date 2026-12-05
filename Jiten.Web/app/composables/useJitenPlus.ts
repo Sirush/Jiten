@@ -12,7 +12,8 @@ export type JitenPlusFeature =
   | 'smart-deck'
   | 'readable-sentences'
   | 'sentence-stats'
-  | 'sentence-order';
+  | 'sentence-order'
+  | 'transcription';
 
 export interface PromoCreditInfo {
   userPromoCreditId: number;
@@ -100,6 +101,7 @@ const FEATURE_TIERS: Record<JitenPlusFeature, 'trial' | 'full'> = {
   'readable-sentences': 'trial',
   'sentence-stats': 'trial',
   'sentence-order': 'trial',
+  transcription: 'trial',
 };
 
 // Deduplicates concurrent first-fetches across the many gates that mount at once (client-only,
