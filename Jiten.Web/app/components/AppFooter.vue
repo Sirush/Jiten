@@ -28,6 +28,7 @@
         <NuxtLink :to="`/cgv`" target="_blank" class="!text-gray-300 hover:!text-white">Terms of Sale</NuxtLink>
         <NuxtLink :to="`/privacy`" target="_blank" class="!text-gray-300 hover:!text-white">Privacy Policy</NuxtLink>
         <NuxtLink :to="`/mentions-legales`" target="_blank" class="!text-gray-300 hover:!text-white">Legal notice</NuxtLink>
+        <a href="/licenses.txt" target="_blank" class="!text-gray-300 hover:!text-white">Open-Source Licences</a>
       </div>
 
       <div class="text-xs text-center text-gray-300 max-w-4xl">

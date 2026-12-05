@@ -6,7 +6,7 @@
   import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Tooltip as ChartTooltip, type ChartOptions, type ChartData } from 'chart.js';
   import { extractApiError } from '~/utils/toast';
   import { formatDateLong, formatDateOmitCurrentYear } from '~/utils/dateFormat';
-  import { fsrsHistoryDetails, fsrsProvenanceLine, fsrsSourceLabel } from '~/utils/fsrsProvenance';
+  import { fsrsHistoryDetails, fsrsLastCheckLine, fsrsProvenanceLine, fsrsSourceLabel } from '~/utils/fsrsProvenance';
   import type {
     FsrsParameterHistoryEntry,
     FsrsParametersResponse,
@@ -54,11 +54,15 @@
   const minimumReviews = ref(50);
   const version = ref(6);
   const isSwitchingModel = ref(false);
-  const provenance = ref<Pick<FsrsParametersResponse, 'source' | 'fittedAtUtc' | 'fittedReviewCount' | 'autoOptimise' | 'undoHistoryId'>>({
+  const provenance = ref<
+    Pick<FsrsParametersResponse, 'source' | 'fittedAtUtc' | 'fittedReviewCount' | 'autoOptimise' | 'autoOptimiseCheckedAtUtc' | 'autoOptimiseOutcome' | 'undoHistoryId'>
+  >({
     source: 'default',
     fittedAtUtc: null,
     fittedReviewCount: 0,
     autoOptimise: true,
+    autoOptimiseCheckedAtUtc: null,
+    autoOptimiseOutcome: 'none',
     undoHistoryId: null,
   });
   const isTogglingAuto = ref(false);
@@ -68,10 +72,23 @@
 
   const provenanceLine = computed(() => fsrsProvenanceLine(provenance.value.source, provenance.value.fittedAtUtc, provenance.value.fittedReviewCount));
   const usesEditedParameters = computed(() => provenance.value.source === 'edited');
+  const lastCheckLine = computed(() =>
+    provenance.value.autoOptimise && !usesEditedParameters.value
+      ? fsrsLastCheckLine(provenance.value.autoOptimiseOutcome, provenance.value.autoOptimiseCheckedAtUtc)
+      : null,
+  );
   const historyRows = computed(() => (history.value ?? []).map((entry) => ({ entry, details: fsrsHistoryDetails(entry) })));
 
-  const applyProvenance = ({ source, fittedAtUtc, fittedReviewCount, autoOptimise, undoHistoryId }: FsrsParametersResponse) => {
-    provenance.value = { source, fittedAtUtc, fittedReviewCount, autoOptimise, undoHistoryId };
+  const applyProvenance = ({
+    source,
+    fittedAtUtc,
+    fittedReviewCount,
+    autoOptimise,
+    autoOptimiseCheckedAtUtc,
+    autoOptimiseOutcome,
+    undoHistoryId,
+  }: FsrsParametersResponse) => {
+    provenance.value = { source, fittedAtUtc, fittedReviewCount, autoOptimise, autoOptimiseCheckedAtUtc, autoOptimiseOutcome, undoHistoryId };
   };
 
   const applySettingsResponse = (result: FsrsParametersResponse) => {
@@ -1131,6 +1148,10 @@
               {{ showHistory ? 'Hide history' : 'History' }}
             </button>
           </div>
+          <p v-if="lastCheckLine" class="mt-1.5 flex items-center gap-1.5 text-sm text-gray-600 dark:text-gray-300">
+            <i class="pi pi-check-circle text-xs text-gray-400" aria-hidden="true" />
+            {{ lastCheckLine }}
+          </p>
 
           <div v-if="showHistory" class="mt-3">
             <p v-if="historyFailed" class="text-sm text-gray-500 dark:text-gray-400">History could not be loaded. Close and reopen it to try again.</p>

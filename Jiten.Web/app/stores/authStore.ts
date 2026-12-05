@@ -48,6 +48,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isAuthenticated = computed(() => !!accessToken.value);
   const isAdmin = computed(() => user.value?.roles?.includes('Administrator') || false);
+  const signedInKey = computed(() => (isAuthenticated.value && user.value ? (user.value.id ?? user.value.email ?? true) : null));
 
   const nuxtApp = useNuxtApp();
   const { $api } = nuxtApp;
@@ -503,6 +504,7 @@ export const useAuthStore = defineStore('auth', () => {
     // getters
     isAuthenticated,
     isAdmin,
+    signedInKey,
     isRefreshing,
 
     // actions

@@ -91,6 +91,7 @@ public class UserDbContext : IdentityDbContext<User>
     public DbSet<UserFrequencyList> UserFrequencyLists { get; set; }
     public DbSet<UserRoadmap> UserRoadmaps { get; set; }
     public DbSet<UserCardMedia> UserCardMedia { get; set; }
+    public DbSet<UserVoice> UserVoices { get; set; }
 
     private static void ConfigureParameterBlock<T>(EntityTypeBuilder<T> entity, bool isNpgsql, ValueConverter<string, Guid> guidToString)
         where T : FsrsParameterBlock
@@ -255,6 +256,7 @@ public class UserDbContext : IdentityDbContext<User>
                 entity.Property(us => us.GrantedNoticesJson).HasColumnType("jsonb").HasDefaultValue("[]");
                 entity.Property(us => us.MutedNotificationGroupsJson).HasColumnType("jsonb").HasDefaultValue("[]");
                 entity.Property(us => us.OnboardingJson).HasColumnType("jsonb").HasDefaultValue("{}");
+                entity.Property(us => us.AudioJson).HasColumnType("jsonb").HasDefaultValue("{}");
             }
             else
             {
@@ -886,6 +888,16 @@ public class UserDbContext : IdentityDbContext<User>
             {
                 entity.HasIndex(f => f.PublicSlug).IsUnique().HasDatabaseName("IX_UserFrequencyList_PublicSlug");
             }
+        });
+
+        modelBuilder.Entity<UserVoice>(entity =>
+        {
+            entity.HasKey(v => v.UserVoiceId);
+            if (isNpgsql)
+                entity.Property(v => v.UserId).HasConversion(guidToString).HasColumnType("uuid").IsRequired();
+            entity.Property(v => v.Name).HasMaxLength(UserVoice.NameMaxLength).IsRequired();
+            entity.HasIndex(v => v.UserId).HasDatabaseName("IX_UserVoice_UserId");
+            entity.HasIndex(v => v.Number).IsUnique().HasDatabaseName("IX_UserVoice_Number");
         });
 
         modelBuilder.Entity<UserCardMedia>(entity =>

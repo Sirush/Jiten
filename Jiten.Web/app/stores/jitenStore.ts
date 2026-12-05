@@ -11,6 +11,7 @@ import {
 } from '~/types';
 import type { DisplayType as KanjiGridGrouping, KanjiScalePref } from '~/data/kanjiGroupings';
 import { DEFAULT_TTS_VOLUME } from '~/utils/ttsVolume';
+import { DEFAULT_LEGACY_TTS_VOICE } from '~/utils/ttsVoices';
 import type { CoverageScale } from '~/utils/coverageAxis';
 import { DEFAULT_WORD_STATE_COLOURS, type WordStateColourKey, type WordStateColours } from '~/utils/wordState';
 import {
@@ -21,7 +22,6 @@ import {
   type PitchAccentDisplay,
   type ReducedMotionSetting,
   type TextSizeStep,
-  type TtsVoice,
 } from '~/utils/displayProfile';
 import { AVERAGE_BAND, difficultyBand } from '~/utils/difficultyColours';
 import { DEFAULT_MEDIA_CARD_COLUMNS, type MediaCardStatColumns } from '~/utils/mediaCardStats';
@@ -205,7 +205,9 @@ export const useJitenStore = defineStore('jiten', () => {
     },
   });
   const quickMasterVocabulary = createCookieState<boolean>('quick-master-vocabulary', false);
-  const ttsVoice = createCookieState<TtsVoice>('tts-voice', 'female');
+  const ttsVoice = createCookieState<string>('tts-voice', DEFAULT_LEGACY_TTS_VOICE);
+  const ttsWordVoices = createCookieState<string[] | null>('tts-word-voices', null);
+  const ttsSentenceVoices = createCookieState<string[] | null>('tts-sentence-voices', null);
   const difficultyDisplayStyle = createCookieState<DifficultyDisplayStyle>('difficulty-display-style', 0);
   const kanjiScale = createCookieState<KanjiScalePref>('kanji-scale', 'jlpt');
   const kanjiStrokeStepsOpen = createCookieState<boolean>('kanji-stroke-steps-open', false);
@@ -340,6 +342,8 @@ export const useJitenStore = defineStore('jiten', () => {
     externalRatingHidden,
     quickMasterVocabulary,
     ttsVoice,
+    ttsWordVoices,
+    ttsSentenceVoices,
     ttsVolume,
     watchPrefs,
     difficultyDisplayStyle,

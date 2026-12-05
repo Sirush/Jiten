@@ -19,10 +19,8 @@
     TEXT_SIZE_OPTIONS,
     THEME_OPTIONS,
     TITLE_LANGUAGE_OPTIONS,
-    TTS_VOICE_OPTIONS,
   } from '~/utils/displaySettingOptions';
   import { localiseTitleWithLanguage } from '~/utils/localiseTitle';
-  import { DEFAULT_TTS_VOLUME, resolveTtsVolume } from '~/utils/ttsVolume';
   import { DEFAULT_WORD_STATE_COLOURS, WORD_STATE_COLOUR_KEYS, WORD_STATE_COLOUR_LABELS, wordColourStyle, type WordStateColourKey } from '~/utils/wordState';
   import { DEFAULT_READING_SPEEDS, MAX_READING_SPEED, MIN_READING_SPEED } from '~/utils/displayProfile';
   import { AVERAGE_BAND, difficultyNames } from '~/utils/difficultyColours';
@@ -52,7 +50,6 @@
     displayAllNsfw,
     hideVocabularyDefinitions,
     quickMasterVocabulary,
-    ttsVoice,
     difficultyDisplayStyle,
     difficultyValueDisplayStyle,
     kanjiScale,
@@ -61,7 +58,6 @@
   const auth = useAuthStore();
   const profiles = useDisplayProfileStore();
   const confirm = useConfirm();
-  const { speakWord, isSpeaking, isLoading: isTtsLoading } = useTts(undefined, 'word');
 
   const search = ref('');
   const anyMatch = provideSettingsSearch(search);
@@ -131,11 +127,8 @@
   const kanjiBadge = (kanji: (typeof KANJI_EXAMPLES)[number]) =>
     kanjiScale.value === 'none' ? null : kanjiScaleMembership(kanji.character, kanjiScale.value, kanji.grade);
 
-  const deviceIsDefault = computed(
-    () => resolveTtsVolume(store.ttsVolume) === DEFAULT_TTS_VOLUME && store.customDictionaryFontSize === DEFAULT_DICTIONARY_FONT_SIZE
-  );
+  const deviceIsDefault = computed(() => store.customDictionaryFontSize === DEFAULT_DICTIONARY_FONT_SIZE);
   const resetDevice = () => {
-    store.ttsVolume = DEFAULT_TTS_VOLUME;
     store.customDictionaryFontSize = DEFAULT_DICTIONARY_FONT_SIZE;
   };
 
@@ -550,7 +543,7 @@
 
     <DisplaySection
       icon="pi pi-book"
-      title="Vocabulary and audio"
+      title="Vocabulary"
       :resettable="!profiles.isSectionDefault('vocabulary')"
       @reset="profiles.resetSection('vocabulary')"
     >
@@ -608,20 +601,6 @@
             </ul>
           </template>
         </SettingsRow>
-        <SettingsRow label="Text-to-speech voice" for="ttsVoice" description="Used for headwords and example sentences." keywords="tts audio speech voice">
-          <div class="flex items-center gap-2">
-            <Select v-model="ttsVoice" :options="TTS_VOICE_OPTIONS" option-label="label" option-value="value" input-id="ttsVoice" class="min-w-0 flex-1" />
-            <Button
-              v-if="ttsVoice !== 'system'"
-              :icon="isTtsLoading ? 'pi pi-spin pi-spinner' : 'pi pi-volume-up'"
-              severity="secondary"
-              outlined
-              :class="{ '!text-primary-500': isSpeaking }"
-              aria-label="Preview the voice"
-              @click="speakWord(1002340, 3)"
-            />
-          </div>
-        </SettingsRow>
       </div>
     </DisplaySection>
 
@@ -633,9 +612,6 @@
       @reset="resetDevice"
     >
       <div class="grid grid-cols-1 gap-x-8 gap-y-5 md:grid-cols-2">
-        <SettingsRow label="Text-to-speech volume" keywords="tts audio sound loud quiet">
-          <TtsVolumeControl unlabelled />
-        </SettingsRow>
         <SettingsRow label="Dictionary font size" description="Definitions from your imported Yomitan dictionaries." keywords="yomitan text size">
           <div class="flex items-center gap-3">
             <DictionaryFontSizeControl />

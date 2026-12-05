@@ -71,11 +71,18 @@ public class BunnyCdnHelper
         return $"{baseUrl}/{fileName}";
     }
 
+    /// <summary>Deleting a file that is already gone succeeds, so a retried deletion can finish.</summary>
     public static async Task DeleteFile(string storagePath, bool secure = false)
     {
         var (zoneName, secret, _) = ResolveTarget(secure);
         var bunnyCDNStorage = GetStorage(zoneName, secret);
-        await bunnyCDNStorage.DeleteObjectAsync($"{zoneName}/{storagePath}");
+        try
+        {
+            await bunnyCDNStorage.DeleteObjectAsync($"{zoneName}/{storagePath}");
+        }
+        catch (BunnyCDNStorageFileNotFoundException)
+        {
+        }
     }
 
     public static async Task<byte[]?> DownloadFile(string storagePath, bool secure = false)

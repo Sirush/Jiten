@@ -20,6 +20,7 @@ using Jiten.Core.Data.WebNovel;
 using Jiten.Core.Jimaku;
 using Jiten.Core.WebNovel;
 using Jiten.Core.YouTube;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http.Features;
@@ -146,6 +147,15 @@ builder.Services.AddHttpClient("Voicevox", client =>
     client.Timeout = TimeSpan.FromSeconds(30);
 });
 builder.Services.AddSingleton<ITtsService, TtsService>();
+builder.Services.TryAddSingleton(TimeProvider.System);
+builder.Services.Configure<Jiten.Api.Services.Worker.WorkerOptions>(builder.Configuration.GetSection("Worker"));
+builder.Services.AddSingleton<Jiten.Api.Services.Worker.IWorkerJobQueue, Jiten.Api.Services.Worker.RedisWorkerJobQueue>();
+builder.Services.AddSingleton<Jiten.Api.Services.Worker.SpeechVoiceCatalog>();
+builder.Services.AddSingleton<Jiten.Api.Services.UserVoices.UserVoiceService>();
+builder.Services.AddSingleton<Jiten.Api.Services.Worker.WorkerSpeechService>();
+builder.Services.AddScoped<Jiten.Api.Services.Worker.SpeechClipReportService>();
+builder.Services.AddSingleton<Jiten.Api.Services.Worker.WorkerTokenAuthenticator>();
+builder.Services.AddScoped<Jiten.Api.Controllers.WorkerTokenFilter>();
 
 builder.Services.AddWebNovelSources();
 
@@ -194,15 +204,10 @@ builder.Services.AddScoped<Jiten.Api.Controllers.IngestKeyFilter>();
 // rendering is exempt from the per-IP anonymous rate limit. Without this, every anonymous
 // SSR request lands in one partition (the SSR host's IP as seen past the reverse proxy) and
 // saturates the limit, leaving logged-out pages and OG images data-less. Empty disables it.
-var ssrBypassKey = builder.Configuration["SsrBypassKey"];
-var ssrBypassKeyBytes = string.IsNullOrEmpty(ssrBypassKey) ? null : Encoding.UTF8.GetBytes(ssrBypassKey);
+var internalSsrKey = new InternalSsrKey(builder.Configuration["SsrBypassKey"]);
+builder.Services.AddSingleton(internalSsrKey);
 
-bool IsTrustedSsr(HttpContext ctx)
-{
-    if (ssrBypassKeyBytes == null) return false;
-    if (!ctx.Request.Headers.TryGetValue("X-Internal-Ssr-Key", out var provided)) return false;
-    return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(provided.ToString()), ssrBypassKeyBytes);
-}
+bool IsTrustedSsr(HttpContext ctx) => internalSsrKey.IsTrusted(ctx);
 
 var rateLimitTrustedIps = (builder.Configuration["RateLimitTrustedIps"] ?? "")
                           .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -1015,7 +1020,8 @@ builder.Services.AddCors(options =>
             .AllowAnyHeader()
             .AllowAnyMethod()
             .WithExposedHeaders("Retry-After", Jiten.Api.Controllers.StudyController.OverviewVersionHeader,
-                                 Jiten.Api.Controllers.StudyController.HiddenStudyDecksHeader)
+                                 Jiten.Api.Controllers.StudyController.HiddenStudyDecksHeader,
+                                 Jiten.Api.Controllers.TtsController.FallbackHeader)
             // Chromium caps preflight caching at 2 hours; origin or header changes take up to this long to reach cached clients.
             .SetPreflightMaxAge(TimeSpan.FromHours(2));
     });
@@ -1037,6 +1043,10 @@ builder.Services.AddScoped<YouTubeSyncSweepJob>();
 builder.Services.AddScoped<JimakuSyncJob>();
 builder.Services.AddScoped<ReparseJob>();
 builder.Services.AddScoped<ComputationJob>();
+builder.Services.AddScoped<SpeechBulkTopUpJob>();
+builder.Services.AddScoped<SpeechSampleJob>();
+builder.Services.AddScoped<UserVoiceRecordPurgeJob>();
+builder.Services.AddScoped<UserVoiceFileDeletionJob>();
 builder.Services.AddScoped<SrsRecomputeJob>();
 builder.Services.AddScoped<FsrsModelMigrationJob>();
 builder.Services.AddScoped<FsrsAutoOptimiseJob>();
@@ -1326,6 +1336,21 @@ if (!app.Environment.IsEnvironment("Testing"))
         job => job.Run(),
         "0 9 * * *");
 
+    recurringJobs.AddOrUpdate<SpeechBulkTopUpJob>(
+        "speech-bulk-top-up",
+        job => job.Run(),
+        "*/5 * * * *");
+
+    recurringJobs.AddOrUpdate<SpeechSampleJob>(
+        "speech-samples",
+        job => job.Run(),
+        "*/5 * * * *");
+
+    recurringJobs.AddOrUpdate<UserVoiceRecordPurgeJob>(
+        "user-voice-record-purge",
+        job => job.Run(),
+        "30 4 * * *");
+
     recurringJobs.AddOrUpdate<SiteStatsJob>(
         "site-stats-words-for-coverage",
         job => job.WordsForCoverage(),
@@ -1424,28 +1449,6 @@ app.MapGet("/health", (StartupReadiness readiness) =>
 
 app.Run();
 
-static string GetClientIp(HttpContext context)
-{
-    foreach (var header in Program._proxyHeaders)
-    {
-        var value = context.Request.Headers[header].FirstOrDefault();
-        if (!string.IsNullOrEmpty(value))
-        {
-            // X-Forwarded-For can be comma-separated, take the first (original client)
-            var ip = value.Split(',')[0].Trim();
-            if (!string.IsNullOrEmpty(ip) && ip != "unknown")
-            {
-                return ip;
-            }
-        }
-    }
+static string GetClientIp(HttpContext context) => ClientIp.Resolve(context);
 
-    // Fallback to connection IP (will be Traefik's IP)
-    return context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-}
-
-public partial class Program
-{
-    private static readonly string[] _proxyHeaders =
-        ["X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP"];
-}
+public partial class Program;

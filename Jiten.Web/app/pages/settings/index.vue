@@ -37,13 +37,14 @@
           to="/settings/profile"
           description="Avatar, banner, bio, pinned titles, favourite words and who sees what."
         />
+        <SettingsJitenPlus />
         <SettingsTile
           icon="pi pi-palette"
           title="Display"
           to="/settings/display"
           description="Furigana, fonts, word colours, media card stats and your display profiles."
         />
-        <SettingsJitenPlus />
+        <SettingsTile icon="pi pi-volume-up" title="Audio" to="/settings/audio" description="Text-to-speech voices and volume." />
       </div>
     </section>
 

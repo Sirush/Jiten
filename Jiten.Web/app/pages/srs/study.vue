@@ -25,6 +25,7 @@
 
   const srsStore = useSrsStore();
   useSrsSessionCache();
+  useTtsPrewarm();
   const router = useRouter();
   const route = useRoute();
   const confirm = useConfirm();

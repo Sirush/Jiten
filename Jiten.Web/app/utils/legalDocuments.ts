@@ -9,8 +9,8 @@ export const LEGAL_DOCUMENTS = {
     version: '2026-08-08',
     effectiveDate: '8 August 2026',
     effectiveDateFr: '8 août 2026',
-    lastUpdated: '2 December 2026',
-    lastUpdatedFr: '2 décembre 2026',
+    lastUpdated: '4 December 2026',
+    lastUpdatedFr: '4 décembre 2026',
   },
   cgv: { version: '2026-08-08', effectiveDate: '8 August 2026', effectiveDateFr: '8 août 2026' },
 } as const;

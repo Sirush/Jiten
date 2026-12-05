@@ -211,5 +211,20 @@ export function useJitenPlus() {
     return tierSatisfies(FEATURE_TIERS[feature]);
   }
 
-  return { tier, isFull, isTrial, isPlus, sources, quota, limits, loading, fetched, refresh, reset, setStatusFromServer, hasFeature, tierSatisfies };
+  return {
+    tier,
+    isFull,
+    isTrial,
+    isPlus,
+    sources,
+    quota,
+    limits,
+    loading,
+    fetched,
+    refresh,
+    reset,
+    setStatusFromServer,
+    hasFeature,
+    tierSatisfies,
+  };
 }

@@ -40,6 +40,11 @@ public class JitenWebApplicationFactory : WebApplicationFactory<ApiProgram>, IAs
 
     public RecordingDiscordReportNotifier DiscordReports => Services.GetRequiredService<RecordingDiscordReportNotifier>();
 
+    public const string WorkerId = "test-worker";
+    public const string WorkerToken = "test-worker-token";
+    public const string OtherWorkerId = "other-worker";
+    public const string OtherWorkerToken = "other-worker-token";
+
     public JitenWebApplicationFactory()
     {
         Environment.SetEnvironmentVariable("JwtSettings__Secret", "ThisIsATestSecretKeyThatIsLongEnoughForHS256!");
@@ -63,6 +68,11 @@ public class JitenWebApplicationFactory : WebApplicationFactory<ApiProgram>, IAs
         Environment.SetEnvironmentVariable("Discourse__Url", DiscourseUrl);
         Environment.SetEnvironmentVariable("Discourse__SsoSecret", DiscourseSsoSecret);
         Environment.SetEnvironmentVariable("Discourse__WebhookSecret", DiscourseWebhookSecret);
+
+        Environment.SetEnvironmentVariable("Worker__Tokens__0__Id", WorkerId);
+        Environment.SetEnvironmentVariable("Worker__Tokens__0__TokenSha256", Jiten.Api.Services.Worker.WorkerTokenAuthenticator.HashToken(WorkerToken));
+        Environment.SetEnvironmentVariable("Worker__Tokens__1__Id", OtherWorkerId);
+        Environment.SetEnvironmentVariable("Worker__Tokens__1__TokenSha256", Jiten.Api.Services.Worker.WorkerTokenAuthenticator.HashToken(OtherWorkerToken));
 
         // The SRS suites assert intervals computed from the FSRS-6 defaults for users without parameters.
         FsrsVersions.ConfigureUnoptimised(FsrsVersion.V6);
@@ -165,6 +175,9 @@ public class JitenWebApplicationFactory : WebApplicationFactory<ApiProgram>, IAs
             services.RemoveAll<ICdnService>();
             services.AddSingleton<StubCdnService>();
             services.AddSingleton<ICdnService>(sp => sp.GetRequiredService<StubCdnService>());
+
+            services.RemoveAll<Jiten.Api.Services.Worker.IWorkerJobQueue>();
+            services.AddSingleton<Jiten.Api.Services.Worker.IWorkerJobQueue, InMemoryWorkerJobQueue>();
 
             // Replace the external media list client so imports never hit AniList/VNDB.
             services.RemoveAll<Jiten.Api.Services.ExternalMediaList.IExternalMediaListClient>();

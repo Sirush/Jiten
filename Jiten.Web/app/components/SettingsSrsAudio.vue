@@ -72,6 +72,10 @@
         <ToggleSwitch v-model="form.autoPlaySentenceOnFront" input-id="autoPlaySentenceOnFront" :disabled="!form.autoPlayWordOnFront" />
       </SettingsRow>
     </div>
+    <p v-if="!inline" class="text-sm text-muted-color">
+      Voices and volume are available in
+      <NuxtLink to="/settings/audio" class="font-medium underline">Audio settings</NuxtLink>.
+    </p>
   </SettingsSrsSection>
 
   <SettingsSrsSection title="Custom Card Audio" :inline="inline" keywords="sound tts text-to-speech voice">

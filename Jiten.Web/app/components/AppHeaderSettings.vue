@@ -10,8 +10,8 @@
     HEADWORD_FURIGANA_OPTIONS,
     SENTENCE_FURIGANA_OPTIONS,
     TITLE_LANGUAGE_OPTIONS,
-    TTS_VOICE_OPTIONS,
   } from '~/utils/displaySettingOptions';
+  import type { TtsVoice } from '~/utils/ttsVoices';
 
   const store = useJitenStore();
   const {
@@ -33,7 +33,6 @@
     difficultyDisplayStyle,
     difficultyValueDisplayStyle,
     kanjiScale,
-    ttsVoice,
   } = storeToRefs(store);
   const auth = useAuthStore();
   const displayProfiles = useDisplayProfileStore();
@@ -45,7 +44,11 @@
     },
   });
 
-  const { speakWord, isSpeaking, isLoading } = useTts(undefined, 'word');
+  const voiceUpsell = useTemplateRef('voiceUpsell');
+  function openVoiceUpsell(voice: TtsVoice) {
+    settings.value?.hide();
+    voiceUpsell.value?.open(voice);
+  }
 
   const settings = ref();
   const isOverSettings = ref(false);
@@ -127,34 +130,34 @@
         <label for="titleLanguage">Title language</label>
       </FloatLabel>
 
-      <div class="flex items-center gap-2">
-        <FloatLabel variant="on" class="flex-1">
-          <Select
-            v-model="ttsVoice"
-            :options="TTS_VOICE_OPTIONS"
-            option-label="label"
-            option-value="value"
-            placeholder="Text-to-speech voice"
-            input-id="ttsVoice"
-            @show="isSettingsInteracted = true"
-            @hide="isSettingsInteracted = false"
-          />
-          <label for="ttsVoice">TTS voice</label>
-        </FloatLabel>
-        <button
-          v-if="ttsVoice !== 'system'"
-          type="button"
-          class="inline-flex items-center justify-center text-surface-400 hover:text-primary-500 transition-colors cursor-pointer p-1"
-          :class="{ '!text-primary-500': isSpeaking }"
-          title="Preview voice"
-          @click="speakWord(1002340, 3)"
-        >
-          <i v-if="isLoading" class="pi pi-spin pi-spinner text-base" />
-          <i v-else class="pi pi-volume-up text-base" />
-        </button>
-      </div>
+      <FloatLabel variant="on">
+        <TtsVoiceSelect
+          input-id="ttsWordVoices"
+          kind="word"
+          @show="isSettingsInteracted = true"
+          @hide="isSettingsInteracted = false"
+          @locked="openVoiceUpsell"
+        />
+        <label for="ttsWordVoices">Word voices</label>
+      </FloatLabel>
+
+      <FloatLabel variant="on">
+        <TtsVoiceSelect
+          input-id="ttsSentenceVoices"
+          kind="sentence"
+          @show="isSettingsInteracted = true"
+          @hide="isSettingsInteracted = false"
+          @locked="openVoiceUpsell"
+        />
+        <label for="ttsSentenceVoices">Sentence voices</label>
+      </FloatLabel>
 
       <TtsVolumeControl class="py-1" @interact-start="isSettingsInteracted = true" @interact-end="isSettingsInteracted = false" />
+
+      <NuxtLink to="/settings/audio" class="flex items-center justify-between py-1 text-sm font-medium" @click="hide()">
+        <span>More audio settings</span>
+        <i class="pi pi-volume-up text-xs" aria-hidden="true" />
+      </NuxtLink>
 
       <Divider class="!my-1 md:!my-2 !mx-2" />
 
@@ -325,4 +328,5 @@
       </NuxtLink>
     </div>
   </Popover>
+  <TtsVoiceUpsellDialog ref="voiceUpsell" />
 </template>

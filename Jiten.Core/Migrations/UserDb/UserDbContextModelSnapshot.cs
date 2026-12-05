@@ -1366,6 +1366,55 @@ namespace Jiten.Core.Migrations.UserDb
                     b.ToTable("UserStudyDeckWords", "user");
                 });
 
+            modelBuilder.Entity("Jiten.Core.Data.User.UserVoice", b =>
+                {
+                    b.Property<int>("UserVoiceId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("UserVoiceId"));
+
+                    b.Property<int>("ClipCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("ConsentedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<double>("DurationSeconds")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateTime?>("KeptAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int?>("Number")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("UserVoiceId");
+
+                    b.HasIndex("Number")
+                        .IsUnique()
+                        .HasDatabaseName("IX_UserVoice_Number");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_UserVoice_UserId");
+
+                    b.ToTable("UserVoices", "user");
+                });
+
             modelBuilder.Entity("Jiten.Core.Data.UserAccomplishment", b =>
                 {
                     b.Property<int>("AccomplishmentId")
@@ -1756,6 +1805,12 @@ namespace Jiten.Core.Migrations.UserDb
                 {
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("AudioJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasDefaultValue("{}");
 
                     b.Property<string>("DismissedNoticesJson")
                         .IsRequired()
