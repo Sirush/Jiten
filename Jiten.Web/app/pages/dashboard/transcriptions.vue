@@ -133,7 +133,7 @@
     <div>
       <h1 class="m-0 text-2xl font-bold">Transcriptions</h1>
       <p class="max-w-[68ch] text-sm text-surface-600 dark:text-surface-400">
-        Hours of audio transcribed per account, to see whether anyone takes more than a fair share. Days are in UTC. Transcript text is never shown here.
+        Hours of audio transcribed per account. Days are in UTC.
       </p>
     </div>
 

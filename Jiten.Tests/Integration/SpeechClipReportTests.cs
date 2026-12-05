@@ -319,6 +319,51 @@ public class SpeechClipReportTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task Summary_CountsOpenReportsAndSeesTheWorker()
+    {
+        (await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/admin/speech-reports/summary").WithUser(TestUsers.UserA)))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        const string voice = "r03";
+        const string beforePath = "tts/reports/summary.opus";
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            db.SpeechVoices.Add(TestSpeechVoices.Create(voice, SpeechVoiceTier.Free, true, true));
+            db.SpeechClipReports.Add(new SpeechClipReport
+            {
+                VoiceId = voice, Kind = SpeechClipKind.Word, Hash = "summary0001", UserId = TestUsers.UserB,
+                Text = "x", PayloadJson = "{}", Take = 1, BeforePath = beforePath, CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await StoreClipAsync(voice, SpeechClipKind.Word, "summary0001");
+        await LeaseAsync(voice, 0);
+
+        try
+        {
+            var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/admin/speech-reports/summary").WithAdmin());
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var summary = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+            summary.GetProperty("workerLive").GetBoolean().Should().BeTrue();
+            summary.GetProperty("openReports").GetInt32().Should().BeGreaterThan(0);
+            summary.GetProperty("reportsLast24Hours").GetInt32().Should().BeGreaterThan(0);
+            summary.GetProperty("clipsLast24Hours").GetInt32().Should().BeGreaterThan(0);
+            summary.GetProperty("requestedClipsWaiting").GetInt64().Should().BeGreaterThanOrEqualTo(0);
+            summary.GetProperty("bulkClipsWaiting").GetInt64().Should().BeGreaterThanOrEqualTo(0);
+        }
+        finally
+        {
+            using var scope = factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            db.SpeechClipReports.RemoveRange(db.SpeechClipReports.Where(r => r.BeforePath == beforePath));
+            await db.SaveChangesAsync();
+        }
+    }
+
+    [Fact]
     public async Task AdminQueue_IsClosedToOrdinaryUsers()
     {
         (await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/admin/speech-reports").WithUser(TestUsers.UserA)))

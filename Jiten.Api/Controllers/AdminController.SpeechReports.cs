@@ -1,4 +1,5 @@
 using Jiten.Api.Services;
+using Jiten.Api.Services.UserVoices;
 using Jiten.Api.Services.Worker;
 using Jiten.Core;
 using Jiten.Core.Data.Speech;
@@ -35,6 +36,30 @@ public partial class AdminController
                 cdn.GetCdnUrl(SpeechClipLocation.CatalogPath(r.VoiceId, r.Kind, r.Hash)))),
             hasMore = rows.Count > SpeechReportPageSize
         });
+    }
+
+    public sealed record SpeechReportSummaryDto(bool WorkerLive, long RequestedClipsWaiting, long BulkClipsWaiting, int OpenReports,
+                                                int ReportsLast24Hours, int ClipsLast24Hours);
+
+    [HttpGet("speech-reports/summary")]
+    public async Task<IResult> GetSpeechReportSummary([FromServices] IWorkerJobQueue queue, [FromServices] TimeProvider time)
+    {
+        var lanes = await dbContext.SpeechVoices.AsNoTracking().Select(v => v.Id).ToListAsync();
+        lanes.Add(UserVoiceIds.QueueVoice);
+
+        var live = await Task.WhenAll(lanes.Select(queue.IsLaneLiveAsync));
+
+        async Task<long> QueuedAsync(params WorkerJobClass[] classes) =>
+            (await Task.WhenAll(lanes.SelectMany(lane => classes.Select(c => queue.GetQueuedCountAsync(lane, c))))).Sum();
+
+        var dayAgo = time.GetUtcNow().UtcDateTime.AddHours(-24);
+        return Results.Ok(new SpeechReportSummaryDto(
+                              live.Any(l => l),
+                              await QueuedAsync(WorkerJobClass.Waiting, WorkerJobClass.Soon),
+                              await QueuedAsync(WorkerJobClass.Bulk),
+                              await SharedVoiceReports().CountAsync(r => r.ReviewedAt == null),
+                              await SharedVoiceReports().CountAsync(r => r.CreatedAt > dayAgo),
+                              await dbContext.SpeechClips.CountAsync(c => c.CreatedAt > dayAgo)));
     }
 
     /// <summary>Reports of an account's own voice stay out of every admin action: nobody else hears those clips, and they are that person's voice.</summary>

@@ -2,6 +2,7 @@
   import { useToast } from 'primevue/usetoast';
   import { apiErrorMessage } from '~/utils/apiErrorMessage';
   import { formatDateLong } from '~/utils/dateFormat';
+  import { formatNumber } from '~/utils/formatNumber';
   import { japaneseTextAttrs } from '~/utils/japaneseTextAttrs';
   import { formatRelativeTime } from '~/utils/relativeTime';
 
@@ -21,9 +22,38 @@
     currentUrl: string;
   }
 
+  interface Summary {
+    workerLive: boolean;
+    requestedClipsWaiting: number;
+    bulkClipsWaiting: number;
+    openReports: number;
+    reportsLast24Hours: number;
+    clipsLast24Hours: number;
+  }
+
+  const COUNTS: { key: Exclude<keyof Summary, 'workerLive'>; label: string }[] = [
+    { key: 'requestedClipsWaiting', label: 'Requested clips waiting' },
+    { key: 'bulkClipsWaiting', label: 'Bulk clips waiting' },
+    { key: 'clipsLast24Hours', label: 'Clips generated, last 24 hours' },
+    { key: 'openReports', label: 'Open reports' },
+    { key: 'reportsLast24Hours', label: 'Reports, last 24 hours' },
+  ];
+
   const { $api } = useNuxtApp();
   const toast = useToast();
   const { voiceById, load: loadVoices } = useTtsVoices();
+
+  const summary = ref<Summary | null>(null);
+  const summaryFailed = ref(false);
+
+  async function loadSummary() {
+    try {
+      summary.value = await $api<Summary>('admin/speech-reports/summary');
+      summaryFailed.value = false;
+    } catch {
+      summaryFailed.value = summary.value === null;
+    }
+  }
 
   const showReviewed = ref(false);
   const reports = ref<SpeechReport[] | null>(null);
@@ -121,6 +151,7 @@
       async () => {
         await $api(`admin/speech-reports/${report.id}/review`, { method: 'POST' });
         reports.value = (reports.value ?? []).filter((r) => r.id !== report.id);
+        void loadSummary();
       },
       'Report not marked as reviewed'
     );
@@ -131,7 +162,7 @@
     void load();
   });
 
-  onMounted(() => Promise.all([load(), loadVoices()]));
+  onMounted(() => Promise.all([load(), loadVoices(), loadSummary()]));
   onBeforeUnmount(stop);
 </script>
 
@@ -144,6 +175,29 @@
         back.
       </p>
     </div>
+
+    <div v-if="summaryFailed" class="flex flex-wrap items-center gap-3 text-sm" role="alert">
+      <span>The queue state could not be loaded.</span>
+      <Button label="Try Again" size="small" severity="secondary" outlined @click="loadSummary" />
+    </div>
+    <dl v-else class="m-0 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-6" aria-label="Queue">
+      <div>
+        <dt class="text-sm text-surface-600 dark:text-surface-400">Worker</dt>
+        <dd class="m-0 font-semibold">
+          <Skeleton v-if="!summary" width="5rem" height="1.5rem" />
+          <span v-else class="inline-flex items-center gap-1.5" :class="summary.workerLive ? '' : 'text-red-700 dark:text-red-300'">
+            <i :class="summary.workerLive ? 'pi pi-check-circle' : 'pi pi-times-circle'" class="text-sm" aria-hidden="true" />
+            {{ summary.workerLive ? 'Online' : 'Offline' }}
+          </span>
+        </dd>
+      </div>
+      <div v-for="count in COUNTS" :key="count.key">
+        <dt class="text-sm text-surface-600 dark:text-surface-400">{{ count.label }}</dt>
+        <dd class="m-0 font-semibold tabular-nums">
+          <Skeleton v-if="!summary" width="3rem" height="1.5rem" /><template v-else>{{ formatNumber(summary[count.key]) }}</template>
+        </dd>
+      </div>
+    </dl>
 
     <div class="flex items-center gap-2">
       <Checkbox v-model="showReviewed" input-id="showReviewed" binary />
