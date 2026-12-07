@@ -20,6 +20,10 @@
     reviewedAt: string | null;
     beforeUrl: string;
     currentUrl: string;
+    reading: string | null;
+    /** The written form the word is spoken from now; null when the report has no choice of form. */
+    wordInput: 'kana' | 'kanji' | null;
+    wordInputForced: boolean;
   }
 
   interface Summary {
@@ -156,6 +160,39 @@
       'Report not marked as reviewed'
     );
 
+  /** `form` null removes the stored choice, which puts the word back on `computed`. Every listed report of the word shows the result. */
+  async function saveWordInput(report: SpeechReport, form: 'kana' | 'kanji' | null, computed: 'kana' | 'kanji') {
+    if (form) await $api(`admin/speech-reports/${report.id}/word-input`, { method: 'POST', body: { form } });
+    else await $api('admin/speech-word-inputs/remove', { method: 'POST', body: { text: report.text, reading: report.reading } });
+
+    for (const row of reports.value ?? []) {
+      if (!row.wordInput || row.text !== report.text || row.reading !== report.reading) continue;
+      row.wordInput = form ?? computed;
+      row.wordInputForced = form !== null;
+    }
+  }
+
+  const useOtherForm = (report: SpeechReport) => {
+    const current = report.wordInput;
+    if (!current) return;
+    const target = current === 'kana' ? 'kanji' : 'kana';
+    const previous = report.wordInputForced ? current : null;
+    return act(
+      report,
+      async () => {
+        await saveWordInput(report, target, current);
+        showUndoToast(toast, `${report.text} is now spoken from ${target} on every voice`, async () => {
+          try {
+            await saveWordInput(report, previous, current);
+          } catch (error) {
+            toast.add({ severity: 'error', summary: 'Change not undone', detail: apiErrorMessage(error, 'Try again in a moment.'), life: 6000 });
+          }
+        });
+      },
+      'Spoken form not changed'
+    );
+  };
+
   watch(showReviewed, () => {
     stop();
     reports.value = null;
@@ -172,7 +209,8 @@
       <h1 class="m-0 text-2xl font-bold">Audio Reports</h1>
       <p class="text-sm text-surface-600 dark:text-surface-400">
         Each report already replaced the audio for everyone. Compare the reported audio with the current one, then regenerate again or put the reported one
-        back.
+        back. For a word the voices misread, choose the written form it is spoken from on every voice, here or in
+        <NuxtLink to="/dashboard/speech-words" class="underline">Audio word overrides</NuxtLink>.
       </p>
     </div>
 
@@ -209,7 +247,10 @@
       <Column header="Text">
         <template #body="{ data }">
           <span v-bind="japaneseTextAttrs(data.text)" class="text-base">{{ data.text }}</span>
-          <div class="text-xs text-muted-color">{{ data.kind === 'word' ? 'Word' : 'Sentence' }}, {{ voiceLabel(data.voice) }}, take {{ data.take }}</div>
+          <div class="text-xs text-muted-color">
+            {{ data.kind === 'word' ? 'Word' : 'Sentence' }}, {{ voiceLabel(data.voice) }}, take {{ data.take
+            }}<template v-if="data.wordInputForced">, always spoken from {{ data.wordInput }}</template>
+          </div>
         </template>
       </Column>
       <Column header="Reporter" field="reporter" />
@@ -257,6 +298,16 @@
               @click="regenerate(data)"
             />
             <Button label="Restore Reported" size="small" severity="secondary" text :disabled="busyId !== null" @click="restore(data)" />
+            <Button
+              v-if="data.wordInput"
+              :label="data.wordInput === 'kana' ? 'Use kanji' : 'Use kana'"
+              :aria-label="`Always speak ${data.text} from ${data.wordInput === 'kana' ? 'kanji' : 'kana'}`"
+              size="small"
+              severity="secondary"
+              text
+              :disabled="busyId !== null"
+              @click="useOtherForm(data)"
+            />
             <Button v-if="!data.reviewedAt" label="Mark Reviewed" size="small" text :disabled="busyId !== null" @click="review(data)" />
           </div>
         </template>

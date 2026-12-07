@@ -152,6 +152,8 @@ builder.Services.TryAddSingleton(TimeProvider.System);
 builder.Services.Configure<Jiten.Api.Services.Worker.WorkerOptions>(builder.Configuration.GetSection("Worker"));
 builder.Services.AddSingleton<Jiten.Api.Services.Worker.IWorkerJobQueue, Jiten.Api.Services.Worker.RedisWorkerJobQueue>();
 builder.Services.AddSingleton<Jiten.Api.Services.Worker.SpeechVoiceCatalog>();
+builder.Services.AddSingleton<Jiten.Api.Services.Worker.SpeechWordInputCatalog>();
+builder.Services.AddScoped<Jiten.Api.Services.Worker.SpeechWordInputService>();
 builder.Services.AddSingleton<Jiten.Api.Services.UserVoices.UserVoiceService>();
 builder.Services.AddSingleton<Jiten.Api.Services.Worker.WorkerSpeechService>();
 builder.Services.AddSingleton<Jiten.Api.Services.Worker.IWorkerJobHandler>(sp => sp.GetRequiredService<Jiten.Api.Services.Worker.WorkerSpeechService>());

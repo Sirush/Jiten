@@ -91,6 +91,12 @@
           to: '/dashboard/speech-reports',
         },
         {
+          title: 'Audio word overrides',
+          description: 'Choose whether a word is spoken from its kana or its kanji',
+          icon: 'pi pi-language',
+          to: '/dashboard/speech-words',
+        },
+        {
           title: 'Transcriptions',
           description: 'Audio hours per user and day, queue state and refusals',
           icon: 'pi pi-align-left',

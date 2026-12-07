@@ -3192,6 +3192,37 @@ namespace Jiten.Core.Migrations
                     b.ToTable("SpeechVoices", "jiten");
                 });
 
+            modelBuilder.Entity("Jiten.Core.Data.Speech.SpeechWordInput", b =>
+                {
+                    b.Property<string>("Text")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Reading")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<short>("Form")
+                        .HasColumnType("smallint");
+
+                    b.Property<string>("Revision")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<short>("Source")
+                        .HasColumnType("smallint");
+
+                    b.HasKey("Text", "Reading");
+
+                    b.HasIndex("Source", "CreatedAt")
+                        .HasDatabaseName("IX_SpeechWordInputs_Source_CreatedAt");
+
+                    b.ToTable("SpeechWordInputs", "jiten");
+                });
+
             modelBuilder.Entity("Jiten.Core.Data.Tag", b =>
                 {
                     b.Property<int>("TagId")
