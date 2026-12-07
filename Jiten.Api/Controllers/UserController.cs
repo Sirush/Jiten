@@ -1944,14 +1944,13 @@ public partial class UserController(
             .ToHashSet();
 
         var redundantAnkiCards = await WordFormHelper.ArchiveRedundantImportCards(
-            userContext, wordFormCache, userId, cardsToAdd.Concat(cardsToUpdate).ToList(), allAnkiCardKeys,
-            card => card.CardId == 0 ? AnkiHistoryOf(processedPairs, card) : []);
+            userContext, wordFormCache, userId, cardsToAdd, allAnkiCardKeys,
+            card => AnkiHistoryOf(processedPairs, card));
         var archivedRedundant = redundantAnkiCards.Archived;
 
         if (redundantAnkiCards.Count > 0)
         {
             cardsToAdd.RemoveAll(redundantAnkiCards.Contains);
-            cardsToUpdate.RemoveAll(redundantAnkiCards.Contains);
             foreach (var card in redundantAnkiCards.Covering.Keys)
                 processedPairs.Remove(card.WordKey());
             skippedCount += redundantAnkiCards.Count;

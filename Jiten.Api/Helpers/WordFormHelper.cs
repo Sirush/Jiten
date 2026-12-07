@@ -172,7 +172,10 @@ public static class WordFormHelper
             counts[(c.WordId, c.ReadingIndex)] = liveCounts.GetValueOrDefault(c.CardId);
 
         foreach (var card in candidates)
-            counts[card.WordKey()] = historyOf(card).Count;
+        {
+            var key = card.WordKey();
+            counts[key] = Math.Max(counts.GetValueOrDefault(key), historyOf(card).Count);
+        }
 
         return counts;
     }
