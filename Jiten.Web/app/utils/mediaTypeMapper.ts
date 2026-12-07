@@ -105,7 +105,7 @@ export interface CompletedDisplay {
   sub: string | null;
 }
 
-function unitLabel(count: number, mediaType: MediaType | null): string {
+export function unitLabel(count: number, mediaType: MediaType | null): string {
   const plural = mediaType === null ? 'Entries' : getChildrenCountText(mediaType);
   return count === 1 ? (plural === 'Entries' ? 'Entry' : plural.replace(/s$/, '')) : plural;
 }

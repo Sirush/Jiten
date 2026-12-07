@@ -10,4 +10,7 @@ public class DeckDetailDto
 
     /// <summary>The signed-in viewer's score, note, privacy and pin for the title, as the deck details endpoint returns them; null without a preference row on the title's main entry.</summary>
     public DeckDetailsDto? ViewerDetails { get; set; }
+
+    /// <summary>Number of most frequent words needed to reach each coverage percentage; null for subdecks and decks without computed stats.</summary>
+    public Dictionary<int, int>? CoverageMilestones { get; set; }
 }

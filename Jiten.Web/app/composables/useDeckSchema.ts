@@ -1,9 +1,8 @@
-import { formatNumber } from '~/utils/formatNumber';
 import type { Ref } from 'vue';
 import { type Deck, MediaType, LinkType } from '~/types';
 import { getMediaTypeSlug, getMediaTypeText } from '~/utils/mediaTypeMapper';
 import { getGenreText } from '~/utils/genreMapper';
-import { getDifficultyName } from '~/utils/difficultyColours';
+import { deckDifficultyValue, deckMetaDescription } from '~/utils/deckSeoText';
 import { isVndbReleaseUrl } from '~/utils/linkTypeMapper';
 
 // Link types that are authoritative references about the work itself (good `sameAs` targets).
@@ -35,15 +34,6 @@ function toDateOnly(value: Date | string | undefined): string | undefined {
   return d.toISOString().slice(0, 10);
 }
 
-// Synthesized description for decks lacking a metadata one — used for the JSON-LD `description`
-// (metadata, not visible body text) so every deck has a unique entity description for search engines.
-function synthDescription(d: Deck): string {
-  const type = getMediaTypeText(d.mediaType).toLowerCase();
-  const counts = d.characterCount ? ` with ${formatNumber(d.characterCount)} characters and ${formatNumber(d.uniqueWordCount)} unique words` : '';
-  const difficulty = d.difficulty >= 0 ? ` Difficulty: ${getDifficultyName(d.difficulty)}.` : '';
-  return `Vocabulary list, difficulty analysis and a downloadable Anki deck for ${d.originalTitle}, a Japanese ${type}${counts}.${difficulty}`;
-}
-
 /**
  * Emits per-deck schema.org JSON-LD (CreativeWork-family node + BreadcrumbList + WebPage).
  * SSR by default. Intentionally omits aggregateRating: the on-page external rating is sourced
@@ -64,8 +54,9 @@ export function useDeckSchema(deck: Ref<Deck | undefined>, pageUrl: Ref<string>,
 
       const datePublished = toDateOnly(d.releaseDate);
 
+      const difficulty = deckDifficultyValue(d);
       const additionalProperty = [
-        d.difficulty >= 0 ? { '@type': 'PropertyValue', name: 'Difficulty (0-5)', value: d.difficulty } : null,
+        difficulty !== null ? { '@type': 'PropertyValue', name: 'Difficulty (0-5)', value: difficulty } : null,
         d.characterCount ? { '@type': 'PropertyValue', name: 'Character count', value: d.characterCount } : null,
         d.uniqueWordCount ? { '@type': 'PropertyValue', name: 'Unique words', value: d.uniqueWordCount } : null,
         d.uniqueKanjiCount ? { '@type': 'PropertyValue', name: 'Unique kanji', value: d.uniqueKanjiCount } : null,
@@ -76,7 +67,7 @@ export function useDeckSchema(deck: Ref<Deck | undefined>, pageUrl: Ref<string>,
       const common: any = {
         name,
         ...(alternateName.length ? { alternateName } : {}),
-        description: d.description || synthDescription(d),
+        description: d.description || deckMetaDescription(name, d),
         ...(image ? { image } : {}),
         ...(datePublished ? { datePublished } : {}),
         ...(d.genres?.length ? { genre: d.genres.map(getGenreText) } : {}),
@@ -103,7 +94,8 @@ export function useDeckSchema(deck: Ref<Deck | undefined>, pageUrl: Ref<string>,
         case MediaType.WebNovel:
         case MediaType.NonFiction:
         case MediaType.Manga:
-          mediaNode = defineBook(common);
+          // A raw node: defineBook fills in the site itself as the author.
+          mediaNode = { '@type': 'Book', ...common };
           break;
         case MediaType.Movie:
           mediaNode = defineMovie(common);

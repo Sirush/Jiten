@@ -1917,6 +1917,12 @@ public class MediaDeckController(
         var parentDeckDto = parentDeck != null ? new DeckDto(parentDeck) : null;
         var dto = new DeckDetailDto { ParentDeck = parentDeckDto, MainDeck = mainDeckDto, SubDecks = subdeckDtos, ViewerDetails = viewerDetails };
 
+        if (parentDeck == null)
+        {
+            var deckStats = await context.DeckStats.AsNoTracking().FirstOrDefaultAsync(ds => ds.DeckId == id);
+            dto.CoverageMilestones = deckStats?.GetMilestones();
+        }
+
         return new PaginatedResponse<DeckDetailDto?>(dto, totalCount, pageSize, offset ?? 0);
     }
 
