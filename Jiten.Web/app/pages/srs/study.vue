@@ -685,18 +685,19 @@
             </span>
           </div>
           <div class="text-center">
-            <button
-              type="button"
-              class="text-lg font-semibold tabular-nums text-surface-700 dark:text-surface-200 cursor-pointer"
-              :title="progressAsPercent ? 'Show card count' : 'Show percentage'"
-              @click="toggleProgressAsPercent"
-            >
-              <template v-if="progressAsPercent">{{ progressPercent }}%</template>
-              <template v-else>
-                {{ srsStore.progress.current }}
-                <span class="text-surface-400 dark:text-surface-400 font-normal">/ {{ srsStore.progress.total }}</span>
-              </template>
-            </button>
+            <Tooltip :content="progressAsPercent ? 'Show card count' : 'Show percentage'">
+              <button
+                type="button"
+                class="text-lg font-semibold tabular-nums text-surface-700 dark:text-surface-200 cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+                @click="toggleProgressAsPercent"
+              >
+                <template v-if="progressAsPercent">{{ progressPercent }}%</template>
+                <template v-else>
+                  {{ srsStore.progress.current }}
+                  <span class="text-surface-400 dark:text-surface-400 font-normal">/ {{ srsStore.progress.total }}</span>
+                </template>
+              </button>
+            </Tooltip>
             <div v-if="srsStore.studySettings.showElapsedTime" class="text-[11px] tabular-nums text-surface-400 dark:text-surface-400 -mt-0.5">
               {{ elapsedDisplay }}
             </div>
