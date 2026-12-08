@@ -2,6 +2,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Jiten.Api.Helpers;
 using Jiten.Api.Services;
 using Jiten.Core;
 using Jiten.Core.Data;
@@ -1164,6 +1165,64 @@ public class CardArchiveTests(JitenWebApplicationFactory factory)
         archives.Should().ContainSingle("the second archive call must see the row the first added but never saved");
         archives[0].Reason.Should().Be(CardArchiveReason.MassAction);
         archives[0].State.Should().Be(FsrsState.Mastered);
+    }
+
+    [Fact]
+    public async Task ArchiveRedundantImportCards_LiveKanjiCardCoversIncomingKanaCandidate()
+    {
+        await SeedCard(900, 0, FsrsState.Review, 5);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+            var cache = scope.ServiceProvider.GetRequiredService<IWordFormSiblingCache>();
+            var kana = new FsrsCard(TestUsers.UserA, 900, 1, state: FsrsState.Review, due: Base.AddDays(10), lastReview: Base.AddDays(3));
+            var history = Enumerable.Range(0, 3)
+                                    .Select(i => new PackedReview(FsrsRating.Good, Base.AddDays(i), 2000))
+                                    .ToList();
+
+            var result = await WordFormHelper.ArchiveRedundantImportCards(
+                userDb, cache, TestUsers.UserA, [kana], [(900, 0), (900, 1)], _ => history);
+            await userDb.SaveChangesAsync();
+
+            result.Covering.Should().ContainKey(kana).WhoseValue.Should().Be(0);
+            result.Archived.Should().Be(1);
+        }
+
+        var archives = await Archives();
+        archives.Should().ContainSingle();
+        archives[0].ReadingIndex.Should().Be(1);
+        archives[0].ReviewCount.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task ArchiveRedundantImportCards_DoesNotOverwriteLiveHistoryCountWithSmallerIncomingHistory()
+    {
+        var liveKanji = await SeedCard(900, 0, FsrsState.Review, 5);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+            var cache = scope.ServiceProvider.GetRequiredService<IWordFormSiblingCache>();
+            var kana = new FsrsCard(TestUsers.UserA, 900, 1, state: FsrsState.Review, due: Base.AddDays(10), lastReview: Base.AddDays(3));
+            var kanaHistory = Enumerable.Range(0, 3)
+                                        .Select(i => new PackedReview(FsrsRating.Good, Base.AddDays(i), 2000))
+                                        .ToList();
+
+            var result = await WordFormHelper.ArchiveRedundantImportCards(
+                userDb, cache, TestUsers.UserA, [liveKanji, kana], [(900, 0), (900, 1)],
+                card => card.CardId == 0 ? kanaHistory : []);
+            await userDb.SaveChangesAsync();
+
+            result.Covering.Should().ContainKey(kana).WhoseValue.Should().Be(0);
+            result.Covering.Should().NotContainKey(liveKanji);
+            result.Archived.Should().Be(1);
+        }
+
+        var archives = await Archives();
+        archives.Should().ContainSingle();
+        archives[0].ReadingIndex.Should().Be(1);
+        archives[0].ReviewCount.Should().Be(3);
     }
 
     /// <summary>Word 900 with one card per spelling, each carrying <c>reviews</c> daily reviews from <see cref="Base"/>.</summary>
