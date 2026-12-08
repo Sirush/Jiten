@@ -37,6 +37,29 @@ public class CorsPreflightTests(JitenWebApplicationFactory factory)
         Header(response, "Access-Control-Max-Age").Should().Be("7200");
     }
 
+    [Theory]
+    [InlineData("chrome-extension://fkegmlkjkenojfiplaclhlmncfeooaeo")]
+    [InlineData("moz-extension://0f9a6b3e-2c4d-4e8f-9a1b-3c5d7e9f1a2b")]
+    [InlineData("moz-extension://3c9e1f0a5b7d4e2f8a6c0b1d9e4f7a2c")] // Orion on iOS uses a 32-hex ID
+    [InlineData("safari-web-extension://8D2E6F1A-4B3C-4D5E-9F7A-1B2C3D4E5F6A")]
+    public async Task Preflight_FromBrowserExtensionOrigin_IsAllowed(string origin)
+    {
+        var response = await _client.SendAsync(Preflight(origin));
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        Header(response, "Access-Control-Allow-Origin").Should().Be(origin);
+    }
+
+    [Theory]
+    [InlineData("https://chrome-extension.example")]
+    [InlineData("null")]
+    public async Task Preflight_FromLookalikeOrigin_GetsNoCorsHeaders(string origin)
+    {
+        var response = await _client.SendAsync(Preflight(origin));
+
+        Header(response, "Access-Control-Allow-Origin").Should().BeNull();
+    }
+
     [Fact]
     public async Task Preflight_FromDisallowedOrigin_GetsNoCorsHeaders()
     {
