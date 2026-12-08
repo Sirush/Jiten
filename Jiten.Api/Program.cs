@@ -226,9 +226,7 @@ bool IsTrustedIp(HttpContext ctx) => rateLimitTrustedIps.Count > 0 && rateLimitT
 bool IsFirstPartyBrowser(HttpContext ctx) =>
     !ctx.User.HasClaim("auth_scheme", "ApiKey") && ctx.Request.Headers.Origin.ToString() == "https://jiten.moe";
 
-// Jiten Reader calls the API from extension pages with an API key. Chromium and Firefox let those pages skip CORS,
-// but WebKit-based browsers such as Orion on iOS enforce it. Extension origins carry a random per-install (in WebKit,
-// per-launch) ID, so only the scheme is matched. Web pages cannot send these origins, and the policy has no credentials.
+/// <summary>Matches the scheme only; the ID in an extension origin is random per install, and per launch in WebKit browsers.</summary>
 static bool IsBrowserExtensionOrigin(string origin) =>
     origin.StartsWith("chrome-extension://", StringComparison.Ordinal) ||
     origin.StartsWith("moz-extension://", StringComparison.Ordinal) ||
@@ -970,6 +968,7 @@ builder.Services.AddRateLimiter(options =>
                 origin == "https://jiten.moe" ||
                 origin == "https://kizuna-texthooker-ui.fly.dev" ||
                 origin == "https://kizuna-texthooker-ui.app" ||
+                origin == "https://asbplayer-jiten.pages.dev" ||
                 IsBrowserExtensionOrigin(origin))
             {
                 context.HttpContext.Response.Headers.Append("Access-Control-Allow-Origin", origin);
