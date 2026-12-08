@@ -299,7 +299,7 @@ internal static class MisparseGates
 
         if (JapaneseTextHelper.IsAllKatakana(surface)) return false;
 
-        if (ctx.Next != null && IsGrammaticalFollower(ctx.Next.Text))
+        if (ctx.Next != null && (IsGrammaticalFollower(ctx.Next.Text) || ctx.Next.Text is "くん" or "ちゃん"))
             return false;
 
         return true;

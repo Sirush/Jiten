@@ -414,10 +414,8 @@ public class MorphologicalAnalyserTests
         // skips — the dedicated んっ handler reattaches ん so the same words still reform: 婆さん, おじいさん.
         yield return ["婆さんってね", new[] { "婆さん", "って", "ね" }];
         yield return ["おじいさんってね", new[] { "おじいさん", "って", "ね" }];
-        // Single-kana orphan guard: reattaching the stolen mora here would seal off the run and strand the
-        // lone kana ゆ (ゆ|にく|んっ|て), which the downstream stutter filter then deletes. The reattach is
-        // declined instead, so ゆ survives (ゆにく) rather than being dropped (にくん|って).
-        yield return ["ゆにくんって", new[] { "ゆにく", "んって" }];
+        // ゆに is a name before くん; neither kana may be dropped as a stutter.
+        yield return ["ゆにくんって", new[] { "ゆに", "くん", "って" }];
         // After a te-form, the いたって homograph is いた(past of いる) + quotative って, not the adverb
         // いたって ("extremely"); the adverb (no preceding て-form) is left whole.
         yield return ["待っていたっていうのに", new[] { "待っていた", "っていう", "のに" }];
@@ -1672,7 +1670,39 @@ public class MorphologicalAnalyserTests
             new[] { "いつものように", "落ち着いた", "たたずまい", "で", "ドア", "の", "前", "に", "立っていた" }];
         // mimetic ーっと adverbs — previously EmphLongVowelSokuonRegex deleted the ーっ
         yield return ["ぼーっとして、泣きそうな顔で", new[] { "ぼーっと", "して", "泣きそう", "な", "顔", "で" }];
-        yield return ["ずーっと一緒にいた", new[] { "ずっと", "一緒にいた" }];
+        yield return ["ずーっと一緒にいた", new[] { "ずっと", "一緒に", "いた" }];
+        yield return ["一緒にやりましょう", new[] { "一緒に", "やりましょう" }];
+        yield return ["いるっぽいよ", new[] { "いる", "っぽい", "よ" }];
+        yield return ["公園あるっぽいからそこまで歩こ", new[] { "公園", "ある", "っぽい", "から", "そこ", "まで", "歩こ" }];
+        yield return ["一日中叱られっぱなしだった", new[] { "一日中", "叱られ", "っぱなし", "だった" }];
+        yield return ["そうだよって言われた", new[] { "そう", "だ", "よ", "って", "言われた" }];
+        yield return ["来いっつったろ", new[] { "来い", "っつったろ" }];
+        yield return ["弟子が２人おってな", new[] { "弟子", "が", "２人", "おって", "な" }];
+        yield return ["ぐにゃってなった", new[] { "ぐにゃって", "なった" }];
+        yield return ["お前が行くって言ってる", new[] { "お前", "が", "行く", "って", "言ってる" }];
+        yield return ["歌って踊ろう", new[] { "歌って", "踊ろう" }];
+        yield return ["最後の最後まで立って闘い続ける", new[] { "最後の最後", "まで", "立って", "闘い", "続ける" }];
+        yield return ["５時間もかかって考えた", new[] { "時間", "も", "かかって", "考えた" }];
+        yield return ["ゆっくりしていってくれ", new[] { "ゆっくり", "していってくれ" }];
+        yield return ["さっきって？", new[] { "さっき", "って" }];
+        yield return ["やりようがない", new[] { "やりよう", "が", "ない" }];
+        // JMdict has no 二〇〇〇; the number is left out rather than read as 二〇〇.
+        yield return ["二〇〇〇年前人魔大戦", new[] { "年", "前人", "魔", "大戦" }];
+        yield return ["お疲れっす", new[] { "お疲れ", "っす" }];
+        yield return ["ないっすよ", new[] { "ない", "っす", "よ" }];
+        yield return ["それよりもっともっと", new[] { "それ", "より", "もっと", "もっと" }];
+        yield return ["やんなっちゃうわよね", new[] { "やん", "なっちゃう", "わ", "よね" }];
+        yield return ["カッコつけるなって", new[] { "カッコつける", "な", "って" }];
+        yield return ["そんなことしたって無駄だ", new[] { "そんな", "こと", "したって", "無駄", "だ" }];
+        yield return ["どういった内容ですか", new[] { "どう", "いった", "内容", "ですか" }];
+        yield return ["剣を振るう", new[] { "剣", "を", "振るう" }];
+        yield return ["なんでも持っている", new[] { "なんでも", "持っている" }];
+        yield return ["なんとかしてくれ", new[] { "なんとか", "してくれ" }];
+        yield return ["怪我はないようで", new[] { "怪我", "は", "ない", "よう", "で" }];
+        yield return ["そういって笑った", new[] { "そう", "いって", "笑った" }];
+        yield return ["三〇年前", new[] { "三〇", "年", "前" }];
+        yield return ["五千円を払った", new[] { "五", "千", "円", "を", "払った" }];
+        yield return ["十四日の朝", new[] { "十四", "日", "の", "朝" }];
         // doubled interjection with comma is repetition, not a stutter run
         yield return ["ええ、ええ、分かりました", new[] { "ええ", "ええ", "分かりました" }];
         // particle + comma + same-kana word start is not a stutter (今は、はっきり)
@@ -2367,7 +2397,7 @@ public class MorphologicalAnalyserTests
         // following よかった must survive the OOV-blob re-cut
         yield return ["今まで田舎のシケた術屋を相手にしてりゃあよかったから、何とか隠し通せていただけで……",
             new[] { "今まで", "田舎", "の", "シケた", "術", "屋", "を", "相手にしてりゃあ", "よかった", "から", "何とか", "隠し通せていただけ", "で" }];
-        yield return ["見てりゃもろバレっていうか", new[] { "見てりゃ", "もろバレ", "っていう", "か" }];
+        yield return ["見てりゃもろバレっていうか", new[] { "見てりゃ", "もろバレ", "っていうか" }];
         // や+ばい after a bare noun is the i-adjective やばい, not copula や + emphatic ばい
         // A sentence-final particle after a resolved word must reach the output
         yield return ["やべえよ母ちゃん", new[] { "やべえ", "よ", "母ちゃん" }];
@@ -2383,7 +2413,7 @@ public class MorphologicalAnalyserTests
         // Clause-initial てこ+と is ということ, not the lever 梃子
         yield return ["要は、皆が同じ予想している、てことか", new[] { "要は", "皆", "が", "同じ", "予想している", "て", "こと", "か" }];
         // な(だ)+きゃっ+て is the ければ-contraction なきゃ + quotative って
-        yield return ["なんかしなきゃって気にもなる", new[] { "なんか", "し", "なきゃ", "って", "気", "に", "も", "なる" }];
+        yield return ["なんかしなきゃって気にもなる", new[] { "なんか", "しなきゃ", "って", "気", "に", "も", "なる" }];
         // いたって before a 言う-form after a case particle is いた + って
         yield return ["確か、今の部署にいたって言ってましたよね",
             new[] { "確か", "今", "の", "部署", "に", "いた", "って", "言ってました", "よね" }];
@@ -2394,7 +2424,7 @@ public class MorphologicalAnalyserTests
         // contraction and leave the kanji bare (探|しっス, 探|すっ|たっ|て), so every boundary in the
         // っ-run sits one character early.
         yield return ["「ああ、本探しっスよ」", new[] { "ああ", "本", "探し", "っス", "よ" }];
-        yield return ["探すったって", new[] { "探す", "った", "って" }];
+        yield return ["探すったって", new[] { "探す", "ったって" }];
         yield return ["よかった探しっていう", new[] { "よかった", "探し", "っていう" }];
         yield return ["「アホを探せっつってな」", new[] { "アホ", "を", "探せ", "っつって", "な" }];
         yield return ["犯人捜しっス", new[] { "犯人", "捜し", "っス" }];
@@ -2446,7 +2476,7 @@ public class MorphologicalAnalyserTests
         // A kana-less line of non-Shift_JIS hanzi is a Chinese subtitle track, not Japanese
         yield return ["我爱你，这是我们的约定\n私はあなたを愛している。", new[] { "私", "は", "あなた", "を", "愛している" }];
         // Sudachi's adverb もさ is も + さ (kana 猛者 must not claim it)
-        yield return ["でもさあの人って", new[] { "でも", "さ", "あの", "人", "って" }];
+        yield return ["でもさあの人って", new[] { "でも", "さ", "あの人", "って" }];
         yield return ["ソーマくんもさ……ハルモニーに来てから", new[] { "ソーマ", "くん", "も", "さ", "ハルモニー", "に", "来て", "から" }];
         yield return ["でもサ……どうする気？", new[] { "でも", "サ", "どう", "する", "気" }];
         // VN ruby/emphasis markup (base#［N reading］) is stripped, never parsed as text
@@ -2557,7 +2587,7 @@ public class MorphologicalAnalyserTests
         yield return ["読んでおくれ。", new[] { "読んで", "おくれ" }];
         yield return ["寝坊しておくれた。", new[] { "寝坊", "して", "おくれた" }];
         yield return ["部屋に入って行く。", new[] { "部屋", "に", "入って", "行く" }];
-        yield return ["自分で弁当作ってくるって感じか？", new[] { "自分", "で", "弁当", "作って", "くる", "って", "感じ", "か" }];
+        yield return ["自分で弁当作ってくるって感じか？", new[] { "自分", "で", "弁当", "作ってくる", "って", "感じ", "か" }];
         yield return ["あわあわ、めぐみんったら一体、何やらかしたの？", new[] { "あわあわ", "ったら", "一体", "何", "やらかした", "の" }];
     }
 

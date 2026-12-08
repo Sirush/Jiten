@@ -7,7 +7,7 @@ namespace Jiten.Tests;
 public class TokenCleanTests
 {
     private static readonly Regex ReferenceTokenCleanRegex = new(
-        @"[^a-zA-Z0-9぀-ゟ゠-ヿ一-龯Ａ-Ｚａ-ｚ０-９々．]");
+        @"[^a-zA-Z0-9぀-ゟ゠-ヿ一-龯Ａ-Ｚａ-ｚ０-９々-〇．]");
 
     [Fact]
     public void IsTokenCharMatchesReferenceRegexForEveryCodeUnit()

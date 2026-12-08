@@ -46,6 +46,7 @@ namespace Jiten.Parser
         private static HashSet<int> _kanjiBackedWordIds = null!;
         internal static Dictionary<int, Data.JmDictWordMeta> WordMeta = null!;
         private static Dictionary<string, Data.PartialKanaForm?> _partialKanaSpellings = new();
+        private static Dictionary<string, Data.PartialKanaForm?> _partialKanaPredicates = new();
 
         private static int _maxLookupKeyLength;
         private static Dictionary<string, List<int>>.AlternateLookup<ReadOnlySpan<char>> _lookupsAlt;
@@ -70,6 +71,11 @@ namespace Jiten.Parser
 
         // Narrower than IsNumeralChar: runs containing 万/億/兆 must still shatter so those survive as standalone words.
         private const string NumeralKanji = "一二三四五六七八九十百千〇零";
+
+        private static readonly Dictionary<char, int> NumberUnitWordIds = new()
+        {
+            ['百'] = 1488000, ['千'] = 1388740, ['万'] = 1584460, ['億'] = 1182620, ['兆'] = 1427430
+        };
 
         private static readonly HashSet<(int WordId, byte ReadingIndex)> ExcludedMisparses =
         [
@@ -125,6 +131,7 @@ namespace Jiten.Parser
             _expressionWordIds = runtime.ExpressionWordIds;
             _kanjiBackedWordIds = runtime.KanjiBackedWordIds;
             _partialKanaSpellings = runtime.PartialKanaSpellings;
+            _partialKanaPredicates = runtime.PartialKanaPredicates;
             WordMeta = runtime.WordMeta;
             if (_compoundHashSet == null)
                 BuildCompoundHashSet();
@@ -2029,9 +2036,12 @@ namespace Jiten.Parser
             return false;
         }
 
-        // One mutation per attempt, in priority order; null when none applies.
+        /// <summary>One mutation per attempt, in priority order; never on numbers, where a repeated digit is a value.</summary>
         private static string? NextSurfaceMutation(WordInfo wordInfo, string baseWord)
         {
+            if (wordInfo.Text.Any(c => c == '〇' || char.IsDigit(c)))
+                return null;
+
             // A trailing small vowel is stretching in hiragana (なんちゃってぇ) but identity in katakana (ソフィ, not ソフ).
             if (wordInfo.Text.Length > 2 &&
                 (wordInfo.Text[^1] is 'っ' or 'ー' or 'ぁ' or 'ぃ' or 'ぅ' or 'ぇ' or 'ぉ' ||
@@ -2610,6 +2620,11 @@ namespace Jiten.Parser
                     }
 
                     candidates.Add((form, lookup));
+                }
+                else if (_partialKanaPredicates.GetValueOrDefault(form.Text) is { } partial)
+                {
+                    candidates.Add((new DeconjugationForm(partial.Spelling, form.OriginalText, form.Tags, form.SeenChain, form.Process),
+                                    [partial.WordId]));
                 }
             }
 
@@ -3763,6 +3778,12 @@ namespace Jiten.Parser
                         continue;
                     }
 
+                    if (TrySplitDigitsFromUnits(word, position, result, diagnostics))
+                    {
+                        anySplit = true;
+                        continue;
+                    }
+
                     // 母性的な → 母性 + 的な when only the base has a lookup.
                     if (word.Text.Length >= 3 &&
                         (word.Text.EndsWith('的') || word.Text.EndsWith("的な", StringComparison.Ordinal)) &&
@@ -3773,6 +3794,9 @@ namespace Jiten.Parser
                         var suffixText = word.Text[^suffixLen..];
                         if (HasLookup(baseText))
                         {
+                            var splitNa = suffixLen == 2 && !HasLookup(baseText + "的");
+                            if (splitNa)
+                                (suffixText, suffixLen) = ("的", 1);
                             var baseWord = new WordInfo(word) { Text = baseText, DictionaryForm = baseText, NormalizedForm = baseText };
                             var suffixWord = new WordInfo(word)
                             {
@@ -3784,6 +3808,16 @@ namespace Jiten.Parser
                                 "的-suffix split: full form has no lookup, base does");
                             result.Add((baseWord, position, baseText.Length));
                             result.Add((suffixWord, position + baseText.Length, suffixLen));
+                            if (splitNa)
+                            {
+                                var na = new WordInfo(word)
+                                {
+                                    Text = "な", DictionaryForm = "だ", NormalizedForm = "だ",
+                                    PartOfSpeech = PartOfSpeech.Auxiliary, Reading = "ナ"
+                                };
+                                result.Add((na, position + baseText.Length + 1, 1));
+                            }
+
                             anySplit = true;
                             continue;
                         }
@@ -3822,6 +3856,53 @@ namespace Jiten.Parser
                 if (anySplit)
                     sentence.Words = result;
             }
+        }
+
+        /// <summary>A number with no entry (２万, 五千) splits at its unit, pinned so ２万|人 never reads 万人 and 五千 never 五線.</summary>
+        private static bool TrySplitDigitsFromUnits(WordInfo word, int position,
+                                                    List<(WordInfo word, int position, int length)> result,
+                                                    ParserDiagnostics? diagnostics)
+        {
+            var text = word.Text;
+            bool unlistedDigitUnit = text.Length == 2 && "一二三四五六七八九".Contains(text[0]) && NumberUnitWordIds.ContainsKey(text[1]);
+            if (text.Length < 2 || !(char.IsDigit(text[0]) || text.Contains('〇') || unlistedDigitUnit)
+                || (unlistedDigitUnit ? HasNonNameLookup(text) : HasLookup(text)))
+                return false;
+
+            bool hasUnit = false;
+            foreach (var c in text)
+            {
+                if (NumberUnitWordIds.ContainsKey(c))
+                    hasUnit = true;
+                else if (!char.IsDigit(c) && c != '．' && !NumeralKanji.Contains(c))
+                    return false;
+            }
+
+            if (!hasUnit)
+                return false;
+
+            for (int start = 0; start < text.Length;)
+            {
+                int end = start + 1;
+                bool isUnit = NumberUnitWordIds.TryGetValue(text[start], out var unitId);
+                while (!isUnit && end < text.Length && !NumberUnitWordIds.ContainsKey(text[end]))
+                    end++;
+
+                var piece = text[start..end];
+                result.Add((new WordInfo(word)
+                {
+                    Text = piece, DictionaryForm = piece, NormalizedForm = piece, Reading = "",
+                    PreMatchedWordId = isUnit ? unitId : null,
+                    PreMatchedReadingIndex = isUnit ? (byte)0 : null,
+                    PinnedByRewriteRule = isUnit,
+                    HardPinned = isUnit
+                }, position + start, piece.Length));
+                start = end;
+            }
+
+            diagnostics?.LogParserEvent("SplitUnknownNounTokens", "split", [text], text.Select(c => c.ToString()).ToArray(),
+                                        "number with no entry split from its unit");
+            return true;
         }
 
         // Curated: free-noun kanji also carry n-pref entries yet read as the noun (前準備 → まえ, not ぜん).
@@ -4339,7 +4420,9 @@ namespace Jiten.Parser
                         if ((word.PartOfSpeech is PartOfSpeech.IAdjective or PartOfSpeech.Verb || kanjiAdverbLead || misparsedKanjiLead) &&
                             i + 1 < sentence.Words.Count &&
                             PosMapper.IsNounForCompounding(sentence.Words[i + 1].word.PartOfSpeech) &&
-                            !word.HardPinned && !sentence.Words[i + 1].word.HardPinned)
+                            !word.HardPinned && !sentence.Words[i + 1].word.HardPinned &&
+                            !(sentence.Words[i + 1].word.Text == "よう" && word.Text == word.DictionaryForm
+                              && word.Text.All(JapaneseTextHelper.IsKana)))
                         {
                             var combinedText = word.Text + sentence.Words[i + 1].word.Text;
                             // uk compounds key on hiragana (出べそ, not 出ベソ); DictionaryForm keeps the surface for form scoring.
@@ -4917,7 +5000,9 @@ namespace Jiten.Parser
                     if (bestMatch == 1 && i + 1 < sentence.Words.Count)
                     {
                         var nextW = sentence.Words[i + 1].word;
-                        if (nextW is { Text: "と", PartOfSpeech: PartOfSpeech.Particle })
+                        if (nextW is { Text: "と", PartOfSpeech: PartOfSpeech.Particle }
+                            && !(i > 0 && sentence.Words[i - 1].word.Text.Length >= 2
+                                 && IsNameHonorificPair(sentence.Words[i - 1].word, sentence.Words[i].word)))
                         {
                             bool advMayMatch = true;
                             if (tokenSafe[i])
@@ -5049,7 +5134,7 @@ namespace Jiten.Parser
             c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9')
                 or (>= '\u3040' and <= '\u30FF') or (>= '\u4E00' and <= '\u9FAF')
                 or (>= '\uFF21' and <= '\uFF3A') or (>= '\uFF41' and <= '\uFF5A') or (>= '\uFF10' and <= '\uFF19')
-                or '\u3005' or '．';
+                or (>= '\u3005' and <= '\u3007') or '．';
 
         private static int CountTokenChars(ReadOnlySpan<char> text)
         {

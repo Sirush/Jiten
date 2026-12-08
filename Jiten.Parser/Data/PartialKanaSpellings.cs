@@ -4,7 +4,7 @@ using System.Text;
 namespace Jiten.Parser.Data;
 
 /// <summary>SafeAcrossTokens: keeps the final kanji and every kana part spans two or more morae (むか|い風); short kana tails read as grammar (出し手 → 出して).</summary>
-internal readonly record struct PartialKanaForm(int WordId, byte ReadingIndex, bool SafeAcrossTokens);
+internal readonly record struct PartialKanaForm(int WordId, byte ReadingIndex, bool SafeAcrossTokens, string Spelling);
 
 /// <summary>Spellings with some kanji written in their furigana (むかい風 for 向かい風), keyed to the one word they can mean.</summary>
 internal static class PartialKanaSpellings
@@ -26,6 +26,7 @@ internal static class PartialKanaSpellings
             if (rubyCount is < 2 or > MaxRubySegments) continue;
 
             int allKana = (1 << rubyCount) - 1;
+            var spelling = string.Concat(segments.Select(s => s.Text));
             for (int mask = 1; mask < allKana; mask++)
             {
                 var sb = new StringBuilder();
@@ -55,7 +56,7 @@ internal static class PartialKanaSpellings
                 }
 
                 var key = sb.ToString();
-                var form = new PartialKanaForm(wordId, (byte)readingIndex, safe);
+                var form = new PartialKanaForm(wordId, (byte)readingIndex, safe, spelling);
                 if (!result.TryGetValue(key, out var existing))
                 {
                     result[key] = form;

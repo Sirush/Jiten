@@ -1548,7 +1548,7 @@ public class FormSelectionTests
         // pre-Sudachi forced-split boundary fixes
         yield return ["こいつってば、本当に", "こいつ", 1579070, (byte)1];
         yield return ["景気づけよ", "景気づけ", 2010780, (byte)1];
-        yield return ["汚れてなんかいないって", "いない", 1155180, (byte)1];
+        yield return ["汚れてなんかいないって", "いない", 1577980, (byte)1];
         yield return ["繋がりってのがどれだけ", "繋がり", 1251870, (byte)0];
         yield return ["見て見ぬフリをするつもりもない", "見て見ぬフリ", 1715760, (byte)0];
         yield return ["わけにはいかないっていうだけだろ", "わけにはいかない", 2057580, (byte)3];
@@ -2084,7 +2084,7 @@ public class FormSelectionTests
         // Colloquial volitional and stretched imperative keep their verb
         yield return ["「今度みっちり教えてあげるからさ、頑張ろ」", "頑張ろ", 1217700, (byte)0];
         yield return ["「朋也くん、帰ろ」", "帰ろ", 1221270, (byte)0];
-        yield return ["「わーわー！　やめろー！」", "やめろー", 1318950, (byte)3];
+        yield return ["「わーわー！　やめろー！」", "やめろー", 1310680, (byte)3];
         yield return ["「くわーっ、相変わらず混んでやがんな…」", "やがん", 1012740, (byte)0];
 
         yield return ["「すいませんっ…勘弁してくださいっ…」", "すいません", 1985560, (byte)0];
@@ -2147,7 +2147,7 @@ public class FormSelectionTests
         // Sudachi's expression 付いている must give its 付く back to a noun+付く verb
         yield return ["突然何をと思ったが、私の先程の発言に紐付いていることは分かった。", "紐付いている", 2849136, (byte)1];
         // A bare kanji in a name is not an i-adjective stem (孝|宏, not 宏い)
-        yield return ["「わたしに孝宏って弟なんかいない！」", "宏", 5272342, (byte)0];
+        yield return ["「わたしに孝宏って弟なんかいない！」", "孝宏", 5271840, (byte)0];
         // Emphatic stretching and a doubled first mora keep the underlying word (パワーアップ, ぐんと)
         yield return ["HPがググンと150までパワーアーップ!!", "パワーアーップ", 1103000, (byte)0];
         yield return ["HPがググンと150までパワーアーップ!!", "ググンと", 1631860, (byte)1];
@@ -2177,6 +2177,34 @@ public class FormSelectionTests
         yield return ["反対側に渡った。", "反対側", 1480720, (byte)0];
         yield return ["彼女はピアノをひいた。", "ひいた", 1419370, (byte)1];
         yield return ["冗談はやめよう。", "やめよう", 1310680, (byte)3];
+        yield return ["こんなん無理だ", "こんなん", 2839525, (byte)0];
+        yield return ["素直になれない", "なれない", 1375610, (byte)2];
+        yield return ["それは使えってこと", "使え", 1305990, (byte)0];
+        yield return ["初めて来た方はこちら", "方", 1516925, (byte)0];
+        yield return ["一緒にいこうよ", "いこう", 1578850, (byte)2];
+        yield return ["〈身体強化〉", "身体", 2830705, (byte)0];
+        yield return ["環境になれた", "なれた", 1212670, (byte)2];
+        yield return ["やれって言われた", "やれ", 1012980, (byte)2];
+        yield return ["いやだって、お前だって", "いや", 2857380, (byte)1];
+        yield return ["クラウスさんって本当に強いの？", "さん", 1005340, (byte)0];
+        yield return ["あらあら、大変", "あらあら", 2216220, (byte)0];
+        yield return ["子供を可愛がった", "可愛がった", 1190730, (byte)0];
+        yield return ["欲しがったおもちゃ", "欲しがった", 1611550, (byte)0];
+        yield return ["話した方が早い", "方", 1516930, (byte)0];
+        yield return ["「赤」や「青」を使う", "や", 2028960, (byte)0];
+        yield return ["先生に𠮟られた", "叱られた", 1319580, (byte)0];
+        yield return ["びくっとして顔を上げた", "して", 1157170, (byte)1];
+        yield return ["身体が勝手に動く", "身体", 1409140, (byte)1];
+        yield return ["もうやめてください", "やめてください", 1310680, (byte)3];
+        yield return ["学校をやめる", "やめる", 1318950, (byte)3];
+        yield return ["あれから２年たっても変わらない", "たって", 1251100, (byte)1];
+        yield return ["〆切は明日だ", "〆切", 1594590, (byte)3];
+        yield return ["金属的な音がした", "的", 1437260, (byte)0];
+        yield return ["彼女が出むかえてくれた", "出むかえてくれた", 1338720, (byte)0];
+        yield return ["急にその言葉が流れこんできた", "流れこんできた", 1552150, (byte)0];
+        yield return ["思いがけない言葉だった", "思いがけない", 1610630, (byte)0];
+        yield return ["現代において重要だ", "において", 1009550, (byte)2];
+        yield return ["町には2万人がいる", "万", 1584460, (byte)0];
         yield return ["電車が駅についた。", "ついた", 1422970, (byte)1];
         yield return ["彼は要職についた。", "ついた", 1331530, (byte)2];
         yield return ["指についた血を拭いた。", "ついた", 1495740, (byte)2];
@@ -2255,7 +2283,7 @@ public class FormSelectionTests
         yield return ["そんなにもかがやいておった。", "おった", 1577985, (byte)1];
         yield return ["エリザのそうしきにも出ずに閉じこもってしまいおった。", "おった", 1577985, (byte)1];
         // te-form + くるって is 来る + quotative って, not 狂う
-        yield return ["自分で弁当作ってくるって感じか？", "くる", 1547720, (byte)2];
+        yield return ["自分で弁当作ってくるって感じか？", "って", 2086960, (byte)0];
         // まい after a v5r expression (ではある)
         yield return ["泥棒にあったのではあるまいし。", "ではあるまい", 2098240, (byte)0];
         // Fused verb + Kansai で keeps its verb

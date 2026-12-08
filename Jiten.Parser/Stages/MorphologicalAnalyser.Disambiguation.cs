@@ -62,7 +62,9 @@ public partial class MorphologicalAnalyser
             }
             else if (word is { Text: "方", PreMatchedWordId: null } && i > 0
                      && wordInfos[i - 1].PartOfSpeech == PartOfSpeech.Verb
-                     && TryGetRenyoukeiVerb(wordInfos[i - 1].Text) != null)
+                     && (TryGetRenyoukeiVerb(wordInfos[i - 1].Text) != null
+                         || (wordInfos[i - 1].Text.EndsWith('た') && i + 1 < wordInfos.Count
+                             && wordInfos[i + 1].Text is "は" or "です" or "へ" or "の")))
             {
                 word.PreMatchedWordId = 1516925;
                 word.PreMatchedReadingIndex = 0;
@@ -78,6 +80,8 @@ public partial class MorphologicalAnalyser
                 word.DictionaryForm = word.Text + "る";
                 word.NormalizedForm = word.Text + "る";
             }
+
+            ApplyWordChoicePins(wordInfos, i);
 
             // Kana うら in a noun slot (舞台のうらで) is 裏; the archaic pronoun only heads a clause (うらは).
             if (word is { Text: "うら", PartOfSpeech: PartOfSpeech.Pronoun, PreMatchedWordId: null }
@@ -127,7 +131,12 @@ public partial class MorphologicalAnalyser
             // Sudachi's tag settles bare や: 形状詞 is kana 嫌 (やだ), 助動詞 the Kansai copula (んやけど), never 矢.
             if (word.Text == "や" && word.PreMatchedWordId == null)
             {
-                if (word.PartOfSpeech == PartOfSpeech.NaAdjective)
+                if (word.PartOfSpeech == PartOfSpeech.NaAdjective && i > 0 && wordInfos[i - 1].Text is "」" or "』" or "）")
+                {
+                    word.PartOfSpeech = PartOfSpeech.Particle;
+                    word.PreMatchedWordId = 2028960;
+                }
+                else if (word.PartOfSpeech == PartOfSpeech.NaAdjective)
                 {
                     word.PreMatchedWordId = 1587610;
                     word.PreMatchedReadingIndex = 3;
@@ -505,9 +514,10 @@ public partial class MorphologicalAnalyser
         return wordInfos;
     }
 
+    /// <summary>Rejects stems ending in た/だ: those are past forms, never a bare 連用形 (話した方 is ほう, not かた).</summary>
     private string? TryGetRenyoukeiVerb(string stem)
     {
-        if (stem.Length == 0) return null;
+        if (stem.Length == 0 || stem[^1] is 'た' or 'だ') return null;
         foreach (var f in PipelineCachedDeconjugate(NormalizeToHiragana(stem)))
             if (f.Tags.Contains("stem-ren") && f.Tags.Any(t => t.StartsWith('v'))
                 && HasVerbOrAdjectiveLookup?.Invoke(f.Text) == true)

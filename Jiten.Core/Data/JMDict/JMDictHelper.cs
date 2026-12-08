@@ -391,6 +391,7 @@ public static class JmDictHelper
     }
 
 
+    /// <summary>Ids come back sorted: the first one wins score ties, and the table scan order varies between runs.</summary>
     public static async Task<Dictionary<string, List<int>>> LoadLookupTable(JitenDbContext context)
     {
         // A GROUP BY here makes Postgres walk the LookupKey index (~4s of random heap reads); a flat
@@ -412,6 +413,10 @@ public static class JmDictHelper
                     result[key] = ids = new List<int>(1);
                 ids.Add(wordId);
             }
+
+            foreach (var ids in result.Values)
+                if (ids.Count > 1)
+                    ids.Sort();
             return result;
         }
         finally
@@ -466,20 +471,29 @@ public static class JmDictHelper
     }
 
     /// <summary>Furigana of common nouns' kanji forms with two or more ruby segments (腹[はら]巻[ま]き); common = JMDict priority or corpus rank ≤ 60000.</summary>
-    public static async Task<List<(int WordId, short ReadingIndex, string RubyText)>> LoadNounRubyForms(JitenDbContext context)
+    public static Task<List<(int WordId, short ReadingIndex, string RubyText)>> LoadNounRubyForms(JitenDbContext context) =>
+        LoadCommonRubyForms(context, """'n' = ANY(w."PartsOfSpeech")""");
+
+    /// <summary>Same as <see cref="LoadNounRubyForms"/> for verbs and i-adjectives (流[なが]れ込[こ]む).</summary>
+    public static Task<List<(int WordId, short ReadingIndex, string RubyText)>> LoadPredicateRubyForms(JitenDbContext context) =>
+        LoadCommonRubyForms(context, """EXISTS (SELECT 1 FROM unnest(w."PartsOfSpeech") p WHERE p ~ '^(v1|v5|vk|adj-i)')""");
+
+    /// <summary>Ordered, because the first form wins when two spellings of a word give the same partial-kana key.</summary>
+    private static async Task<List<(int WordId, short ReadingIndex, string RubyText)>> LoadCommonRubyForms(JitenDbContext context, string posCondition)
     {
         var conn = (NpgsqlConnection)context.Database.GetDbConnection();
         var shouldClose = conn.State == ConnectionState.Closed;
         if (shouldClose) await conn.OpenAsync();
         try
         {
-            await using var cmd = new NpgsqlCommand("""
+            await using var cmd = new NpgsqlCommand($$"""
                 SELECT f."WordId", f."ReadingIndex", f."RubyText"
                 FROM jmdict."WordForms" f
                 JOIN jmdict."Words" w ON w."WordId" = f."WordId"
                 LEFT JOIN jmdict."WordFrequencies" q ON q."WordId" = f."WordId"
-                WHERE f."FormType" = 0 AND f."RubyText" LIKE '%]%[%' AND 'n' = ANY(w."PartsOfSpeech")
+                WHERE f."FormType" = 0 AND f."RubyText" LIKE '%]%[%' AND {{posCondition}}
                   AND (cardinality(w."Priorities") > 0 OR (q."FrequencyRank" > 0 AND q."FrequencyRank" <= 60000))
+                ORDER BY f."WordId", f."ReadingIndex"
                 """, conn);
             await using var reader = await cmd.ExecuteReaderAsync();
 

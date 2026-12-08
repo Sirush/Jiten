@@ -10,7 +10,9 @@ public static class SubtitleTextCleaner
     private static readonly Regex TagRegex = new(@"\{[^}]*\}|<[^>]*>", RegexOptions.Compiled);
     private static readonly Regex BracketSegmentRegex = new(BracketSegmentPattern, RegexOptions.Compiled);
     private static readonly Regex OnlyBracketsRegex = new(@"^\s*(?:" + BracketSegmentPattern + @"\s*)+$", RegexOptions.Compiled);
-    private static readonly Regex PrefixBracketRegex = new(@"^\s*" + BracketSegmentPattern + @"\s*", RegexOptions.Compiled);
+    /// <summary>Continuation marks may precede the speaker label (≪（霧島）) and are kept for the sentence-boundary model.</summary>
+    private static readonly Regex PrefixBracketRegex =
+        new(@"^\s*(?<marks>[≪≫⚞⚟➡→♪♫♬＜＞《》〈〉\-－]*)\s*" + BracketSegmentPattern + @"\s*", RegexOptions.Compiled);
     private static readonly Regex MusicOnlyRegex = new(@"^[\s♪～〜ー—…・･]+$", RegexOptions.Compiled);
     private static readonly Regex KanaOnlyRegex = new(@"^[\u3040-\u309F\u30A0-\u30FFー・･\s]+$", RegexOptions.Compiled);
 
@@ -80,7 +82,7 @@ public static class SubtitleTextCleaner
                 if (!match.Success)
                     break;
 
-                line = line[match.Length..].TrimStart(' ', '　', '/', '／', '・', '-', '–', '—', ':', '：');
+                line = match.Groups["marks"].Value + line[match.Length..].TrimStart(' ', '　', '/', '／', '・', '-', '–', '—', ':', '：');
             }
 
             // Drop bracketed segments that look like SFX or non-spoken cues, or kana-only furigana.

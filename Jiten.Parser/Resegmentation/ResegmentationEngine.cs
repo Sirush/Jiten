@@ -204,6 +204,17 @@ internal static class ResegmentationEngine
     private static SpanPath? TrySplitCompoundNumeral(string text, Dictionary<string, List<int>> lookups,
         Dictionary<int, JmDictWordMeta> wordMeta)
     {
+        int number = text.Length;
+        while (number > 0 && !"一二三四五六七八九十百千万億兆〇".Contains(text[number - 1]) && !char.IsDigit(text[number - 1]))
+            number--;
+        if (number >= 2 && number < text.Length && text.AsSpan(0, number).IndexOfAny("十百千万億兆") >= 0
+            && NonNameLookupIds(text[..number], lookups, wordMeta) is { } numberIds
+            && NonNameLookupIds(text[number..], lookups, wordMeta) is { } counterIds)
+            return new SpanPath([
+                new SpanTokenCandidate(0, number, numberIds),
+                new SpanTokenCandidate(number, text.Length - number, counterIds)
+            ]);
+
         for (int i = text.Length - 1; i >= 1; i--)
         {
             if (text[i - 1] is not ('十' or '百' or '千' or '万' or '億' or '兆'))
