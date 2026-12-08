@@ -12,6 +12,7 @@ export function useKanjiPracticeSetup() {
     computed<KanjiPracticeSetup[K]>({
       get: () => setup.value[key],
       set: (value) => {
+        if (Object.is(setup.value[key], value)) return;
         kanjiPracticeSetup.value = { ...setup.value, [key]: value };
       },
     });

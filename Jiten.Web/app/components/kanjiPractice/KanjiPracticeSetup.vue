@@ -31,9 +31,9 @@
   const learnFirst = field('learnFirst');
 
   const sourceOptions = computed(() => practiceSourceOptions.filter((o) => !o.signedInOnly || auth.isAuthenticated));
-  const groupOptions = computed(() => practiceGroupOptions(setup.value.source));
+  const groupOptions = computed(() => practiceGroupOptions(source.value));
   const groupToOptions = computed(() => groupOptions.value.slice(Math.max(0, groupOptions.value.findIndex((o) => o.value === group.value))));
-  const wordSource = computed(() => isWordSource(setup.value.source));
+  const wordSource = computed(() => isWordSource(source.value));
   const orderOptions = computed<{ label: string; value: PracticeOrder }[]>(() => [
     { label: 'Random', value: 'random' },
     { label: wordSource.value ? 'Most Frequent' : 'List Order', value: 'source' },
@@ -64,7 +64,7 @@
   };
 
   watch(
-    [() => setup.value.source, sourceOptions],
+    [source, sourceOptions, group],
     () => {
       if (!sourceOptions.value.some((o) => o.value === source.value)) source.value = 'jlpt';
       if (groupOptions.value.length > 0 && !groupOptions.value.some((o) => o.value === group.value)) {
@@ -91,6 +91,7 @@
     localSourceCharacters({ source: source.value, group: group.value, groupTo: groupTo.value, customText: customText.value })
   );
   const localCount = computed(() => localCharacters.value?.length ?? null);
+  const previewText = computed(() => localCharacters.value?.join('') ?? '');
   const customEmpty = computed(() => setup.value.source === 'custom' && localCount.value === 0);
 
   const deckMissing = computed(() => setup.value.source === 'deck' && setup.value.deckId === null);
@@ -210,9 +211,9 @@
             aria-label="Kanji in this list"
             tabindex="0"
             lang="ja"
-            class="preview flex w-full flex-wrap content-start gap-x-1.5 gap-y-1 overflow-y-auto rounded-lg border border-surface-200 p-3 text-xl leading-tight text-surface-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:border-surface-700 dark:text-surface-0"
+            class="preview w-full overflow-y-auto rounded-lg border border-surface-200 p-3 text-xl text-surface-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:border-surface-700 dark:text-surface-0"
           >
-            <span v-for="character in localCharacters" :key="character">{{ character }}</span>
+            {{ previewText }}
           </div>
         </div>
       </div>
@@ -252,6 +253,9 @@
 <style scoped>
   .preview {
     max-height: 11rem;
+    line-height: 1.8125rem;
+    letter-spacing: 0.375rem;
+    line-break: anywhere;
   }
 
   .count {

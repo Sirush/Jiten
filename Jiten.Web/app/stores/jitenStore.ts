@@ -61,6 +61,9 @@ const YEAR = 60 * 60 * 24 * 365;
 
 export const DEFAULT_DICTIONARY_FONT_SIZE = 16;
 
+/** A setting changed many times a second, as by a held stepper, reaches storage once per delay. */
+const STORAGE_WRITE_DELAY_MS = 250;
+
 export function createCookieState<T>(key: string, defaultValue: T): Ref<T> {
   const name = `jiten-${key}`;
   const cookie = useCookie<T>(name, {
@@ -114,13 +117,28 @@ function createLocalStorageState<T>(key: string, defaultValue: T): Ref<T> {
       loaded = true;
     });
 
-    watch(state, (newValue) => {
-      if (!loaded) return;
+    let pendingWrite: number | undefined;
+    const write = () => {
+      pendingWrite = undefined;
       try {
-        localStorage.setItem(storageKey, JSON.stringify(newValue));
+        localStorage.setItem(storageKey, JSON.stringify(state.value));
       } catch {
         // Private-mode quota failures must not break the setting itself.
       }
+    };
+    /** Runs before a resync too: a refocus would otherwise adopt the stale stored value over the newer one. */
+    const flushWrite = () => {
+      if (pendingWrite === undefined) return;
+      window.clearTimeout(pendingWrite);
+      write();
+    };
+
+    watch(state, () => {
+      if (loaded && pendingWrite === undefined) pendingWrite = window.setTimeout(write, STORAGE_WRITE_DELAY_MS);
+    });
+    window.addEventListener('pagehide', flushWrite);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushWrite();
     });
 
     const adopt = (stored: string | null) => {
@@ -136,6 +154,7 @@ function createLocalStorageState<T>(key: string, defaultValue: T): Ref<T> {
       if (event.key === storageKey) adopt(event.newValue);
     });
     registerSettingResync(() => {
+      flushWrite();
       try {
         adopt(localStorage.getItem(storageKey));
       } catch {
