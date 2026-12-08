@@ -551,6 +551,12 @@ public partial class UserController(
                        .ToList()
             : [];
 
+    private static int ReviewCountAfterAnkiMerge(FsrsCard card, IReadOnlyList<PackedReview> incoming)
+    {
+        var knownReviewTimes = card.ReviewLogs.Select(l => TruncateToSecond(l.ReviewDateTime)).ToHashSet();
+        return card.ReviewLogs.Count + incoming.Count(r => knownReviewTimes.Add(TruncateToSecond(r.ReviewDateTime)));
+    }
+
     private static FsrsRating? MapJpdbGrade(string grade) => grade switch
     {
         "nothing" or "unknown" or "fail" or "something" => FsrsRating.Again,
@@ -1945,7 +1951,9 @@ public partial class UserController(
 
         var redundantAnkiCards = await WordFormHelper.ArchiveRedundantImportCards(
             userContext, wordFormCache, userId, cardsToAdd, allAnkiCardKeys,
-            card => AnkiHistoryOf(processedPairs, card));
+            card => AnkiHistoryOf(processedPairs, card),
+            liveCountsAfterImport: cardsToUpdate.ToDictionary(
+                card => card.WordKey(), card => ReviewCountAfterAnkiMerge(card, AnkiHistoryOf(processedPairs, card))));
         var archivedRedundant = redundantAnkiCards.Archived;
 
         if (redundantAnkiCards.Count > 0)
@@ -3050,7 +3058,12 @@ public partial class UserController(
             return card;
         }
 
-        var backupCandidates = dtoByKey.Values.Select(BackupCard).ToList();
+        var liveBackupKeys = existingUserCardKeys.Select(k => (k.WordId, k.ReadingIndex)).ToHashSet();
+        var backupCandidates = dtoByKey.Where(kv => !liveBackupKeys.Contains(kv.Key)).Select(kv => BackupCard(kv.Value)).ToList();
+        var overwrittenCounts = overwrite
+            ? dtoByKey.Where(kv => liveBackupKeys.Contains(kv.Key))
+                      .ToDictionary(kv => kv.Key, kv => kv.Value.ReviewLogs.DistinctBy(l => l.ReviewDateTime).Count())
+            : null;
 
         var archiveImported = await ImportArchiveSection(userId, exportDto.Archive);
 
@@ -3075,7 +3088,8 @@ public partial class UserController(
                                                                          DateTimeOffset.FromUnixTimeSeconds(l.ReviewDateTime)
                                                                                        .UtcDateTime,
                                                                          l.ReviewDuration, l.State))
-                                                             .ToList());
+                                                             .ToList(),
+            liveCountsAfterImport: overwrittenCounts);
         var archivedRedundant = redundantBackup.Archived;
         if (archivedRedundant > 0)
             await userContext.SaveChangesAsync();

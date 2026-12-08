@@ -1225,6 +1225,105 @@ public class CardArchiveTests(JitenWebApplicationFactory factory)
         archives[0].ReviewCount.Should().Be(3);
     }
 
+    [Fact]
+    public async Task ArchiveRedundantImportCards_WeighsLiveKanjiByTheCountTheImportLeavesIt()
+    {
+        await SeedCard(900, 0, FsrsState.Review, 1);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+            var cache = scope.ServiceProvider.GetRequiredService<IWordFormSiblingCache>();
+            var kana = new FsrsCard(TestUsers.UserA, 900, 1, state: FsrsState.Review, due: Base.AddDays(10), lastReview: Base.AddDays(3));
+            var history = Enumerable.Range(0, 3)
+                                    .Select(i => new PackedReview(FsrsRating.Good, Base.AddDays(i), 2000))
+                                    .ToList();
+
+            var result = await WordFormHelper.ArchiveRedundantImportCards(
+                userDb, cache, TestUsers.UserA, [kana], [(900, 0), (900, 1)], _ => history,
+                liveCountsAfterImport: new Dictionary<(int WordId, byte ReadingIndex), int> { [(900, 0)] = 10 });
+
+            result.Covering.Should().ContainKey(kana).WhoseValue.Should().Be(0);
+        }
+    }
+
+    [Fact]
+    public async Task BackupOverwrite_UpdatesLiveKanaCardListedBesideItsKanjiSibling()
+    {
+        await SeedCard(900, 0, FsrsState.Review, 6);
+        await SeedCard(900, 1, FsrsState.Review, 5);
+        var export = await ExportBackup();
+
+        var import = await ImportBackup(export, overwrite: true);
+
+        import.StatusCode.Should().Be(HttpStatusCode.OK, await import.Content.ReadAsStringAsync());
+        (await LiveReviewCounts()).Should().BeEquivalentTo(new Dictionary<byte, int> { [0] = 6, [1] = 5 });
+        (await Archives()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task BackupImport_LiveKanjiKeepsItsStoredCountAgainstShorterFileHistory()
+    {
+        var export = await BackupWithShortKanjiHistoryAndUnstoredKana();
+
+        var import = await ImportBackup(export, overwrite: false);
+
+        import.StatusCode.Should().Be(HttpStatusCode.OK, await import.Content.ReadAsStringAsync());
+        (await LiveReviewCounts()).Should().BeEquivalentTo(new Dictionary<byte, int> { [0] = 10 });
+        var archives = await Archives();
+        archives.Should().ContainSingle();
+        archives[0].ReadingIndex.Should().Be(1);
+        archives[0].ReviewCount.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task BackupOverwrite_WeighsLiveKanjiByTheFileHistoryThatReplacesIts()
+    {
+        var export = await BackupWithShortKanjiHistoryAndUnstoredKana();
+
+        var import = await ImportBackup(export, overwrite: true);
+
+        import.StatusCode.Should().Be(HttpStatusCode.OK, await import.Content.ReadAsStringAsync());
+        (await LiveReviewCounts()).Should().BeEquivalentTo(new Dictionary<byte, int> { [0] = 1, [1] = 3 });
+        (await Archives()).Should().BeEmpty();
+    }
+
+    /// <summary>A backup holding 飲む with 1 review and のむ with 3, against a live 飲む with 10 reviews and no live のむ.</summary>
+    private async Task<FsrsExportDto> BackupWithShortKanjiHistoryAndUnstoredKana()
+    {
+        await SeedCard(900, 0, FsrsState.Review, 10);
+        var kana = await SeedCard(900, 1, FsrsState.Review, 3);
+        var export = await ExportBackup();
+        export.Cards!.Single(c => c.ReadingIndex == 0).ReviewLogs.RemoveRange(1, 9);
+
+        using var scope = factory.Services.CreateScope();
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        await userDb.FsrsReviewLogs.Where(l => l.CardId == kana.CardId).ExecuteDeleteAsync();
+        await userDb.FsrsCards.Where(c => c.CardId == kana.CardId).ExecuteDeleteAsync();
+        return export;
+    }
+
+    /// <summary>Review count of each live card of word 900, by reading index.</summary>
+    private async Task<Dictionary<byte, int>> LiveReviewCounts()
+    {
+        using var scope = factory.Services.CreateScope();
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        return await userDb.FsrsCards.AsNoTracking()
+                           .Where(c => c.UserId == TestUsers.UserA && c.WordId == 900)
+                           .Select(c => new { c.ReadingIndex, Reviews = c.ReviewLogs.Count })
+                           .ToDictionaryAsync(c => c.ReadingIndex, c => c.Reviews);
+    }
+
+    private async Task<FsrsExportDto> ExportBackup()
+        => (await (await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/user/vocabulary/export")
+                                               .WithUser(TestUsers.UserA)))
+                  .Content.ReadFromJsonAsync<FsrsExportDto>())!;
+
+    private Task<HttpResponseMessage> ImportBackup(FsrsExportDto export, bool overwrite)
+        => _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, $"/api/user/vocabulary/import?overwrite={overwrite}")
+                             .WithUser(TestUsers.UserA)
+                             .WithJsonContent(export));
+
     /// <summary>Word 900 with one card per spelling, each carrying <c>reviews</c> daily reviews from <see cref="Base"/>.</summary>
     private Task<HttpResponseMessage> ImportJpdb(params (string Spelling, int Reviews)[] cards)
         => _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/user/vocabulary/import-jpdb-reviews")

@@ -107,12 +107,15 @@ public static class WordFormHelper
     /// file carried for them so skipping them does not destroy it, and returns them paired with the covering form
     /// so the caller can drop them from its own lists. Does not save.
     /// </summary>
+    /// <param name="candidates">Only the cards the import would insert: a form that is already live is never gated.</param>
+    /// <param name="liveCountsAfterImport">Review count each live card will hold once the import has written to it, for the cards it rewrites; the others are counted from their stored logs.</param>
     public static async Task<RedundantImportResult> ArchiveRedundantImportCards(
         UserDbContext userContext, IWordFormSiblingCache cache, string userId,
         IReadOnlyList<FsrsCard> candidates, HashSet<(int WordId, byte ReadingIndex)> collectionKeys,
-        Func<FsrsCard, IReadOnlyList<PackedReview>> historyOf, FsrsScheduler? scheduler = null)
+        Func<FsrsCard, IReadOnlyList<PackedReview>> historyOf, FsrsScheduler? scheduler = null,
+        IReadOnlyDictionary<(int WordId, byte ReadingIndex), int>? liveCountsAfterImport = null)
     {
-        var historyCounts = await LoadCollectionHistoryCounts(userContext, userId, candidates, historyOf);
+        var historyCounts = await LoadCollectionHistoryCounts(userContext, userId, candidates, historyOf, liveCountsAfterImport);
         var redundant = FindRedundantImportCards(cache, candidates, GroupCardKeysByWord(collectionKeys), historyCounts);
         if (redundant.Count == 0)
             return new RedundantImportResult(redundant, 0);
@@ -150,12 +153,13 @@ public static class WordFormHelper
                   .ToList();
 
     /// <summary>
-    /// Review count of every form in the import's collection: incoming history for candidates, stored logs for the
-    /// caller's live cards on the same words.
+    /// Review count of every form in the import's collection: incoming history for candidates, and for the
+    /// caller's live cards on the same words the count the import leaves them with.
     /// </summary>
     private static async Task<Dictionary<(int WordId, byte ReadingIndex), int>> LoadCollectionHistoryCounts(
         UserDbContext userContext, string userId, IReadOnlyList<FsrsCard> candidates,
-        Func<FsrsCard, IReadOnlyList<PackedReview>> historyOf)
+        Func<FsrsCard, IReadOnlyList<PackedReview>> historyOf,
+        IReadOnlyDictionary<(int WordId, byte ReadingIndex), int>? liveCountsAfterImport)
     {
         var counts = new Dictionary<(int WordId, byte ReadingIndex), int>();
         if (candidates.Count == 0)
@@ -169,7 +173,10 @@ public static class WordFormHelper
                                     .ToListAsync();
         var liveCounts = await LoadReviewCounts(userContext, live.Select(c => c.CardId).ToList());
         foreach (var c in live)
-            counts[(c.WordId, c.ReadingIndex)] = liveCounts.GetValueOrDefault(c.CardId);
+            counts[(c.WordId, c.ReadingIndex)] = liveCountsAfterImport != null
+                                                 && liveCountsAfterImport.TryGetValue((c.WordId, c.ReadingIndex), out var afterImport)
+                ? afterImport
+                : liveCounts.GetValueOrDefault(c.CardId);
 
         foreach (var card in candidates)
         {
