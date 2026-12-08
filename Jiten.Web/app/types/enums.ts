@@ -352,7 +352,7 @@ export enum RequestAction {
 
 const proseTypes = new Set([MediaType.Novel, MediaType.WebNovel, MediaType.VisualNovel]);
 const visualTextTypes = new Set([MediaType.Manga, MediaType.VideoGame]);
-const audioVisualTypes = new Set([MediaType.Anime, MediaType.Drama, MediaType.Movie, MediaType.Audio, MediaType.YouTube]);
+export const audioVisualTypes = new Set([MediaType.Anime, MediaType.Drama, MediaType.Movie, MediaType.Audio, MediaType.YouTube]);
 const nonFictionTypes = new Set([MediaType.NonFiction]);
 const allTextTypes = new Set([...proseTypes, ...visualTextTypes, ...nonFictionTypes]);
 

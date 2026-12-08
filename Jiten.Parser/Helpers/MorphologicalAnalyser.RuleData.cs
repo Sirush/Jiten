@@ -4,6 +4,7 @@ namespace Jiten.Parser;
 
 public partial class MorphologicalAnalyser
 {
+    /// <summary>Checked before SpecialCases2, so a triple wins over its leading pair (なん|で|も over なん+で).</summary>
     private static readonly HashSet<(string, string, string, PartOfSpeech?)> SpecialCases3 =
     [
         ("な", "の", "で", PartOfSpeech.Expression),
@@ -22,6 +23,10 @@ public partial class MorphologicalAnalyser
         ("いけす", "か", "ねー", PartOfSpeech.IAdjective),
         ("たら", "し", "たら", PartOfSpeech.Verb),
         ("どう", "あって", "も", PartOfSpeech.Expression),
+        ("なん", "で", "も", PartOfSpeech.Expression),
+        ("なん", "と", "か", PartOfSpeech.Expression),
+        ("何", "だ", "って", PartOfSpeech.Expression),
+        ("だ", "から", "って", PartOfSpeech.Conjunction),
         // Checked before SpecialCases2's じゃ+ない so the か is absorbed into じゃないか 2819990.
         ("じゃ", "ない", "か", PartOfSpeech.Expression),
     ];
@@ -170,9 +175,13 @@ public partial class MorphologicalAnalyser
         ("なんに", "も", PartOfSpeech.Adverb),
         ("なし", "で", PartOfSpeech.Expression),
         ("なん", "で", PartOfSpeech.Adverb),
+        ("お", "疲れ", PartOfSpeech.Expression),
         ("に", "とって", PartOfSpeech.Expression),
         ("に", "ついて", PartOfSpeech.Expression),
         ("だ", "って", PartOfSpeech.Conjunction),
+        ("だ", "ってぇ", PartOfSpeech.Conjunction),
+        ("っていう", "か", PartOfSpeech.Expression),
+        ("だ", "っけ", PartOfSpeech.Expression),
         ("どこ", "か", PartOfSpeech.Pronoun),
         ("急", "に", PartOfSpeech.Adverb),
         ("と", "ても", PartOfSpeech.Adverb),

@@ -97,10 +97,22 @@ function sendVitals(): void {
   if (vitals.fcp !== null && vitals.fcp < firstHiddenTime) push({ ...base, n: 'FCP', val: Math.round(vitals.fcp) });
   if (vitals.lcp !== null && vitals.lcp < firstHiddenTime) push({ ...base, n: 'LCP', val: Math.round(vitals.lcp) });
   push({ ...base, n: 'CLS', val: Math.round(vitals.cls * 1000) / 1000 });
-  if (vitals.inp !== null) push({ ...base, n: 'INP', val: Math.round(vitals.inp) });
+  if (vitals.inp !== null) push({ ...base, n: 'INP', val: Math.round(vitals.inp), ...(slowestInteraction ? { d: slowestInteraction } : {}) });
+}
+
+const MAX_TARGET_LENGTH = 120;
+
+/** Tag, id and classes only for privacy */
+function describeTarget(target: unknown): string {
+  const element = target as { tagName?: unknown; id?: unknown; getAttribute?: (name: string) => string | null } | null;
+  if (!element || typeof element.tagName !== 'string') return '';
+  const id = typeof element.id === 'string' && element.id ? `#${element.id}` : '';
+  const classes = (element.getAttribute?.('class') ?? '').split(/\s+/).filter(Boolean);
+  return `${element.tagName.toLowerCase()}${id}${classes.map((c) => `.${c}`).join('')}`.slice(0, MAX_TARGET_LENGTH);
 }
 
 const vitals = { lcp: null as number | null, cls: 0, inp: null as number | null, fcp: null as number | null };
+let slowestInteraction: { event: string; target: string; path: string } | null = null;
 let firstViewId = '';
 let firstViewPath = '';
 let firstViewRoute = '';
@@ -133,8 +145,10 @@ function observeVitals(): void {
   observe(
     'event',
     (entries) => {
-      for (const e of entries as (PerformanceEntry & { interactionId?: number })[]) {
-        if (e.interactionId) vitals.inp = Math.max(vitals.inp ?? 0, e.duration);
+      for (const e of entries as (PerformanceEntry & { interactionId?: number; target?: unknown })[]) {
+        if (!e.interactionId || e.duration <= (vitals.inp ?? 0)) continue;
+        vitals.inp = e.duration;
+        slowestInteraction = { event: e.name, target: describeTarget(e.target), path: viewPath };
       }
     },
     { durationThreshold: 40 } as PerformanceObserverInit

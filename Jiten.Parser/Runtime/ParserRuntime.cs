@@ -64,7 +64,7 @@ internal sealed class ParserRuntime
             await new MorphologicalAnalyser().Parse("食べた");
         });
 
-        var (lookups, wordFrequencyRanks, nameOnlyWordIds, expressionWordIds, wordMeta, wordObservedFrequencies, partialKanaSpellings, lookupsMs, freqMs, nameOnlyMs, metaMs) =
+        var (lookups, wordFrequencyRanks, nameOnlyWordIds, expressionWordIds, wordMeta, wordObservedFrequencies, partialKanaSpellings, partialKanaPredicates, lookupsMs, freqMs, nameOnlyMs, metaMs) =
             await LoadPreloadDataAsync(contextFactory);
         var dbWallMs = overallSw.ElapsedMilliseconds;
 
@@ -82,7 +82,7 @@ internal sealed class ParserRuntime
 
         var kanjiBackedWordIds = BuildKanjiBackedWordIds(lookups);
 
-        return new ParserRuntimeSnapshot(deckWordCache, jmDictCache, lookups, wordFrequencyRanks, nameOnlyWordIds, expressionWordIds, wordMeta, wordObservedFrequencies, kanjiBackedWordIds, partialKanaSpellings, prefillTask);
+        return new ParserRuntimeSnapshot(deckWordCache, jmDictCache, lookups, wordFrequencyRanks, nameOnlyWordIds, expressionWordIds, wordMeta, wordObservedFrequencies, kanjiBackedWordIds, partialKanaSpellings, partialKanaPredicates, prefillTask);
     }
 
     /// <summary>Words with a kanji form; a kana surface hitting one fits only if it is usually-kana (Parser.IsKanaAppropriateId).</summary>
@@ -103,6 +103,7 @@ internal sealed class ParserRuntime
         HashSet<int> nameOnlyWordIds, HashSet<int> expressionWordIds, Dictionary<int, JmDictWordMeta> wordMeta,
         Dictionary<int, double> wordObservedFrequencies,
         Dictionary<string, PartialKanaForm?> partialKanaSpellings,
+        Dictionary<string, PartialKanaForm?> partialKanaPredicates,
         long lookupsMs, long freqMs, long nameOnlyMs, long metaMs)>
         LoadPreloadDataAsync(IDbContextFactory<JitenDbContext> contextFactory)
     {
@@ -114,6 +115,7 @@ internal sealed class ParserRuntime
         await using var ctx6 = await contextFactory.CreateDbContextAsync();
         await using var ctx7 = await contextFactory.CreateDbContextAsync();
         await using var ctx8 = await contextFactory.CreateDbContextAsync();
+        await using var ctx9 = await contextFactory.CreateDbContextAsync();
 
         long lookupsMs = 0, freqMs = 0, nameOnlyMs = 0, metaMs = 0;
         var sw = Stopwatch.StartNew();
@@ -134,13 +136,15 @@ internal sealed class ParserRuntime
         var t6 = JmDictHelper.LoadFullyArchaicWordIds(ctx6);
         var t7 = JmDictHelper.LoadWordObservedFrequencies(ctx7);
         var t8 = JmDictHelper.LoadNounRubyForms(ctx8);
+        var t9 = JmDictHelper.LoadPredicateRubyForms(ctx9);
 
-        await Task.WhenAll(t1, t2, t3, t4, t5, t6, t7, t8);
+        await Task.WhenAll(t1, t2, t3, t4, t5, t6, t7, t8, t9);
 
         var wordMeta = BuildWordMetadata(t5.Result, t6.Result);
         var partialKanaSpellings = PartialKanaSpellings.Build(t8.Result);
+        var partialKanaPredicates = PartialKanaSpellings.Build(t9.Result);
 
-        return (t1.Result, t2.Result, t3.Result, t4.Result, wordMeta, t7.Result, partialKanaSpellings, lookupsMs, freqMs, nameOnlyMs, metaMs);
+        return (t1.Result, t2.Result, t3.Result, t4.Result, wordMeta, t7.Result, partialKanaSpellings, partialKanaPredicates, lookupsMs, freqMs, nameOnlyMs, metaMs);
     }
 
     private static Dictionary<int, JmDictWordMeta> BuildWordMetadata(
@@ -287,6 +291,7 @@ internal sealed class ParserRuntimeSnapshot(
     Dictionary<int, double> wordObservedFrequencies,
     HashSet<int> kanjiBackedWordIds,
     Dictionary<string, PartialKanaForm?> partialKanaSpellings,
+    Dictionary<string, PartialKanaForm?> partialKanaPredicates,
     Task jmDictPrefillTask)
 {
     public Task JmDictPrefillTask { get; } = jmDictPrefillTask;
@@ -300,4 +305,5 @@ internal sealed class ParserRuntimeSnapshot(
     public Dictionary<int, double> WordObservedFrequencies { get; } = wordObservedFrequencies;
     public HashSet<int> KanjiBackedWordIds { get; } = kanjiBackedWordIds;
     public Dictionary<string, PartialKanaForm?> PartialKanaSpellings { get; } = partialKanaSpellings;
+    public Dictionary<string, PartialKanaForm?> PartialKanaPredicates { get; } = partialKanaPredicates;
 }

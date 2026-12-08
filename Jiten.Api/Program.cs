@@ -152,6 +152,8 @@ builder.Services.TryAddSingleton(TimeProvider.System);
 builder.Services.Configure<Jiten.Api.Services.Worker.WorkerOptions>(builder.Configuration.GetSection("Worker"));
 builder.Services.AddSingleton<Jiten.Api.Services.Worker.IWorkerJobQueue, Jiten.Api.Services.Worker.RedisWorkerJobQueue>();
 builder.Services.AddSingleton<Jiten.Api.Services.Worker.SpeechVoiceCatalog>();
+builder.Services.AddSingleton<Jiten.Api.Services.Worker.SpeechWordInputCatalog>();
+builder.Services.AddScoped<Jiten.Api.Services.Worker.SpeechWordInputService>();
 builder.Services.AddSingleton<Jiten.Api.Services.UserVoices.UserVoiceService>();
 builder.Services.AddSingleton<Jiten.Api.Services.Worker.WorkerSpeechService>();
 builder.Services.AddSingleton<Jiten.Api.Services.Worker.IWorkerJobHandler>(sp => sp.GetRequiredService<Jiten.Api.Services.Worker.WorkerSpeechService>());
@@ -223,6 +225,12 @@ bool IsTrustedIp(HttpContext ctx) => rateLimitTrustedIps.Count > 0 && rateLimitT
 
 bool IsFirstPartyBrowser(HttpContext ctx) =>
     !ctx.User.HasClaim("auth_scheme", "ApiKey") && ctx.Request.Headers.Origin.ToString() == "https://jiten.moe";
+
+/// <summary>Matches the scheme only; the ID in an extension origin is random per install, and per launch in WebKit browsers.</summary>
+static bool IsBrowserExtensionOrigin(string origin) =>
+    origin.StartsWith("chrome-extension://", StringComparison.Ordinal) ||
+    origin.StartsWith("moz-extension://", StringComparison.Ordinal) ||
+    origin.StartsWith("safari-web-extension://", StringComparison.Ordinal);
 
 builder.Services.AddSingleton(new DeckQuotaExemption(ctx => IsTrustedSsr(ctx) || IsTrustedIp(ctx)));
 builder.Services.AddScoped<DeckQuotaFilter>();
@@ -959,7 +967,9 @@ builder.Services.AddRateLimiter(options =>
                 origin.StartsWith("https://localhost:") ||
                 origin == "https://jiten.moe" ||
                 origin == "https://kizuna-texthooker-ui.fly.dev" ||
-                origin == "https://kizuna-texthooker-ui.app")
+                origin == "https://kizuna-texthooker-ui.app" ||
+                origin == "https://asbplayer-jiten.pages.dev" ||
+                IsBrowserExtensionOrigin(origin))
             {
                 context.HttpContext.Response.Headers.Append("Access-Control-Allow-Origin", origin);
 
@@ -1016,6 +1026,9 @@ builder.Services.AddCors(options =>
                 }
 
                 if (allowPrivateNetworkOrigins && IsPrivateNetworkOrigin(origin))
+                    return true;
+
+                if (IsBrowserExtensionOrigin(origin))
                     return true;
 
                 return origin == "https://jiten.moe" ||

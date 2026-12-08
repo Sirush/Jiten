@@ -180,6 +180,8 @@ export interface DeckDetail {
   subDecks: Deck[];
   /** The signed-in viewer's details for the main deck; null when they have none. */
   viewerDetails?: DeckDetails | null;
+  /** Coverage percentage to the number of most frequent words that reach it; absent for subdecks and decks without computed stats. */
+  coverageMilestones?: Record<number, number> | null;
 }
 
 export interface DeckCard {

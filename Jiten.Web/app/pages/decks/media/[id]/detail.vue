@@ -1,5 +1,4 @@
 <script setup lang="ts">
-  import { formatNumber } from '~/utils/formatNumber';
   import { DisplayStyle, MediaType } from '~/types';
   import { coverUrl } from '~/utils/coverImage';
   import { isMainEntry } from '~/utils/displayDeck';
@@ -320,39 +319,8 @@
   const parentDeck = computed(() => response.value?.data?.parentDeck);
   const isTopLevel = computed(() => parentDeck.value == null);
 
-  const japaneseTitle = computed(() => {
-    const d = mainDeck.value;
-    const original = d?.originalTitle?.trim();
-    return d && original && original.toLowerCase() !== localiseTitle(d).trim().toLowerCase() ? original : '';
-  });
-
-  const SEO_TITLE_TAIL = ': Japanese Vocabulary, Difficulty & Anki Deck';
-  const SEO_TITLE_MAX_LENGTH = 70;
-  const META_DESCRIPTION_MAX_LENGTH = 160;
-
-  const seoTitle = computed(() => {
-    const withJapanese = `${title.value} (${japaneseTitle.value})${SEO_TITLE_TAIL}`;
-    return japaneseTitle.value && withJapanese.length <= SEO_TITLE_MAX_LENGTH ? withJapanese : `${title.value}${SEO_TITLE_TAIL}`;
-  });
-
-  /** Fixed en-US formatting: the same text must reach every crawler, whatever the request's display preferences. */
-  const metaDescription = computed(() => {
-    const d = mainDeck.value;
-    if (!d) return '';
-    const type = getMediaTypeText(d.mediaType).toLowerCase();
-    const difficulty = d.difficultyRaw >= 0 ? d.difficultyRaw : d.difficulty;
-    const rating = difficulty >= 0 ? ` rated ${getDifficultyName(difficulty).toLowerCase()} on Jiten, ${Math.min(difficulty, 5).toFixed(1)} out of 5` : '';
-    const original = japaneseTitle.value ? ` (${japaneseTitle.value})` : '';
-    const words = d.uniqueWordCount ? ` of ${formatNumber(d.uniqueWordCount)} unique words` : '';
-    const build = (orig: string, w: string) => `${title.value}${orig} is a Japanese ${type}${rating}. Vocabulary list and free Anki deck${w}.`;
-    const fitting = [build(original, words), build(original, ''), build('', '')].find((text) => text.length <= META_DESCRIPTION_MAX_LENGTH);
-    return (
-      fitting ??
-      build('', '')
-        .slice(0, META_DESCRIPTION_MAX_LENGTH - 3)
-        .replace(/\s+\S*$/, '') + '…'
-    );
-  });
+  const seoTitle = computed(() => (mainDeck.value ? deckSeoTitle(title.value, mainDeck.value) : ''));
+  const metaDescription = computed(() => (mainDeck.value ? deckMetaDescription(title.value, mainDeck.value) : ''));
 
   useSeoMeta({
     title: seoTitle,
@@ -433,7 +401,7 @@
         :details="response.data.viewerDetails"
       />
 
-      <DeckStudyOverview v-if="showSeoBlocks && isTopLevel" :deck="response.data.mainDeck" />
+      <DeckStudyOverview v-if="showSeoBlocks && isTopLevel" :deck="response.data.mainDeck" :milestones="response.data.coverageMilestones" />
 
       <LazyCoverageJourneyCard v-if="authStore.isAuthenticated" :deck-id="response.data.mainDeck.deckId" />
 

@@ -128,8 +128,8 @@ static class SudachiInterop
         for (int c = 0xFF41; c <= 0xFF5A; c++) table[c] = true;
         // Fullwidth 0-9
         for (int c = 0xFF10; c <= 0xFF19; c++) table[c] = true;
-        // 々
-        table[0x3005] = true;
+        // 々〆〇
+        for (int c = 0x3005; c <= 0x3007; c++) table[c] = true;
         // 、。〃
         for (int c = 0x3001; c <= 0x3003; c++) table[c] = true;
         // 〈〉《》「」『』【】

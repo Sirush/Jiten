@@ -36,6 +36,9 @@ internal static class ResegmentationScorer
                          && !IsKatakanaParticleChar(spanText[startPos]))
                 continue;
 
+            if (CutsNumber(spanText, startPos) || CutsNumber(spanText, startPos + len))
+                continue;
+
             var slice = spanText.Substring(startPos, len);
             List<int>? wordIds = null;
 
@@ -89,6 +92,12 @@ internal static class ResegmentationScorer
 
         return false;
     }
+
+    /// <summary>No resegmentation cut may fall inside a written number (十四日 must not become 十|四日).</summary>
+    private static bool CutsNumber(string text, int at) =>
+        at > 0 && at < text.Length && IsNumeral(text[at - 1]) && IsNumeral(text[at]);
+
+    private static bool IsNumeral(char c) => char.IsDigit(c) || "一二三四五六七八九十百千〇".Contains(c);
 
     public static SpanPath? FindBestPath(
         string spanText,

@@ -627,9 +627,12 @@ public partial class MorphologicalAnalyser
                     PartOfSpeech = PartOfSpeech.Noun, PartOfSpeechSection1 = PartOfSpeechSection.None,
                     EndOffset = cut,
                 };
+                var tailIsSuru = b.Text[1..] == "して";
                 list[i + 1] = new WordInfo(b)
                 {
-                    Text = b.Text[1..], DictionaryForm = b.Text[1..], NormalizedForm = b.Text[1..],
+                    Text = b.Text[1..], DictionaryForm = tailIsSuru ? "する" : b.Text[1..],
+                    NormalizedForm = tailIsSuru ? "為る" : b.Text[1..],
+                    PartOfSpeech = tailIsSuru ? PartOfSpeech.Verb : b.PartOfSpeech,
                     Reading = b.Reading is { Length: > 1 } br ? br[1..] : "",
                     StartOffset = cut,
                 };
@@ -638,6 +641,7 @@ public partial class MorphologicalAnalyser
 
             // [当薬][局] → [当][薬局]: a prefix kanji paired into a rare word stole a frequent compound's head.
             if (a.Text.Length == 2 && a.Text.All(JapaneseTextHelper.IsKanji)
+                && !a.Text.All(c => "一二三四五六七八九十百千〇".Contains(c))
                 && b.Text.Length == 1 && JapaneseTextHelper.IsKanji(b.Text[0])
                 && a.PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun
                 && b.PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun or PartOfSpeech.Suffix
@@ -1427,6 +1431,7 @@ public partial class MorphologicalAnalyser
 
                 // Probes both negatives (食べない for v1, ぶつからない for v5r) and requires the exact candidate back.
                 var isValidRuVerb = verbHiragana.EndsWith("る", StringComparison.Ordinal) &&
+                                    HasNonNameCompoundLookup?.Invoke(verbCandidate) == true &&
                                     (IsRuVerb(deconjugator.Deconjugate(verbHiragana[..^1] + "ない"), verbHiragana) ||
                                      IsRuVerb(deconjugator.Deconjugate(verbHiragana[..^1] + "らない"), verbHiragana));
 
@@ -1789,112 +1794,6 @@ public partial class MorphologicalAnalyser
     ];
 
     private static readonly HashSet<char> PeelableParticleHeads = ['は', 'も', 'が', 'を', 'に', 'と', 'で'];
-
-    /// <summary>暇|はな|いっ|て is 暇|は|ない|って when the rest is a JMDict-prioritised word and the fused surface is not; corpus ranks are inflated by this very misparse.</summary>
-    private bool TryPeelParticleBeforeTte(List<WordInfo> tokens, int i, List<WordInfo> result)
-    {
-        if (i + 1 >= tokens.Count || result.Count < 2
-            || HasPrioritizedNonNameCompoundLookup == null || HasVerbOrAdjectiveLookup == null)
-            return false;
-
-        var thief = tokens[i];
-        if (thief.Text.Length != 2 || thief.Text[1] != 'っ' || thief.Text[0] is not (>= 'ぁ' and <= 'ゖ')
-            || tokens[i + 1].Text != "て")
-            return false;
-
-        var host = result[^1];
-        // Only a kana noun is a plausible fused shred (はな); expressions like として are Sudachi's deliberate units.
-        if (host.Text.Length < 2 || !PeelableParticleHeads.Contains(host.Text[0])
-            || !JapaneseTextHelper.IsAllHiragana(host.Text)
-            || host.PartOfSpeech is not (PartOfSpeech.Noun or PartOfSpeech.CommonNoun))
-            return false;
-
-        // The particle needs a real host before it; a lone kana (ゆ|にく|んっ|て) is itself a shred.
-        var before = result[^2];
-        if (before.PartOfSpeech is PartOfSpeech.SupplementarySymbol or PartOfSpeech.Symbol or PartOfSpeech.BlankSpace
-            || (before.Text.Length == 1 && before.Text[0] is >= 'ぁ' and <= 'ゖ' && before.PartOfSpeech is not PartOfSpeech.Particle))
-            return false;
-
-        var rest = host.Text[1..] + thief.Text[0];
-        var restInflected = HasVerbOrAdjectiveLookup(rest) ? null : InflectedLemmaOf(rest, host);
-        var restLemma = restInflected?.Lemma ?? (HasVerbOrAdjectiveLookup(rest) ? rest : null);
-        if (restLemma == null || !HasPrioritizedNonNameCompoundLookup(restLemma))
-            return false;
-
-        if (HasPrioritizedNonNameCompoundLookup(host.Text + thief.Text[0]))
-            return false;
-
-        int hostStart = host.StartOffset;
-        int restEnd = thief.EndOffset >= 0 ? thief.EndOffset - 1 : -1;
-        var particle = host.Text[..1];
-        result[^1] = new WordInfo(host)
-        {
-            Text = particle, DictionaryForm = particle, NormalizedForm = particle,
-            Reading = WanaKanaShaapu.WanaKana.ToKatakana(particle),
-            PartOfSpeech = PartOfSpeech.Particle,
-            PartOfSpeechSection1 = PartOfSpeechSection.None,
-            EndOffset = hostStart >= 0 ? hostStart + 1 : -1
-        };
-        result.Add(new WordInfo(thief)
-        {
-            Text = rest, DictionaryForm = restLemma, NormalizedForm = restLemma,
-            Reading = WanaKanaShaapu.WanaKana.ToKatakana(rest),
-            PartOfSpeech = restInflected?.Pos ?? (restLemma.EndsWith('い') ? PartOfSpeech.IAdjective : PartOfSpeech.Verb),
-            StartOffset = hostStart >= 0 ? hostStart + 1 : -1,
-            EndOffset = restEnd
-        });
-        result.Add(new WordInfo(tokens[i + 1])
-        {
-            Text = "って", DictionaryForm = "って", NormalizedForm = "って", Reading = "ッテ",
-            PartOfSpeech = PartOfSpeech.Particle,
-            StartOffset = restEnd
-        });
-        return true;
-    }
-
-    /// <summary>Lemma of a re-cut inflected token (しな+い → しない → する); null when the surface is a headword or the head's lemma still fits.</summary>
-    private (string Lemma, PartOfSpeech Pos)? InflectedLemmaOf(string surface, WordInfo head)
-    {
-        if (HasVerbOrAdjectiveLookup == null || HasVerbOrAdjectiveLookup(surface))
-            return null;
-
-        var headLemma = head.PartOfSpeech is PartOfSpeech.Verb or PartOfSpeech.IAdjective
-            ? NormalizeToHiragana(head.DictionaryForm)
-            : null;
-        (string Lemma, PartOfSpeech Pos)? best = null;
-        int bestRank = int.MaxValue;
-        foreach (var f in Deconjugator.Instance.Deconjugate(NormalizeToHiragana(surface)))
-        {
-            // One inflection, optionally over a stem step (しない = negative + mizenkei of する).
-            if (f.Tags.Length == 0 || f.Process.Length is 0 or > 2
-                || (f.Process.Length == 2 && !f.Process[1].StartsWith('('))) continue;
-            if (f.Text == headLemma) return null;
-            // Stems and imperatives collide with renyokei nouns (待ち合わせ is neither 待ち合わす's imperative nor 待ち合わせる's stem).
-            var process = f.Process[0];
-            if (process.Contains("imperative", StringComparison.Ordinal)
-                || process.Contains("volitional", StringComparison.Ordinal)
-                || process.Contains("stem", StringComparison.Ordinal)
-                || process.Contains("infinitive", StringComparison.Ordinal)
-                || process.Contains("kei)", StringComparison.Ordinal)
-                || process == "noun form") continue;
-            if (!HasVerbOrAdjectiveLookup(f.Text)) continue;
-
-            var tag = f.Tags[^1];
-            PartOfSpeech pos;
-            if (tag == "adj-i") pos = PartOfSpeech.IAdjective;
-            else if (tag.Length > 1 && tag[0] == 'v') pos = PartOfSpeech.Verb;
-            else continue;
-
-            int rank = GetNonNameCompoundFrequencyRank?.Invoke(f.Text) is int r and > 0 ? r : int.MaxValue - 1;
-            if (best == null || rank < bestRank)
-            {
-                best = (f.Text, pos);
-                bestRank = rank;
-            }
-        }
-
-        return best;
-    }
 
     private bool DeconjugatesToVerbInLookup(string surface)
     {
@@ -3291,7 +3190,9 @@ public partial class MorphologicalAnalyser
                     w1.Text is "そう" or "こう" or "ああ" or "どう"
                              or "そー" or "こー" or "あー" or "どー" &&
                     w2.DictionaryForm is "いう" or "言う"
-                    && w2.Text.Length > 0 && w2.Text[0] == 'い')
+                    && (w2.Text is "いう" or "いえ" or "いや" or "いった"
+                        || (w2.Text == "いっ" && i + 2 < wordInfos.Count && wordInfos[i + 2].Text == "た"))
+                    && (w2.Text is "いう" or "いえ" or "いや" || HasNonNameCompoundLookup?.Invoke(w1.Text + "いった") == true))
                 {
                     newList.Add(new WordInfo(w1)
                     {
@@ -3326,6 +3227,11 @@ public partial class MorphologicalAnalyser
                         && !(i > 0 && wordInfos[i - 1].PartOfSpeech == PartOfSpeech.Verb);
 
                     // つか must not steal the counter つ after a numeral (三つ|か四つ).
+                    bool nanKaTteBlocked = w1.Text == "何" && w2.Text == "か" && i + 2 < wordInfos.Count
+                        && wordInfos[i + 2].Text.StartsWith('っ');
+                    bool nDaKkeBlocked = w1.Text == "ん" && w2.Text == "だ" && i + 2 < wordInfos.Count
+                        && wordInfos[i + 2].Text == "っけ";
+
                     bool tsuKaBlocked = w1.Text == "つ" && w2.Text == "か" && i > 0 &&
                         (wordInfos[i - 1].PartOfSpeech == PartOfSpeech.Numeral ||
                          (wordInfos[i - 1].NormalizedForm.Length > 0 &&
@@ -3337,7 +3243,8 @@ public partial class MorphologicalAnalyser
                         if (sc.Second == "で" && tokoroDeBlocked) continue;
                         if (sc.Second == "じゃ" && soreJaBlocked) continue;
                         if (sc.Second == "に" && doNiBlocked) continue;
-                        if (sc.Second == "か" && tsuKaBlocked) continue;
+                        if (sc.Second == "か" && (tsuKaBlocked || nanKaTteBlocked)) continue;
+                        if (sc.Second == "だ" && nDaKkeBlocked) continue;
                         if (w1.Text == "の" && IsNominaliserBeforeCopula(wordInfos, i + 1)) continue;
                         if (w2.Text == sc.Second
                             && !(sc.Pos == PartOfSpeech.Verb && w1.PartOfSpeech == PartOfSpeech.Conjunction))
@@ -3357,6 +3264,9 @@ public partial class MorphologicalAnalyser
 
                             if (sc.Pos != null)
                                 newWord.PartOfSpeech = sc.Pos.Value;
+
+                            if (sc.Pos == PartOfSpeech.Adverb)
+                                ClearPosSections(newWord);
 
                             newList.Add(newWord);
                             i += 2;
@@ -3735,41 +3645,6 @@ public partial class MorphologicalAnalyser
     private static readonly HashSet<string> CaseParticles =
         ["に", "を", "が", "へ", "で", "と", "は", "も", "か", "から", "より", "まで", "の"];
 
-    private static readonly HashSet<string> CommonTeFormVerbs =
-        ["なる", "する", "やる", "いる", "ある", "くる", "できる", "おる", "みる", "しまう", "よる"];
-
-    // Te-form いって: the い reattaches only when that attests (悪|いっ|て → 悪い; ギシギシい does not).
-    private static readonly HashSet<string> IuIkuDictForms = ["いう", "言う", "いく", "行く"];
-
-    // Sudachi prefers the exclamation homograph (それっ!) before って; re-tagged Pronoun so lookup picks the everyday word.
-    private static readonly HashSet<string> QuotativeStrippedPronouns = ["それ", "これ", "あれ", "どれ"];
-
-    // Nouns and に/と are excluded so どうにかなって/夢かなって keep their なる/かなう te-form reading.
-    private static bool IsClauseFinalBeforeKana(WordInfo w) =>
-        (w.PartOfSpeech == PartOfSpeech.Particle && w.Text == "の")
-        || w.PartOfSpeech == PartOfSpeech.IAdjective
-        || (w.PartOfSpeech is PartOfSpeech.Verb && w.Text == w.DictionaryForm)
-        || (w.PartOfSpeech == PartOfSpeech.Auxiliary && w.Text is "ない" or "た" or "だ" or "です" or "ます" or "てる" or "でる");
-
-    // One-step imperative/volitional only, so 信じろ+って matches and a genuine te-form (信じきって) never does.
-    private bool MergesToFinalForm(string text) => OneStepFinalFormBase(text, includeVolitional: true) != null;
-
-    private string? OneStepFinalFormBase(string text, bool includeVolitional)
-    {
-        if (HasCompoundLookup == null) return null;
-        foreach (var f in Deconjugator.Instance.Deconjugate(text))
-        {
-            if (f.Process.Length != 1 || string.IsNullOrEmpty(f.Text)) continue;
-            var p = f.Process[0];
-            if ((p.Contains("imperative", StringComparison.Ordinal)
-                 || (includeVolitional && p.Contains("volitional", StringComparison.Ordinal)))
-                && HasCompoundLookup(f.Text))
-                return f.Text;
-        }
-
-        return null;
-    }
-
     private static bool HasOneStepVolitional(string text)
     {
         foreach (var f in Deconjugator.Instance.Deconjugate(text))
@@ -3866,927 +3741,143 @@ public partial class MorphologicalAnalyser
     /// <summary>Every RepairQuotativeTte rule needs a sokuon in the current token; a rule that does not must run before this gate.</summary>
     private static bool HasSokuon(WordInfo w) => w.Text.AsSpan().IndexOfAny('っ', 'ッ') >= 0;
 
+    /// <summary>
+    /// Quotative って's っ read as part of the word before it: a noun also listed as a rare verb (番っ|て), a counter
+    /// (１０度っ|て), a katakana tail (サナダ|ムシっ|て), a pronoun's が (何|がっ|て) and だって before ば.
+    /// </summary>
     private List<WordInfo> RepairQuotativeTte(List<WordInfo> wordInfos)
     {
         if (wordInfos.Count < 2) return wordInfos;
 
-        var deconj = Deconjugator.Instance;
         var result = new List<WordInfo>(wordInfos.Count + 2);
         bool changed = false;
 
-        void AddTte(WordInfo thiefToken, WordInfo teToken)
-        {
+        void AddTte(WordInfo thiefToken, WordInfo teToken) =>
             result.Add(new WordInfo(teToken)
             {
-                Text = "って",
-                DictionaryForm = "って",
-                NormalizedForm = "って",
-                PartOfSpeech = PartOfSpeech.Particle,
+                Text = "って", DictionaryForm = "って", NormalizedForm = "って", PartOfSpeech = PartOfSpeech.Particle,
                 StartOffset = thiefToken.EndOffset >= 0 ? thiefToken.EndOffset - 1 : -1,
                 EndOffset = teToken.EndOffset
             });
-        }
-
-        // って steals a noun's tail mora (寒|さって); returns the LONGEST attested run (繋|が|り → 繋がり, not がり), 0 if none.
-        int WordReattachRunLength(string add)
-        {
-            if (HasNonNameCompoundLookup == null || add.Length == 0) return 0;
-            string acc = add;
-            int best = 0;
-            for (int k = 1; k <= 3 && k <= result.Count; k++)
-            {
-                // Stops at auxiliaries (ませ+ん), verbs (生き|て|い|こうっ|て) and が/と/を/に/か (と+いって attests 問い).
-                // っ-final and bare す "verbs" are shreds (いっ|しょっ|て, びびり|す|ぎっ); the lookup gate still applies.
-                if ((result[^k].PartOfSpeech == PartOfSpeech.Verb
-                        && !result[^k].Text.EndsWith('っ') && result[^k].Text != "す")
-                    || result[^k].PartOfSpeech == PartOfSpeech.Auxiliary
-                    || result[^k] is { PartOfSpeech: PartOfSpeech.Particle, Text: "が" or "と" or "を" or "に" or "か" }) break;
-                // Topic は stops too, except clause-initially where it can only be a word head (は|ずっ|て = はず).
-                if (result[^k] is { PartOfSpeech: PartOfSpeech.Particle, Text: "は" })
-                {
-                    bool clauseInitial = result.Count <= k
-                        || result[^(k + 1)].PartOfSpeech is PartOfSpeech.Symbol
-                            or PartOfSpeech.SupplementarySymbol or PartOfSpeech.BlankSpace;
-                    if (!clauseInitial) break;
-                }
-                var t = result[^k].Text;
-                if (t.Length == 0) break;
-                // で heads only the shred です (で|すっ|て); anything else is two real tokens (で+すく=デスク).
-                if (result[^k] is { PartOfSpeech: PartOfSpeech.Particle, Text: "で" } && t + acc != "です") break;
-                bool kanaOrKanji = true;
-                foreach (var c in t)
-                    if (c is not ((>= 'ぁ' and <= 'ゖ') or (>= '゠' and <= 'ヿ') or (>= '一' and <= '鿿'))) { kanaOrKanji = false; break; }
-                if (!kanaOrKanji) break;
-                acc = t + acc;
-                if (HasNonNameCompoundLookup(acc))
-                {
-                    // All-word kana pieces (どう+こう) are two words meeting; っ-final pieces (いっ) count as shreds regardless.
-                    // A lone stolen mora completing a common word (し|ばら|く → しばらく, おば|あさ|ん → おばあさん) is a shred.
-                    bool allPiecesAreWords = acc.Length >= 4 && acc.All(c => c is >= 'ぁ' and <= 'ゖ')
-                                             && !(add.Length == 1 && HasPrioritizedNonNameCompoundLookup?.Invoke(acc) == true);
-                    if (allPiecesAreWords)
-                        for (int m = 1; m <= k && allPiecesAreWords; m++)
-                            allPiecesAreWords = !result[^m].Text.EndsWith('っ')
-                                                && HasNonNameCompoundLookup(result[^m].Text);
-                    if (!allPiecesAreWords)
-                        best = k;
-                }
-            }
-            // A stranded lone kana before the run would be deleted by FilterOrphanedMisparses; range must match its set.
-            if (best > 0 && result.Count > best)
-            {
-                var lead = result[^(best + 1)];
-                if (lead.Text.Length == 1
-                    && lead.Text[0] is (>= 'ぁ' and <= 'ゟ') or (>= '゠' and <= 'ヿ')
-                    && lead.PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.Symbol)
-                    return 0;
-            }
-            return best;
-        }
-
-        void MergeRunInto(int runLen, string add, int mergedEnd)
-        {
-            int n = result.Count;
-            var basis = result[n - runLen];
-            string mergedText = "", mergedReading = "";
-            for (int x = n - runLen; x < n; x++) { mergedText += result[x].Text; mergedReading += result[x].Reading; }
-            mergedText += add;
-            mergedReading += WanaKanaShaapu.WanaKana.ToKatakana(add);
-            // An adverbial く reattached to its adjective stem (堅|くっ|て) is that adjective, not a noun.
-            var adjective = mergedText.Length >= 2 && mergedText[^1] == 'く' ? mergedText[..^1] + "い" : null;
-            bool isAdjective = adjective != null && HasVerbOrAdjectiveLookup?.Invoke(adjective) == true;
-            result.RemoveRange(n - runLen, runLen);
-            result.Add(new WordInfo(basis)
-            {
-                Text = mergedText,
-                DictionaryForm = isAdjective ? adjective! : mergedText,
-                NormalizedForm = isAdjective ? adjective! : mergedText,
-                Reading = mergedReading,
-                PartOfSpeech = isAdjective ? PartOfSpeech.IAdjective : PartOfSpeech.Noun,
-                PartOfSpeechSection1 = PartOfSpeechSection.None,
-                PartOfSpeechSection2 = PartOfSpeechSection.None,
-                PartOfSpeechSection3 = PartOfSpeechSection.None,
-                EndOffset = mergedEnd
-            });
-        }
-
-        // The う-row check rejects fragments the deconjugator over-tags as verb pasts (はだ, んだ).
-        bool IsVerbReattachment(string s) =>
-            (s.Length >= 2
-                && s[^1] is 'う' or 'く' or 'ぐ' or 'す' or 'つ' or 'ぬ' or 'ぶ' or 'む' or 'る'
-                && HasNonNameCompoundLookup?.Invoke(s) == true
-                && DeconjugatesToVerb(s))
-            || MergesToFinalForm(s);
 
         for (int i = 0; i < wordInfos.Count; i++)
         {
-            if (!HasSokuon(wordInfos[i]))
+            var thief = wordInfos[i];
+            if (i + 1 >= wordInfos.Count || !HasSokuon(thief))
             {
-                result.Add(wordInfos[i]);
+                result.Add(thief);
                 continue;
             }
 
+            var next = wordInfos[i + 1];
+            var prev = result.Count > 0 && !IsNonWordToken(result[^1]) ? result[^1] : null;
+
             // Nominal + だって|ば is copula だ + emphatic ってば (ダルマザメだってば), not the conjunction だって.
-            if (i + 1 < wordInfos.Count
-                && wordInfos[i].Text == "だって"
-                && wordInfos[i].PartOfSpeech is PartOfSpeech.Conjunction or PartOfSpeech.Particle
-                && wordInfos[i + 1].Text == "ば"
-                && result.Count > 0
-                && result[^1].PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun
-                    or PartOfSpeech.Pronoun or PartOfSpeech.Name or PartOfSpeech.Suffix)
+            if (thief is { Text: "だって", PartOfSpeech: PartOfSpeech.Conjunction or PartOfSpeech.Particle } && next.Text == "ば"
+                && prev is { PartOfSpeech: PartOfSpeech.Noun or PartOfSpeech.CommonNoun or PartOfSpeech.Pronoun
+                    or PartOfSpeech.Name or PartOfSpeech.Suffix })
             {
-                var datte = wordInfos[i];
-                int mid = datte.StartOffset >= 0 ? datte.StartOffset + 1 : -1;
-                result.Add(new WordInfo(datte)
+                int mid = thief.StartOffset >= 0 ? thief.StartOffset + 1 : -1;
+                result.Add(new WordInfo(thief)
                 {
                     Text = "だ", DictionaryForm = "だ", NormalizedForm = "だ", Reading = "ダ",
                     PartOfSpeech = PartOfSpeech.Auxiliary, EndOffset = mid
                 });
-                result.Add(new WordInfo(datte)
+                result.Add(new WordInfo(thief)
                 {
                     Text = "ってば", DictionaryForm = "ってば", NormalizedForm = "ってば", Reading = "ッテバ",
                     PartOfSpeech = PartOfSpeech.Particle, PreMatchedWordId = 2130420,
-                    StartOffset = mid, EndOffset = wordInfos[i + 1].EndOffset
+                    StartOffset = mid, EndOffset = next.EndOffset
                 });
                 i++;
                 changed = true;
                 continue;
             }
 
-            // 将校|だっ(だつ)|て is particle だって; SplitTatteParticle already ran, and the mora-theft block would fake 将校だ.
-            if (i + 1 < wordInfos.Count
-                && wordInfos[i] is { Text: "だっ", DictionaryForm: "だつ" }
-                && wordInfos[i + 1].Text == "て"
-                && result.Count > 0
-                && result[^1].PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun
-                    or PartOfSpeech.Pronoun or PartOfSpeech.Name or PartOfSpeech.Suffix)
+            if (next.Text == "て" && prev != null && JapaneseTextHelper.IsAllKatakana(prev.Text) && thief.Text[^1] == 'っ'
+                && thief.Text.Length >= 2 && thief.Text[..^1].All(JapaneseTextHelper.IsKatakanaWordChar)
+                && HasNonNameCompoundLookup?.Invoke(prev.Text + thief.Text[..^1]) == true)
             {
-                var dattsu = wordInfos[i];
-                result.Add(new WordInfo(dattsu)
+                var word = prev.Text + thief.Text[..^1];
+                result[^1] = new WordInfo(prev)
                 {
-                    Text = "だって", DictionaryForm = "だって", NormalizedForm = "だって", Reading = "ダッテ",
-                    PartOfSpeech = PartOfSpeech.Particle,
-                    PartOfSpeechSection1 = PartOfSpeechSection.ConjunctionParticle,
-                    EndOffset = wordInfos[i + 1].EndOffset
-                });
-                i++;
-                changed = true;
-                continue;
-            }
-
-
-
-            // Adverb いたって before 言う after a て-form or particle (部署に|いたって言う) is いた + quotative って.
-            if (result.Count > 0
-                && wordInfos[i] is { Text: "いたって", PartOfSpeech: PartOfSpeech.Adverb }
-                && i + 1 < wordInfos.Count
-                && wordInfos[i + 1].DictionaryForm is "いう" or "言う"
-                && (result[^1].Text.EndsWith("て", StringComparison.Ordinal)
-                    || result[^1].Text.EndsWith("で", StringComparison.Ordinal)
-                    || result[^1] is { PartOfSpeech: PartOfSpeech.Particle, Text: "が" or "に" or "は" or "も" }))
-            {
-                var fused = wordInfos[i];
-                int mid = fused.StartOffset >= 0 ? fused.StartOffset + 2 : -1;
-                result.Add(new WordInfo(fused)
-                {
-                    Text = "いた", DictionaryForm = "いる", NormalizedForm = "いる", Reading = "イタ",
-                    PartOfSpeech = PartOfSpeech.Verb, EndOffset = mid
-                });
-                result.Add(new WordInfo(fused)
-                {
-                    Text = "って", DictionaryForm = "って", NormalizedForm = "って", Reading = "ッテ",
-                    PartOfSpeech = PartOfSpeech.Particle, StartOffset = mid
-                });
-                changed = true;
-                continue;
-            }
-
-
-
-            // って steals a katakana noun's tail (サナダ|ムシっ|て, エリ|アっての); the lookup gate spares サボってる.
-            if (result.Count > 0 && JapaneseTextHelper.IsAllKatakana(result[^1].Text) && HasNonNameCompoundLookup != null)
-            {
-                var cur = wordInfos[i].Text;
-                int kl = 0;
-                while (kl < cur.Length && JapaneseTextHelper.IsKatakanaWordChar(cur[kl])) kl++;
-
-                if (kl >= 1 && kl < cur.Length && cur[kl] == 'っ'
-                    && HasNonNameCompoundLookup(result[^1].Text + cur[..kl]))
-                {
-                    var prevKata = result[^1];
-                    var kataWord = prevKata.Text + cur[..kl];
-                    var rest = cur[kl..];
-                    int kEnd = wordInfos[i].StartOffset >= 0 ? wordInfos[i].StartOffset + kl : -1;
-
-                    if (rest == "っ" && i + 1 < wordInfos.Count && wordInfos[i + 1].Text == "て")
-                    {
-                        result[^1] = new WordInfo(prevKata)
-                        {
-                            Text = kataWord, DictionaryForm = kataWord, NormalizedForm = kataWord,
-                            PartOfSpeech = PartOfSpeech.Noun, EndOffset = kEnd
-                        };
-                        AddTte(wordInfos[i], wordInfos[i + 1]);
-                        i++;
-                        changed = true;
-                        continue;
-                    }
-
-                    if (rest.StartsWith("って", StringComparison.Ordinal))
-                    {
-                        result[^1] = new WordInfo(prevKata)
-                        {
-                            Text = kataWord, DictionaryForm = kataWord, NormalizedForm = kataWord,
-                            PartOfSpeech = PartOfSpeech.Noun, EndOffset = kEnd
-                        };
-                        result.Add(new WordInfo(wordInfos[i])
-                        {
-                            Text = "って", DictionaryForm = "って", NormalizedForm = "って",
-                            PartOfSpeech = PartOfSpeech.Particle,
-                            StartOffset = kEnd,
-                            EndOffset = kEnd >= 0 ? kEnd + 2 : -1
-                        });
-                        var tail = rest[2..];
-                        if (tail.Length > 0)
-                            result.AddRange(TokenizeGrammarRemainder(tail, kEnd >= 0 ? kEnd + 2 : -1));
-                        changed = true;
-                        continue;
-                    }
-                }
-            }
-
-            // それっ|て → それ|って, vouched by Sudachi's NormalizedForm; else CombineTte builds a bogus exclamation te-form.
-            if (i + 1 < wordInfos.Count
-                && wordInfos[i].PartOfSpeech == PartOfSpeech.Interjection
-                && wordInfos[i].Text.Length >= 2
-                && wordInfos[i].Text[^1] == 'っ'
-                && wordInfos[i + 1].Text == "て"
-                && wordInfos[i].NormalizedForm == wordInfos[i].Text[..^1])
-            {
-                var interjThief = wordInfos[i];
-                var interjStripped = interjThief.Text[..^1];
-                result.Add(new WordInfo(interjThief)
-                {
-                    Text = interjStripped,
-                    DictionaryForm = interjStripped,
-                    NormalizedForm = interjStripped,
-                    PartOfSpeech = QuotativeStrippedPronouns.Contains(interjStripped)
-                        ? PartOfSpeech.Pronoun
-                        : interjThief.PartOfSpeech,
-                    EndOffset = interjThief.EndOffset >= 0 ? interjThief.EndOffset - 1 : -1
-                });
-                AddTte(interjThief, wordInfos[i + 1]);
+                    Text = word, DictionaryForm = word, NormalizedForm = word, PartOfSpeech = PartOfSpeech.Noun,
+                    EndOffset = thief.EndOffset >= 0 ? thief.EndOffset - 1 : -1
+                };
+                AddTte(thief, next);
                 i++;
                 changed = true;
                 continue;
             }
 
             // がる never follows a pronoun, so 何|がっ|て is 何|が|って.
-            if (i + 1 < wordInfos.Count
-                && wordInfos[i] is { Text: "がっ", PartOfSpeech: PartOfSpeech.Suffix, DictionaryForm: "がる" }
-                && wordInfos[i + 1].Text == "て"
-                && result.Count > 0 && result[^1].PartOfSpeech == PartOfSpeech.Pronoun)
+            if (thief is { Text: "がっ", PartOfSpeech: PartOfSpeech.Suffix, DictionaryForm: "がる" } && next.Text == "て"
+                && prev is { PartOfSpeech: PartOfSpeech.Pronoun })
             {
-                var gaThief = wordInfos[i];
                 result.Add(new WordInfo
                 {
-                    Text = "が",
-                    DictionaryForm = "が",
-                    NormalizedForm = "が",
-                    PartOfSpeech = PartOfSpeech.Particle,
-                    Reading = "ガ",
-                    StartOffset = gaThief.StartOffset,
-                    EndOffset = gaThief.StartOffset >= 0 ? gaThief.StartOffset + 1 : -1
+                    Text = "が", DictionaryForm = "が", NormalizedForm = "が", Reading = "ガ",
+                    PartOfSpeech = PartOfSpeech.Particle, StartOffset = thief.StartOffset,
+                    EndOffset = thief.StartOffset >= 0 ? thief.StartOffset + 1 : -1
                 });
-                AddTte(gaThief, wordInfos[i + 1]);
+                AddTte(thief, next);
                 i++;
                 changed = true;
                 continue;
-            }
-
-            if (TryPeelParticleBeforeTte(wordInfos, i, result))
-            {
-                i++;
-                changed = true;
-                continue;
-            }
-
-            // 読|むっ|て: the thief's POS is noise; the signal is the mora rebuilding a verb. あっ|て rebuilds none.
-            if (i + 1 < wordInfos.Count
-                && wordInfos[i].Text.Length == 2
-                && wordInfos[i].Text[^1] == 'っ'
-                && wordInfos[i].Text[0] is >= 'ぁ' and <= 'ゖ'
-                && wordInfos[i].Text[0] != 'だ'
-                && wordInfos[i + 1].Text == "て"
-                && wordInfos[i].PartOfSpeech is not (PartOfSpeech.Particle or PartOfSpeech.Pronoun)
-                && result.Count > 0)
-            {
-                var thiefMora = wordInfos[i].Text[0];
-
-                int stemBack = 0;
-                if (result.Count >= 2 && result[^1].PartOfSpeech == PartOfSpeech.Suffix
-                    && IsVerbReattachment(result[^2].Text + result[^1].Text + thiefMora))
-                    stemBack = 2;
-                else if (result[^1].PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun
-                             or PartOfSpeech.Verb or PartOfSpeech.Prefix or PartOfSpeech.Suffix
-                         && IsVerbReattachment(result[^1].Text + thiefMora))
-                    stemBack = 1;
-
-                if (stemBack > 0)
-                {
-                    var moraThief = wordInfos[i];
-                    var stemHead = result[result.Count - stemBack];
-                    var verbText = "";
-                    for (int k = result.Count - stemBack; k < result.Count; k++) verbText += result[k].Text;
-                    verbText += thiefMora;
-                    // An imperative Sudachi agrees on keeps its verb lemma (来い → 来る, not the interjection); 待ち合わせ is no 待ち合わす imperative.
-                    var imperativeBase = OneStepFinalFormBase(verbText, includeVolitional: false);
-                    if (imperativeBase != null && KanaConverter.ToHiragana(imperativeBase) != KanaConverter.ToHiragana(stemHead.DictionaryForm))
-                        imperativeBase = null;
-                    var lemma = imperativeBase ?? InflectedLemmaOf(verbText, stemHead)?.Lemma ?? verbText;
-                    result.RemoveRange(result.Count - stemBack, stemBack);
-                    result.Add(new WordInfo(stemHead)
-                    {
-                        Text = verbText,
-                        DictionaryForm = lemma,
-                        NormalizedForm = lemma,
-                        PartOfSpeech = PartOfSpeech.Verb,
-                        IsImperative = imperativeBase != null,
-                        EndOffset = moraThief.StartOffset >= 0 ? moraThief.StartOffset + 1 : -1
-                    });
-                    AddTte(moraThief, wordInfos[i + 1]);
-                    i++;
-                    changed = true;
-                    continue;
-                }
-            }
-
-            // Non-verb reattachment ありがと|うっ|て → ありがとう; only interjection うっ (verb うつ reforms above).
-            if (i + 1 < wordInfos.Count
-                && wordInfos[i] is { Text: "うっ", DictionaryForm: "うっ" }
-                && wordInfos[i + 1].Text == "て"
-                && result.Count > 0
-                && result[^1].PartOfSpeech is PartOfSpeech.Interjection or PartOfSpeech.Noun
-                    or PartOfSpeech.CommonNoun or PartOfSpeech.Filler
-                && result[^1].Text[^1] is >= 'ぁ' and <= 'ゖ'
-                && HasNonNameCompoundLookup?.Invoke(result[^1].Text + "う") == true)
-            {
-                var moraThief = wordInfos[i];
-                var reattached = result[^1].Text + "う";
-                result[^1] = new WordInfo(result[^1])
-                {
-                    Text = reattached, DictionaryForm = reattached, NormalizedForm = reattached,
-                    EndOffset = moraThief.StartOffset >= 0 ? moraThief.StartOffset + 1 : -1
-                };
-                AddTte(moraThief, wordInfos[i + 1]);
-                i++;
-                changed = true;
-                continue;
-            }
-
-            // A noun's final kanji takes って's or っと's っ as a verb (自|意|識っ[識る]|て, 終|了っ[了う]|と), blocking compound matching.
-            // Adj/verb predecessors are safe only as bare kanji; a genuine 若い/識って carries okurigana.
-            if (i + 1 < wordInfos.Count
-                && wordInfos[i] is { PartOfSpeech: PartOfSpeech.Verb }
-                && wordInfos[i].Text.Length == 2
-                && wordInfos[i].Text[^1] == 'っ'
-                && wordInfos[i].Text[0] is >= '一' and <= '鿿'
-                && wordInfos[i + 1].Text is "て" or "と"
-                && result.Count > 0
-                && result[^1].PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun
-                    or PartOfSpeech.Suffix or PartOfSpeech.Prefix
-                    or PartOfSpeech.IAdjective or PartOfSpeech.Verb
-                && result[^1].Text[^1] is >= '一' and <= '鿿')
-            {
-                var kanjiThief = wordInfos[i];
-                var tailKanji = kanjiThief.Text[..^1];
-                bool formsNoun =
-                    HasNonNameCompoundLookup?.Invoke(result[^1].Text + tailKanji) == true
-                    || (result.Count >= 2
-                        && result[^2].PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun
-                            or PartOfSpeech.Suffix or PartOfSpeech.Prefix
-                        && result[^2].Text[^1] is >= '一' and <= '鿿'
-                        && HasNonNameCompoundLookup?.Invoke(result[^2].Text + result[^1].Text + tailKanji) == true);
-
-                if (formsNoun)
-                {
-                    result.Add(new WordInfo(kanjiThief)
-                    {
-                        Text = tailKanji,
-                        DictionaryForm = tailKanji,
-                        NormalizedForm = tailKanji,
-                        PartOfSpeech = PartOfSpeech.Noun,
-                        EndOffset = kanjiThief.StartOffset >= 0 ? kanjiThief.StartOffset + 1 : -1
-                    });
-                    if (wordInfos[i + 1].Text == "と")
-                        result.Add(new WordInfo(wordInfos[i + 1])
-                        {
-                            Text = "っと", DictionaryForm = "っと", NormalizedForm = "っと", Reading = "ット",
-                            PartOfSpeech = PartOfSpeech.Particle,
-                            StartOffset = kanjiThief.EndOffset >= 0 ? kanjiThief.EndOffset - 1 : -1
-                        });
-                    else
-                        AddTte(kanjiThief, wordInfos[i + 1]);
-                    i++;
-                    changed = true;
-                    continue;
-                }
             }
 
             // Kanji noun read as a far rarer verb (番っ[番う]|て, 主っ[司る]|て) is noun + って/っす; 言う, 打つ outrank their nouns.
-            if (i + 1 < wordInfos.Count
-                && wordInfos[i] is { PartOfSpeech: PartOfSpeech.Verb }
-                && wordInfos[i].Text.Length == 2
-                && wordInfos[i].Text[^1] is 'っ' or 'ッ'
-                && wordInfos[i].Text[0] is >= '一' and <= '鿿'
-                && wordInfos[i + 1].Text is "て" or "す" or "ス"
-                && GetNonNameCompoundFrequencyRank?.Invoke(wordInfos[i].Text[..1]) is { } nounRank
-                && GetNonNameCompoundFrequencyRank(wordInfos[i].DictionaryForm) is { } verbRank
+            if (thief is { PartOfSpeech: PartOfSpeech.Verb, Text.Length: 2 } && thief.Text[1] is 'っ' or 'ッ'
+                && thief.Text[0] is >= '一' and <= '鿿' && next.Text is "て" or "す" or "ス"
+                && GetNonNameCompoundFrequencyRank?.Invoke(thief.Text[..1]) is { } nounRank
+                && GetNonNameCompoundFrequencyRank(thief.DictionaryForm) is { } verbRank
                 && verbRank >= RareVerbShredMinRank
                 && verbRank >= nounRank * RareVerbShredRankRatio)
             {
-                var shred = wordInfos[i];
-                var next = wordInfos[i + 1];
-                var noun = shred.Text[..1];
-                result.Add(new WordInfo(shred)
+                var noun = thief.Text[..1];
+                result.Add(new WordInfo(thief)
                 {
-                    Text = noun, DictionaryForm = noun, NormalizedForm = noun,
-                    Reading = "",
-                    PartOfSpeech = PartOfSpeech.Noun,
-                    PartOfSpeechSection1 = PartOfSpeechSection.None,
-                    EndOffset = shred.StartOffset >= 0 ? shred.StartOffset + 1 : -1
+                    Text = noun, DictionaryForm = noun, NormalizedForm = noun, Reading = "",
+                    PartOfSpeech = PartOfSpeech.Noun, PartOfSpeechSection1 = PartOfSpeechSection.None,
+                    EndOffset = thief.StartOffset >= 0 ? thief.StartOffset + 1 : -1
                 });
                 if (next.Text == "て")
-                    AddTte(shred, next);
+                    AddTte(thief, next);
                 else
                 {
-                    var tail = shred.Text[1..] + next.Text;
+                    var tail = thief.Text[1..] + next.Text;
                     result.Add(new WordInfo(next)
                     {
                         Text = tail, DictionaryForm = "です", NormalizedForm = "です",
-                        Reading = WanaKanaShaapu.WanaKana.ToKatakana(tail),
-                        PartOfSpeech = PartOfSpeech.Auxiliary,
-                        StartOffset = shred.EndOffset >= 0 ? shred.EndOffset - 1 : -1
+                        Reading = WanaKanaShaapu.WanaKana.ToKatakana(tail), PartOfSpeech = PartOfSpeech.Auxiliary,
+                        StartOffset = thief.EndOffset >= 0 ? thief.EndOffset - 1 : -1
                     });
                 }
+
                 i++;
                 changed = true;
                 continue;
             }
 
-            // A noun can't take past た, so 貴方|た|ちっ|て is 貴方|たち|って.
-            if (i + 1 < wordInfos.Count
-                && wordInfos[i] is { Text: "ちっ", PartOfSpeech: PartOfSpeech.Auxiliary, DictionaryForm: "ちう" }
-                && wordInfos[i + 1].Text == "て"
-                && result.Count >= 2
-                && result[^1] is { Text: "た", PartOfSpeech: PartOfSpeech.Auxiliary }
-                && result[^2].PartOfSpeech is PartOfSpeech.Pronoun or PartOfSpeech.Noun or PartOfSpeech.CommonNoun)
+            if (next.Text == "て" && thief is { Text.Length: 2 } && thief.Text[1] == 'っ' && thief.Text[0] is >= '一' and <= '鿿'
+                && prev != null && Scoring.AdjacentWordScorer.IsNumericSurface(prev.Text)
+                && HasCounterSenseLookup?.Invoke(thief.Text[..1]) == true)
             {
-                var chiThief = wordInfos[i];
-                result[^1] = new WordInfo(result[^1])
+                var counter = thief.Text[..1];
+                result.Add(new WordInfo(thief)
                 {
-                    Text = "たち",
-                    DictionaryForm = "たち",
-                    NormalizedForm = "達",
-                    Reading = "タチ",
-                    PartOfSpeech = PartOfSpeech.Suffix,
-                    EndOffset = chiThief.StartOffset >= 0 ? chiThief.StartOffset + 1 : -1
-                };
-                AddTte(chiThief, wordInfos[i + 1]);
-                i++;
-                changed = true;
-                continue;
-            }
-
-            // 婆|さ|んっ|て|ね: the gate below filters Interjection, so ん reattaches here.
-            if (i + 1 < wordInfos.Count
-                && wordInfos[i] is { Text: "んっ", PartOfSpeech: PartOfSpeech.Interjection }
-                && wordInfos[i + 1].Text == "て"
-                && result.Count > 0)
-            {
-                int nRun = WordReattachRunLength("ん");
-                if (nRun > 0)
-                {
-                    MergeRunInto(nRun, "ん", wordInfos[i].EndOffset >= 0 ? wordInfos[i].EndOffset - 1 : -1);
-                    AddTte(wordInfos[i], wordInfos[i + 1]);
-                    i++;
-                    changed = true;
-                    continue;
-                }
-            }
-
-            // っつー steals morae like って (びびり|す|ぎっ|つーか); only the noun run applies, never a te-form.
-            if (wordInfos[i].Text.Length > 1 && wordInfos[i].Text[^1] == 'っ'
-                && i + 1 < wordInfos.Count
-                && (wordInfos[i + 1].Text.StartsWith("つー", StringComparison.Ordinal)
-                    || wordInfos[i + 1].Text.StartsWith("つう", StringComparison.Ordinal)
-                    || wordInfos[i + 1].Text.StartsWith("ちゅう", StringComparison.Ordinal))
-                && result.Count > 0)
-            {
-                var strippedMora = wordInfos[i].Text[..^1];
-                if (strippedMora.All(c => c is (>= 'ぁ' and <= 'ゖ') or (>= '一' and <= '鿿')))
-                {
-                    int tsuRun = WordReattachRunLength(strippedMora);
-                    if (tsuRun > 0)
-                    {
-                        MergeRunInto(tsuRun, strippedMora, wordInfos[i].EndOffset >= 0 ? wordInfos[i].EndOffset - 1 : -1);
-                        var contraction = wordInfos[i + 1];
-                        result.Add(new WordInfo(contraction)
-                        {
-                            Text = "っ" + contraction.Text,
-                            Reading = "ッ" + contraction.Reading,
-                            StartOffset = wordInfos[i].EndOffset >= 0 ? wordInfos[i].EndOffset - 1 : -1,
-                        });
-                        i++;
-                        changed = true;
-                        continue;
-                    }
-                }
-            }
-
-            // Fused theft: 勉|強って (強って lemmatised as たって).
-            if (wordInfos[i].Text.Length >= 3
-                && wordInfos[i].Text.EndsWith("って", StringComparison.Ordinal)
-                && wordInfos[i].Text[..^2].All(JapaneseTextHelper.IsKanji)
-                && result.Count > 0)
-            {
-                var head = wordInfos[i].Text[..^2];
-                int headRun = WordReattachRunLength(head);
-                if (headRun > 0)
-                {
-                    MergeRunInto(headRun, head, wordInfos[i].StartOffset >= 0 ? wordInfos[i].StartOffset + head.Length : -1);
-                    result.Add(new WordInfo(wordInfos[i])
-                    {
-                        Text = "って", DictionaryForm = "って", NormalizedForm = "って", Reading = "ッテ",
-                        PartOfSpeech = PartOfSpeech.Particle,
-                        StartOffset = wordInfos[i].StartOffset >= 0 ? wordInfos[i].StartOffset + head.Length : -1
-                    });
-                    changed = true;
-                    continue;
-                }
-            }
-
-            // Auxiliary/Interjection thieves are lemmatised stolen morae too (育|ちっ|て, た|めっ|て).
-            if (i + 1 >= wordInfos.Count
-                || wordInfos[i].Text.Length < 2
-                || wordInfos[i].Text[^1] != 'っ'
-                || wordInfos[i + 1].Text != "て"
-                || wordInfos[i].PartOfSpeech is not (PartOfSpeech.Verb or PartOfSpeech.Noun or PartOfSpeech.CommonNoun
-                    or PartOfSpeech.Adverb or PartOfSpeech.Auxiliary or PartOfSpeech.Interjection
-                    or PartOfSpeech.Particle))
-            {
-                result.Add(wordInfos[i]);
-                continue;
-            }
-
-            var thief = wordInfos[i];
-            var stripped = thief.Text[..^1];
-            var prev = result.Count > 0 && !IsNonWordToken(result[^1]) ? result[^1] : null;
-
-            // のか|なっ|て → のかな|って; a clause-final token before か makes the question reading certain.
-            if (thief.Text == "なっ" && prev is { PartOfSpeech: PartOfSpeech.Particle, Text: "か" }
-                && result.Count >= 2 && IsClauseFinalBeforeKana(result[^2]))
-            {
-                result[^1] = new WordInfo(prev)
-                {
-                    Text = "かな",
-                    DictionaryForm = "かな",
-                    NormalizedForm = "かな",
-                    EndOffset = thief.EndOffset >= 0 ? thief.EndOffset - 1 : -1
-                };
-                AddTte(thief, wordInfos[i + 1]);
-                i++;
-                changed = true;
-                continue;
-            }
-
-            // 言うな|って: a terminal form never takes なる (that is たくなって), so な is sentence-final.
-            if (thief.Text == "なっ" && prev != null
-                && ((prev.PartOfSpeech is PartOfSpeech.Verb or PartOfSpeech.IAdjective && prev.Text == prev.DictionaryForm)
-                    || (prev.PartOfSpeech == PartOfSpeech.Auxiliary && prev.Text is "だ" or "た" or "です" or "ます" or "たい" or "ない")))
-            {
-                result.Add(new WordInfo
-                {
-                    Text = "な",
-                    DictionaryForm = "な",
-                    NormalizedForm = "な",
-                    PartOfSpeech = PartOfSpeech.Particle,
-                    StartOffset = thief.StartOffset,
-                    EndOffset = thief.StartOffset >= 0 ? thief.StartOffset + 1 : -1
-                });
-                AddTte(thief, wordInfos[i + 1]);
-                i++;
-                changed = true;
-                continue;
-            }
-
-            // 言|うなっ|て → 言う|な|って; genuine うなる "growl" follows a particle, which the prev-POS check excludes.
-            if (thief.Text == "うなっ" && prev != null
-                && prev.PartOfSpeech is not (PartOfSpeech.Particle or PartOfSpeech.Auxiliary
-                    or PartOfSpeech.SupplementarySymbol or PartOfSpeech.Symbol or PartOfSpeech.BlankSpace)
-                && (HasCompoundLookup?.Invoke(prev.Text + "う") == true || HasOneStepVolitional(prev.Text + "う")))
-            {
-                result[^1] = new WordInfo(prev)
-                {
-                    Text = prev.Text + "う",
-                    EndOffset = prev.EndOffset >= 0 ? prev.EndOffset + 1 : -1
-                };
-                result.Add(new WordInfo
-                {
-                    Text = "な",
-                    DictionaryForm = "な",
-                    NormalizedForm = "な",
-                    PartOfSpeech = PartOfSpeech.Particle,
-                    StartOffset = thief.StartOffset >= 0 ? thief.StartOffset + 1 : -1,
-                    EndOffset = thief.StartOffset >= 0 ? thief.StartOffset + 2 : -1
-                });
-                AddTte(thief, wordInfos[i + 1]);
-                i++;
-                changed = true;
-                continue;
-            }
-
-            // デー|トっ|て: a mid-katakana cut before って is never real, so shape alone suffices (OOV names too).
-            if (stripped.Length == 1 && stripped[0] != 'ー' && JapaneseTextHelper.IsKatakanaWordChar(stripped[0])
-                && prev != null && JapaneseTextHelper.IsAllKatakana(prev.Text))
-            {
-                var mergedKatakana = prev.Text + stripped;
-                result[^1] = new WordInfo(prev)
-                {
-                    Text = mergedKatakana,
-                    DictionaryForm = mergedKatakana,
-                    NormalizedForm = mergedKatakana,
+                    Text = counter, DictionaryForm = counter, NormalizedForm = counter,
+                    Reading = thief.Reading is { Length: > 1 } r ? r[..^1] : thief.Reading,
                     PartOfSpeech = PartOfSpeech.Noun,
                     EndOffset = thief.EndOffset >= 0 ? thief.EndOffset - 1 : -1
-                };
-                AddTte(thief, wordInfos[i + 1]);
-                i++;
-                changed = true;
-                continue;
-            }
-
-            // すご|くっ[来る]|て is すごく|って; must run before the CommonTeFormVerbs skip, which would keep くる.
-            if (stripped == "く" && thief.DictionaryForm == "くる" && prev != null
-                && (
-                    (prev.PartOfSpeech is PartOfSpeech.IAdjective or PartOfSpeech.Prefix
-                        && prev.DictionaryForm.EndsWith("い", StringComparison.Ordinal)
-                        && HasNonNameCompoundLookup?.Invoke(prev.DictionaryForm) == true)
-                    // Bare-kanji adverb stem (早[早い]); all-kanji keeps kana お|くっ|て (送る) out.
-                    || (prev.PartOfSpeech == PartOfSpeech.Adverb
-                        && prev.Text.Length > 0 && prev.Text.All(c => c is >= '一' and <= '鿿')
-                        && HasNonNameCompoundLookup?.Invoke(prev.Text + "い") == true)
-                   ))
-            {
-                result[^1] = new WordInfo(prev)
-                {
-                    Text = prev.Text + "く",
-                    PartOfSpeech = PartOfSpeech.IAdjective,
-                    EndOffset = thief.EndOffset >= 0 ? thief.EndOffset - 1 : -1
-                };
-                AddTte(thief, wordInfos[i + 1]);
-                i++;
-                changed = true;
-                continue;
-            }
-
-            // と|かっ[買う]|て is とか|って; a genuine 買って follows を or a noun, never と.
-            if (stripped == "か"
-                && thief.PartOfSpeech == PartOfSpeech.Verb
-                && thief.DictionaryForm is "買う" or "飼う" or "かう"
-                && prev is { Text: "と", PartOfSpeech: PartOfSpeech.Particle })
-            {
-                result.Add(new WordInfo(thief)
-                {
-                    Text = "か", DictionaryForm = "か", NormalizedForm = "か", Reading = "カ",
-                    PartOfSpeech = PartOfSpeech.Particle,
-                    EndOffset = thief.EndOffset >= 0 ? thief.EndOffset - 1 : -1
                 });
-                AddTte(thief, wordInfos[i + 1]);
+                AddTte(thief, next);
                 i++;
                 changed = true;
                 continue;
             }
 
-            // する has no すっ stem and くる no くっ stem (that is 繰る), so those thieves are shreds (で|すっ|て, し|ばら|くっ|て).
-            if (thief.PartOfSpeech is PartOfSpeech.Verb && CommonTeFormVerbs.Contains(thief.DictionaryForm)
-                && !(thief.DictionaryForm == "する" && thief.Text == "すっ")
-                && !(thief.DictionaryForm == "くる" && thief.Text == "くっ"))
-            {
-                result.Add(wordInfos[i]);
-                continue;
-            }
-
-            // 繋|がりっ|て → 繋がり|って; bare う is a volitional (いこ|うっ|て) and いっ/だっ would hit particles (て+い=弟).
-            if (stripped.Length >= 1 && stripped != "う"
-                && !IuIkuDictForms.Contains(thief.DictionaryForm)
-                && thief.DictionaryForm != "だつ"
-                && stripped.All(c => c is >= 'ぁ' and <= 'ゖ'))
-            {
-                int runLen = WordReattachRunLength(stripped);
-                if (runLen > 0)
-                {
-                    MergeRunInto(runLen, stripped, thief.EndOffset >= 0 ? thief.EndOffset - 1 : -1);
-                    AddTte(thief, wordInfos[i + 1]);
-                    i++;
-                    changed = true;
-                    continue;
-                }
-            }
-
-            // 必|要っ[要る]|て → 必要|って; the lookup gate keeps 家に帰って out (に+帰 does not attest).
-            if (stripped.Any(c => c is >= '一' and <= '鿿'))
-            {
-                int kanjiRun = WordReattachRunLength(stripped);
-                if (kanjiRun > 0)
-                {
-                    MergeRunInto(kanjiRun, stripped, thief.EndOffset >= 0 ? thief.EndOffset - 1 : -1);
-                    AddTte(thief, wordInfos[i + 1]);
-                    i++;
-                    changed = true;
-                    continue;
-                }
-
-                // １０|度っ|て → 度|って; needs a counter sense, since 何|言っ|て is a genuine te-form.
-                if (stripped.Length == 1 && prev != null
-                    && Scoring.AdjacentWordScorer.IsNumericSurface(prev.Text)
-                    && HasCounterSenseLookup?.Invoke(stripped) == true)
-                {
-                    result.Add(new WordInfo(thief)
-                    {
-                        Text = stripped, DictionaryForm = stripped, NormalizedForm = stripped,
-                        Reading = thief.Reading is { Length: > 1 } r ? r[..^1] : thief.Reading,
-                        PartOfSpeech = PartOfSpeech.Noun,
-                        EndOffset = thief.EndOffset >= 0 ? thief.EndOffset - 1 : -1
-                    });
-                    AddTte(thief, wordInfos[i + 1]);
-                    i++;
-                    changed = true;
-                    continue;
-                }
-            }
-
-            // わからない|けどっ[気取る]|て: a conjunctive particle after a predicate quoted with って, not a verb te-form.
-            if (stripped is "けど" or "けれど" or "けども" or "から" or "のに" or "ので"
-                && prev != null && IsPredicateEnd(prev))
-            {
-                result.Add(new WordInfo(thief)
-                {
-                    Text = stripped, DictionaryForm = stripped, NormalizedForm = stripped,
-                    Reading = WanaKanaShaapu.WanaKana.ToKatakana(stripped),
-                    PartOfSpeech = PartOfSpeech.Particle,
-                    PartOfSpeechSection1 = PartOfSpeechSection.ConjunctionParticle,
-                    EndOffset = thief.EndOffset >= 0 ? thief.EndOffset - 1 : -1
-                });
-                AddTte(thief, wordInfos[i + 1]);
-                i++;
-                changed = true;
-                continue;
-            }
-
-            // Later heuristics would split genuine auxiliary te-forms (食べ|ちゃっ|て), so these repair only via reattach.
-            if (thief.PartOfSpeech is PartOfSpeech.Auxiliary or PartOfSpeech.Interjection or PartOfSpeech.Particle)
-            {
-                result.Add(wordInfos[i]);
-                continue;
-            }
-
-            bool shouldRepair = false;
-            bool mergeIntoPrev = false;
-            bool mergeAsVerb = false;
-
-            if (stripped.Length == 1 && stripped[0] is >= 'ぁ' and <= 'ゖ' && thief.PartOfSpeech != PartOfSpeech.Adverb)
-            {
-                if (prev != null)
-                {
-                    if (prev.PartOfSpeech == PartOfSpeech.Particle && CaseParticles.Contains(prev.Text))
-                    {
-                        result.Add(wordInfos[i]);
-                        continue;
-                    }
-
-                    var merged = prev.Text + stripped;
-                    var forms = deconj.Deconjugate(merged);
-                    // RunBfs always returns the identity form (0 steps), so exactly one step is required.
-                    bool hasRealDeconjStep = false;
-                    foreach (var f in forms)
-                    {
-                        if (f.Process.Length == 1) { hasRealDeconjStep = true; break; }
-                    }
-                    // いっ|て is usually 言って/行って; steal い only for a real word (悪い, not ギシギシい).
-                    if (hasRealDeconjStep && IuIkuDictForms.Contains(thief.DictionaryForm)
-                        && HasNonNameCompoundLookup?.Invoke(merged) != true)
-                        hasRealDeconjStep = false;
-                    // 信じ|きっ|て is 信じきる's te-form; leave it for CombineCompounds, not a fake 信じき + って.
-                    if (hasRealDeconjStep && thief.PartOfSpeech == PartOfSpeech.Verb
-                        && HasCompoundLookup?.Invoke(prev.Text + thief.DictionaryForm) == true)
-                        hasRealDeconjStep = false;
-                    // ささやき|あっ|て: a verb stem before a verb te-form is a split compound verb (囁き合う), not a theft.
-                    if (hasRealDeconjStep && thief.PartOfSpeech == PartOfSpeech.Verb && prev.PartOfSpeech == PartOfSpeech.Verb
-                        && prev.DictionaryForm != prev.Text
-                        && CompoundVerbSecondHalves.Contains(thief.DictionaryForm))
-                        hasRealDeconjStep = false;
-                    if (hasRealDeconjStep)
-                    {
-                        shouldRepair = true;
-                        mergeIntoPrev = true;
-                    }
-                }
-            }
-            else if (stripped.Length >= 2)
-            {
-                bool allKana = true;
-                foreach (var c in stripped)
-                    if (c is not ((>= 'ぁ' and <= 'ゖ') or (>= '゠' and <= 'ヿ'))) { allKana = false; break; }
-
-                if (allKana && !CommonTeFormVerbs.Contains(thief.DictionaryForm))
-                {
-                    // Prefer a clause-final reattachment: 信|じろっ|て → 信じろ|って.
-                    if (prev != null
-                        && prev.PartOfSpeech is PartOfSpeech.Verb or PartOfSpeech.Noun or PartOfSpeech.CommonNoun
-                        && MergesToFinalForm(prev.Text + stripped))
-                    {
-                        shouldRepair = true;
-                        mergeIntoPrev = true;
-                        mergeAsVerb = true;
-                    }
-                    else if (thief.PartOfSpeech != PartOfSpeech.Adverb)
-                    {
-                        // A genuine te-stem (わかっ+て → わかる) is no theft, unless a quote verb follows (かなっ|て|思ったら).
-                        // The frame is deliberately broad: わかって思った loses its boundary, but narrowing costs more.
-                        bool quoteVerbFollows = i + 2 < wordInfos.Count
-                            && wordInfos[i + 2].PartOfSpeech == PartOfSpeech.Verb
-                            && wordInfos[i + 2].Text.Length > 0
-                            && QuoteVerbHeads.Contains(wordInfos[i + 2].Text[0]);
-
-                        bool selfTeForm = false;
-                        if (!quoteVerbFollows
-                            && thief.PartOfSpeech == PartOfSpeech.Verb && thief.DictionaryForm.Length >= 2
-                            && thief.DictionaryForm != thief.Text
-                            && HasNonNameCompoundLookup?.Invoke(thief.DictionaryForm) == true)
-                        {
-                            var dictHira = KanaConverter.ToHiragana(thief.DictionaryForm);
-                            foreach (var f in deconj.Deconjugate(KanaConverter.ToHiragana(thief.Text) + "て"))
-                            {
-                                if (f.Text == dictHira) { selfTeForm = true; break; }
-                            }
-                        }
-
-                        if (!selfTeForm)
-                        {
-                            var forms = deconj.Deconjugate(stripped);
-                            shouldRepair = forms.Count > 0;
-                        }
-                    }
-                    // Adverb-tagged するっ|て is する|って; the う-row gate keeps ことっ a noun.
-                    else if (IsVerbReattachment(stripped))
-                    {
-                        shouldRepair = true;
-                    }
-                }
-            }
-
-            if (shouldRepair)
-            {
-                if (mergeIntoPrev && prev != null)
-                {
-                    var mergedText = prev.Text + stripped;
-                    var inflected = mergeAsVerb ? null : InflectedLemmaOf(mergedText, prev);
-                    result[^1] = new WordInfo(prev)
-                    {
-                        Text = mergedText,
-                        DictionaryForm = inflected?.Lemma ?? prev.DictionaryForm,
-                        NormalizedForm = inflected?.Lemma ?? prev.NormalizedForm,
-                        PartOfSpeech = mergeAsVerb ? PartOfSpeech.Verb : inflected?.Pos ?? prev.PartOfSpeech,
-                        EndOffset = thief.EndOffset >= 0 ? thief.EndOffset - 1 : -1
-                    };
-                }
-                // やれ|やれっ|て → やれやれ|って; otherwise the copy is dropped as a kana stutter.
-                else if (prev != null && prev.Text == stripped
-                         && (HasNonNameCompoundLookup ?? HasCompoundLookup)?.Invoke(prev.Text + stripped) == true)
-                {
-                    result[^1] = new WordInfo(prev)
-                    {
-                        Text = prev.Text + stripped,
-                        DictionaryForm = prev.Text + stripped,
-                        NormalizedForm = prev.Text + stripped,
-                        EndOffset = thief.EndOffset >= 0 ? thief.EndOffset - 1 : -1
-                    };
-                }
-                else
-                {
-                    result.Add(new WordInfo(thief)
-                    {
-                        Text = stripped, PartOfSpeech = PartOfSpeech.Verb,
-                        EndOffset = thief.EndOffset >= 0 ? thief.EndOffset - 1 : -1
-                    });
-                }
-
-                AddTte(thief, wordInfos[i + 1]);
-                i++;
-                changed = true;
-                continue;
-            }
-
-            result.Add(wordInfos[i]);
+            result.Add(thief);
         }
 
         return changed ? result : wordInfos;
@@ -5181,6 +4272,9 @@ public partial class MorphologicalAnalyser
                 }
 
                 if (allTokensPrioritized)
+                    continue;
+
+                if (wordInfos[i + spanLen - 1].Text == "すか")
                     continue;
 
                 var hiragana = KanaConverter.ToNormalizedHiragana(combinedText);

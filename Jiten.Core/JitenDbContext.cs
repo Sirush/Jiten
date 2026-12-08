@@ -126,6 +126,7 @@ public class JitenDbContext : DbContext
     public DbSet<SpeechVoice> SpeechVoices { get; set; }
     public DbSet<SpeechClip> SpeechClips { get; set; }
     public DbSet<SpeechClipReport> SpeechClipReports { get; set; }
+    public DbSet<SpeechWordInput> SpeechWordInputs { get; set; }
 
     public JitenDbContext()
     {
@@ -440,6 +441,18 @@ public class JitenDbContext : DbContext
             entity.HasIndex(r => new { r.VoiceId, r.Kind, r.Hash }).HasDatabaseName("IX_SpeechClipReports_Clip");
             entity.HasIndex(r => new { r.ReviewedAt, r.CreatedAt }).HasDatabaseName("IX_SpeechClipReports_Queue");
             entity.HasIndex(r => new { r.UserId, r.CreatedAt }).HasDatabaseName("IX_SpeechClipReports_Reporter");
+        });
+
+        modelBuilder.Entity<SpeechWordInput>(entity =>
+        {
+            entity.ToTable("SpeechWordInputs", "jiten");
+            entity.HasKey(w => new { w.Text, w.Reading });
+            entity.Property(w => w.Text).HasMaxLength(128);
+            entity.Property(w => w.Reading).HasMaxLength(256);
+            entity.Property(w => w.Form).HasColumnType("smallint");
+            entity.Property(w => w.Source).HasColumnType("smallint");
+            entity.Property(w => w.Revision).HasMaxLength(64);
+            entity.HasIndex(w => new { w.Source, w.CreatedAt }).HasDatabaseName("IX_SpeechWordInputs_Source_CreatedAt");
         });
 
         modelBuilder.Entity<JimakuSource>(entity =>

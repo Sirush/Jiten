@@ -13,6 +13,8 @@ public class SpeechBoundaryTests
     [InlineData("  行こう\r", "行こう")]
     [InlineData("～♪", "")]
     [InlineData("【ナレーション】 そして夜が来た", "そして夜が来た")]
+    [InlineData("≪（霧島）行くぞ", "≪行くぞ")]
+    [InlineData("⚟（隼）待て", "⚟待て")]
     public void CleanNormalisesAndDropsNonSpoken(string raw, string expected)
     {
         SpeechLineCleaner.Clean(raw).Should().Be(expected);

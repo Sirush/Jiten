@@ -47,6 +47,7 @@ public class RedisJmDictCache : IJmDictCache
                                            .AsNoTracking()
                                            .Where(l => l.LookupKey == key)
                                            .Select(l => l.WordId)
+                                           .OrderBy(id => id)
                                            .ToListAsync();
 
             if (lookupIds.Any())
@@ -117,7 +118,7 @@ public class RedisJmDictCache : IJmDictCache
 
             var dbResults = dbLookups
                             .GroupBy(l => l.LookupKey)
-                            .ToDictionary(g => g.Key, g => g.Select(l => l.WordId).ToList());
+                            .ToDictionary(g => g.Key, g => g.Select(l => l.WordId).Order().ToList());
 
             var cacheBatch = _redisDb.CreateBatch();
             foreach (var kvp in dbResults)

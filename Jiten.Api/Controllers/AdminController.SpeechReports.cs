@@ -1,3 +1,4 @@
+using Jiten.Api.Dtos;
 using Jiten.Api.Services;
 using Jiten.Api.Services.UserVoices;
 using Jiten.Api.Services.Worker;
@@ -12,11 +13,14 @@ public partial class AdminController
 {
     private const int SpeechReportPageSize = 50;
 
+    /// <summary>WordInput is the form the word is spoken from now, null when the report has no choice of form; WordInputForced tells a stored choice from the computed one.</summary>
     public sealed record SpeechReportDto(int Id, string Voice, string Kind, string Text, int Take, string Reporter, DateTime CreatedAt,
-                                         DateTime? ReviewedAt, string BeforeUrl, string CurrentUrl);
+                                         DateTime? ReviewedAt, string BeforeUrl, string CurrentUrl, string? Reading, string? WordInput,
+                                         bool WordInputForced);
 
     [HttpGet("speech-reports")]
-    public async Task<IResult> GetSpeechReports([FromServices] ICdnService cdn, [FromQuery] bool reviewed = false, [FromQuery] int offset = 0)
+    public async Task<IResult> GetSpeechReports([FromServices] ICdnService cdn, [FromServices] SpeechWordInputCatalog wordInputs,
+                                                [FromQuery] bool reviewed = false, [FromQuery] int offset = 0)
     {
         var rows = await SharedVoiceReports().AsNoTracking()
                                   .Where(r => r.ReviewedAt != null == reviewed)
@@ -28,12 +32,21 @@ public partial class AdminController
         var names = await userContext.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
                                      .Select(u => new { u.Id, u.UserName }).ToDictionaryAsync(u => u.Id, u => u.UserName ?? u.Id);
 
+        var forced = await wordInputs.GetAsync();
+
         return Results.Ok(new
         {
-            items = page.Select(r => new SpeechReportDto(
-                r.Id, r.VoiceId, r.Kind == SpeechClipKind.Word ? "word" : "sentence", r.Text, r.Take, names.GetValueOrDefault(r.UserId, r.UserId),
-                r.CreatedAt, r.ReviewedAt, cdn.GetCdnUrl(r.BeforePath),
-                cdn.GetCdnUrl(SpeechClipLocation.CatalogPath(r.VoiceId, r.Kind, r.Hash)))),
+            items = page.Select(r =>
+            {
+                var word = ReportedWord(r);
+                var isForced = word != null && forced.ContainsKey(word.Key);
+                var form = word == null ? (SpeechWordInputForm?)null : isForced ? forced[word.Key] : word.Computed;
+                return new SpeechReportDto(
+                    r.Id, r.VoiceId, r.Kind == SpeechClipKind.Word ? "word" : "sentence", r.Text, r.Take, names.GetValueOrDefault(r.UserId, r.UserId),
+                    r.CreatedAt, r.ReviewedAt, cdn.GetCdnUrl(r.BeforePath),
+                    cdn.GetCdnUrl(SpeechClipLocation.CatalogPath(r.VoiceId, r.Kind, r.Hash)),
+                    word?.Key.Reading, form is { } known ? SpeechWordInputDto.FormName(known) : null, isForced);
+            }),
             hasMore = rows.Count > SpeechReportPageSize
         });
     }

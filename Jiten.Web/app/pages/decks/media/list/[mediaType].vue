@@ -3,7 +3,7 @@
   import { useRoute } from '#vue-router';
   import type { DeckRankingRow, PaginatedResponse } from '~/types';
   import { MediaType } from '~/types';
-  import { getListedMediaTypes, getMediaTypeFromSlug, getMediaTypePluralText, getMediaTypeSlug, isListedMediaType } from '~/utils/mediaTypeMapper';
+  import { getListedMediaTypes, getMediaTypeFromSlug, getMediaTypePluralText, getMediaTypeSlug, getMediaTypeText, isListedMediaType } from '~/utils/mediaTypeMapper';
 
   const route = useRoute();
   const param = String(route.params.mediaType);
@@ -16,6 +16,7 @@
 
   const plural = getMediaTypePluralText(mediaType);
   const pluralLower = plural.toLowerCase();
+  const listName = `Japanese ${getMediaTypeText(mediaType)} Difficulty List`;
   const slug = getMediaTypeSlug(mediaType);
 
   const introTexts: Record<number, string> = {
@@ -94,7 +95,7 @@
   });
 
   const pageSuffix = computed(() => (page.value > 1 ? ` (Page ${page.value})` : ''));
-  const metaTitle = computed(() => `Japanese ${plural} by Difficulty: Vocabulary Lists & Anki Decks${pageSuffix.value}`);
+  const metaTitle = computed(() => `${listName}: Vocabulary & Anki Decks${pageSuffix.value}`);
   const metaDescription = computed(
     () =>
       `Browse ${formatNumber(totalItems.value)} Japanese ${pluralLower} ranked from easiest to hardest. Difficulty ratings, character counts, full vocabulary lists and free Anki decks for every title.`
@@ -125,7 +126,7 @@
       ...(page.value === 1 && !hardestFirst.value && rows.value.length
         ? [
             defineItemList({
-              name: `Japanese ${plural} by Difficulty`,
+              name: listName,
               itemListElement: rows.value.slice(0, 100).map((d, i) => ({
                 '@type': 'ListItem',
                 position: i + 1,
@@ -148,7 +149,7 @@
 <template>
   <div class="py-2">
     <header class="mb-6">
-      <h1 class="text-3xl font-bold mb-2">Japanese {{ plural }} by Difficulty</h1>
+      <h1 class="text-3xl font-bold mb-2">{{ listName }}</h1>
       <p class="max-w-3xl text-surface-600 dark:text-surface-300">{{ introTexts[mediaType] }}</p>
       <p v-if="totalItems" class="mt-2 text-sm text-surface-500 dark:text-surface-400">
         {{ formatNumber(totalItems) }} {{ pluralLower }}, sorted from {{ hardestFirst ? 'hardest to easiest' : 'easiest to hardest' }}.

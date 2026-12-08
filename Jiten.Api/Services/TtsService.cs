@@ -45,6 +45,7 @@ public class TtsService(
     IHttpClientFactory httpClientFactory,
     IServiceScopeFactory scopeFactory,
     IDbContextFactory<JitenDbContext> contextFactory,
+    Worker.SpeechWordInputCatalog wordInputs,
     ILogger<TtsService> logger) : ITtsService
 {
     public const string DefaultVoice = "female";
@@ -193,6 +194,7 @@ public class TtsService(
                       .Select(f => new { f.WordId, f.ReadingIndex, f.ObservedFrequency })
                       .ToDictionaryAsync(f => (f.WordId, f.ReadingIndex), f => f.ObservedFrequency, ct);
 
+        var forcedInputs = await wordInputs.GetAsync();
         for (var i = 0; i < pending.Count; i++)
         {
             var p = pending[i];
@@ -200,11 +202,17 @@ public class TtsService(
                               || HasSingleReading(p.Surface.Text, p.ReadingHiragana, wordsBySurface.GetValueOrDefault(p.Surface.Text) ?? [], formsByWord);
             var usuallyKana = p.Surface == null
                               || (markedKana[i] && IsMostlyWrittenInKana(p.Surface, p.ReadingHiragana, formsByWord[p.WordId], observed));
+            if (p.Surface != null && forcedInputs.TryGetValue((p.Surface.Text, p.ReadingHiragana), out var forced))
+                (unambiguous, usuallyKana) = ForcedInput(forced, usuallyKana);
             result[(p.WordId, p.ReadingIndex)] = new WordSpeechFacts(p.Text, p.Reading, unambiguous, usuallyKana, p.Legacy.PitchPosition, p.Legacy);
         }
 
         return result;
     }
+
+    /// <summary>The worker speaks the kana reading whenever a word is not single-reading, and the kanji only when it is single-reading and not usually kana.</summary>
+    private static (bool Unambiguous, bool UsuallyKana) ForcedInput(SpeechWordInputForm form, bool usuallyKana) =>
+        form == SpeechWordInputForm.Kanji ? (true, false) : (false, usuallyKana);
 
     /// <summary>Kana share of a reading's observed use needed before the dictionary's usually-kana marking counts; the marking alone also flags everyday kanji such as 下さる.</summary>
     private const double UsuallyKanaShare = 0.9;

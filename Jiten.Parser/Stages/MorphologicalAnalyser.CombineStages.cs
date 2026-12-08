@@ -306,6 +306,20 @@ public partial class MorphologicalAnalyser
         return null;
     }
 
+    /// <summary>Particles and copulas spelled with a leading っ; a bare った is a past tense and is not one.</summary>
+    private static bool IsTsuParticle(string text) =>
+        text.Length >= 2 && text[0] is 'っ'
+        && (text.StartsWith("って", StringComparison.Ordinal) || text.StartsWith("っす", StringComparison.Ordinal)
+            || text.StartsWith("っス", StringComparison.Ordinal) || text.StartsWith("っつ", StringComparison.Ordinal)
+            || text.StartsWith("っけ", StringComparison.Ordinal) || text.StartsWith("ったら", StringComparison.Ordinal)
+            || text.StartsWith("っちゅ", StringComparison.Ordinal)
+            || text.StartsWith("ったって", StringComparison.Ordinal));
+
+    /// <summary>嬉しくって is 嬉しくて stretched; before a sentence-final particle (嬉しく|って|さ) it is quotative.</summary>
+    private static bool IsStretchedKuTe(WordInfo before, WordInfo tte, WordInfo? after) =>
+        tte.Text == "って" && before.Text.EndsWith('く') && before.DictionaryForm.EndsWith('い')
+        && after?.Text is not ("さ" or "よ" or "ね" or "わ" or "ぞ" or "ぜ");
+
     private static bool ShouldStopMerging(WordInfo currentWord, WordInfo nextWord,
         List<WordInfo> wordInfos, int i, PartOfSpeech currentPOS)
     {
@@ -339,32 +353,8 @@ public partial class MorphologicalAnalyser
         if (nextWord is { Text: "ん", DictionaryForm: "の" or "ん" })
             return true;
 
-        // An imperative has no te-form, so a following って is quotative (来い|って).
-        if (nextWord is { Text: "って", DictionaryForm: "って" } && currentWord.IsImperative)
-            return true;
-
-        // って before ん/んだ/んです is quotative, not te-form.
-        if (nextWord.Text == "って" && i + 2 < wordInfos.Count &&
-            wordInfos[i + 2].Text is "ん" or "んだ" or "んです")
-            return true;
-
-        // Quotative って stays split before a kanji or kana quote verb (かな+って+思ったら); つか+って+ください re-merges.
-        if (nextWord is { Text: "って", DictionaryForm: "って" } && i + 2 < wordInfos.Count &&
-            wordInfos[i + 2].DictionaryForm is "思う" or "おもう" or "言う" or "いう"
-                or "聞く" or "きく" or "考える" or "感じる")
-            return true;
-
-        // って before a noun, punctuation or end (なくなった+って+話) is quotative; re-merging leaves an unresolvable blob.
-        if (nextWord is { Text: "って", DictionaryForm: "って" } &&
-            (i + 2 >= wordInfos.Count ||
-             wordInfos[i + 2].PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun
-                 or PartOfSpeech.SupplementarySymbol))
-            return true;
-
-        // って before a sentence-ending particle (待つ+って+さ) is quotative; re-merging leaves an unresolvable blob.
-        if (nextWord is { Text: "って", DictionaryForm: "って" } && i + 2 < wordInfos.Count
-            && wordInfos[i + 2] is { PartOfSpeech: PartOfSpeech.Particle }
-            && wordInfos[i + 2].Text is "さ" or "よ" or "ね" or "わ" or "ぞ" or "ぜ")
+        if (IsTsuParticle(nextWord.Text)
+            && !IsStretchedKuTe(currentWord, nextWord, i + 2 < wordInfos.Count ? wordInfos[i + 2] : null))
             return true;
 
         // Benefactives stay separate (させて|いただきます); the て+貰う deconj rules serve Dependant-path merges only.
@@ -606,9 +596,23 @@ public partial class MorphologicalAnalyser
         return newList;
     }
 
+    /// <summary>可愛がる, 欲しがる are their own entries; the stem keeps its adjective lemma only when JMdict has none.</summary>
+    private void LemmatiseAsGaruVerb(WordInfo stem)
+    {
+        var verb = stem.Text + "がる";
+        if (HasNonNameCompoundLookup?.Invoke(verb) != true)
+            return;
+
+        stem.DictionaryForm = verb;
+        stem.NormalizedForm = verb;
+        stem.PartOfSpeech = PartOfSpeech.Verb;
+    }
+
     private List<WordInfo> CombineTte(List<WordInfo> wordInfos) =>
         MergeAdjacentWhere(wordInfos, static (currentWord, nextWord) =>
-            currentWord.Text.EndsWith('っ') && nextWord.Text.StartsWith('て'));
+            currentWord.Text.EndsWith('っ') && nextWord.Text.StartsWith('て')
+            && !(currentWord.PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun
+                 && nextWord.PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun));
 
     // って + kana いう → っていう (2757880); kanji 言う is "to say" (だって|言う|人) and stays split.
     private List<WordInfo> CombineQuotativeToIu(List<WordInfo> wordInfos)
@@ -802,7 +806,8 @@ public partial class MorphologicalAnalyser
                 && currentWord.Text != "やろ"
                 && currentWord.Text != "やしない"
                 && currentWord.Text != "し"
-                && !(currentWord.Text == "って" && previousWord.IsImperative)
+                && !(IsTsuParticle(currentWord.Text)
+                     && !IsStretchedKuTe(previousWord, currentWord, i + 1 < wordInfos.Count ? wordInfos[i + 1] : null))
                 // Copula だって before a quote verb is quotative (大袈裟|だって|言いたい); ようって folds for CombineQuotativeToIu.
                 && !(currentWord.DictionaryForm == "だ"
                      && currentWord.Text.EndsWith("って", StringComparison.Ordinal)
@@ -965,6 +970,8 @@ public partial class MorphologicalAnalyser
             {
                 newList ??= CopyAccumulatorUpTo(wordInfos, i - 1);
                 if (!isCopy) { currentWord = new WordInfo(currentWord); isCopy = true; }
+                if (wordInfos[i].DictionaryForm == "がる")
+                    LemmatiseAsGaruVerb(currentWord);
                 currentWord.Text += nextWord.Text;
                 currentWord.EndOffset = nextWord.EndOffset;
                 currentWord.Reading += nextWord.Reading;
@@ -990,6 +997,7 @@ public partial class MorphologicalAnalyser
             {
                 newList ??= CopyAccumulatorUpTo(wordInfos, i - 1);
                 if (!isCopy) { currentWord = new WordInfo(currentWord); isCopy = true; }
+                LemmatiseAsGaruVerb(currentWord);
                 currentWord.Text += nextWord.Text;
                 currentWord.EndOffset = nextWord.EndOffset;
                 currentWord.Reading += nextWord.Reading;
@@ -1092,7 +1100,7 @@ public partial class MorphologicalAnalyser
             WordInfo currentWord = wordInfos[i];
 
             // か+も+しれ* is one expression; the deconjugator recovers かもしれない from contracted しんない.
-            if (i + 2 < wordInfos.Count &&
+            if (i + 2 < wordInfos.Count && !wordInfos[i + 2].Text.EndsWith("へん", StringComparison.Ordinal) &&
                 currentWord.Text == "か" &&
                 wordInfos[i + 1].Text == "も" &&
                 (wordInfos[i + 2].Text.StartsWith("しれ", StringComparison.Ordinal) ||
@@ -1110,7 +1118,7 @@ public partial class MorphologicalAnalyser
             }
 
             // かも already fused upstream (after the ん-repair) arrives as [かも][しれ*].
-            if (i + 1 < wordInfos.Count &&
+            if (i + 1 < wordInfos.Count && !wordInfos[i + 1].Text.EndsWith("へん", StringComparison.Ordinal) &&
                 currentWord.Text == "かも" &&
                 (wordInfos[i + 1].Text.StartsWith("しれ", StringComparison.Ordinal) ||
                  wordInfos[i + 1].Text.StartsWith("しんな", StringComparison.Ordinal) ||
@@ -1288,6 +1296,8 @@ public partial class MorphologicalAnalyser
                 {
                     if (sc.Second == "で" && tokoroDeBlocked) continue;
                     if (currentWord.Text == "の" && IsNominaliserBeforeCopula(wordInfos, i + 1)) continue;
+                    if (currentWord.Text == "何" && sc.Second == "か" && i + 2 < wordInfos.Count
+                        && IsTsuParticle(wordInfos[i + 2].Text)) continue;
                     if (nextWord.Text == sc.Second)
                     {
                         newList ??= CopyAccumulatorUpTo(wordInfos, i);

@@ -8,8 +8,15 @@ namespace Jiten.Parser;
 
 public partial class MorphologicalAnalyser
 {
-    [GeneratedRegex(@"[^\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF\uFF21-\uFF3A\uFF41-\uFF5A\uFF10-\uFF19\u3005\u3001-\u3003\u3008-\u3011\u3014-\u301F\uFF01-\uFF0F\uFF1A-\uFF1F\uFF3B-\uFF3F\uFF5B-\uFF60\uFF62-\uFF65．\n…\u3000―\u2500()。！？「」）|]")]
+    [GeneratedRegex(@"[^\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF\uFF21-\uFF3A\uFF41-\uFF5A\uFF10-\uFF19\u3005-\u3007\u3001-\u3003\u3008-\u3011\u3014-\u301F\uFF01-\uFF0F\uFF1A-\uFF1F\uFF3B-\uFF3F\uFF5B-\uFF60\uFF62-\uFF65．\n…\u3000―\u2500()。！？「」）|]")]
     private static partial Regex NonJapaneseCharRegex();
+
+    /// <summary>Sudachi files 〇 as kanji, so an unspaced 二〇〇〇年前人魔 would become one unknown word.</summary>
+    [GeneratedRegex(@"(?<=〇)(?=[\u4E00-\u9FAF])(?![一二三四五六七八九十百千万億兆])")]
+    private static partial Regex AfterZeroBoundaryRegex();
+
+    [GeneratedRegex(@"[\uFF66-\uFF9F]+")]
+    private static partial Regex HalfwidthKatakanaRegex();
 
     // VN script ruby/emphasis markup: 癒#［１なお］す, も#［１・］ど (the digit is the base length).
     [GeneratedRegex(@"#［[0-9０-９]+[^］\n]*］")]
@@ -47,9 +54,6 @@ public partial class MorphologicalAnalyser
 
     [GeneratedRegex(@"(?<!い)っしょ[ーう]?(?=[\s\n]|$)")]
     private static partial Regex ColloquialSshoRegex();
-
-    [GeneratedRegex(@"(?<=[\u4E00-\u9FAF])番っ")]
-    private static partial Regex BanCompoundTsuRegex();
 
     [GeneratedRegex(@"(?<=(?:どー|どう|そー|そう|こー|こう|ああ|あー))ゆう")]
     private static partial Regex ColloquialYuuRegex();
@@ -143,10 +147,6 @@ public partial class MorphologicalAnalyser
     [GeneratedRegex(@"([ぁ-んァ-ヶ][ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮ])([\sっッ]*\1){2,}")]
     private static partial Regex StutteringDigraphRunRegex();
 
-    // Quotative って's gemination steals 〜通り's り (計画+通+りって).
-    [GeneratedRegex(@"(?<=通り|どおり)(?=って)")]
-    private static partial Regex TooriQuotativeRegex();
-
     // Sudachi shifts a hiragana long-vowel tail into a katakana word (じゃあアヒル → ああ + ヒル).
     [GeneratedRegex(@"(?<=[ぁ-ゖ][あぁ])(?=[ァ-ヴ])")]
     private static partial Regex VowelTailKatakanaBoundaryRegex();
@@ -155,25 +155,13 @@ public partial class MorphologicalAnalyser
     [GeneratedRegex(@"もし(?=[ァ-ヴ])")]
     private static partial Regex MoshiKatakanaBoundaryRegex();
 
-    // Sudachi fuses を/へ + quotative って into a bogus verb (ことをって); no word contains をって/へって.
-    [GeneratedRegex(@"(?<=[をへ])(?=って)")]
-    private static partial Regex CaseParticleTteRegex();
-
     // っしょ after an i-adjective (すごいっしょ), which ColloquialSshoRegex's い guard blocks; と excluded for ずっと一緒.
     [GeneratedRegex(@"(?<=[ぁ-ゖ]い)(?<!とい)っしょ[ーう]?(?=[\s\n]|$)")]
     private static partial Regex IAdjSshoRegex();
 
-    // Sudachi shreds a demonstrative before って (こい|つっ|て, あ|そ|こっ|て).
-    [GeneratedRegex(@"([こそあど]いつ|ここ|そこ|あそこ|どこ)って")]
-    private static partial Regex DemonstrativePronounTteRegex();
-
     // 景気づけよ → 景気づけ (景気付け 2010780) + よ; NOT the volitional 景気づけよう.
     [GeneratedRegex(@"景気づけよ(?!う)")]
     private static partial Regex KeikizukeYoRegex();
-
-    // Sudachi OOV-swallows らって after a pronoun's plural ら (キミ|らってやっぱり).
-    [GeneratedRegex(@"(?<=(?:キミ|きみ|君|僕|ぼく|俺|おれ|お前|おまえ|あいつ|こいつ|そいつ|あなた|彼|彼女|私|わたし|あたし|うち)ら)(?=って)")]
-    private static partial Regex PronounRaTteRegex();
 
     // Rough-speech elongated ある after a particle (覚えがあらァ, 金ならあらぁ → がある/ならある).
     [GeneratedRegex(@"(が|なら)あら[ァぁ]")]
@@ -233,6 +221,8 @@ public partial class MorphologicalAnalyser
     private void PreprocessText(ref string text, bool preserveStopToken, out int rawContentCharCount)
     {
         text = StripChineseLines(text);
+        text = text.Replace("𠮟", "叱");
+        text = HalfwidthKatakanaRegex().Replace(text, static m => m.Value.Normalize(NormalizationForm.FormKC));
         text = HashRubyAnnotationRegex().Replace(text, "");
         text = text.Replace("<", " ").Replace(">", " ").Replace("〝", " ").Replace("〟", " ");
         text = text.Replace('‥', '…').Replace('⋯', '…').Replace('!', '！').Replace('?', '？')
@@ -290,8 +280,6 @@ public partial class MorphologicalAnalyser
         text = HayameWithoutWoRegex().Replace(text, $"は{_stopToken}やめ");
         text = text.Replace("もやる", $"も{_stopToken}やる");
         text = HayaruWithoutGaRegex().Replace(text, $"は{_stopToken}やる");
-        // Quotative って fragments やる into や+る; after the はやる split so 流行る is unaffected.
-        text = text.Replace("やるって", $"やる{_stopToken}って");
         // Quotative って after なんとなく, else re-read as なんと + なくって.
         text = text.Replace("なんとなくって", $"なんとなく{_stopToken}って");
         text = text
@@ -316,15 +304,10 @@ public partial class MorphologicalAnalyser
             .Replace("すみませんでした", $"すみません{_stopToken}でした")  // すみ|ませんでした
             .Replace("すいませんでした", $"すいません{_stopToken}でした")
             .Replace("この世界", $"この{_stopToken}世界")                  // この世+界 → この|世界
-            .Replace("だけって", $"だけ{_stopToken}って")                  // 広がっ+ただけ phantom けっ → だけ|って
             .Replace("ははーん", "ははん")                                // は+はーん(ハーン khan) → ははん(2096970)
-            .Replace("にって", $"に{_stopToken}って")                     // にっ+てこ blob → に + って + こと
             .Replace("なんかいな", $"なんか{_stopToken}いな")             // なんか+い stolen → なんか + いない
-            .Replace("繋がりって", $"繋がり{_stopToken}って")             // 繋|が|り shredded by って → 繋がり + って
-            .Replace("んったら", $"ん{_stopToken}ったら")                 // ちゃ|んっ|たら → ちゃん + ったら
             .Replace("にいる", $"に{_stopToken}いる")                     // にいる(name 5408860) → に + いる(居る)
             .Replace("さっきこ", $"さっき{_stopToken}こ")                 // sokuon-norm reads name さきこ(咲子)
-            .Replace("ないっていう", $"ない{_stopToken}っていう")          // って must not attach left into 〜ない expr
             // In hiragana text が行/は行 is always particle + 行〜 (母が行かせまい, が行方); row nouns keep katakana ガ行.
             .Replace("が行", $"が{_stopToken}行")                         // ガ行(1040670) fusion → が + 行〜
             .Replace("は行", $"は{_stopToken}行")                         // ハ行(1096940) fusion → は + 行〜
@@ -335,25 +318,15 @@ public partial class MorphologicalAnalyser
             .Replace("何だあれ", $"何だ{_stopToken}あれ")
             // Sudachi's てく contraction steals the く of くだせえ (勘弁して|く|だ|せえ).
             .Replace("てくだせえ", $"て{_stopToken}くだせえ")
-            // Sudachi fuses るっす into a noun shard (わかるっす); る never ends a word before っす otherwise.
-            .Replace("るっす", $"る{_stopToken}っす")
             // です steals the す of 済まして (顔ですましている); です+まし never occurs in prose.
             .Replace("ですまし", $"で{_stopToken}すまし")
-            // After an i-adjective the いっ shard reads as 行ったら; the full tail keeps 会いに行ったら.
-            .Replace("いったらありゃしない", $"い{_stopToken}ったらありゃしない")
             // Sudachi cuts ２つ|も|らって (ラッテ); 積もる's te-form is 積もって, so つもらっ has no other reading.
-            .Replace("つもらっ", $"つ{_stopToken}もらっ")
-            // Sudachi hands たい's い to 行って (知りた|いって); the cut also suits 重たいって and 鯛って.
-            .Replace("たいって", $"たい{_stopToken}って")
-            // Sudachi fuses るっていう into a dropped blob; る never ends a word before っていう otherwise.
-            .Replace("るっていう", $"る{_stopToken}っていう");
-        text = TooriQuotativeRegex().Replace(text, _stopToken);
+            .Replace("つもらっ", $"つ{_stopToken}もらっ");
         text = VowelTailKatakanaBoundaryRegex().Replace(text, _stopToken);
         text = MoshiKatakanaBoundaryRegex().Replace(text, $"もし{_stopToken}");
-        text = CaseParticleTteRegex().Replace(text, _stopToken);
-        text = DemonstrativePronounTteRegex().Replace(text, $"$1{_stopToken}って");
-        text = PronounRaTteRegex().Replace(text, _stopToken);
         text = KeikizukeYoRegex().Replace(text, $"景気づけ{_stopToken}よ");
+        text = AfterZeroBoundaryRegex().Replace(text, _stopToken);
+        text = text.Replace("くれっこれ", $"くれっ{_stopToken}これ");
 
         text = text.Replace('頚', '頸');
 
@@ -379,14 +352,12 @@ public partial class MorphologicalAnalyser
         text = EmphaticTsuRegex().Replace(text, $"{_stopToken}$1");
         // After EmphaticTsuRegex, else it cuts ぶ|っ and が+ぶ merges; ぶっ壊れる has no JMDict entry, so ぶっ (2698210) + 壊れた.
         text = text.Replace("ぶっ壊れ", $"{_stopToken}ぶっ{_stopToken}壊れ");
-        text = BanCompoundTsuRegex().Replace(text, $"番{_stopToken}っ");
 
         text = text
             .Replace("水魔法", $"水{_stopToken}魔法")
             .Replace("不適応", $"不{_stopToken}適応")
             .Replace("首落と", $"首{_stopToken}落と")
-            .Replace("面の皮", $"面{_stopToken}の皮")
-            .Replace("たっけ", $"た{_stopToken}っけ");
+            .Replace("面の皮", $"面{_stopToken}の皮");
 
         text = HontoKatakanaRegex().Replace(text, $"ホント{_stopToken}$1");
         text = KatakanaInterjectionTsuRegex().Replace(text, $"$1{_stopToken}");
@@ -432,7 +403,7 @@ public partial class MorphologicalAnalyser
             if (c is >= '぀' and <= 'ゟ'   // hiragana
                   or >= '゠' and <= 'ヿ'    // katakana (incl. ー)
                   or >= '一' and <= '龯'    // CJK
-                  or '々'
+                  or >= '々' and <= '〇'
                   or >= 'Ａ' and <= 'Ｚ'    // fullwidth A-Z
                   or >= 'ａ' and <= 'ｚ'    // fullwidth a-z
                   or >= '０' and <= '９')   // fullwidth 0-9
