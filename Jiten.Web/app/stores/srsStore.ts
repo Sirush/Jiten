@@ -494,13 +494,10 @@ export const useSrsStore = defineStore('srs', () => {
   }
 
   async function fetchReviewForecast30d(withKanji: boolean) {
-    try {
-      reviewForecast30d.value = await $api<{ days: ReviewForecastDay[] }>('srs/review-forecast-30d', {
-        query: { mode: withKanji ? 'Interleaved' : 'Words' },
-      });
-    } catch {
-      reviewForecast30d.value = null;
-    }
+    const forecast = await $api<{ days: ReviewForecastDay[] }>('srs/review-forecast-30d', {
+      query: { mode: withKanji ? 'Interleaved' : 'Words' },
+    }).catch(() => null);
+    if (forecast) reviewForecast30d.value = forecast;
   }
 
   let refreshOverviewPromise: Promise<void> | null = null;
