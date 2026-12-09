@@ -6,7 +6,7 @@
   import { hatsuon, getPitchPatternName } from 'hatsuon/dist/index.es';
   import { pitchCategory, readingKana, type PitchCategory } from '~/utils/pitchAccent';
 
-  ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, ChartDataLabels);
+  ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip);
 
   const COLORS = {
     white: '#fff',
@@ -191,7 +191,7 @@
 <template>
   <div class="pitch-diagram-wrapper">
     <div :style="{ width: chartWidth + 'px', height: chartHeight + 'px' }">
-      <Line v-if="chartData && chartOptions" :data="chartData" :options="chartOptions" />
+      <Line v-if="chartData && chartOptions" :data="chartData" :options="chartOptions" :plugins="[ChartDataLabels]" />
       <div v-else>Loading chart...</div>
     </div>
     <div v-if="showLabel" class="pitch-label">

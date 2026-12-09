@@ -67,7 +67,6 @@
     maintainAspectRatio: false,
     interaction: { mode: 'index', intersect: false },
     plugins: {
-      // The datalabels plugin is registered globally by other charts; suppress it here.
       datalabels: { display: false },
       legend: { display: false },
       tooltip: {
