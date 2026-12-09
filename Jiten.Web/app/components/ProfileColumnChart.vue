@@ -65,7 +65,7 @@
     const share = axisWidth.value / Math.max(1, props.columns.length);
     return scrolls.value ? share : Math.min(share, columnCapPx.value);
   });
-  const widestLabel = computed(() => Math.max(1, ...props.columns.map((c) => c.label.length)) * LABEL_CHAR_WIDTH + 4);
+  const widestLabel = computed(() => Math.max(1, ...props.columns.map((c) => c.label.length)) * LABEL_CHAR_WIDTH + 6);
   /** Labels and fitted values wait for the first measurement, so they appear once instead of being thinned after hydration. */
   const measured = computed(() => axisWidth.value > 0);
   const labelStep = computed(() => (measured.value ? Math.max(1, Math.ceil(widestLabel.value / renderedColumnWidth.value)) : 1));
