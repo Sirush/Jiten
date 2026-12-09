@@ -17,7 +17,7 @@ public class StripeOptions
     /// <summary>Lifetime sticker price in whole cents (tax-inclusive) — the ceiling on any upgrade credit.</summary>
     public long LifetimePriceCents { get; set; } = 15000;
 
-    // Sticker prices restated in confirmation/reminder emails (CGV arts. 5.4, 7.2); the Stripe Dashboard is the authority.
+    /// <summary>Like every price here, shown on the pricing and CGV pages and in emails; must match the Stripe Dashboard, which sets the actual charge.</summary>
     public long MonthlyPriceCents { get; set; } = 500;
     public long YearlyPriceCents { get; set; } = 5000;
 

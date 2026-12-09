@@ -42,13 +42,20 @@ public class JitenPlusController(
     [AllowAnonymous]
     public IResult GetPricing()
     {
-        var windowEnd = stripeOptions.Value.LifetimeWindowEnd;
+        var stripe = stripeOptions.Value;
+        var windowEnd = stripe.LifetimeWindowEnd;
         var storage = cardMediaStorageOptions.Value;
         var limits = limitsOptions.Value;
         return Results.Ok(new
         {
             lifetimeWindowEnd = windowEnd,
             lifetimeAvailable = DateTime.UtcNow <= windowEnd,
+            prices = new
+            {
+                monthlyCents = stripe.MonthlyPriceCents,
+                yearlyCents = stripe.YearlyPriceCents,
+                lifetimeCents = stripe.LifetimePriceCents
+            },
             cardMediaStorage = new { trialBytes = storage.TrialBytes, fullBytes = storage.FullBytes },
             limits = new
             {

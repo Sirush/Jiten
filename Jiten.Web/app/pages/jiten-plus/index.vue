@@ -1,6 +1,5 @@
 <script setup lang="ts">
   import { formatNumber } from '~/utils/formatNumber';
-  import type { JitenPlusPricingInfo } from '~/types';
   import { useToast } from 'primevue/usetoast';
   import { useAuthStore } from '~/stores/authStore';
   import { formatDateLong } from '~/utils/dateFormat';
@@ -13,7 +12,7 @@
   const { isPlus, isTrial, sources, loading, fetched } = useJitenPlus();
   const isLifetime = computed(() => !!sources.value?.isLifetime);
 
-  const { data: pricing } = useApiFetch<JitenPlusPricingInfo>('/jiten-plus/pricing');
+  const { pricing } = useJitenPlusPricing();
 
   const showDashboard = computed(() => auth.isAuthenticated && isPlus.value);
   // The tier is fetched client-side only; holding the page behind a spinner until it resolves
@@ -27,7 +26,7 @@
     return 'Switch plans at any time.';
   });
 
-  const lifetimeAvailable = computed(() => pricing.value?.lifetimeAvailable ?? true);
+  const lifetimeAvailable = computed(() => pricing.value?.lifetimeAvailable ?? false);
   const lifetimeWindowEndLabel = computed(() => {
     const raw = pricing.value?.lifetimeWindowEnd;
     if (!raw) return null;
@@ -110,7 +109,33 @@
     'Request boosts',
   ];
 
-  const faq = [
+  const lifetimeFaq = computed(() => {
+    if (!lifetimeAvailable.value && !isLifetime.value) return [];
+
+    const items = [
+      {
+        q: 'What does lifetime access include?',
+        a: 'Everything in Jiten+, including what gets added to it later, for as long as Jiten runs. You pay once and it never renews. Access is tied to the account that bought it.',
+      },
+      {
+        q: 'What happens to lifetime access if Jiten shuts down?',
+        a: "You'll get at least 90 days' notice, during which you can export your data for free. You'll also be refunded part of what you paid: 75% if Jiten closes within a year of your purchase, 50% within two years, or 25% within three years. There is no refund after that.",
+      },
+    ];
+    if (isLifetime.value) return items;
+
+    const yearlyCents = pricing.value?.prices?.yearlyCents;
+    const example = yearlyCents
+      ? ` For example, halfway through a yearly plan you paid €${formatPriceCents(yearlyCents)} for, lifetime will cost you €${formatPriceCents(yearlyCents / 2)} less.`
+      : '';
+    items.splice(1, 0, {
+      q: "I'm already subscribed. What happens if I switch to lifetime?",
+      a: `The unused part of what you paid for your current billing period will be deducted from the lifetime price at checkout.${example} Your subscription will be cancelled right after the purchase, so you won't be billed for it again.`,
+    });
+    return items;
+  });
+
+  const faq = computed(() => [
     {
       q: 'Can I cancel a subscription anytime?',
       a: "Yes. Monthly and yearly subscriptions can be cancelled at any time. You'll keep Jiten+ until the end of your current billing period.",
@@ -131,11 +156,12 @@
       q: 'What if prices go up later?',
       a: "Your subscription price is locked in. As long as your subscription remains active, you'll keep the price you originally signed up for.",
     },
+    ...lifetimeFaq.value,
     {
       q: 'Does supporting on Patreon or Ko-fi include Jiten+?',
       a: "No. Patreon and Ko-fi contributions are treated as donations and don't include Jiten+. They're available for anyone who would like to provide additional support for Jiten's development.",
     },
-  ];
+  ]);
 </script>
 
 <template>
@@ -177,8 +203,8 @@
           </ul>
           <div class="mt-6 flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
             <p class="text-gray-700 dark:text-gray-200">
-              <span class="font-semibold text-gray-900 dark:text-white">€{{ JITEN_PLUS_PRICES.monthlyEur }}</span> a month or
-              <span class="font-semibold text-gray-900 dark:text-white">€{{ JITEN_PLUS_PRICES.yearlyEur }}</span> a year
+              <span class="font-semibold text-gray-900 dark:text-white"><JitenPlusPrice :cents="pricing?.prices?.monthlyCents" /></span> a month or
+              <span class="font-semibold text-gray-900 dark:text-white"><JitenPlusPrice :cents="pricing?.prices?.yearlyCents" /></span> a year
             </p>
             <Button as="a" href="#pricing" label="See plans" size="small" />
           </div>
@@ -196,8 +222,10 @@
         <div class="mt-10">
           <JitenPlusSentenceShowcase>
             <div class="mt-16 text-center">
-              <h2 class="text-2xl md:text-3xl font-bold text-gray-900 dark:text-white">All of this for €{{ JITEN_PLUS_PRICES.monthlyEur }} a month</h2>
-              <p class="mt-2 text-gray-700 dark:text-gray-300">Or €{{ JITEN_PLUS_PRICES.yearlyEur }} a year, with two months free.</p>
+              <h2 class="text-2xl md:text-3xl font-bold text-gray-900 dark:text-white">
+                All of this for <JitenPlusPrice :cents="pricing?.prices?.monthlyCents" /> a month
+              </h2>
+              <p class="mt-2 text-gray-700 dark:text-gray-300">Or <JitenPlusPrice :cents="pricing?.prices?.yearlyCents" /> a year, with two months free.</p>
             </div>
 
             <div class="mt-10">

@@ -137,6 +137,13 @@ public class StripeGateway : IStripeGateway
         return list.Data.Select(s => StripeEventNormalizer.SnapshotFrom(s)!).ToList();
     }
 
+    public async Task<long?> GetLatestOneOffPaymentCentsAsync(string customerId, CancellationToken ct = default)
+    {
+        var service = new SessionService(_client);
+        var list = await service.ListAsync(new SessionListOptions { Customer = customerId, Status = "complete", Limit = 100 }, cancellationToken: ct);
+        return list.Data.Where(s => s.Mode == "payment").MaxBy(s => s.Created)?.AmountTotal;
+    }
+
     public StripeWebhookEvent ConstructEvent(string payload, string signatureHeader)
     {
         // 300s tolerance (Stripe default); tolerate api-version drift so a dashboard version bump never drops events.

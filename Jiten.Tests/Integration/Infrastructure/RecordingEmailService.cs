@@ -11,7 +11,7 @@ namespace Jiten.Parser.Tests.Integration.Infrastructure;
 /// </summary>
 public class RecordingEmailService : IEmailService, IEmailSender
 {
-    public record SentEmail(string Method, string Recipient, string? UserId, string? Code, string? OtherEmail, string? Subject);
+    public record SentEmail(string Method, string Recipient, string? UserId, string? Code, string? OtherEmail, string? Subject, long? AmountCents = null);
 
     private readonly ConcurrentQueue<SentEmail> _sent = new();
 
@@ -89,7 +89,7 @@ public class RecordingEmailService : IEmailService, IEmailSender
 
     public Task SendLifetimeConfirmedAsync(string? email, long amountCents, string cgvVersion)
     {
-        _sent.Enqueue(new SentEmail(nameof(SendLifetimeConfirmedAsync), email ?? "", null, null, null, null));
+        _sent.Enqueue(new SentEmail(nameof(SendLifetimeConfirmedAsync), email ?? "", null, null, null, null, amountCents));
         return Task.CompletedTask;
     }
 

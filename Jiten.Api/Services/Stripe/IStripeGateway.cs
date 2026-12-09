@@ -50,7 +50,8 @@ public record StripeWebhookEvent(
     string? SubscriptionId,
     StripeCheckoutMode? CheckoutMode,
     string? MetadataUserId,
-    StripeSubscriptionSnapshot? Subscription);
+    StripeSubscriptionSnapshot? Subscription,
+    long? AmountTotalCents = null);
 
 /// <summary>
 /// Thin seam over every Stripe SDK call the API makes. The real
@@ -81,6 +82,9 @@ public interface IStripeGateway
     Task<IReadOnlyList<StripeInvoiceRecord>> ListSubscriptionInvoicesAsync(string subscriptionId, CancellationToken ct = default);
 
     Task<IReadOnlyList<StripeSubscriptionSnapshot>> ListSubscriptionsAsync(string customerId, CancellationToken ct = default);
+
+    /// <summary>What the customer was charged, after discounts, for their latest one-off checkout; null when there is none.</summary>
+    Task<long?> GetLatestOneOffPaymentCentsAsync(string customerId, CancellationToken ct = default);
 
     /// <summary>Verifies the signature and returns a normalised event. Throws <see cref="global::Stripe.StripeException"/> on a bad signature.</summary>
     StripeWebhookEvent ConstructEvent(string payload, string signatureHeader);

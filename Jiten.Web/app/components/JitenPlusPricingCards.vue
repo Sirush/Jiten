@@ -20,7 +20,7 @@
   const { isFull, isTrial, sources } = useJitenPlus();
   const isLifetime = computed(() => !!sources.value?.isLifetime);
 
-  const lifetimeAvailable = computed(() => props.pricing?.lifetimeAvailable ?? true);
+  const lifetimeAvailable = computed(() => props.pricing?.lifetimeAvailable ?? false);
   const lifetimeWindowEndLabel = computed(() => {
     const raw = props.pricing?.lifetimeWindowEnd;
     if (!raw) return null;
@@ -57,7 +57,7 @@
     const raw = Array.isArray(route.query.plan) ? route.query.plan[0] : route.query.plan;
     if (!raw || !auth.isAuthenticated || isFull.value) return;
     const plan = (['monthly', 'yearly', 'lifetime'] as Plan[]).find((p) => p === raw);
-    if (!plan || (plan === 'lifetime' && !lifetimeAvailable.value)) return;
+    if (!plan || (plan === 'lifetime' && props.pricing?.lifetimeAvailable === false)) return;
     await router.replace({ query: { ...route.query, plan: undefined } });
     await subscribe(plan);
   });
@@ -124,7 +124,7 @@
       <div class="jp-card border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
         <h2 class="jp-card__name text-gray-900 dark:text-white">Monthly</h2>
         <div class="jp-card__price">
-          <span class="jp-card__amount text-primary-600 dark:text-primary-300">€{{ JITEN_PLUS_PRICES.monthlyEur }}</span>
+          <span class="jp-card__amount text-primary-600 dark:text-primary-300"><JitenPlusPrice :cents="pricing?.prices?.monthlyCents" /></span>
           <span class="jp-card__period text-gray-500 dark:text-gray-400">/ month</span>
         </div>
         <p class="jp-card__blurb text-gray-600 dark:text-gray-300">Stay flexible. Cancel anytime.</p>
@@ -150,7 +150,7 @@
         <span class="jp-card__ribbon">Best value · 2 months free</span>
         <h2 class="jp-card__name text-gray-900 dark:text-white">Yearly</h2>
         <div class="jp-card__price">
-          <span class="jp-card__amount text-primary-600 dark:text-primary-300">€{{ JITEN_PLUS_PRICES.yearlyEur }}</span>
+          <span class="jp-card__amount text-primary-600 dark:text-primary-300"><JitenPlusPrice :cents="pricing?.prices?.yearlyCents" /></span>
           <span class="jp-card__period text-gray-500 dark:text-gray-400">/ year</span>
         </div>
         <p class="jp-card__blurb text-gray-600 dark:text-gray-300">A full year for the price of 10 months.</p>
@@ -180,7 +180,7 @@
         <span v-if="showLifetimeNotice" class="jp-card__ribbon jp-card__ribbon--amber">Limited offer · until {{ lifetimeWindowEndLabel }}</span>
         <h2 class="jp-card__name text-gray-900 dark:text-white">Lifetime</h2>
         <div class="jp-card__price">
-          <span class="jp-card__amount text-primary-600 dark:text-primary-300">€{{ JITEN_PLUS_PRICES.lifetimeEur }}</span>
+          <span class="jp-card__amount text-primary-600 dark:text-primary-300"><JitenPlusPrice :cents="pricing?.prices?.lifetimeCents" /></span>
           <span class="jp-card__period text-gray-500 dark:text-gray-400">once</span>
         </div>
         <p class="jp-card__blurb text-gray-600 dark:text-gray-300">Pay once, access Jiten+ forever.</p>

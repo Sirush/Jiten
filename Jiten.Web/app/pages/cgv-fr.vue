@@ -1,7 +1,9 @@
 <script setup lang="ts">
   const { legal, configured } = useLegalIdentity();
   const doc = LEGAL_DOCUMENTS.cgv;
-  const prices = JITEN_PLUS_PRICES;
+  const { pricing } = useJitenPlusPricing();
+
+  const priceLabel = (cents: number | undefined) => (cents === undefined ? 'Voir la page Jiten+' : `${formatPriceCents(cents)} EUR`);
 
   useSeoMeta({ title: 'Conditions Générales de Vente (Jiten+)' });
   useRobotsRule({ noindex: true, follow: true });
@@ -93,17 +95,17 @@
         <tbody>
           <tr>
             <td>Mensuelle</td>
-            <td>{{ prices.monthlyEur }} EUR</td>
+            <td>{{ priceLabel(pricing?.prices?.monthlyCents) }}</td>
             <td>Récurrente, mensuelle, jusqu'à résiliation</td>
           </tr>
           <tr>
             <td>Annuelle</td>
-            <td>{{ prices.yearlyEur }} EUR</td>
+            <td>{{ priceLabel(pricing?.prices?.yearlyCents) }}</td>
             <td>Récurrente, annuelle, jusqu'à résiliation</td>
           </tr>
           <tr>
             <td>À vie</td>
-            <td>{{ prices.lifetimeEur }} EUR</td>
+            <td>{{ priceLabel(pricing?.prices?.lifetimeCents) }}</td>
             <td>Paiement unique, lorsqu'elle est proposée (voir article 8)</td>
           </tr>
         </tbody>

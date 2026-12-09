@@ -108,8 +108,7 @@ public class EmailService : IEmailSender, IEmailService
         if (string.IsNullOrEmpty(email)) return;
         await SendEmailAsync(email, "Jiten+ - Lifetime access confirmed",
                              "Your Jiten+ lifetime access is now active. Thank you for supporting Jiten." +
-                             $"<br/><br/>Purchase: Jiten+ lifetime — {FormatEur(amountCents)}, one-time payment, no renewal. " +
-                             "If an upgrade credit from a running subscription applied, your Stripe receipt shows the exact amount charged." +
+                             $"<br/><br/>Purchase: Jiten+ lifetime, {FormatEur(amountCents)}, one-time payment, no renewal." +
                              "<br/>Lifetime access is tied to this account and never expires." +
                              "<br/><br/>At checkout you gave the express declaration that you request immediate access to Jiten+ " +
                              "and acknowledge losing your 14-day right of withdrawal once access begins (Terms of Sale, article 9)." +
