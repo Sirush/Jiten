@@ -584,7 +584,8 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
         if (trimmed.Length > 200)
             return Results.BadRequest("Query too long");
 
-        var cacheKey = $"jiten:dict-search:v3:{trimmed}:{limit}:{offset}";
+        var unseenRank = await WordFormHelper.UnseenRank(context, memoryCache);
+        var cacheKey = $"jiten:dict-search:v3:{unseenRank}:{trimmed}:{limit}:{offset}";
         var redisDb = redis.GetDatabase();
         try
         {

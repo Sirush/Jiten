@@ -2,6 +2,8 @@
   import { formatNumber } from '~/utils/formatNumber';
   import type { DerivationCategoryGroupDto, DerivationPairDto, DerivationPersonalPairsDto, DerivationPersonalSummaryDto } from '~/types/types';
 
+  const wordRankLabel = useWordRankLabel();
+
   const emit = defineEmits<{ changed: [] }>();
 
   const { $api } = useNuxtApp();
@@ -421,7 +423,7 @@
             </Column>
             <Column header="Freq" style="width: 90px">
               <template #body="{ data: pair }">
-                <span v-if="pair.frequencyRank > 0">#{{ formatNumber(pair.frequencyRank) }}</span>
+                <span v-if="wordRankLabel(pair.frequencyRank)">{{ wordRankLabel(pair.frequencyRank) }}</span>
                 <span v-else class="text-muted-color">—</span>
               </template>
             </Column>

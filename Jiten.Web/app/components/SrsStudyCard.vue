@@ -1,5 +1,4 @@
 <script setup lang="ts">
-  import { formatNumber } from '~/utils/formatNumber';
   import type { CardLayoutBlock, CardMediaDto, ExampleSentenceBlockOptions, StudyCardDto, Word } from '~/types';
   import { useSrsStore } from '~/stores/srsStore';
   import { stripRubyMarkup } from '~/utils/stripRubyMarkup';
@@ -10,6 +9,8 @@
   import { exampleSentenceDefaults, resolveOptions } from '~/components/srs/card-blocks/cardBlockOptions';
   import type { StudyCardHandle } from '~/utils/studyCard';
   import { provideCardContext, type CardContext } from '~/components/srs/card-blocks/useCardContext';
+
+  const wordRankLabel = useWordRankLabel();
 
   const props = defineProps<{
     card: StudyCardDto;
@@ -52,6 +53,7 @@
   const frequencyRankBlock = computed(
     () => layout.value.front.find((b) => b.type === 'frequencyRank') ?? layout.value.back.find((b) => b.type === 'frequencyRank')
   );
+  const rankLabel = computed(() => wordRankLabel(props.card.frequencyRank, !!props.card.deckOccurrences?.length));
   const showFrequencyRankChrome = computed(() => {
     const blk = frequencyRankBlock.value;
     if (!blk) return false;
@@ -479,8 +481,8 @@
       <div :class="showBackgroundImage ? 'background-top-area relative z-40' : undefined">
         <!-- Top bar: frequency rank + menu -->
         <div class="relative z-40 flex justify-end items-center gap-2 min-h-[1.25rem]">
-          <div v-if="showFrequencyRankChrome && card.frequencyRank > 0" class="text-xs text-gray-400" :class="showBackgroundImage ? 'dark:!text-white' : undefined">
-            #{{ formatNumber(card.frequencyRank) }}
+          <div v-if="showFrequencyRankChrome && rankLabel" class="text-xs text-gray-400" :class="showBackgroundImage ? 'dark:!text-white' : undefined">
+            {{ rankLabel }}
           </div>
           <button
             v-if="showBackgroundImage"

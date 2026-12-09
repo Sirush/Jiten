@@ -41,15 +41,31 @@ export function frequencySourcePatch(value: number) {
 
 export const fallbackRankHint = (sourceLabel: string) => `Not present in ${sourceLabel} yet, using the global rank instead.`;
 
+export const NO_OCCURRENCES = 'No occurrences';
+
+/** Every form found in no media shares the last global rank, which no media type or custom list ranking reaches. */
+export const isUnseenRank = (rank: number, unseenRank: number | null) => unseenRank !== null && rank >= unseenRank;
+
+/** How dictionary payloads mark a form the ranking does not hold. */
+const UNRANKED = 2147483647;
+
+/** A form's rank, or that it occurs in no media; null for an unranked form. */
+export function formatWordRank(rank: number | null | undefined, unseenRank: number | null): string | null {
+  if (!rank || rank >= UNRANKED) return null;
+  return isUnseenRank(rank, unseenRank) ? NO_OCCURRENCES : `#${formatNumber(rank)}`;
+}
+
 /**
  * What a list row prints for its rank: the row's own fallback flag wins over the page-level
  * source label, so a global stand-in rank is never labelled with the requested media type.
  */
 export function rowRankLabel(
   reading: Pick<Reading, 'frequencyRank' | 'frequencyRankSource' | 'isFrequencyFallback'>,
-  requestedSourceLabel?: string
+  requestedSourceLabel?: string,
+  unseenRank: number | null = null
 ): { rank: string; source: string | null; hint: string | null } {
-  const rank = reading.frequencyRank > 0 ? formatNumber(reading.frequencyRank) : '\u2014';
+  if (isUnseenRank(reading.frequencyRank, unseenRank)) return { rank: NO_OCCURRENCES, source: null, hint: null };
+  const rank = `Rank #${reading.frequencyRank > 0 ? formatNumber(reading.frequencyRank) : '\u2014'}`;
   if (!requestedSourceLabel) return { rank, source: null, hint: null };
   if (reading.isFrequencyFallback) {
     return { rank, source: 'global', hint: fallbackRankHint(requestedSourceLabel) };

@@ -1,7 +1,8 @@
 <script setup lang="ts">
   import { CardArchiveReason, type FsrsState } from '~/types/enums';
-  import { formatNumber } from '~/utils/formatNumber';
   import { ARCHIVE_NOUNS, archiveReasonText, type ArchiveTarget, type ArchivedCardsAdapter } from '~/utils/srsCardArchive';
+
+  const wordRankLabel = useWordRankLabel();
 
   withDefaults(defineProps<{ archivedCount?: number; countLoading?: boolean }>(), {
     archivedCount: 0,
@@ -121,7 +122,7 @@
         <span lang="ja" v-html="row.rubyHtml" />
       </NuxtLink>
       <span class="text-xs" :class="fsrsStateTone(row.state).tone">{{ fsrsStateTone(row.state).label }}</span>
-      <span v-if="row.frequencyRank > 0" class="text-xs text-muted-color tabular-nums">#{{ formatNumber(row.frequencyRank) }}</span>
+      <span v-if="wordRankLabel(row.frequencyRank)" class="text-xs text-muted-color tabular-nums">{{ wordRankLabel(row.frequencyRank) }}</span>
       <span class="min-w-0 truncate text-xs text-muted-color">{{ row.mainDefinition || '—' }}</span>
     </template>
 

@@ -2,6 +2,8 @@
   import { formatNumber } from '~/utils/formatNumber';
   import { formatDateTime } from '~/utils/dateFormat';
 
+  const wordRankLabel = useWordRankLabel();
+
   const props = defineProps<{ setId: number }>();
   const emit = defineEmits<{ applied: [] }>();
 
@@ -306,7 +308,7 @@
               </NuxtLink>
               <span class="truncate flex-1 min-w-0">{{ row.meanings.slice(0, 2).join('; ') }}</span>
               <span class="text-xs text-gray-600 dark:text-gray-400 whitespace-nowrap">{{ row.partsOfSpeech.slice(0, 3).join(', ') }}</span>
-              <span v-if="row.frequencyRank > 0" class="text-xs tabular-nums text-gray-600 dark:text-gray-400">#{{ row.frequencyRank }}</span>
+              <span v-if="wordRankLabel(row.frequencyRank)" class="text-xs tabular-nums whitespace-nowrap text-gray-600 dark:text-gray-400">{{ wordRankLabel(row.frequencyRank) }}</span>
             </li>
           </ul>
         </div>

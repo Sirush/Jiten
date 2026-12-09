@@ -1,12 +1,13 @@
 <script setup lang="ts">
   import { CardType } from '~/types';
   import type { FsrsCardWithWordDto } from '~/types/types';
-  import { formatNumber } from '~/utils/formatNumber';
   import { cardIsLeech } from '~/utils/leech';
   import { type BulkCardAction, bulkStatusFromFsrsState } from '~/utils/srsBulkActions';
   import { RECENTLY_REMOVED_LOCATION, cardOptimisticPatch } from '~/utils/srsCardActions';
   import { cardIsDue, countCardChips } from '~/utils/srsCardChips';
   import type { CardListAdapter, CardListQuery } from '~/utils/srsCardsList';
+
+  const wordRankLabel = useWordRankLabel();
 
   const { $api } = useNuxtApp();
   const { subscriptions, fetchSubscriptions } = useWordSets();
@@ -182,8 +183,8 @@
         v-html="sanitiseHtml(card.wordText)"
       />
 
-      <span v-if="card.frequencyRank" class="text-xs text-surface-400 tabular-nums row-start-1 col-start-1 sm:order-2 sm:shrink-0">
-        #{{ formatNumber(card.frequencyRank) }}
+      <span v-if="wordRankLabel(card.frequencyRank)" class="text-xs text-surface-400 tabular-nums row-start-1 col-start-1 sm:order-2 sm:shrink-0">
+        {{ wordRankLabel(card.frequencyRank) }}
       </span>
 
       <div class="hidden sm:block sm:flex-1 sm:order-3" />

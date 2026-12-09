@@ -40,7 +40,9 @@
 
   const headwordPitchClass = computed(() => (jitenStore.pitchAccentColours ? pitchColourClasses(props.word.mainReading.text, props.word.pitchAccents) : ''));
 
-  const rankLabel = computed(() => rowRankLabel(props.word.mainReading, props.rankSourceLabel));
+  const unseenRank = useUnseenRank();
+  const occursInList = computed(() => !props.hideOccurrences && props.word.occurrences > 0);
+  const rankLabel = computed(() => rowRankLabel(props.word.mainReading, props.rankSourceLabel, occursInList.value ? null : unseenRank.value));
 </script>
 
 <template>
@@ -81,7 +83,7 @@
           <span @click.stop>
             <VocabularyStatus :word="word" @changed="(states) => emit('statusChanged', word, states)" />
           </span>
-          <template v-if="!hideOccurrences">x{{ word.occurrences }} | </template>Rank #{{ rankLabel.rank }}
+          <template v-if="!hideOccurrences">x{{ word.occurrences }} | </template>{{ rankLabel.rank }}
           <Tooltip v-if="rankLabel.source && rankLabel.hint" :content="rankLabel.hint">
             <span class="text-xs whitespace-nowrap cursor-help">in {{ rankLabel.source }}</span>
           </Tooltip>

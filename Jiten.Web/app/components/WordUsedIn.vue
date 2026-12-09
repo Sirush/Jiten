@@ -1,7 +1,8 @@
 <script setup lang="ts">
-  import { formatNumber } from '~/utils/formatNumber';
   import { applyRubyMarks, markRubyRange } from '~/utils/convertToRuby';
   import type { WordSummary, UsedInPage } from '~/types';
+
+  const wordRankLabel = useWordRankLabel();
 
   const props = defineProps<{
     wordId: number;
@@ -106,8 +107,8 @@
           <span lang="ja" v-html="renderParent(component)" />
         </NuxtLink>
         <div class="flex-1 min-w-0 flex flex-col">
-          <span v-if="component.frequencyRank" class="text-[10px] text-surface-500 dark:text-surface-400 leading-none self-end">
-            #{{ formatNumber(component.frequencyRank) }}
+          <span v-if="wordRankLabel(component.frequencyRank)" class="text-[10px] text-surface-500 dark:text-surface-400 leading-none self-end">
+            {{ wordRankLabel(component.frequencyRank) }}
           </span>
           <span v-if="component.mainDefinition" class="text-surface-600 dark:text-surface-400 text-xs line-clamp-2 mt-0.5">
             {{ component.mainDefinition }}

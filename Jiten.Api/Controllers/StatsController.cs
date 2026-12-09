@@ -1,4 +1,5 @@
 using Jiten.Api.Dtos;
+using Jiten.Api.Helpers;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Microsoft.AspNetCore.Mvc;
@@ -77,6 +78,15 @@ public class StatsController(JitenDbContext context) : ControllerBase
 
         return payload == null ? NoContent() : Content(payload, "application/json");
     }
+
+    /// <summary>The rank shared by every word form found in no media, so any rank at or past it means no occurrences; 204 when every form occurs.</summary>
+    [HttpGet("unseen-rank")]
+    [ResponseCache(Duration = 60 * 10)]
+    [SwaggerOperation(Summary = "Gets the frequency rank shared by every word form found in no media.", OperationId = "Stats_GetUnseenRank")]
+    [ProducesResponseType(typeof(int), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public Task<int?> GetUnseenRank([FromServices] IMemoryCache cache) => WordFormHelper.UnseenRank(context, cache);
 
     public const string SiteStatsCacheKey = "site-stats";
 }
