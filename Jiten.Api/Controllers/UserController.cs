@@ -18,8 +18,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using StackExchange.Redis;
 using Swashbuckle.AspNetCore.Annotations;
+using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using WanaKanaShaapu;
 
 namespace Jiten.Api.Controllers;
@@ -57,6 +59,9 @@ public partial class UserController(
     private const int MaxAnkiTxtBytes = 50 * 1024 * 1024;
 
     private const int MaxAnkiTxtLines = 50_000;
+
+    [GeneratedRegex("<[^<>]*>")]
+    private static partial Regex AnkiMarkupRegex();
 
     private const int MaxBulkRestore = 2000;
 
@@ -1586,14 +1591,16 @@ public partial class UserController(
             if (line.StartsWith("#"))
                 continue;
 
+            line = AnkiMarkupRegex().Replace(line, "");
+
             var tabIndex = line.IndexOf('\t');
             if (tabIndex <= 0)
                 tabIndex = line.IndexOf(',');
             if (tabIndex <= 0)
                 tabIndex = line.Length;
 
-            var word = line.Substring(0, tabIndex);
-            if (word.Length <= 25)
+            var word = WebUtility.HtmlDecode(line[..tabIndex]).Trim().Trim('"');
+            if (word.Length is > 0 and <= 25)
                 validWords.Add(word);
         }
 
