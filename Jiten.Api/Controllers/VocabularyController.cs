@@ -15,7 +15,6 @@ using Microsoft.Extensions.Caching.Memory;
 using StackExchange.Redis;
 using Swashbuckle.AspNetCore.Annotations;
 using System.Text.Json;
-using WanaKanaShaapu;
 
 namespace Jiten.Api.Controllers;
 
@@ -584,7 +583,8 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
         if (trimmed.Length > 200)
             return Results.BadRequest("Query too long");
 
-        var cacheKey = $"jiten:dict-search:v3:{trimmed}:{limit}:{offset}";
+        var unseenRank = await WordFormHelper.UnseenRank(context, memoryCache);
+        var cacheKey = $"jiten:dict-search:v3:{unseenRank}:{trimmed}:{limit}:{offset}";
         var redisDb = redis.GetDatabase();
         try
         {
@@ -625,7 +625,7 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
             if (!hasJapanese && isAsciiOnly && !hasSpaces)
             {
                 processedParts = parts.Select(p =>
-                    string.IsNullOrEmpty(p) ? "" : SanitizeLikeInput(WanaKana.ToHiragana(p.ToLowerInvariant()))
+                    string.IsNullOrEmpty(p) ? "" : SanitizeLikeInput(JapaneseTextHelper.ToHiragana(p.ToLowerInvariant()))
                 ).ToArray();
             }
             else
@@ -650,7 +650,7 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
         }
         else if (isAsciiOnly && !hasSpaces)
         {
-            var hiragana = WanaKana.ToHiragana(trimmed.ToLowerInvariant());
+            var hiragana = JapaneseTextHelper.ToHiragana(trimmed.ToLowerInvariant());
             var isValidRomaji = hiragana.All(c =>
                 (c >= '\u3040' && c <= '\u309F') ||
                 (c >= '\u30A0' && c <= '\u30FF'));

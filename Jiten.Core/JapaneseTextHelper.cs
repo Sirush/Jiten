@@ -114,16 +114,75 @@ public static class JapaneseTextHelper
 
         try
         {
-            return WanaKana.ToHiragana(input, convertLongVowelMark ? LongVowelConversion : NoLongVowelConversion);
+            return ToHiraganaKeepingSmallKana(input, convertLongVowelMark);
         }
         catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
         {
-            return WanaKana.ToHiragana(input, NoLongVowelConversion);
+            return ToHiraganaKeepingSmallKana(input, convertLongVowelMark: false);
         }
     }
 
-    private static readonly DefaultOptions LongVowelConversion = new() { ConvertLongVowelMark = true };
-    private static readonly DefaultOptions NoLongVowelConversion = new() { ConvertLongVowelMark = false };
+    /// <summary>ToHiragana without folding ヵヶゎヮ, which stored lookup keys keep; throws on a ー it has no vowel for.</summary>
+    public static string ToHiraganaKeepingSmallKana(string text, bool convertLongVowelMark = true)
+    {
+        var kanaOptions = convertLongVowelMark ? KanaOnly : KanaOnlyKeepLongVowelMark;
+
+        if (IsMixed(text))
+            return RomajiToKana(WanaKana.ToHiragana(text, kanaOptions));
+        if (WanaKana.IsRomaji(text) || text.Any(char.IsPunctuation))
+            return RomajiToKana(text);
+        return WanaKana.ToHiragana(text, kanaOptions);
+    }
+
+    public static string ToKatakana(string text)
+    {
+        var kana = IsMixed(text) || WanaKana.IsRomaji(text) || text.Any(char.IsPunctuation)
+            ? RomajiToKana(text)
+            : text;
+        return WanaKana.ToKatakana(kana, KanaOnly);
+    }
+
+    private const int RomajiChunkLength = 256;
+
+    private static readonly DefaultOptions RomajiOptions = new();
+    private static readonly DefaultOptions KanaOnly = new() { PassRomaji = true };
+    private static readonly DefaultOptions KanaOnlyKeepLongVowelMark = new() { PassRomaji = true, ConvertLongVowelMark = false };
+
+    private static bool IsMixed(string text) =>
+        text.Any(IsKana) && text.Any(c => WanaKana.IsRomaji(c.ToString()));
+
+    /// <summary>Converts in short chunks; uppercase letters with no lowercase form pass through unconverted.</summary>
+    private static string RomajiToKana(string text)
+    {
+        var result = new StringBuilder(text.Length);
+        var chunk = new StringBuilder();
+
+        foreach (var c in text.ToLower())
+        {
+            if (char.IsUpper(c))
+            {
+                FlushChunk();
+                result.Append(c);
+                continue;
+            }
+
+            if ((chunk.Length >= RomajiChunkLength && !IsRomajiSyllableChar(c)) || chunk.Length >= RomajiChunkLength * 2)
+                FlushChunk();
+            chunk.Append(c);
+        }
+
+        FlushChunk();
+        return result.ToString();
+
+        void FlushChunk()
+        {
+            if (chunk.Length == 0) return;
+            result.Append(WanaKana.ToKana(chunk.ToString(), RomajiOptions));
+            chunk.Clear();
+        }
+    }
+
+    private static bool IsRomajiSyllableChar(char c) => c is >= 'a' and <= 'z' or '\'';
 
     public static bool IsKanji(char c) =>
         c is (>= '一' and <= '鿿') or (>= '㐀' and <= '䶿') or (>= '豈' and <= '﫿');

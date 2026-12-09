@@ -1,4 +1,5 @@
 patchedDependencies:
+  '@primeuix/utils@0.6.4': patches/@primeuix__utils@0.6.4.patch
   vue-recaptcha: patches/vue-recaptcha.patch
 
 allowBuilds:

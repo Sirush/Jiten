@@ -93,6 +93,7 @@
   async function refresh() {
     refreshing.value = true;
     await srsStore.refreshOverview(true);
+    await srsStore.fetchReviewForecast30d(forecastWithKanji.value ?? hasKanji.value);
     refreshing.value = false;
   }
 

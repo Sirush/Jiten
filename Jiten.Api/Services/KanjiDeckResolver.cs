@@ -266,7 +266,7 @@ public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext
     {
         var catalog = await GetCatalog();
         var japanese = WanaKana.IsJapanese(text);
-        var hiragana = japanese ? WanaKana.ToHiragana(text) : text;
+        var hiragana = japanese ? JapaneseTextHelper.ToHiraganaKeepingSmallKana(text) : text;
 
         var lowered = text.ToLower();
         HashSet<string> keyworded = userId == null
@@ -412,7 +412,7 @@ public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext
         return parts;
     }
 
-    private static string SearchableReading(string reading) => WanaKana.ToHiragana(reading.Replace(".", "").Replace("-", ""));
+    private static string SearchableReading(string reading) => JapaneseTextHelper.ToHiraganaKeepingSmallKana(reading.Replace(".", "").Replace("-", ""));
 
     private async Task<Dictionary<string, long>> MediaOccurrences(IReadOnlyList<int> deckIds)
     {

@@ -52,6 +52,20 @@ public class SiteStatsJobTests(JitenWebApplicationFactory factory)
 
     public Task DisposeAsync() => Task.CompletedTask;
 
+    [Fact]
+    public async Task UnseenRank_IsTheRankSharedByFormsFoundInNoMedia()
+    {
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            foreach (var (wordId, rank, media) in new[] { (9101, 1, 12), (9102, 2, 1), (9103, 3, 0), (9104, 3, 0) })
+                db.WordFormFrequencies.Add(new JmDictWordFormFrequency { WordId = wordId, ReadingIndex = 0, FrequencyRank = rank, UsedInMediaAmount = media });
+            await db.SaveChangesAsync();
+        }
+
+        (await _client.GetFromJsonAsync<int>("/api/stats/unseen-rank")).Should().Be(3);
+    }
+
     private async Task<HttpResponseMessage> GetSiteStats()
     {
         var request = new HttpRequestMessage(HttpMethod.Get, "/api/stats/site");

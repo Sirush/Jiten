@@ -118,7 +118,7 @@ public partial class MorphologicalAnalyser
                 Text = suffixText,
                 DictionaryForm = suffixDict,
                 NormalizedForm = suffixDict,
-                Reading = WanaKana.ToKatakana(suffixText),
+                Reading = JapaneseTextHelper.ToKatakana(suffixText),
                 PartOfSpeech = PartOfSpeech.Suffix,
                 StartOffset = stem.EndOffset,
                 EndOffset = last.EndOffset,
@@ -567,7 +567,7 @@ public partial class MorphologicalAnalyser
                 list[i + 1] = new WordInfo(b)
                 {
                     Text = particle, DictionaryForm = particle, NormalizedForm = particle,
-                    Reading = WanaKana.ToKatakana(particle),
+                    Reading = JapaneseTextHelper.ToKatakana(particle),
                     PartOfSpeech = PartOfSpeech.Particle, PartOfSpeechSection1 = PartOfSpeechSection.CaseMarkingParticle,
                     StartOffset = nounEnd, EndOffset = nounEnd >= 0 ? nounEnd + 1 : -1,
                 };
@@ -575,7 +575,7 @@ public partial class MorphologicalAnalyser
                 {
                     Text = verbText, DictionaryForm = verbDict, NormalizedForm = verbDict == "する" ? "為る" : verbDict,
                     Reading = verbText == verbDict && verbText.All(JapaneseTextHelper.IsHiragana)
-                        ? WanaKana.ToKatakana(verbText) : "",
+                        ? JapaneseTextHelper.ToKatakana(verbText) : "",
                     PartOfSpeech = PartOfSpeech.Verb, PartOfSpeechSection1 = PartOfSpeechSection.None,
                     StartOffset = nounEnd >= 0 ? nounEnd + 1 : -1,
                 });
@@ -603,7 +603,7 @@ public partial class MorphologicalAnalyser
                 list[i + 1] = new WordInfo(b)
                 {
                     Text = b.Text[1..], DictionaryForm = "する", NormalizedForm = "為る",
-                    Reading = WanaKana.ToKatakana(b.Text[1..]),
+                    Reading = JapaneseTextHelper.ToKatakana(b.Text[1..]),
                     PartOfSpeech = PartOfSpeech.Verb, PartOfSpeechSection1 = PartOfSpeechSection.None,
                     StartOffset = cut,
                 };
@@ -623,7 +623,7 @@ public partial class MorphologicalAnalyser
                 list ??= new List<WordInfo>(wordInfos);
                 list[i] = new WordInfo(a)
                 {
-                    Text = head, DictionaryForm = head, NormalizedForm = head, Reading = WanaKana.ToKatakana(head),
+                    Text = head, DictionaryForm = head, NormalizedForm = head, Reading = JapaneseTextHelper.ToKatakana(head),
                     PartOfSpeech = PartOfSpeech.Noun, PartOfSpeechSection1 = PartOfSpeechSection.None,
                     EndOffset = cut,
                 };
@@ -1508,7 +1508,7 @@ public partial class MorphologicalAnalyser
                     result[^1] = new WordInfo(prev)
                     {
                         Text = prev.Text + core,
-                        Reading = prev.Reading + WanaKanaShaapu.WanaKana.ToKatakana(core),
+                        Reading = prev.Reading + JapaneseTextHelper.ToKatakana(core),
                         EndOffset = current.StartOffset >= 0 ? current.StartOffset + coreLen : prev.EndOffset
                     };
                     changed = true;
@@ -2671,7 +2671,7 @@ public partial class MorphologicalAnalyser
                 {
                     Text = remainder, DictionaryForm = remainder, NormalizedForm = remainder,
                     PartOfSpeech = PartOfSpeech.Particle,
-                    Reading = WanaKanaShaapu.WanaKana.ToKatakana(remainder),
+                    Reading = JapaneseTextHelper.ToKatakana(remainder),
                     StartOffset = mergedEndOffset,
                     EndOffset = w1.EndOffset
                 });
@@ -3849,7 +3849,7 @@ public partial class MorphologicalAnalyser
                     result.Add(new WordInfo(next)
                     {
                         Text = tail, DictionaryForm = "です", NormalizedForm = "です",
-                        Reading = WanaKanaShaapu.WanaKana.ToKatakana(tail), PartOfSpeech = PartOfSpeech.Auxiliary,
+                        Reading = JapaneseTextHelper.ToKatakana(tail), PartOfSpeech = PartOfSpeech.Auxiliary,
                         StartOffset = thief.EndOffset >= 0 ? thief.EndOffset - 1 : -1
                     });
                 }

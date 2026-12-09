@@ -63,6 +63,7 @@
     :show-toggle-all="false"
     scroll-height="20rem"
     class="w-full"
+    :pt="{ option: ({ context }) => ({ class: context.disabled ? '!opacity-100 [&_.p-checkbox]:opacity-60' : '' }) }"
     @update:model-value="onChange"
     @show="emit('show')"
     @hide="emit('hide')"
@@ -73,10 +74,12 @@
     </template>
     <template #option="{ option }">
       <span class="flex min-w-0 flex-1 items-center gap-2">
-        <i v-if="option.locked" class="pi pi-lock text-xs" aria-hidden="true" />
-        <span class="min-w-0 truncate">{{ option.label }}</span>
-        <JitenPlusBadge v-if="option.voice?.requiresPlus && !option.voice.own" :link="false" />
-        <span class="-my-2 ml-auto shrink-0" @click.stop @keydown.stop>
+        <span class="flex min-w-0 items-center gap-2" :class="{ 'opacity-60': option.disabled }">
+          <i v-if="option.locked" class="pi pi-lock text-xs" aria-hidden="true" />
+          <span class="min-w-0 truncate">{{ option.label }}</span>
+          <JitenPlusBadge v-if="option.voice?.requiresPlus && !option.voice.own" :link="false" />
+        </span>
+        <span class="-my-2 ml-auto shrink-0 [&_*]:!pointer-events-auto [&_button]:!cursor-pointer" @click.stop @keydown.stop>
           <TtsSampleButton :voice-id="option.value" :voice-label="option.voice ? option.label : 'the system voice'" :kind="props.kind" compact />
         </span>
       </span>

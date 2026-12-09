@@ -1,6 +1,5 @@
 using System.Text;
 using Jiten.Core.Data;
-using WanaKanaShaapu;
 
 namespace Jiten.Core;
 
@@ -130,8 +129,8 @@ public static partial class MetadataProviderHelper
         int familyKanaLen;
         try
         {
-            givenKanaLen = WanaKana.ToHiragana(firstRomaji.Trim()).Length;
-            familyKanaLen = WanaKana.ToHiragana(lastRomaji.Trim()).Length;
+            givenKanaLen = JapaneseTextHelper.ToHiragana(firstRomaji.Trim()).Length;
+            familyKanaLen = JapaneseTextHelper.ToHiragana(lastRomaji.Trim()).Length;
         }
         catch
         {

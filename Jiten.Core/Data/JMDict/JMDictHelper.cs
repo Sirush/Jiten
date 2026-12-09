@@ -642,9 +642,8 @@ public static class JmDictHelper
             {
                 var form = reading.Forms[i];
                 string r = form.Text;
-                var lookupKey = WanaKana.ToHiragana(r.Replace("ゎ", "わ").Replace("ヮ", "わ"),
-                                                    new DefaultOptions() { ConvertLongVowelMark = false });
-                var lookupKeyWithoutLongVowelMark = WanaKana.ToHiragana(r.Replace("ゎ", "わ").Replace("ヮ", "わ"));
+                var lookupKey = JapaneseTextHelper.ToHiraganaKeepingSmallKana(r.Replace("ゎ", "わ").Replace("ヮ", "わ"), convertLongVowelMark: false);
+                var lookupKeyWithoutLongVowelMark = JapaneseTextHelper.ToHiraganaKeepingSmallKana(r.Replace("ゎ", "わ").Replace("ヮ", "わ"));
 
                 if (addedLookupKeys.Add(lookupKey))
                 {
@@ -898,9 +897,8 @@ public static class JmDictHelper
             {
                 var form = nameWord.Forms[i];
                 string r = form.Text;
-                var lookupKey = WanaKana.ToHiragana(r.Replace("ゎ", "わ").Replace("ヮ", "わ"),
-                                                    new DefaultOptions() { ConvertLongVowelMark = false });
-                var lookupKeyWithoutLongVowelMark = WanaKana.ToHiragana(r.Replace("ゎ", "わ").Replace("ヮ", "わ"));
+                var lookupKey = JapaneseTextHelper.ToHiraganaKeepingSmallKana(r.Replace("ゎ", "わ").Replace("ヮ", "わ"), convertLongVowelMark: false);
+                var lookupKeyWithoutLongVowelMark = JapaneseTextHelper.ToHiraganaKeepingSmallKana(r.Replace("ゎ", "わ").Replace("ヮ", "わ"));
 
                 if (addedLookupKeys.Add(lookupKey))
                 {
@@ -3324,10 +3322,10 @@ public static class JmDictHelper
         var lookups = new List<JmDictLookup>();
         var normalised = formText.Replace("ゎ", "わ").Replace("ヮ", "わ");
 
-        var lookupKey = WanaKana.ToHiragana(normalised, new DefaultOptions { ConvertLongVowelMark = false });
+        var lookupKey = JapaneseTextHelper.ToHiraganaKeepingSmallKana(normalised, convertLongVowelMark: false);
         lookups.Add(new JmDictLookup { WordId = wordId, LookupKey = lookupKey });
 
-        var lookupKeyNoLvm = WanaKana.ToHiragana(normalised);
+        var lookupKeyNoLvm = JapaneseTextHelper.ToHiraganaKeepingSmallKana(normalised);
         if (lookupKeyNoLvm != lookupKey)
             lookups.Add(new JmDictLookup { WordId = wordId, LookupKey = lookupKeyNoLvm });
 

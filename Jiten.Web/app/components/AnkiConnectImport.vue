@@ -4,6 +4,7 @@
   import { useToast } from 'primevue/usetoast';
   import { useAnkiImportStore, defaultImportSelection } from '~/stores/ankiImportStore';
   import { extractSentenceFromField } from '~/utils/ankiSentenceExtract';
+  import { readingFromField, wordFromField } from '~/utils/ankiWordField';
   import {
     base64ToBytes,
     extractAudioRef,
@@ -125,18 +126,6 @@
   // Max review-log entries kept per card. Captures the full history of essentially every normal card
   // (a card maturing over years rarely exceeds ~25 reviews); only clips persistent leeches.
   const MAX_REVIEWS_PER_CARD = 100;
-
-  const stripRuby = (text: string) => text.replace(/\[.*?\]/g, '');
-
-  // Converts an Anki furigana field to its full kana reading. For `下[くだ]さる` the base text
-  // before each bracket is dropped and the bracket content kept, leaving plain kana untouched:
-  // `下[くだ]さる` → `くださる`. A field that is already full kana is returned as-is (spaces stripped).
-  const furiganaToReading = (text: string) =>
-    text
-      .replace(/&nbsp;/g, ' ')
-      .replace(/([^[\]\s]+)\[([^[\]]*)\]/g, '$2')
-      .replace(/\s+/g, '')
-      .trim();
 
   // A Date built from corrupt/out-of-range Anki fields can be Invalid (NaN time),
   // and calling toISOString() on it throws and aborts the whole import. Guard every
@@ -484,13 +473,13 @@
       .map((value) => (value.length > 80 ? `${value.substring(0, 80)}…` : value));
   };
 
-  const wordExtraSamples = computed(() => extraSamplesFor(selectedField.value, stripRuby));
-  const readingExtraSamples = computed(() => extraSamplesFor(selectedReadingField.value, furiganaToReading));
+  const wordExtraSamples = computed(() => extraSamplesFor(selectedField.value, wordFromField));
+  const readingExtraSamples = computed(() => extraSamplesFor(selectedReadingField.value, readingFromField));
   const sentenceExtraSamples = computed(() => extraSamplesFor(selectedSentenceField.value, (html) => extractSentenceFromField(html).text));
 
   const fieldsOptions = computed(() =>
     (fields.value || []).map((entry, idx) => ({
-      label: entry[0] + (entry[1].value ? ` (${stripRuby(entry[1].value).substring(0, 20)})` : ''),
+      label: entry[0] + (entry[1].value ? ` (${wordFromField(entry[1].value).substring(0, 20)})` : ''),
       value: idx,
     }))
   );
@@ -501,7 +490,7 @@
   const readingFieldsOptions = computed(() => [
     { label: 'None (optional)', value: -1 },
     ...(fields.value || []).map((entry, idx) => ({
-      label: entry[0] + (entry[1].value ? ` (${furiganaToReading(entry[1].value).substring(0, 20)})` : ''),
+      label: entry[0] + (entry[1].value ? ` (${readingFromField(entry[1].value).substring(0, 20)})` : ''),
       value: idx,
     })),
   ]);
@@ -609,12 +598,12 @@
 
   // Media-only runs import no scheduling, so suspended and unstudied cards still have media worth taking.
   const collectFromCardUnfiltered = (card: AnkiCardFields) => {
-    const word = stripRuby(card.fields[selectedFieldName]?.value?.trim() || '');
+    const word = wordFromField(card.fields[selectedFieldName]?.value?.trim() || '');
     if (!word) return;
 
     let reading = '';
     if (selectedReadingFieldName) {
-      reading = furiganaToReading(card.fields[selectedReadingFieldName]?.value?.trim() || '');
+      reading = readingFromField(card.fields[selectedReadingFieldName]?.value?.trim() || '');
     }
 
     collectExtras(card, word, reading);
@@ -633,7 +622,7 @@
 
     const field = card.fields[fieldName];
     if (field === undefined && stats) stats.missingField++; // selected field absent on this note type
-    const word = stripRuby(field?.value?.trim() || '');
+    const word = wordFromField(field?.value?.trim() || '');
     if (!word) {
       if (stats && field !== undefined) stats.emptyWord++;
       return null;
@@ -643,7 +632,7 @@
     let reading = '';
     if (readingFieldName) {
       const readingField = card.fields[readingFieldName];
-      reading = furiganaToReading(readingField?.value?.trim() || '');
+      reading = readingFromField(readingField?.value?.trim() || '');
     }
 
     // In the combined flow sentences and media share the vocabulary card filter: a card whose word is

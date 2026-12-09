@@ -21,7 +21,7 @@ const HIRAGANA = /[ぁ-ゟ]/;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
 const HIGHLIGHT_TAGS = new Set(['b', 'strong', 'mark']);
-const DROPPED_CONTENT_TAGS = new Set(['rt', 'rp', 'script', 'style']);
+const DROPPED_CONTENT_TAGS = new Set(['rt', 'rp', 'script', 'style', 'svg']);
 
 const VOID_TAGS = new Set(['br', 'img', 'hr', 'input', 'meta', 'link', 'source', 'wbr']);
 
@@ -133,6 +133,12 @@ function tokenise(html: string): MarkedChar[] {
 
   return out;
 }
+
+/** The field's visible text, with markup dropped and entities decoded. */
+export const fieldText = (html: string) =>
+  tokenise(html)
+    .map((x) => x.c)
+    .join('');
 
 function applyCloze(chars: MarkedChar[]): MarkedChar[] {
   const text = chars.map((x) => x.c).join('');

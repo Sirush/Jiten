@@ -237,6 +237,11 @@ ruby rp {
   border: 1px solid #2d2d2d;
 }
 
+body > .p-datepicker-panel {
+  max-height: 100dvh;
+  overflow-y: auto;
+}
+
 /* The kanji scale badges consume every built-in Tag severity, so one extra hue is defined here.
    It follows the built-in convention (pale fill, saturated same-hue text) rather than PrimeVue's
    `contrast` severity, which inverts to a solid block and breaks the row in both themes. */

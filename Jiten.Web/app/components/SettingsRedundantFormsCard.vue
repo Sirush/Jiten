@@ -2,6 +2,8 @@
   import { formatNumber } from '~/utils/formatNumber';
   import type { FsrsState } from '~/types/enums';
 
+  const wordRankLabel = useWordRankLabel();
+
   const emit = defineEmits<{ changed: [] }>();
 
   const { $api } = useNuxtApp();
@@ -192,8 +194,8 @@
                 <div class="mt-0.5 text-xs text-muted-color truncate">{{ form.mainDefinition || '—' }}</div>
               </div>
 
-              <span v-if="form.frequencyRank > 0" class="shrink-0 text-xs text-muted-color tabular-nums pt-0.5">
-                #{{ formatNumber(form.frequencyRank) }}
+              <span v-if="wordRankLabel(form.frequencyRank)" class="shrink-0 text-xs text-muted-color tabular-nums pt-0.5">
+                {{ wordRankLabel(form.frequencyRank) }}
               </span>
             </div>
           </div>

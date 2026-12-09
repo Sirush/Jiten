@@ -195,10 +195,10 @@
 
   const LENGTH_BUCKETS: { key: string; label: string; range: string }[] = [
     { key: '<50k', label: '<50k', range: 'under 50k' },
-    { key: '50k', label: '50k–100k', range: '50k to 100k' },
-    { key: '100k', label: '100k–250k', range: '100k to 250k' },
-    { key: '250k', label: '250k–500k', range: '250k to 500k' },
-    { key: '500k', label: '500k–1M', range: '500k to 1M' },
+    { key: '50k', label: '50-100k', range: '50k to 100k' },
+    { key: '100k', label: '100-250k', range: '100k to 250k' },
+    { key: '250k', label: '250-500k', range: '250k to 500k' },
+    { key: '500k', label: '500k-1M', range: '500k to 1M' },
     { key: '1M', label: '>1M', range: 'over 1M' },
   ];
   const lengthColumns = computed(() =>

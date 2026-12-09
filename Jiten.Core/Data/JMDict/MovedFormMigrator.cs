@@ -191,8 +191,8 @@ public static class MovedFormMigrator
         var normalised = formText.Replace("ゎ", "わ").Replace("ヮ", "わ");
         var keys = new HashSet<string>
         {
-            WanaKana.ToHiragana(normalised, new DefaultOptions { ConvertLongVowelMark = false }),
-            WanaKana.ToHiragana(normalised),
+            JapaneseTextHelper.ToHiraganaKeepingSmallKana(normalised, convertLongVowelMark: false),
+            JapaneseTextHelper.ToHiraganaKeepingSmallKana(normalised),
         };
         if (WanaKana.IsKatakana(formText)) keys.Add(formText);
         return keys;

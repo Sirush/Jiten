@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.RegularExpressions;
-using WanaKanaShaapu;
 
 namespace Jiten.Core.Utils;
 
@@ -40,7 +39,7 @@ public static class TextNormalizationHelper
             }
         }
 
-        result = WanaKana.ToHiragana(sb.ToString());
+        result = JapaneseTextHelper.ToHiraganaKeepingSmallKana(sb.ToString());
 
         // Restore katakana characters
         sb = new StringBuilder(result);

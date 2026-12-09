@@ -6,6 +6,7 @@ using Jiten.Core.Data;
 using Jiten.Core.Data.FSRS;
 using Jiten.Core.Data.JMDict;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace Jiten.Api.Helpers;
 
@@ -498,6 +499,17 @@ public static class WordFormHelper
         RubyTextHelper.EnrichForms(forms);
         return forms;
     }
+
+    /// <summary>The last global rank, which every form found in no media shares; null when every form occurs.</summary>
+    public static Task<int?> UnseenRank(JitenDbContext context, IMemoryCache cache) =>
+        cache.GetOrCreateAsync("unseen-rank", entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10);
+            return context.WordFormFrequencies.AsNoTracking()
+                          .OrderByDescending(f => f.FrequencyRank)
+                          .Select(f => f.UsedInMediaAmount == 0 ? (int?)f.FrequencyRank : null)
+                          .FirstOrDefaultAsync();
+        });
 
     public static async Task<Dictionary<(int, short), JmDictWordFormFrequency>> LoadWordFormFrequencies(JitenDbContext context, List<int> wordIds)
     {

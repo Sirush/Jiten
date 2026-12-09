@@ -2,6 +2,8 @@
   import { formatNumber } from '~/utils/formatNumber';
   import type { FsrsState } from '~/types/enums';
 
+  const wordRankLabel = useWordRankLabel();
+
   const emit = defineEmits<{ changed: [] }>();
 
   const { $api } = useNuxtApp();
@@ -293,7 +295,7 @@
           <Column header="Freq" style="width: 80px">
             <template #body="{ data: card }">
               <template v-if="card">
-                <span v-if="card.frequencyRank > 0">#{{ formatNumber(card.frequencyRank) }}</span>
+                <span v-if="wordRankLabel(card.frequencyRank)">{{ wordRankLabel(card.frequencyRank) }}</span>
                 <span v-else class="text-muted-color">—</span>
               </template>
               <Skeleton v-else width="3rem" height="1.2rem" />

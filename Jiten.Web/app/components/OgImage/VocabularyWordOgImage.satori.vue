@@ -1,5 +1,6 @@
 <script setup lang="ts">
   import { formatNumber } from '~/utils/formatNumber';
+  import { NO_OCCURRENCES } from '~/utils/frequencySource';
   import { stripRuby } from '~/utils/stripRuby';
 
   const props = defineProps<{
@@ -24,6 +25,7 @@
 
   const rankText = computed(() => {
     if (props.frequencyRank == null) return '';
+    if (props.frequencyRank > 0 && props.usedInMediaAmount === 0) return NO_OCCURRENCES;
     return props.frequencyRank === 0 ? 'Unranked' : `Rank #${formatNumber(props.frequencyRank)}`;
   });
 

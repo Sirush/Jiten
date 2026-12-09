@@ -18,8 +18,6 @@ Jiten (https://jiten.moe) analyses Japanese media (visual novels, subtitles, boo
 
 Dependencies: Api and Cli use Core and Parser; Parser uses Core; Tests use Api and Parser.
 
-Root `PLAN_*.md` files hold feature plans, rolled up by `PLANS_INDEX.md`; `TASKS.md` is the running bug and feature list.
-
 ## Build & Run Commands
 
 ```bash

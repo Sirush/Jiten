@@ -2,7 +2,7 @@
   import { Scatter } from 'vue-chartjs';
   import { Chart as ChartJS, LinearScale, LineElement, PointElement, Tooltip as ChartTooltip, type ChartData, type ChartOptions } from 'chart.js';
   import type { ProfileLadderPoint } from '~/types';
-  import { formatDateShort, formatMonthYear } from '~/utils/dateFormat';
+  import { formatDateShort, formatMonthShort } from '~/utils/dateFormat';
   import { difficultyNames, EXPERT_BAND, shelfDifficultyBand } from '~/utils/difficultyColours';
   import { rollingMedian } from '~/utils/rollingMedian';
 
@@ -22,8 +22,12 @@
   const TOP = EXPERT_BAND + 1;
   const bandName = (difficulty: number) => difficultyNames[shelfDifficultyBand(difficulty)]!;
   const plotted = (difficulty: number) => Math.min(difficulty, TOP);
-  /** Steps the date axis may use, in months; the smallest that keeps it to about six labels wins. */
+  /** Steps the date axis may use, in months; the smallest whose labels fit the chart's width wins. */
   const TICK_STEPS = [1, 2, 3, 6, 12, 24, 60];
+  const MAX_TICKS = 6;
+  /** Pixels the widest date label needs, and the room the difficulty names take beside the plot. */
+  const TICK_WIDTH = 34;
+  const Y_AXIS_WIDTH = 64;
   /** Dots closer than this share of the time span, at about the same difficulty, are nudged sideways so each stays hoverable. */
   const DODGE_SHARE = 0.015;
   const DODGE_DIFFICULTY = 0.2;
@@ -67,14 +71,14 @@
     return placed;
   });
 
-  const tickStep = computed(() => {
+  function tickStep(chartWidth: number) {
     const months = (range.value.max - range.value.min) / (30.44 * DAY);
-    return TICK_STEPS.find((step) => months / step <= 6) ?? TICK_STEPS[TICK_STEPS.length - 1]!;
-  });
+    const fitting = Math.min(MAX_TICKS, Math.max(2, Math.floor((chartWidth - Y_AXIS_WIDTH) / TICK_WIDTH)));
+    return TICK_STEPS.find((step) => months / step <= fitting) ?? TICK_STEPS[TICK_STEPS.length - 1]!;
+  }
 
   /** Month starts whose month count is a multiple of the step, so labels fall on January, July and so on rather than wherever the data begins. */
-  function buildTicks(min: number, max: number) {
-    const step = tickStep.value;
+  function buildTicks(min: number, max: number, step: number) {
     const start = new Date(min);
     const ticks: { value: number }[] = [];
     for (let index = Math.ceil((start.getUTCFullYear() * 12 + start.getUTCMonth()) / step) * step; ; index += step) {
@@ -85,7 +89,14 @@
     return ticks;
   }
 
-  const tickLabel = (value: number) => (tickStep.value >= 12 ? String(new Date(value).getUTCFullYear()) : formatMonthYear(value, { utc: true }));
+  /** The year goes on a second line, under the first label and each January, so month labels stay narrow. */
+  function tickLabel(value: number, index: number, step: number): string | string[] {
+    const date = new Date(value);
+    const year = String(date.getUTCFullYear());
+    if (step >= 12) return year;
+    const month = formatMonthShort(value, { utc: true });
+    return index === 0 || date.getUTCMonth() === 0 ? [month, year] : month;
+  }
 
   const trendLine = computed(() => {
     if (!props.trend) return [];
@@ -164,9 +175,16 @@
         min: range.value.min,
         max: range.value.max,
         afterBuildTicks: (axis) => {
-          axis.ticks = buildTicks(axis.min, axis.max);
+          axis.ticks = buildTicks(axis.min, axis.max, tickStep(axis.chart.width));
         },
-        ticks: { color: AXIS, autoSkip: false, maxRotation: 0, callback: (v) => tickLabel(Number(v)) },
+        ticks: {
+          color: AXIS,
+          autoSkip: false,
+          maxRotation: 0,
+          callback(v, index) {
+            return tickLabel(Number(v), index, tickStep(this.chart.width));
+          },
+        },
         grid: { color: GRID },
       },
       y: {

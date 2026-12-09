@@ -3105,7 +3105,7 @@ namespace Jiten.Parser
         private static string GetKatakanaReading(JmDictWord word, byte readingIndex)
         {
             var kanaForm = word.Forms.FirstOrDefault(f => f.FormType == JmDictFormType.KanaForm && f.ReadingIndex == readingIndex);
-            return kanaForm != null ? WanaKana.ToKatakana(kanaForm.Text, new DefaultOptions { ConvertLongVowelMark = false }) : "";
+            return kanaForm != null ? JapaneseTextHelper.ToKatakana(kanaForm.Text) : "";
         }
 
         private static byte GetBestReadingIndex(JmDictWord word, string originalText, string? sudachiReading = null)

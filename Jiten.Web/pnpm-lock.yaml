@@ -31,6 +31,9 @@ overrides:
   esbuild@0.27: ^0.28.1
 
 patchedDependencies:
+  '@primeuix/utils@0.6.4':
+    hash: 61c43b7c8387f98d49525c004b1175ebed69e7072a108d1b3a3a37bb0c84738f
+    path: patches/@primeuix__utils@0.6.4.patch
   vue-recaptcha:
     hash: 1fcf2c2786f642acd1e2aacb8d8aaf3216457c42bd7f1524f35a9b48644c0579
     path: patches/vue-recaptcha.patch
@@ -9653,11 +9656,11 @@ snapshots:
 
   '@primeuix/forms@0.1.0':
     dependencies:
-      '@primeuix/utils': 0.6.4
+      '@primeuix/utils': 0.6.4(patch_hash=61c43b7c8387f98d49525c004b1175ebed69e7072a108d1b3a3a37bb0c84738f)
 
   '@primeuix/styled@0.7.4':
     dependencies:
-      '@primeuix/utils': 0.6.4
+      '@primeuix/utils': 0.6.4(patch_hash=61c43b7c8387f98d49525c004b1175ebed69e7072a108d1b3a3a37bb0c84738f)
 
   '@primeuix/styles@2.0.3':
     dependencies:
@@ -9667,7 +9670,7 @@ snapshots:
     dependencies:
       '@primeuix/styled': 0.7.4
 
-  '@primeuix/utils@0.6.4': {}
+  '@primeuix/utils@0.6.4(patch_hash=61c43b7c8387f98d49525c004b1175ebed69e7072a108d1b3a3a37bb0c84738f)': {}
 
   '@primevue/auto-import-resolver@4.5.5':
     dependencies:
@@ -9676,20 +9679,20 @@ snapshots:
   '@primevue/core@4.5.5(vue@3.5.44(typescript@5.9.3))':
     dependencies:
       '@primeuix/styled': 0.7.4
-      '@primeuix/utils': 0.6.4
+      '@primeuix/utils': 0.6.4(patch_hash=61c43b7c8387f98d49525c004b1175ebed69e7072a108d1b3a3a37bb0c84738f)
       vue: 3.5.44(typescript@5.9.3)
 
   '@primevue/forms@4.5.5(vue@3.5.44(typescript@5.9.3))':
     dependencies:
       '@primeuix/forms': 0.1.0
-      '@primeuix/utils': 0.6.4
+      '@primeuix/utils': 0.6.4(patch_hash=61c43b7c8387f98d49525c004b1175ebed69e7072a108d1b3a3a37bb0c84738f)
       '@primevue/core': 4.5.5(vue@3.5.44(typescript@5.9.3))
     transitivePeerDependencies:
       - vue
 
   '@primevue/icons@4.5.5(vue@3.5.44(typescript@5.9.3))':
     dependencies:
-      '@primeuix/utils': 0.6.4
+      '@primeuix/utils': 0.6.4(patch_hash=61c43b7c8387f98d49525c004b1175ebed69e7072a108d1b3a3a37bb0c84738f)
       '@primevue/core': 4.5.5(vue@3.5.44(typescript@5.9.3))
     transitivePeerDependencies:
       - vue
@@ -9700,7 +9703,7 @@ snapshots:
     dependencies:
       '@nuxt/kit': 3.21.8(magicast@0.5.5)
       '@primeuix/styled': 0.7.4
-      '@primeuix/utils': 0.6.4
+      '@primeuix/utils': 0.6.4(patch_hash=61c43b7c8387f98d49525c004b1175ebed69e7072a108d1b3a3a37bb0c84738f)
       '@primevue/auto-import-resolver': 4.5.5
       '@primevue/forms': 4.5.5(vue@3.5.44(typescript@5.9.3))
       '@primevue/metadata': 4.5.5
@@ -14152,7 +14155,7 @@ snapshots:
     dependencies:
       '@primeuix/styled': 0.7.4
       '@primeuix/styles': 2.0.3
-      '@primeuix/utils': 0.6.4
+      '@primeuix/utils': 0.6.4(patch_hash=61c43b7c8387f98d49525c004b1175ebed69e7072a108d1b3a3a37bb0c84738f)
       '@primevue/core': 4.5.5(vue@3.5.44(typescript@5.9.3))
       '@primevue/icons': 4.5.5(vue@3.5.44(typescript@5.9.3))
     transitivePeerDependencies:

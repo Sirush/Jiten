@@ -3,6 +3,8 @@
   import { useDebounceFn } from '@vueuse/core';
   import type { DictionaryEntry } from '~/types/types';
 
+  const wordRankLabel = useWordRankLabel();
+
   useHead({ title: 'Word Set Detail - Jiten Admin' });
   definePageMeta({ middleware: ['auth-admin'] });
 
@@ -433,7 +435,7 @@
           <div class="flex-1 min-w-0">
             <div class="flex items-center gap-2">
               <span class="text-lg font-bold">{{ entry.text }}</span>
-              <Tag v-if="entry.frequencyRank > 0" severity="secondary" class="text-xs">#{{ entry.frequencyRank }}</Tag>
+              <Tag v-if="wordRankLabel(entry.frequencyRank)" severity="secondary" class="text-xs">{{ wordRankLabel(entry.frequencyRank) }}</Tag>
             </div>
             <div class="text-sm text-gray-500 dark:text-gray-400 truncate">
               {{ entry.meanings.slice(0, 3).join('; ') }}
@@ -541,7 +543,7 @@
         </Column>
         <Column field="frequencyRank" header="Freq" style="width: 90px">
           <template #body="{ data }">
-            <span v-if="data.frequencyRank > 0">{{ data.frequencyRank }}</span>
+            <span v-if="wordRankLabel(data.frequencyRank)">{{ wordRankLabel(data.frequencyRank) }}</span>
             <span v-else class="text-gray-300">-</span>
           </template>
         </Column>
@@ -588,7 +590,7 @@
             <span v-if="form.rubyText && form.rubyText !== form.text" class="text-sm text-gray-400">
               {{ form.rubyText }}
             </span>
-            <Tag v-if="form.frequencyRank > 0" severity="secondary" class="text-xs">#{{ form.frequencyRank }}</Tag>
+            <Tag v-if="wordRankLabel(form.frequencyRank)" severity="secondary" class="text-xs">{{ wordRankLabel(form.frequencyRank) }}</Tag>
             <Tag v-if="form.alreadyInSet" severity="warn" class="text-xs">Already in set</Tag>
           </div>
         </div>

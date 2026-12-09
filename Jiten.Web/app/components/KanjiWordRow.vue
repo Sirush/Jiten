@@ -1,13 +1,16 @@
 <script setup lang="ts">
   import type { WordSummary } from '~/types';
 
-  defineProps<{
+  const wordRankLabel = useWordRankLabel();
+
+  const props = defineProps<{
     word: WordSummary;
     compact?: boolean;
     newTab?: boolean;
   }>();
 
   const convertToRuby = useConvertToRuby();
+  const rankLabel = computed(() => wordRankLabel(props.word.frequencyRank));
 </script>
 
 <template>
@@ -39,7 +42,7 @@
         {{ word.mainDefinition }}
       </span>
       <span v-else class="hidden sm:block" />
-      <Tag v-if="word.frequencyRank" severity="secondary" class="text-xs shrink-0">#{{ word.frequencyRank }}</Tag>
+      <Tag v-if="rankLabel" severity="secondary" class="text-xs shrink-0" :class="{ '!font-normal': rankLabel === NO_OCCURRENCES }">{{ rankLabel }}</Tag>
     </template>
   </NuxtLink>
 </template>

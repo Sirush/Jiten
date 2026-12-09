@@ -1,6 +1,5 @@
 <script setup lang="ts">
   import { useToast } from 'primevue/usetoast';
-  import { formatNumber } from '~/utils/formatNumber';
   import { kanjiPageLink } from '~/utils/studyCard';
   import {
     MASS_ACTION_COPY,
@@ -20,6 +19,8 @@
     massLapseFilters,
     massStateOptions,
   } from '~/utils/srsMassActions';
+
+  const wordRankLabel = useWordRankLabel();
 
   const props = defineProps<{ kind: MassActionCardKind; api: MassActionApi }>();
   const emit = defineEmits<{ changed: [] }>();
@@ -260,7 +261,7 @@
       <template #extra>
         <Column v-if="kind === 'word'" header="Rank" style="width: 80px">
           <template #body="{ data: card }">
-            <span v-if="card" class="text-sm text-muted-color">{{ card.frequencyRank > 0 ? `#${formatNumber(card.frequencyRank)}` : '—' }}</span>
+            <span v-if="card" class="text-sm text-muted-color">{{ wordRankLabel(card.frequencyRank) ?? '—' }}</span>
             <Skeleton v-else width="3rem" height="1.2rem" />
           </template>
         </Column>

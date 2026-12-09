@@ -25,8 +25,12 @@
   const resolved = computed(() => props.ranks?.resolved);
   const rank = computed(() => resolved.value?.rank ?? props.fallbackRank);
 
+  const wordRankLabel = useWordRankLabel();
+  const noOccurrences = computed(() => wordRankLabel(rank.value) === NO_OCCURRENCES);
+
   const sourceLabel = computed(() => {
     const r = resolved.value;
+    if (noOccurrences.value) return null;
     if (!r || (r.source === 'global' && !r.isFallback)) return null;
     if (r.isFallback) return 'global';
     if (r.source === 'mediaType' && r.mediaType != null) return getMediaTypeText(r.mediaType);
@@ -110,7 +114,8 @@
 <template>
   <span class="inline-flex flex-col leading-tight" :class="align === 'right' ? 'items-end' : 'items-start'">
     <span class="inline-flex items-center gap-1 whitespace-nowrap">
-      <span>Rank #{{ rank > 0 ? formatNumber(rank) : '—' }}</span>
+      <span v-if="noOccurrences">{{ NO_OCCURRENCES }}</span>
+      <span v-else>Rank #{{ rank > 0 ? formatNumber(rank) : '—' }}</span>
       <button
         type="button"
         class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-surface-500 dark:text-surface-400 hover:bg-surface-100 dark:hover:bg-surface-700 cursor-pointer"
@@ -143,7 +148,7 @@
         >
           <i class="w-3 text-center text-[0.65rem]" :class="row.value === currentValue ? 'pi pi-check' : ''" />
           <span class="truncate">{{ row.label }}</span>
-          <span class="ml-auto pl-3 tabular-nums text-xs">#{{ formatNumber(row.rank) }}</span>
+          <span class="ml-auto pl-3 tabular-nums text-xs">{{ wordRankLabel(row.rank) ?? '—' }}</span>
         </button>
 
         <template v-if="authStore.isAuthenticated">

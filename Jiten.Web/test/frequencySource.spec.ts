@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ResolvedFrequencyRank } from '../app/types/types';
-import { fallbackRankHint, frequencySourcePatch, frequencySourceValue, rowRankLabel } from '../app/utils/frequencySource';
+import { fallbackRankHint, frequencySourcePatch, frequencySourceValue, rowRankLabel, formatWordRank } from '../app/utils/frequencySource';
 
 describe('frequencySourceValue', () => {
   it('reads global as 0', () => {
@@ -38,15 +38,27 @@ describe('frequencySourcePatch', () => {
   });
 });
 
+describe('formatWordRank', () => {
+  it('prints the rank, no occurrences, or nothing for an unranked form', () => {
+    expect(formatWordRank(4231, 483519)).toBe('#4,231');
+    expect(formatWordRank(483518, 483519)).toBe('#483,518');
+    expect(formatWordRank(483519, 483519)).toBe('No occurrences');
+    expect(formatWordRank(483519, null)).toBe('#483,519');
+    expect(formatWordRank(0, 483519)).toBeNull();
+    expect(formatWordRank(null, 483519)).toBeNull();
+    expect(formatWordRank(2147483647, 483519)).toBeNull();
+  });
+});
+
 describe('rowRankLabel', () => {
   it('labels a media-type hit with the requested source', () => {
     const row = rowRankLabel({ frequencyRank: 1204, frequencyRankSource: 'mediaType', isFrequencyFallback: false }, 'Anime');
-    expect(row).toEqual({ rank: '1,204', source: 'Anime', hint: null });
+    expect(row).toEqual({ rank: 'Rank #1,204', source: 'Anime', hint: null });
   });
 
   it('relabels a fallback rank as global and explains it', () => {
     const row = rowRankLabel({ frequencyRank: 330850, frequencyRankSource: 'global', isFrequencyFallback: true }, 'Anime');
-    expect(row.rank).toBe('330,850');
+    expect(row.rank).toBe('Rank #330,850');
     expect(row.source).toBe('global');
     expect(row.hint).toBe(fallbackRankHint('Anime'));
     expect(fallbackRankHint('Anime')).toBe('Not present in Anime yet, using the global rank instead.');
@@ -54,15 +66,25 @@ describe('rowRankLabel', () => {
 
   it('prints a dash for a word outside a custom list, keeping the list label', () => {
     const row = rowRankLabel({ frequencyRank: 0, frequencyRankSource: 'list', isFrequencyFallback: false }, 'My list');
-    expect(row).toEqual({ rank: '—', source: 'My list', hint: null });
+    expect(row).toEqual({ rank: 'Rank #—', source: 'My list', hint: null });
   });
 
   it('shows no source line on the site-wide ranking', () => {
-    expect(rowRankLabel({ frequencyRank: 85360 })).toEqual({ rank: '85,360', source: null, hint: null });
+    expect(rowRankLabel({ frequencyRank: 85360 })).toEqual({ rank: 'Rank #85,360', source: null, hint: null });
     expect(rowRankLabel({ frequencyRank: 85360, frequencyRankSource: 'global', isFrequencyFallback: false }, 'Anime')).toEqual({
-      rank: '85,360',
+      rank: 'Rank #85,360',
       source: null,
       hint: null,
     });
+  });
+
+  it('replaces the last rank, shared by every word found in no media, fallback or not', () => {
+    const expected = { rank: 'No occurrences', source: null, hint: null };
+    expect(rowRankLabel({ frequencyRank: 483519 }, undefined, 483519)).toEqual(expected);
+    expect(rowRankLabel({ frequencyRank: 483519, frequencyRankSource: 'global', isFrequencyFallback: true }, 'Anime', 483519)).toEqual(expected);
+  });
+
+  it('keeps the last rank while the unseen rank is unknown', () => {
+    expect(rowRankLabel({ frequencyRank: 483519 }).rank).toBe('Rank #483,519');
   });
 });

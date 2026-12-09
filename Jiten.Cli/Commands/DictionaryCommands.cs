@@ -118,7 +118,7 @@ public class DictionaryCommands(CliContext context)
                 posKanji = "接頭詞";
 
 
-            var xmlLine = $"{reading},5146,5146,5000,{reading},{posKanji},普通名詞,一般,*,*,*,{WanaKana.ToKatakana(kanas)},{reading},*,*,*,*,*";
+            var xmlLine = $"{reading},5146,5146,5000,{reading},{posKanji},普通名詞,一般,*,*,*,{JapaneseTextHelper.ToKatakana(kanas)},{reading},*,*,*,*,*";
             buffer.Add(xmlLine);
             existingXmlFirstTokens.Add(reading);
             addedCount++;

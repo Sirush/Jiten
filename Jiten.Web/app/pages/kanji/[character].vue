@@ -2,6 +2,7 @@
   import { storeToRefs } from 'pinia';
   import type { Kanji, WordSummary } from '~/types';
   import type { KanjiScale } from '~/data/kanjiGroupings';
+  import { displayReadings } from '~/utils/kanjiReadings';
   import { type KanjiScaleBadge, kanjiScaleBadge } from '~/utils/kanjiScaleBadge';
   import { useJitenStore } from '~/stores/jitenStore';
   import { useAuthStore } from '~/stores/authStore';
@@ -274,13 +275,13 @@
         <div v-if="kanji.onReadings.length > 0" class="border-surface-200 dark:border-surface-700 border rounded-lg p-4">
           <h2 class="text-lg font-semibold mb-2">On'yomi</h2>
           <div class="flex flex-wrap gap-2">
-            <Tag v-for="reading in kanji.onReadings" :key="reading" severity="primary" :value="reading" />
+            <Tag v-for="(reading, i) in displayReadings(kanji.onReadings)" :key="i" severity="primary"><KanjiReadingText :reading="reading" /></Tag>
           </div>
         </div>
         <div v-if="kanji.kunReadings.length > 0" class="border-surface-200 dark:border-surface-700 border rounded-lg p-4">
           <h2 class="text-lg font-semibold mb-2">Kun'yomi</h2>
           <div class="flex flex-wrap gap-2">
-            <Tag v-for="reading in kanji.kunReadings" :key="reading" severity="secondary" :value="reading" />
+            <Tag v-for="(reading, i) in displayReadings(kanji.kunReadings)" :key="i" severity="secondary"><KanjiReadingText :reading="reading" /></Tag>
           </div>
         </div>
       </div>

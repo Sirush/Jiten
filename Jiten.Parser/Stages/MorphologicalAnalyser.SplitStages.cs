@@ -1,7 +1,6 @@
 using System.Buffers;
 using Jiten.Core;
 using Jiten.Core.Data;
-using WanaKanaShaapu;
 
 namespace Jiten.Parser;
 
@@ -959,7 +958,7 @@ public partial class MorphologicalAnalyser
                 tokens.Add(new WordInfo
                 {
                     Text = w, DictionaryForm = w, NormalizedForm = w,
-                    Reading = WanaKanaShaapu.WanaKana.ToKatakana(NormalizeToHiragana(w)),
+                    Reading = JapaneseTextHelper.ToKatakana(NormalizeToHiragana(w)),
                     PartOfSpeech = tailPos,
                     StartOffset = startOffset >= 0 ? startOffset + i : -1,
                     EndOffset = startOffset >= 0 ? startOffset + i + verbLen : -1
@@ -1062,7 +1061,7 @@ public partial class MorphologicalAnalyser
                             new WordInfo
                             {
                                 Text = remainder, DictionaryForm = remainder, NormalizedForm = remainder,
-                                Reading = WanaKanaShaapu.WanaKana.ToKatakana(NormalizeToHiragana(remainder)),
+                                Reading = JapaneseTextHelper.ToKatakana(NormalizeToHiragana(remainder)),
                                 PartOfSpeech = PartOfSpeech.Noun,
                                 StartOffset = boundary,
                                 EndOffset = word.EndOffset
@@ -1083,7 +1082,7 @@ public partial class MorphologicalAnalyser
                         Text = prev.Text + contraction,
                         DictionaryForm = prev.Text + contraction,
                         NormalizedForm = prev.Text + contraction,
-                        Reading = prev.Reading + WanaKanaShaapu.WanaKana.ToKatakana(contraction),
+                        Reading = prev.Reading + JapaneseTextHelper.ToKatakana(contraction),
                         PartOfSpeech = PartOfSpeech.Auxiliary,
                         EndOffset = boundary
                     };
@@ -1115,7 +1114,7 @@ public partial class MorphologicalAnalyser
                         result.Add(new WordInfo(head)
                         {
                             Text = verbText, DictionaryForm = runDict, NormalizedForm = runDict,
-                            Reading = WanaKanaShaapu.WanaKana.ToKatakana(NormalizeToHiragana(verbText)),
+                            Reading = JapaneseTextHelper.ToKatakana(NormalizeToHiragana(verbText)),
                             PartOfSpeech = PartOfSpeech.Verb, PartOfSpeechSection1 = PartOfSpeechSection.Common,
                             EndOffset = word.StartOffset >= 0 ? word.StartOffset + 1 : -1
                         });
@@ -1177,7 +1176,7 @@ public partial class MorphologicalAnalyser
                     Text = candidate,
                     DictionaryForm = dictForm ?? hiragana,
                     NormalizedForm = dictForm ?? hiragana,
-                    Reading = WanaKanaShaapu.WanaKana.ToKatakana(hiragana),
+                    Reading = JapaneseTextHelper.ToKatakana(hiragana),
                     PartOfSpeech = repairedPos,
                     PartOfSpeechSection1 = PartOfSpeechSection.Common,
                     StartOffset = prev.StartOffset,

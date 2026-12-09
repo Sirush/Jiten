@@ -33,6 +33,8 @@
   import type { TagState } from '~/components/TriStateTag.vue';
   import DifficultyDisplay from '~/components/DifficultyDisplay.vue';
 
+  const wordRankLabel = useWordRankLabel();
+
   definePageMeta({ middleware: ['auth'] });
   useHead({ title: 'Immersion Plans' });
 
@@ -1959,7 +1961,7 @@
                             </span>
                           </span>
                           <span class="shrink-0 text-xs opacity-50">
-                            {{ w.frequencyRank > 0 ? `#${formatNumber(w.frequencyRank)}` : 'rare' }}
+                            {{ wordRankLabel(w.frequencyRank) ?? 'rare' }}
                           </span>
                         </a>
                       </div>

@@ -182,7 +182,6 @@
     layout: { padding: { top: 8, bottom: 4 } },
     interaction: { mode: 'index', intersect: false },
     plugins: {
-      // The datalabels plugin is registered globally by other charts; suppress it here.
       datalabels: { display: false },
       legend: { display: true, position: 'bottom', labels: { usePointStyle: true, padding: 12, boxWidth: 8, font: { size: 11 } } },
       tooltip: {
