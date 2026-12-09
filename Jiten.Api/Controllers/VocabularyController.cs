@@ -15,7 +15,6 @@ using Microsoft.Extensions.Caching.Memory;
 using StackExchange.Redis;
 using Swashbuckle.AspNetCore.Annotations;
 using System.Text.Json;
-using WanaKanaShaapu;
 
 namespace Jiten.Api.Controllers;
 
@@ -626,7 +625,7 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
             if (!hasJapanese && isAsciiOnly && !hasSpaces)
             {
                 processedParts = parts.Select(p =>
-                    string.IsNullOrEmpty(p) ? "" : SanitizeLikeInput(WanaKana.ToHiragana(p.ToLowerInvariant()))
+                    string.IsNullOrEmpty(p) ? "" : SanitizeLikeInput(JapaneseTextHelper.ToHiragana(p.ToLowerInvariant()))
                 ).ToArray();
             }
             else
@@ -651,7 +650,7 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
         }
         else if (isAsciiOnly && !hasSpaces)
         {
-            var hiragana = WanaKana.ToHiragana(trimmed.ToLowerInvariant());
+            var hiragana = JapaneseTextHelper.ToHiragana(trimmed.ToLowerInvariant());
             var isValidRomaji = hiragana.All(c =>
                 (c >= '\u3040' && c <= '\u309F') ||
                 (c >= '\u30A0' && c <= '\u30FF'));

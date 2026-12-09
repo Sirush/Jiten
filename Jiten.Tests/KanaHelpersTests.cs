@@ -60,4 +60,63 @@ public class KanaHelpersTests
     {
         JapaneseTextHelper.IsAllKana(s).Should().Be(WanaKana.IsKana(s));
     }
+
+    private const string Alphabet = "aiueonkstchyrgdbpwzjxlAKSTN' .,!?-~()「」。、ーっッんンかカきキゃャヶヮをヲ漢字ａＡ１1・…";
+
+    [Fact]
+    public void ConversionMatchesWanaKana()
+    {
+        var random = new Random(20261209);
+        var mismatches = new List<string>();
+
+        for (var n = 0; n < 50_000; n++)
+        {
+            var s = new string(Enumerable.Range(0, random.Next(1, 9)).Select(_ => Alphabet[random.Next(Alphabet.Length)]).ToArray());
+
+            foreach (var lvm in new[] { true, false })
+                if (ResultOrExceptionName(() => WanaKana.ToHiragana(s, new DefaultOptions { ConvertLongVowelMark = lvm }))
+                    != ResultOrExceptionName(() => JapaneseTextHelper.ToHiraganaKeepingSmallKana(s, lvm)))
+                    mismatches.Add($"hiragana {s}/{lvm}");
+
+            if (ResultOrExceptionName(() => WanaKana.ToKatakana(s)) != ResultOrExceptionName(() => JapaneseTextHelper.ToKatakana(s)))
+                mismatches.Add($"katakana {s}");
+        }
+
+        mismatches.Should().BeEmpty(string.Join(" | ", mismatches.Take(30)));
+    }
+
+    [Theory]
+    [InlineData("ℝ.", "ℝ。")]
+    [InlineData("ka ℝ, ka", "か ℝ、 か")]
+    [InlineData("ℂℝ!", "ℂℝ！")]
+    [InlineData("ℝ", "ℝ")]
+    public void ConversionKeepsUppercaseLettersWithoutALowercaseForm(string input, string hiragana)
+    {
+        JapaneseTextHelper.ToHiraganaKeepingSmallKana(input).Should().Be(hiragana);
+        JapaneseTextHelper.ToHiragana(input, convertLongVowelMark: false).Should().Be(hiragana);
+        JapaneseTextHelper.ToKatakana(input).Should().Be(WanaKana.ToKatakana(hiragana, new DefaultOptions { PassRomaji = true }));
+    }
+
+    [Fact]
+    public void ConvertsTextOfAnyLength()
+    {
+        JapaneseTextHelper.ToHiraganaKeepingSmallKana(string.Concat(Enumerable.Repeat("konnichiha, ", 20_000)))
+                          .Should().Be(string.Concat(Enumerable.Repeat("こんにちは、 ", 20_000)));
+        JapaneseTextHelper.ToHiraganaKeepingSmallKana(string.Concat(Enumerable.Repeat("ka", 20_000)))
+                          .Should().Be(new string('か', 20_000));
+        JapaneseTextHelper.ToHiraganaKeepingSmallKana(string.Concat(Enumerable.Repeat("ℝka", 1_000)) + "!")
+                          .Should().Be(string.Concat(Enumerable.Repeat("ℝか", 1_000)) + "！");
+    }
+
+    private static string ResultOrExceptionName(Func<string> convert)
+    {
+        try
+        {
+            return convert();
+        }
+        catch (Exception ex)
+        {
+            return ex.GetType().Name;
+        }
+    }
 }

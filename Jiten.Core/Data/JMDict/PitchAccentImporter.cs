@@ -81,7 +81,7 @@ public static class PitchAccentImporter
                 kana.Append(c);
         }
 
-        return kana.Length == 0 ? "" : WanaKana.ToHiragana(kana.ToString());
+        return kana.Length == 0 ? "" : JapaneseTextHelper.ToHiraganaKeepingSmallKana(kana.ToString());
     }
 
     /// <summary>

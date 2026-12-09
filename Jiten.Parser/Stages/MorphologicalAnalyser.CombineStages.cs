@@ -2,7 +2,6 @@ using System.Collections.Frozen;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Core.Utils;
-using WanaKanaShaapu;
 
 namespace Jiten.Parser;
 
@@ -81,7 +80,7 @@ public partial class MorphologicalAnalyser
                         if (result == null) result = CopyAccumulatorUpTo(wordInfos, baseIndex);
                         if (!isCopy) { currentWord = new WordInfo(currentWord); isCopy = true; }
                         currentWord.Text = stealCandidate;
-                        currentWord.Reading += WanaKana.ToKatakana("そう");
+                        currentWord.Reading += JapaneseTextHelper.ToKatakana("そう");
                         if (currentPOS == PartOfSpeech.Noun)
                         {
                             currentWord.DictionaryForm = currentDictForm + "する";

@@ -1,6 +1,5 @@
 using Jiten.Core;
 using Microsoft.EntityFrameworkCore;
-using WanaKanaShaapu;
 
 namespace Jiten.Api.Helpers;
 
@@ -36,7 +35,7 @@ public static class SearchHelper
         string searchTerm;
         if (isAsciiOnly && !hasSpaces)
         {
-            var hiragana = WanaKana.ToHiragana(trimmed.ToLowerInvariant());
+            var hiragana = JapaneseTextHelper.ToHiragana(trimmed.ToLowerInvariant());
             var isValidKana = hiragana.All(c =>
                                                c is >= '\u3040' and <= '\u309F' or >= '\u30A0' and <= '\u30FF');
             searchTerm = isValidKana ? hiragana : trimmed;

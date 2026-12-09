@@ -11,7 +11,6 @@ using Jiten.Core;
 using Jiten.Core.Data.JMDict;
 using Jiten.Core.Data.Speech;
 using Microsoft.EntityFrameworkCore;
-using WanaKanaShaapu;
 
 namespace Jiten.Api.Services;
 
@@ -421,7 +420,7 @@ public class TtsService(
     }
 
     /// <summary>The sentence with each word written in kanji replaced by its hiragana reading; kana, punctuation and loanwords stay as written.</summary>
-    public Task<string> GetSentenceReadingAsync(string text) => GetSentenceWithReadings(text, reading => WanaKana.ToHiragana(reading));
+    public Task<string> GetSentenceReadingAsync(string text) => GetSentenceWithReadings(text, reading => JapaneseTextHelper.ToHiraganaKeepingSmallKana(reading));
 
     private async Task<string> GetSentenceWithReadings(string text, Func<string, string>? writeReading = null)
     {
@@ -737,7 +736,7 @@ public class TtsService(
         RubyPattern.Replace(rubyText, m =>
         {
             var reading = m.Groups[1].Value;
-            return reading is "は" or "へ" or "を" ? WanaKana.ToKatakana(reading) : reading;
+            return reading is "は" or "へ" or "を" ? JapaneseTextHelper.ToKatakana(reading) : reading;
         });
 
     private static bool ContainsKanji(string text) =>
@@ -746,7 +745,7 @@ public class TtsService(
     /// <summary>OpenJTalk reads a leading は/へ/を as a particle, but at the head of an isolated word it is literal (はで is hade); interior ones stay hiragana so real particles keep their reading.</summary>
     private static string FixLeadingParticleKana(string text) =>
         text.Length > 0 && text[0] is 'は' or 'へ' or 'を'
-            ? WanaKana.ToKatakana(text[0].ToString()) + text[1..]
+            ? JapaneseTextHelper.ToKatakana(text[0].ToString()) + text[1..]
             : text;
 
     private record VoiceConfig(string Speaker, string? Style, double SpeedScale = 1.0);

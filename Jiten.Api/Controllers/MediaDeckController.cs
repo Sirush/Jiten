@@ -2707,9 +2707,9 @@ public class MediaDeckController(
         var kanaVariants = new List<string>();
         if (WanaKana.IsRomaji(filter))
         {
-            var hiragana = WanaKana.ToHiragana(filter);
+            var hiragana = JapaneseTextHelper.ToHiragana(filter);
             if (hiragana != filter) kanaVariants.Add(hiragana);
-            var katakana = WanaKana.ToKatakana(filter);
+            var katakana = JapaneseTextHelper.ToKatakana(filter);
             if (katakana != filter && katakana != hiragana) kanaVariants.Add(katakana);
         }
 
