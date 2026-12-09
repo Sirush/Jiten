@@ -3,12 +3,14 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Jiten.Api.Services;
+using Jiten.Api.Services.Stripe;
 using Jiten.Core;
 using Jiten.Core.Data.Billing;
 using Jiten.Core.Services;
 using Jiten.Parser.Tests.Integration.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Jiten.Parser.Tests.Integration;
 
@@ -106,6 +108,12 @@ public class JitenPlusStatusTests(JitenWebApplicationFactory factory)
         // The test factory sets Stripe__LifetimeWindowEnd=2999-01-01, so the window is open.
         body.GetProperty("lifetimeAvailable").GetBoolean().Should().BeTrue();
         body.GetProperty("lifetimeWindowEnd").GetDateTime().Year.Should().Be(2999);
+
+        var stripe = factory.Services.GetRequiredService<IOptions<StripeOptions>>().Value;
+        var prices = body.GetProperty("prices");
+        prices.GetProperty("monthlyCents").GetInt64().Should().Be(stripe.MonthlyPriceCents);
+        prices.GetProperty("yearlyCents").GetInt64().Should().Be(stripe.YearlyPriceCents);
+        prices.GetProperty("lifetimeCents").GetInt64().Should().Be(stripe.LifetimePriceCents);
 
         // The marketing page renders the free/plus comparison straight from this payload.
         var defaults = new JitenPlusLimitsOptions();

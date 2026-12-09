@@ -100,7 +100,9 @@ services:
       - Stripe__MonthlyPriceId=${STRIPE_MONTHLY_PRICE_ID:-}
       - Stripe__YearlyPriceId=${STRIPE_YEARLY_PRICE_ID:-}
       - Stripe__LifetimePriceId=${STRIPE_LIFETIME_PRICE_ID:-}
-      # Sticker price in whole cents; caps any upgrade credit granted to a switching subscriber.
+      # Displayed prices in whole cents; must match the Stripe prices above. The lifetime one also caps upgrade credit.
+      - Stripe__MonthlyPriceCents=${STRIPE_MONTHLY_PRICE_CENTS:-500}
+      - Stripe__YearlyPriceCents=${STRIPE_YEARLY_PRICE_CENTS:-5000}
       - Stripe__LifetimePriceCents=${STRIPE_LIFETIME_PRICE_CENTS:-15000}
       # Lifetime checkout is rejected after this instant. The default is deliberately in the past so an
       # unconfigured deploy sells nothing; an empty value would fail to bind and break the options object.

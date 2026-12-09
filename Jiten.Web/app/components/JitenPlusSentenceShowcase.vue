@@ -100,7 +100,9 @@
       <div class="text-center max-w-4xl mx-auto">
         <h2 class="text-2xl md:text-3xl font-bold text-gray-900 dark:text-white">Know which sentences you can understand</h2>
         <p class="mt-3 text-gray-700 dark:text-gray-300 leading-relaxed">
-          With Jiten+, the sentence of every title will be matched against the words you know. You'll be able to see how many of them you can understand today, those that have a single unknown words (i+1) up to 3 unknowns, study by the words that will unlock the most sentences for you first and find sentences at your level.
+          With Jiten+, the sentences of every title will be matched against the words you know. You'll be able to see how many of them you can understand today
+          and how many have one (i+1) to three unknown words, study the words that will unlock the most sentences for you first, and find sentences at your
+          level.
         </p>
       </div>
 
@@ -202,7 +204,7 @@
       <div class="demo mt-8 md:mt-6 grid gap-5 md:grid-cols-[2fr_3fr] md:items-center ring-2 ring-primary/40 bg-white dark:bg-gray-900">
         <span class="demo__tab bg-primary text-primary-contrast">Example</span>
         <div>
-          <h3 class="demo__title text-gray-900 dark:text-white">Learn words in the order that unlock the most sentences</h3>
+          <h3 class="demo__title text-gray-900 dark:text-white">Learn words in the order that unlocks the most sentences</h3>
           <p class="demo__lede text-gray-600 dark:text-gray-300">
             For every title, the words will be ranked in the order where they make the most sentences readable for you. You will have access to a new deck study order following this.
           </p>

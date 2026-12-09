@@ -53,6 +53,7 @@ public class StripeWebhookHandlingTests : IDisposable
             MonthlyPriceId = "price_monthly",
             YearlyPriceId = "price_yearly",
             LifetimePriceId = "price_lifetime",
+            LifetimePriceCents = 18000,
             LifetimeWindowEnd = new DateTime(2999, 1, 1, 0, 0, 0, DateTimeKind.Utc)
         });
 
@@ -82,9 +83,9 @@ public class StripeWebhookHandlingTests : IDisposable
         new(StripeWebhookKind.CheckoutCompleted, "checkout.session.completed", eventId, CustomerId, "sub_1",
             StripeCheckoutMode.Subscription, UserId, null);
 
-    private static StripeWebhookEvent CheckoutLifetime(string eventId = "evt_life") =>
+    private static StripeWebhookEvent CheckoutLifetime(string eventId = "evt_life", long? amountCents = null) =>
         new(StripeWebhookKind.CheckoutCompleted, "checkout.session.completed", eventId, CustomerId, null,
-            StripeCheckoutMode.Payment, UserId, null);
+            StripeCheckoutMode.Payment, UserId, null, amountCents);
 
     [Fact]
     public async Task UnresolvableUser_RaisesAlert_AndChangesNothing()
@@ -140,6 +141,32 @@ public class StripeWebhookHandlingTests : IDisposable
         user.LifetimeSource.Should().Be(LifetimeSource.WindowPurchase);
         EmailCount(nameof(IEmailService.SendLifetimeConfirmedAsync)).Should().Be(1);
     }
+
+    [Theory]
+    [InlineData(15500L, 15500L)]
+    [InlineData(null, 18000L)]
+    public async Task LifetimeCheckout_EmailStatesAmountCharged_OrListPriceWhenUnknown(long? charged, long expected)
+    {
+        await _service.HandleWebhookAsync(CheckoutLifetime(amountCents: charged));
+
+        LifetimeEmailAmount().Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(15000L, 15000L)]
+    [InlineData(null, 18000L)]
+    public async Task ResendLifetimeConfirmed_StatesAmountCharged_OrListPriceWhenUnknown(long? charged, long expected)
+    {
+        if (charged.HasValue)
+            _gateway.OneOffPayments[CustomerId] = charged.Value;
+
+        await _service.ResendLifetimeConfirmedEmailAsync(Reload());
+
+        LifetimeEmailAmount().Should().Be(expected);
+    }
+
+    private long? LifetimeEmailAmount() =>
+        _emails.Sent.Single(e => e.Method == nameof(IEmailService.SendLifetimeConfirmedAsync)).AmountCents;
 
     [Fact]
     public async Task LifetimeCheckout_WithActiveSubscription_CancelsImmediately()

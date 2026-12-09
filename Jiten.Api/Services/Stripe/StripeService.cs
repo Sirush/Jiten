@@ -203,7 +203,7 @@ public class StripeService(
         switch (evt.Kind)
         {
             case StripeWebhookKind.CheckoutCompleted when evt.CheckoutMode == StripeCheckoutMode.Payment:
-                await HandleLifetimeAsync(user, ct);
+                await HandleLifetimeAsync(user, evt, ct);
                 break;
             case StripeWebhookKind.CheckoutCompleted:
                 await HandleSubscriptionCheckoutAsync(user, evt, ct);
@@ -241,13 +241,13 @@ public class StripeService(
             await gateway.CancelSubscriptionImmediatelyAsync(subToCancel, ct);
     }
 
-    private async Task HandleLifetimeAsync(User user, CancellationToken ct)
+    private async Task HandleLifetimeAsync(User user, StripeWebhookEvent evt, CancellationToken ct)
     {
         if (user.IsLifetime)
             return; // already applied — idempotent
 
         await GrantLifetimeAsync(user, LifetimeSource.WindowPurchase, ct);
-        await SafeSend("lifetime-confirmed", user.Id, () => ResendLifetimeConfirmedEmailAsync(user));
+        await SafeSend("lifetime-confirmed", user.Id, () => SendLifetimeConfirmedEmailAsync(user, evt.AmountTotalCents));
     }
 
     private async Task HandleSubscriptionCheckoutAsync(User user, StripeWebhookEvent evt, CancellationToken ct)
@@ -352,9 +352,17 @@ public class StripeService(
         }
     }
 
-    /// <summary>Admin resend of the lifetime purchase confirmation, rebuilt from current options. Throws on failure.</summary>
-    public Task ResendLifetimeConfirmedEmailAsync(User user) =>
-        emails.SendLifetimeConfirmedAsync(user.Email, _options.LifetimePriceCents, _legalOptions.CgvVersion);
+    /// <summary>Admin resend of the lifetime purchase confirmation, with the amount Stripe collected. Throws on failure.</summary>
+    public async Task ResendLifetimeConfirmedEmailAsync(User user, CancellationToken ct = default)
+    {
+        var amountPaid = string.IsNullOrEmpty(user.StripeCustomerId)
+            ? null
+            : await gateway.GetLatestOneOffPaymentCentsAsync(user.StripeCustomerId, ct);
+        await SendLifetimeConfirmedEmailAsync(user, amountPaid);
+    }
+
+    private Task SendLifetimeConfirmedEmailAsync(User user, long? amountPaidCents) =>
+        emails.SendLifetimeConfirmedAsync(user.Email, amountPaidCents ?? _options.LifetimePriceCents, _legalOptions.CgvVersion);
 
     /// <summary>Admin resend of the subscription confirmation, rebuilt from the user's stored plan and period end. Throws on failure.</summary>
     public Task ResendSubscriptionConfirmedEmailAsync(User user) =>

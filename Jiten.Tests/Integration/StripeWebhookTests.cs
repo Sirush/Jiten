@@ -83,7 +83,7 @@ public class StripeWebhookTests(JitenWebApplicationFactory factory)
         """);
 
     private static string CheckoutLifetimePayload() => Fill("""
-        {"id":"evt_cs_life","object":"event","type":"checkout.session.completed","data":{"object":{"id":"cs_2","object":"checkout.session","mode":"payment","customer":"CUS","metadata":{"userId":"UID"}}}}
+        {"id":"evt_cs_life","object":"event","type":"checkout.session.completed","data":{"object":{"id":"cs_2","object":"checkout.session","mode":"payment","amount_total":15500,"customer":"CUS","metadata":{"userId":"UID"}}}}
         """);
 
     private static string SubscriptionUpdatedPayload() => Fill("""
@@ -150,7 +150,7 @@ public class StripeWebhookTests(JitenWebApplicationFactory factory)
         var user = await GetUserA();
         user.IsLifetime.Should().BeTrue();
         user.LifetimeSource.Should().Be(LifetimeSource.WindowPurchase);
-        factory.Emails.Sent.Should().Contain(e => e.Method == nameof(IEmailService.SendLifetimeConfirmedAsync));
+        factory.Emails.Sent.Should().Contain(e => e.Method == nameof(IEmailService.SendLifetimeConfirmedAsync) && e.AmountCents == 15500);
     }
 
     [Fact]

@@ -23,6 +23,8 @@ public class StubStripeGateway : IStripeGateway
     public Dictionary<string, IReadOnlyList<StripeInvoiceRecord>> Invoices { get; } = new();
     public Func<string, IReadOnlyList<StripeSubscriptionSnapshot>>? ListSubscriptionsFor { get; set; }
 
+    public Dictionary<string, long> OneOffPayments { get; } = new();
+
     public List<StripeCheckoutRequest> CheckoutRequests { get; } = new();
     public List<string> ImmediatelyCanceledSubscriptions { get; } = new();
     public List<(long AmountCents, string Currency, string Name)> Coupons { get; } = new();
@@ -33,6 +35,7 @@ public class StubStripeGateway : IStripeGateway
         Subscriptions.Clear();
         Invoices.Clear();
         ListSubscriptionsFor = null;
+        OneOffPayments.Clear();
         CheckoutRequests.Clear();
         ImmediatelyCanceledSubscriptions.Clear();
         Coupons.Clear();
@@ -78,6 +81,9 @@ public class StubStripeGateway : IStripeGateway
 
     public Task<IReadOnlyList<StripeSubscriptionSnapshot>> ListSubscriptionsAsync(string customerId, CancellationToken ct = default) =>
         Task.FromResult(ListSubscriptionsFor?.Invoke(customerId) ?? []);
+
+    public Task<long?> GetLatestOneOffPaymentCentsAsync(string customerId, CancellationToken ct = default) =>
+        Task.FromResult(OneOffPayments.TryGetValue(customerId, out var cents) ? cents : (long?)null);
 
     public StripeWebhookEvent ConstructEvent(string payload, string signatureHeader)
     {

@@ -22,7 +22,7 @@ public static class StripeEventNormalizer
                 return new StripeWebhookEvent(
                     StripeWebhookKind.CheckoutCompleted, e.Type, e.Id,
                     session?.CustomerId, session?.SubscriptionId, mode,
-                    MetadataUserId(session?.Metadata), null);
+                    MetadataUserId(session?.Metadata), null, session?.AmountTotal);
             }
 
             case EventTypes.CustomerSubscriptionUpdated:

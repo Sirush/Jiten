@@ -3198,6 +3198,7 @@ export interface JitenPlusLimitPair {
 export interface JitenPlusPricingInfo {
   lifetimeWindowEnd: string;
   lifetimeAvailable: boolean;
+  prices: { monthlyCents: number; yearlyCents: number; lifetimeCents: number };
   cardMediaStorage: { trialBytes: number; fullBytes: number };
   limits: {
     studyDecks: JitenPlusLimitPair;

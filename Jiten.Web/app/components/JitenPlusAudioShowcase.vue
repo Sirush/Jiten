@@ -29,7 +29,8 @@
       <div class="text-center max-w-3xl mx-auto">
         <h2 class="text-2xl md:text-3xl font-bold text-gray-900 dark:text-white">Natural voices and transcriptions</h2>
         <p class="mt-3 text-gray-700 dark:text-gray-300 leading-relaxed">
-          Get access to 14 new premium natural voices to accompany you in your review, including in your own custo mexample sentences, clown your own voice, get subtitles for your videos in minutes.
+          Get access to 14 new premium natural voices to accompany you in your reviews, including in your own custom example sentences, clone your own voice,
+          and get subtitles for your videos in minutes.
         </p>
       </div>
 
