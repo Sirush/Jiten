@@ -474,6 +474,74 @@ public class ReviewRollupTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task BackupImportWithoutOverwrite_KeepsExistingActivityDaysAndAddsMissingOnes()
+    {
+        await Review(910, FsrsRating.Good, 2500);
+
+        var export = await (await _client.SendAsync(
+                                new HttpRequestMessage(HttpMethod.Get, "/api/user/vocabulary/export").WithUser(TestUsers.UserA)))
+                           .Content.ReadFromJsonAsync<FsrsExportDto>();
+        export!.ReviewActivity!.Add(new UserReviewDailyExportDto
+        {
+            LocalDate = "2024-01-15", ReviewCount = 5, CorrectCount = 4, NewCardCount = 2, TotalDurationMs = 9000
+        });
+
+        await Review(911, FsrsRating.Again, 1500);
+
+        var import = await _client.SendAsync(
+            new HttpRequestMessage(HttpMethod.Post, "/api/user/vocabulary/import?overwrite=false")
+                .WithUser(TestUsers.UserA)
+                .WithJsonContent(export));
+        import.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var rollup = await Rollup();
+        rollup.Should().HaveCount(2);
+        rollup.Single(d => d.LocalDate == new DateOnly(2024, 1, 15)).ReviewCount.Should().Be(5);
+        var today = rollup.Single(d => d.LocalDate != new DateOnly(2024, 1, 15));
+        today.ReviewCount.Should().Be(2);
+        today.TotalDurationMs.Should().Be(4000);
+
+        using var verifyScope = factory.Services.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<UserDbContext>();
+        (await verifyDb.UserMetadatas.AsNoTracking().FirstAsync(m => m.UserId == TestUsers.UserA))
+            .ReviewRollupDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task BackupImportWithoutOverwrite_WhenNewCardsMergeIntoExistingActivityDay_FlagsRebuild()
+    {
+        await Review(910, FsrsRating.Good, 2500);
+
+        var export = await (await _client.SendAsync(
+                                new HttpRequestMessage(HttpMethod.Get, "/api/user/vocabulary/export").WithUser(TestUsers.UserA)))
+                           .Content.ReadFromJsonAsync<FsrsExportDto>();
+
+        await Review(911, FsrsRating.Good, 1500);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+            await userDb.FsrsReviewLogs.Where(l => l.Card.WordId == 910).ExecuteDeleteAsync();
+            await userDb.FsrsCards.Where(c => c.UserId == TestUsers.UserA && c.WordId == 910).ExecuteDeleteAsync();
+        }
+
+        var import = await _client.SendAsync(
+            new HttpRequestMessage(HttpMethod.Post, "/api/user/vocabulary/import?overwrite=false")
+                .WithUser(TestUsers.UserA)
+                .WithJsonContent(export));
+        import.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var rollup = await Rollup();
+        rollup.Should().ContainSingle();
+        rollup[0].ReviewCount.Should().Be(2);
+
+        using var verifyScope = factory.Services.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<UserDbContext>();
+        (await verifyDb.UserMetadatas.AsNoTracking().FirstAsync(m => m.UserId == TestUsers.UserA))
+            .ReviewRollupDirty.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task ResettingActivityHistory_ClearsTheCountersAndFlagsARebuild()
     {
         await Review(910, FsrsRating.Good, 2500);
