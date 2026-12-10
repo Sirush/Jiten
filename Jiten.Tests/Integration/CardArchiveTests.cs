@@ -1288,6 +1288,32 @@ public class CardArchiveTests(JitenWebApplicationFactory factory)
         (await Archives()).Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task ArchiveUninsertedCards_SubSecondReimportMerge_DoesNotDuplicateReviews()
+    {
+        var reviews = new List<PackedReview>
+        {
+            new(FsrsRating.Good, Base.AddMilliseconds(800), 2000),
+            new(FsrsRating.Good, Base.AddDays(1).AddMilliseconds(200), 2000),
+            new(FsrsRating.Hard, Base.AddDays(2).AddMilliseconds(100), 2000),
+        };
+
+        for (var i = 0; i < 2; i++)
+        {
+            using var scope = factory.Services.CreateScope();
+            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+            var kana = new FsrsCard(TestUsers.UserA, 900, 1, state: FsrsState.Review, due: Base.AddDays(10), lastReview: reviews[^1].ReviewDateTime);
+            await CardArchiveService.ArchiveUninsertedCardsAsync(
+                userDb, TestUsers.UserA, [(kana, (IReadOnlyList<PackedReview>)reviews)], CardArchiveReason.KanaRedundancy, _ => 0);
+            await userDb.SaveChangesAsync();
+        }
+
+        var archives = await Archives();
+        archives.Should().ContainSingle();
+        archives[0].ReviewCount.Should().Be(3);
+        ReviewLogPacker.Unpack(archives[0].Logs!, archives[0].FirstReview!.Value).Should().HaveCount(3);
+    }
+
     /// <summary>A backup holding 飲む with 1 review and のむ with 3, against a live 飲む with 10 reviews and no live のむ.</summary>
     private async Task<FsrsExportDto> BackupWithShortKanjiHistoryAndUnstoredKana()
     {

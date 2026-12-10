@@ -209,4 +209,28 @@ public class ReviewLogPackerTests
         var act = () => ReviewLogPacker.Unpack(packed.Logs, packed.FirstReview!.Value);
         act.Should().Throw<InvalidDataException>().WithMessage("*state 6*");
     }
+
+    [Fact]
+    public void RoundTrip_SubSecondTimestamps_PreservesEachReviewSecond()
+    {
+        var reviews = new[]
+        {
+            new PackedReview(FsrsRating.Good, Base.AddMilliseconds(800), 1000),
+            new PackedReview(FsrsRating.Good, Base.AddSeconds(10).AddMilliseconds(200), 1000),
+            new PackedReview(FsrsRating.Hard, Base.AddDays(1).AddMilliseconds(799), 1000),
+            new PackedReview(FsrsRating.Easy, Base.AddDays(2).AddMilliseconds(800), 1000),
+            new PackedReview(FsrsRating.Again, Base.AddDays(3).AddMilliseconds(950), 1000),
+        };
+
+        var packed = ReviewLogPacker.Pack(reviews);
+        var unpacked = ReviewLogPacker.Unpack(packed.Logs!, packed.FirstReview!.Value);
+
+        packed.FirstReview.Should().Be(Base);
+        unpacked.Select(r => r.ReviewDateTime).Should().Equal(
+            Base,
+            Base.AddSeconds(10),
+            Base.AddDays(1),
+            Base.AddDays(2),
+            Base.AddDays(3));
+    }
 }
