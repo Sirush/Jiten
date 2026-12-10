@@ -53,7 +53,6 @@ public static class FsrsReplay
         card.Stability = tempCard.Stability;
         card.Difficulty = tempCard.Difficulty;
         card.StabilityFast = tempCard.StabilityFast;
-        card.LastReview = tempCard.LastReview;
         card.Lapses = lapses;
         if (preserveSchedule)
             return true;
@@ -61,6 +60,7 @@ public static class FsrsReplay
         card.State = overrideState ?? tempCard.State;
         card.Step = tempCard.Step;
         card.Due = tempCard.Due;
+        card.LastReview = tempCard.LastReview;
 
         return true;
     }
