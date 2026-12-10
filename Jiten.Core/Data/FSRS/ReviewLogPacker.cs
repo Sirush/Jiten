@@ -46,12 +46,12 @@ public static class ReviewLogPacker
             truncated = true;
         }
 
-        var firstReview = AsUtc(ordered[0].ReviewDateTime);
+        var firstReview = TruncateToSecond(AsUtc(ordered[0].ReviewDateTime));
         var entries = new List<(uint Delta, byte Rating, ushort DurationDs)>(ordered.Count);
 
         foreach (var review in ordered)
         {
-            var deltaSeconds = (AsUtc(review.ReviewDateTime) - firstReview).TotalSeconds;
+            var deltaSeconds = (TruncateToSecond(AsUtc(review.ReviewDateTime)) - firstReview).Ticks / TimeSpan.TicksPerSecond;
             if (deltaSeconds is < 0 or > uint.MaxValue)
             {
                 truncated = true;
@@ -157,4 +157,7 @@ public static class ReviewLogPacker
         DateTimeKind.Local => value.ToUniversalTime(),
         _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
     };
+
+    private static DateTime TruncateToSecond(DateTime value)
+        => new(value.Ticks - value.Ticks % TimeSpan.TicksPerSecond, value.Kind);
 }
