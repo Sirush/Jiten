@@ -1012,10 +1012,11 @@ public partial class UserController(
     /// <summary>
     /// Restores the per-day activity counters from a backup
     /// </summary>
-    private async Task<bool> ImportReviewActivitySection(string userId, List<UserReviewDailyExportDto>? section)
+    private async Task<(bool Imported, bool SkippedExisting)> ImportReviewActivitySection(
+        string userId, List<UserReviewDailyExportDto>? section, bool overwrite)
     {
         if (section is not { Count: > 0 })
-            return false;
+            return (false, false);
 
         var incoming = new Dictionary<DateOnly, UserReviewDailyExportDto>();
         foreach (var dto in section)
@@ -1023,13 +1024,15 @@ public partial class UserController(
                 incoming[date] = dto;
 
         if (incoming.Count == 0)
-            return false;
+            return (false, false);
 
         var dates = incoming.Keys.ToList();
         var existing = await userContext.UserReviewDailies
                                         .Where(d => d.UserId == userId && dates.Contains(d.LocalDate))
                                         .ToDictionaryAsync(d => d.LocalDate);
 
+        var written = 0;
+        var skippedExisting = false;
         foreach (var (date, dto) in incoming)
         {
             if (!existing.TryGetValue(date, out var row))
@@ -1037,17 +1040,28 @@ public partial class UserController(
                 row = new UserReviewDaily { UserId = userId, LocalDate = date };
                 userContext.UserReviewDailies.Add(row);
             }
+            else if (!overwrite)
+            {
+                skippedExisting = true;
+                continue;
+            }
 
             row.ReviewCount = Math.Max(0, dto.ReviewCount);
             row.KanjiReviewCount = Math.Clamp(dto.KanjiReviewCount, 0, row.ReviewCount);
             row.CorrectCount = Math.Max(0, dto.CorrectCount);
             row.NewCardCount = Math.Max(0, dto.NewCardCount);
             row.TotalDurationMs = Math.Max(0, dto.TotalDurationMs);
+            written++;
         }
 
-        await userContext.SaveChangesAsync();
-        await ReviewRollupHelper.MarkRebuilt(userContext, userId);
-        return true;
+        if (written > 0)
+        {
+            await userContext.SaveChangesAsync();
+            if (!skippedExisting)
+                await ReviewRollupHelper.MarkRebuilt(userContext, userId);
+        }
+
+        return (true, skippedExisting);
     }
 
     /// <summary>
@@ -3109,7 +3123,7 @@ public partial class UserController(
 
         // Carried counters win over a rebuild: they were built under the timezone the backup was taken in, and
         // recomputing would silently re-bucket every day. A file without the section falls back to a rebuild.
-        var activityImported = await ImportReviewActivitySection(userId, exportDto.ReviewActivity);
+        var (activityImported, activitySkippedExisting) = await ImportReviewActivitySection(userId, exportDto.ReviewActivity, overwrite);
         var kanjiRollupStale = activityImported
                                && exportDto.ReviewActivity!.All(d => d.KanjiReviewCount == 0)
                                && await HasKanjiHistory(userId);
@@ -3127,7 +3141,8 @@ public partial class UserController(
 
         if (validCards.Count == 0)
         {
-            if ((archiveImported > 0 || archivedRedundant > 0 || kanjiLogsImported > 0 || kanjiRollupStale) && rollupNeedsRebuild)
+            var mergedHistory = archiveImported > 0 || archivedRedundant > 0 || kanjiLogsImported > 0;
+            if ((mergedHistory && (rollupNeedsRebuild || activitySkippedExisting)) || kanjiRollupStale)
                 await MarkReviewRollupDirty(userId);
             return Results.Ok(result);
         }
@@ -3180,7 +3195,9 @@ public partial class UserController(
             await userContext.SaveChangesAsync();
             backgroundJobs.Enqueue<ComputationJob>(job => job.ComputeUserCoverage(userId));
 
-            if (rollupNeedsRebuild)
+            var mergedHistory = result.CardsImported > 0 || result.ReviewLogsImported > 0
+                                || archiveImported > 0 || archivedRedundant > 0 || kanjiLogsImported > 0;
+            if (rollupNeedsRebuild || (activitySkippedExisting && mergedHistory))
                 await MarkReviewRollupDirty(userId);
 
             logger.LogInformation(
