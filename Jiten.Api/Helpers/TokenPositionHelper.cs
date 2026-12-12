@@ -3,7 +3,7 @@ namespace Jiten.Api.Helpers;
 /// <summary>
 /// Helpers for mapping parsed tokens back onto source text, tolerating
 /// expressive ー characters that the parser's vowel elongation repair strips
-/// (e.g., source "なーい" → parsed token "ない"), line breaks the parser merges
+/// (e.g., source "なーい" → parsed token "ない"), line breaks and spaces the parser merges
 /// tokens across (source "ことに\nなりまして" → token "ことになりまして"), and
 /// colloquial preprocessing transformations (e.g., とんでもねえ → とんでもない).
 /// </summary>
@@ -39,8 +39,8 @@ public static class TokenPositionHelper
 
     /// <summary>
     /// Skips characters the parser drops from token text: ー/… from vowel elongation repair,
-    /// and line breaks, which the analyser tokenises across (so a merged token's text is
-    /// contiguous while its source span is not).
+    /// and line breaks and spaces, which the analyser tokenises across (so a merged token's
+    /// text is contiguous while its source span is not).
     /// </summary>
     private static (int position, int sourceLength) FuzzyMatchSkippingUnmatchable(string source, string token, int startFrom)
     {
@@ -54,7 +54,7 @@ public static class TokenPositionHelper
             while (si < source.Length && ti < token.Length)
             {
                 if (source[si] == token[ti]) { si++; ti++; }
-                else if (source[si] is 'ー' or '…' or '\n' or '\r') { si++; }
+                else if (source[si] is 'ー' or '…' or '\n' or '\r' or ' ') { si++; }
                 else break;
             }
 

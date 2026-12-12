@@ -6497,7 +6497,7 @@ namespace Jiten.Parser
                                              - candidate.RubyPriorsScore;
 
                         int collocBonus = collocMap != null && collocMap.TryGetValue(candidate.Word.WordId, out var cb) ? cb : 0;
-                        int furiganaBonus = Scoring.FuriganaHintScorer.Score(candidate, hintHiragana);
+                        int furiganaBonus = Scoring.FuriganaHintScorer.Score(candidate, hintHiragana, currentInfo.Text);
 
                         List<string>? rules = diagnostics != null ? new List<string>() : null;
                         int effectiveRubyBonus = collocMap != null ? 0 : rubyContextBonus;
