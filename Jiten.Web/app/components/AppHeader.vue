@@ -276,6 +276,7 @@
             v-if="!auth.isAuthenticated"
             as="router-link"
             :to="registerLink"
+            rel="nofollow"
             size="small"
             class="!bg-white !text-indigo-900 !border-white hover:!bg-purple-100 !font-semibold whitespace-nowrap"
             >Create an account</Button
@@ -321,6 +322,7 @@
           <NuxtLink
             v-if="!auth.isAuthenticated && !isAuthPage"
             :to="registerLink"
+            rel="nofollow"
             class="mr-1 inline-flex items-center min-h-11 px-3 rounded-md bg-white !text-indigo-900 text-sm font-semibold !no-underline whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-indigo-900"
             @click="markGuestPrompt('header_mobile')"
             >Sign up</NuxtLink
@@ -487,6 +489,7 @@
               >
               <nuxt-link
                 :to="registerLink"
+                rel="nofollow"
                 class="mx-3 my-2 py-2 px-3 rounded-md bg-white text-center !text-indigo-900 font-semibold"
                 @click="mobileMenuOpen = false"
                 >Create an account</nuxt-link

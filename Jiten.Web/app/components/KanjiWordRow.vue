@@ -16,6 +16,7 @@
 <template>
   <NuxtLink
     :to="`/vocabulary/${word.wordId}/${word.readingIndex}`"
+    rel="nofollow"
     :target="newTab ? '_blank' : undefined"
     class="rounded-lg hover:bg-surface-100 dark:hover:bg-surface-800 transition-colors"
     :class="

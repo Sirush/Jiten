@@ -241,7 +241,7 @@
 
   <SettingsSrsSection
     title="Lock New Words"
-    description="Words that are Composed Of smaller component words will be locked until you have learned the components."
+    description="Words that are Composed Of smaller component words will be locked until you have learned the components, and the components will be automatically added to your studies."
     keywords="component gate composed of compound prerequisite"
     :inline="inline"
   >

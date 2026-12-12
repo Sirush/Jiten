@@ -48,6 +48,7 @@
       <slot />
       <NuxtLink
         :to="authLink('/register')"
+        rel="nofollow"
         class="ml-1 inline-block font-semibold text-primary-700 dark:text-primary-300 hover:underline whitespace-nowrap"
         @click="onCreate"
         >Create an account</NuxtLink
