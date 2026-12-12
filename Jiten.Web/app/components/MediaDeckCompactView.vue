@@ -154,10 +154,10 @@
               <Button as="router-link" :to="`/decks/media/${deck.deckId}/detail`" :rel="subdeckLinkRel(deck)" icon="pi pi-eye" size="small" class="p-button-sm" />
             </Tooltip>
             <Tooltip v-if="isVideo" content="Watch with the transcript">
-              <Button as="router-link" :to="`/decks/media/${deck.deckId}/watch`" icon="pi pi-youtube" size="small" class="p-button-sm" />
+              <Button as="router-link" :to="`/decks/media/${deck.deckId}/watch`" rel="nofollow" icon="pi pi-youtube" size="small" class="p-button-sm" />
             </Tooltip>
             <Tooltip content="Vocabulary">
-              <Button as="router-link" :to="`/decks/media/${deck.deckId}/vocabulary`" icon="pi pi-book" size="small" class="p-button-sm" />
+              <Button as="router-link" :to="`/decks/media/${deck.deckId}/vocabulary`" rel="nofollow" icon="pi pi-book" size="small" class="p-button-sm" />
             </Tooltip>
             <Tooltip content="Download / Learn">
               <Button icon="pi pi-download" size="small" class="p-button-sm" @click="showDownloadDialog = true" />

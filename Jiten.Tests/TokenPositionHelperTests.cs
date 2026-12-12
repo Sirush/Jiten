@@ -31,6 +31,14 @@ public class TokenPositionHelperTests
     }
 
     [Fact]
+    public void FuzzyMatch_SkipsSpacesInsideAMergedToken()
+    {
+        var (pos, len) = TokenPositionHelper.FindTokenInSource("彼は頭  が痛い。", "頭が痛い", 0);
+        pos.Should().Be(2);
+        len.Should().Be(6, "source span includes the skipped spaces");
+    }
+
+    [Fact]
     public void FuzzyMatch_SkipsMultipleChoonpu()
     {
         var (pos, len) = TokenPositionHelper.FindTokenInSource("なーーい", "ない", 0);

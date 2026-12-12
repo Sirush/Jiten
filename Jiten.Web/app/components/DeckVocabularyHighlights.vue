@@ -26,6 +26,7 @@
       <li v-for="word in previewWords" :key="`${word.wordId}-${word.readingIndex}`">
         <NuxtLink
           :to="`/vocabulary/${word.wordId}/${word.readingIndex}`"
+          rel="nofollow"
           class="grid grid-cols-[minmax(6rem,auto)_1fr_auto] items-baseline gap-x-3 py-1 px-2 rounded-lg row-hover"
         >
           <span class="text-lg font-medium" lang="ja" v-html="convertToRuby(word.readingFurigana)" />
@@ -37,7 +38,7 @@
         </NuxtLink>
       </li>
     </ul>
-    <NuxtLink :to="vocabularyLink" class="inline-block pt-2 text-primary text-sm">
+    <NuxtLink :to="vocabularyLink" rel="nofollow" class="inline-block pt-2 text-primary text-sm">
       See the full vocabulary list
       <template v-if="deck.uniqueWordCount">({{ formatNumber(deck.uniqueWordCount) }} words)</template>
       →

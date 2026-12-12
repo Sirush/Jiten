@@ -6,6 +6,7 @@ using Jiten.Api.Services;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Core.Data.JMDict;
+using Jiten.Parser;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -50,18 +51,21 @@ public class ReaderController(
     /// <returns>List of parsed and unparsed segments preserving original order.</returns>
     [HttpPost("parse")]
     [SwaggerOperation(Summary = "Parse text into words",
-                      Description = "Parses the provided text and returns parsed words and any gaps as separate items, preserving order. A vocabulary entry carries isLeech: true when the user's card for it is an active leech under their leech threshold; the field is omitted otherwise.")]
+                      Description = "Parses the provided text and returns parsed words and any gaps as separate items, preserving order. A vocabulary entry carries isLeech: true when the user's card for it is an active leech under their leech threshold; the field is omitted otherwise. Text may carry furigana as {base'reading}, which steers the choice of reading; token offsets index the text as sent, so a token spanning annotated and plain characters includes the markup between them.")]
     // [ProducesResponseType(typeof(List<DeckWordDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IResult> Parse(ReaderParseRequest request)
     {
-        var totalLength = string.Join("", request.Text).Length;
+        var totalLength = request.Text.Sum(t => t.Length);
         if (totalLength > 81000)
             return Results.BadRequest("Text is too long");
 
+        var extracted = request.Text.Select(FuriganaHintExtractor.Extract).ToArray();
+        var parsedLength = extracted.Sum(e => e.CleanText.Length);
+
         var userId = currentUserService.UserId;
-        if (userId != null && !parseThrottle.TryConsume(userId, totalLength, out var retryAfter))
+        if (userId != null && !parseThrottle.TryConsume(userId, parsedLength, out var retryAfter))
         {
             Response.Headers.RetryAfter = Math.Ceiling(retryAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture);
             return Results.StatusCode(StatusCodes.Status429TooManyRequests);
@@ -88,20 +92,24 @@ public class ReaderController(
         {
             List<DeckWord>? parsedWords = parsedParagraphs[i];
             List<ReaderToken> tokens = new();
+            var (cleanText, hints) = extracted[i];
+            var sourceOffsets = hints.Length > 0 ? new FuriganaOffsetMap(hints) : null;
             int currentPosition = 0;
 
             foreach (var word in parsedWords)
             {
-                int position = request.Text[i].IndexOf(word.OriginalText, currentPosition, StringComparison.Ordinal);
+                int position = cleanText.IndexOf(word.OriginalText, currentPosition, StringComparison.Ordinal);
                 if (position >= 0)
                 {
+                    int end = position + word.OriginalText.Length;
+                    var (sourceStart, sourceEnd) = sourceOffsets?.ToAnnotated(position, end) ?? (position, end);
                     tokens.Add(new ReaderToken
                                {
-                                   WordId = word.WordId, ReadingIndex = word.ReadingIndex, Start = position,
-                                   End = position + word.OriginalText.Length, Length = word.OriginalText.Length,
+                                   WordId = word.WordId, ReadingIndex = word.ReadingIndex, Start = sourceStart,
+                                   End = sourceEnd, Length = sourceEnd - sourceStart,
                                    Conjugations = word.Conjugations
                                });
-                    currentPosition = position + word.OriginalText.Length;
+                    currentPosition = end;
                     if (!emittedWords.Add((word.WordId, word.ReadingIndex)))
                         continue;
 
@@ -134,7 +142,7 @@ public class ReaderController(
         }
 
         logger.LogInformation("Reader parsed text: ParagraphCount={ParagraphCount}, TotalWords={TotalWords}, TotalLength={TotalLength}",
-                              request.Text.Length, parsedParagraphs.Sum(p => p.Count), string.Join("", request.Text).Length);
+                              request.Text.Length, parsedParagraphs.Sum(p => p.Count), totalLength);
         return Results.Ok(new { tokens = allTokens, vocabulary = allWords, parseVersion });
     }
 

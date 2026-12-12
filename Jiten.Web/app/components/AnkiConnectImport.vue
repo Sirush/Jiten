@@ -5,6 +5,7 @@
   import { useAnkiImportStore, defaultImportSelection } from '~/stores/ankiImportStore';
   import { extractSentenceFromField } from '~/utils/ankiSentenceExtract';
   import { readingFromField, wordFromField } from '~/utils/ankiWordField';
+  import { classifyAnkiCard, filterAnkiReviews, type AnkiRawReview, type CardReviews } from '~/utils/ankiCardImport';
   import {
     base64ToBytes,
     extractAudioRef,
@@ -105,11 +106,6 @@
     clearMediaPreview('audio');
   });
 
-  type KeptReview = { Rating: number; ReviewDateTime: Date; ReviewDuration: number; State?: FsrsState };
-
-  // Anki revlog types 0-2; filtered-deck, manual and rescheduled entries stay unknown.
-  const ANKI_REVLOG_STATE: Record<number, FsrsState> = { 0: FsrsState.Learning, 1: FsrsState.Review, 2: FsrsState.Relearning };
-  type CardReviews = { kept: KeptReview[]; lastReview: Date | null };
   let selectedFieldName = '';
   let selectedReadingFieldName = '';
   let selectedSentenceFieldName = '';
@@ -170,22 +166,11 @@
     // results by the integer cid from the DB but then re-looks them up by the exact values we passed,
     // so passing strings makes every lookup miss and returns empty reviews for every card. We call via
     // the raw ankiInvoke because yanki-connect's typings declare string[] (which triggers that bug).
-    const chunkReviews = (await ankiInvoke('getReviewsOfCards', { cards: chunkCardIds })) as Record<string, Array<{ ease: number; id: number; time: number; type: number }>>;
+    const chunkReviews = (await ankiInvoke('getReviewsOfCards', { cards: chunkCardIds })) as Record<string, AnkiRawReview[]>;
     for (const [cardIdStr, reviews] of Object.entries(chunkReviews)) {
       if (!reviews || reviews.length === 0) continue;
-      const mapped: KeptReview[] = reviews.map((r) => ({
-        Rating: r.ease,
-        ReviewDateTime: new Date(r.id),
-        ReviewDuration: r.time,
-        State: ANKI_REVLOG_STATE[r.type],
-      }));
-      mapped.sort((a, b) => a.ReviewDateTime.getTime() - b.ReviewDateTime.getTime());
-      // The window MUST start at the card's first review: the optimiser builds its first training entry at
-      // deltaT 0 and the SRS replay starts from a New card, so a head-truncated history cannot be replayed.
-      map.set(Number(cardIdStr), {
-        kept: mapped.length > MAX_REVIEWS_PER_CARD ? mapped.slice(0, MAX_REVIEWS_PER_CARD) : mapped,
-        lastReview: mapped[mapped.length - 1]!.ReviewDateTime,
-      });
+      const filtered = filterAnkiReviews(reviews, MAX_REVIEWS_PER_CARD);
+      if (filtered) map.set(Number(cardIdStr), filtered);
     }
     return map;
   }
@@ -611,11 +596,12 @@
 
   // Helper to build a single card payload from Anki card info
   const buildCardPayload = (card: any, fieldName: string, readingFieldName: string, reviewsByCard: Map<number, CardReviews>, stats?: SkipStats) => {
-    if (card.queue === -1) {
+    const kind = classifyAnkiCard(card);
+    if (kind === 'suspended') {
       if (stats) stats.suspended++;
       return null;
     } // suspended
-    if (card.queue === 0) {
+    if (kind === 'new') {
       if (stats) stats.newCard++;
       return null;
     } // new/forgotten
@@ -643,10 +629,7 @@
     const reviews = cardReviews?.kept ?? [];
 
     // Convert Anki state to FSRS state
-    let state: number;
-    if (card.queue === 1 || card.queue === 3)
-      state = 1; // Learning
-    else state = 2; // Review
+    const state = kind === 'learning' ? FsrsState.Learning : FsrsState.Review;
 
     const stability = card.interval > 0 ? card.interval : 0;
     const difficulty = Math.max(1, Math.min(10, 10 - (card.factor - 1300) / 170.0));

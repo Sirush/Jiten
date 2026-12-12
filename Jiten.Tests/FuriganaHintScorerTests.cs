@@ -126,6 +126,36 @@ public class FuriganaHintScorerTests
         FuriganaHintScorer.Score(candidate, "きょう").Should().Be(0);
     }
 
+    [Theory]
+    [InlineData("開く", "あく", "開いた", "あいた")]
+    [InlineData("開く", "ひらく", "開いて", "ひらいて")]
+    [InlineData("行く", "いく", "行った", "いった")]
+    [InlineData("行う", "おこなう", "行った", "おこなった")]
+    [InlineData("辛い", "つらい", "辛かった", "つらかった")]
+    [InlineData("食べる", "たべる", "食べた", "たべた")]
+    [InlineData("取り消す", "とりけす", "取り消した", "とりけした")]
+    [InlineData("喋る", "しゃべる", "喋った", "しやべった")]
+    public void Score_HintOnInflectedSurface_MatchesWhenTheStemsAgree(string kanji, string reading, string surface, string hint)
+    {
+        var (word, form) = CreateWord(1000, kanji, reading);
+        var candidate = new FormCandidate(word, form, 0, reading);
+
+        FuriganaHintScorer.Score(candidate, hint, surface).Should().Be(500);
+    }
+
+    [Theory]
+    [InlineData("開く", "ひらく", "開いた", "あいた")]
+    [InlineData("行う", "おこなう", "行った", "いった")]
+    [InlineData("辛い", "からい", "辛かった", "つらかった")]
+    [InlineData("開く", "あく", "開いた", "あけた")]
+    public void Score_HintOnInflectedSurface_IgnoresAnotherReadingOrEnding(string kanji, string reading, string surface, string hint)
+    {
+        var (word, form) = CreateWord(1000, kanji, reading);
+        var candidate = new FormCandidate(word, form, 0, reading);
+
+        FuriganaHintScorer.Score(candidate, hint, surface).Should().Be(0);
+    }
+
     [Fact]
     public void Score_HintMixingSmallAndLargeKana_RequiresExactMatch()
     {

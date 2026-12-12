@@ -27,6 +27,7 @@
         <NuxtLink
           v-if="hasData"
           :to="`/decks/media/${deckId}/sentences`"
+          rel="nofollow"
           class="text-sm text-primary-600 dark:text-primary-400 hover:underline whitespace-nowrap"
         >
           See sentence stats

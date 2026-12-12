@@ -607,6 +607,7 @@
               <Tooltip content="View stats">
                 <router-link
                   :to="`/decks/media/${deck.deckId}/stats`"
+                  rel="nofollow"
                   :class="utilityButtonClass"
                 >
                   <i class="pi pi-chart-bar utility-icon" />
@@ -751,6 +752,7 @@
                           v-else-if="statId === 'uniqueKanji'"
                           :data-stat="statId"
                           :to="`/decks/media/${deck.deckId}/kanji`"
+                          rel="nofollow"
                           class="flex justify-between gap-2 stat-row row-hover group cursor-pointer no-underline"
                         >
                           <Tooltip :content="'Kanji appearing exactly once: ' + formatNumber(deck.uniqueKanjiUsedOnceCount)">
@@ -931,6 +933,7 @@
                         <Button
                           as="router-link"
                           :to="`/decks/media/${deck.deckId}/watch`"
+                          rel="nofollow"
                           :label="isCompact ? undefined : 'Watch'"
                           icon="pi pi-youtube"
                           size="small"
@@ -941,6 +944,7 @@
                         <Button
                           as="router-link"
                           :to="`/decks/media/${deck.deckId}/vocabulary`"
+                          rel="nofollow"
                           :label="isCompact ? undefined : 'Vocabulary'"
                           icon="pi pi-book"
                           size="small"
