@@ -171,6 +171,46 @@ public class FsrsSchedulerV7Tests
     }
 
     [Fact]
+    public void StatesOnlyReplay_PreservesLastReviewWhenNewerThanLogs()
+    {
+        var logs = new List<FsrsReviewLog>
+        {
+            new(1, FsrsRating.Good, Start),
+            new(1, FsrsRating.Good, Start.AddDays(2)),
+            new(1, FsrsRating.Again, Start.AddDays(9)),
+        };
+        var lastReview = Start.AddDays(60);
+        var due = Start.AddDays(63);
+        var card = new FsrsCard("u", 1, 0, state: FsrsState.Review, stability: 3, difficulty: 5, due: due, lastReview: lastReview);
+
+        FsrsReplay.Recompute(card, logs, Scheduler(), Scheduler(), preserveSchedule: true).Should().BeTrue();
+
+        card.LastReview.Should().Be(lastReview);
+        card.Due.Should().Be(due);
+        card.State.Should().Be(FsrsState.Review);
+        card.StabilityFast.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void AdoptMemoryModel_UnderFsrs7_PreservesCardLastReview()
+    {
+        var logs = new List<FsrsReviewLog>
+        {
+            new(1, FsrsRating.Good, Start),
+            new(1, FsrsRating.Good, Start.AddDays(3)),
+        };
+        var declaredAt = Start.AddDays(40);
+        var card = new FsrsCard("u", 1, 0, state: FsrsState.Mastered, stability: 10, difficulty: 5, due: declaredAt, lastReview: declaredAt);
+
+        FsrsReplay.AdoptMemoryModel(card, logs, Scheduler());
+
+        card.LastReview.Should().Be(declaredAt);
+        card.Due.Should().Be(declaredAt);
+        card.State.Should().Be(FsrsState.Mastered);
+        card.StabilityFast.Should().NotBeNull();
+    }
+
+    [Fact]
     public void AdoptMemoryModel_DropsTheFastTraceUnderFsrs6()
     {
         var card = new FsrsCard("u", 1, 0, state: FsrsState.Review, stability: 10, difficulty: 5) { StabilityFast = 3 };
