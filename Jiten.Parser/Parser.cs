@@ -3062,7 +3062,7 @@ namespace Jiten.Parser
 
             if (!string.IsNullOrWhiteSpace(readingHint))
             {
-                foreach (var hint in readingHint.Split(ReadingHintSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                foreach (var hint in KanaNormalizer.SplitReadingHints(readingHint))
                 {
                     var hintHira = KanaNormalizer.Normalize(KanaConverter.ToHiragana(hint, convertLongVowelMark: false));
                     var byReading = matches.Where(m => WordHasKanaReading(m.match, hintHira)).ToList();
@@ -3079,8 +3079,6 @@ namespace Jiten.Parser
             return matches.OrderBy(FreqRank).First();
         }
 
-        private static readonly char[] ReadingHintSeparators = [';', '；', ',', '，', '、', '/', '／', '|'];
-
         private static bool WordHasKanaReading(JmDictWord word, string hintHira, bool ignoreKanaSize = false)
         {
             foreach (var f in word.Forms)
@@ -3088,7 +3086,7 @@ namespace Jiten.Parser
                 if (f.FormType != JmDictFormType.KanaForm) continue;
 
                 var formHira = KanaNormalizer.Normalize(KanaConverter.ToHiragana(f.Text, convertLongVowelMark: false));
-                if (ignoreKanaSize ? FuriganaHintScorer.MatchesIgnoringKanaSize(formHira, hintHira) : formHira == hintHira)
+                if (ignoreKanaSize ? KanaNormalizer.MatchesIgnoringKanaSize(formHira, hintHira) : formHira == hintHira)
                     return true;
             }
 

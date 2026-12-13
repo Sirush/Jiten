@@ -29,6 +29,18 @@ public class AnkiCardImport
     /// same surface but have different readings. Already furigana-stripped by the client.
     /// </summary>
     public string? Reading { get; set; }
+
+    /// <summary>
+    /// Optional Jiten WordId embedded in an exported deck. Used only when it exists and matches
+    /// <see cref="Word"/> (and <see cref="Reading"/> if supplied), otherwise ignored in favour of normal lookup.
+    /// </summary>
+    public int? WordId { get; set; }
+
+    /// <summary>
+    /// Optional Jiten ReadingIndex paired with <see cref="WordId"/>. Both must be supplied to bypass text lookup.
+    /// </summary>
+    public int? ReadingIndex { get; set; }
+
     public double? Stability { get; set; }
     public double? Difficulty { get; set; }
     public int Reps { get; set; } = 0;
