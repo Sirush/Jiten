@@ -63,8 +63,9 @@ export type AnkiDedupeCard = {
 
 /**
  * Deduplicates Anki import payloads in original order before chunked upload. Cards with an
- * embedded ID deduplicate by `(WordId, ReadingIndex)` so homographs sharing surface and reading
- * both survive; cards without an ID are skipped when the same `(Word, Reading)` was already kept.
+ * embedded ID deduplicate by `(WordId, ReadingIndex, Word, Reading)` so homographs with distinct
+ * IDs survive and differently edited cards sharing a stale ID both reach server-side validation;
+ * cards without an ID are skipped when the same `(Word, Reading)` was already kept.
  */
 export function dedupeAnkiPayloads<T extends AnkiDedupeCard>(payloads: T[]): T[] {
   const seenIds = new Set<string>();
@@ -74,7 +75,7 @@ export function dedupeAnkiPayloads<T extends AnkiDedupeCard>(payloads: T[]): T[]
   for (const payload of payloads) {
     const textKey = `${payload.Card.Word} ${payload.Card.Reading || ''}`;
     if (payload.Card.WordId !== undefined && payload.Card.ReadingIndex !== undefined) {
-      const idKey = `${payload.Card.WordId}:${payload.Card.ReadingIndex}`;
+      const idKey = `${payload.Card.WordId}:${payload.Card.ReadingIndex}:${textKey}`;
       if (seenIds.has(idKey)) continue;
       seenIds.add(idKey);
       seenText.add(textKey);

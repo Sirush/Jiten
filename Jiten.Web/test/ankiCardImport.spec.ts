@@ -126,6 +126,18 @@ describe('dedupeAnkiPayloads', () => {
     expect(kept.map((p) => p.Card.WordId)).toEqual([1237410, 1476410]);
   });
 
+  it('keeps differently edited cards that still carry the same stale embedded ID', () => {
+    const kept = dedupeAnkiPayloads([
+      { Card: { Word: '橋', Reading: 'はし', WordId: 1237410, ReadingIndex: 0 } },
+      { Card: { Word: '猫', Reading: 'ねこ', WordId: 1237410, ReadingIndex: 0 } },
+      { Card: { Word: '空', Reading: 'そら', WordId: 1245290, ReadingIndex: 0 } },
+      { Card: { Word: '空', Reading: 'から', WordId: 1245290, ReadingIndex: 0 } },
+    ]);
+
+    expect(kept).toHaveLength(4);
+    expect(kept.map((p) => `${p.Card.Word}:${p.Card.Reading}`)).toEqual(['橋:はし', '猫:ねこ', '空:そら', '空:から']);
+  });
+
   it('drops a later ID-less duplicate without dropping an earlier ID-less card', () => {
     const idFirst = dedupeAnkiPayloads([
       { Card: { Word: '橋', Reading: 'はし', WordId: 1237410, ReadingIndex: 0 } },
