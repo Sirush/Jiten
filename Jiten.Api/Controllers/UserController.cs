@@ -1802,14 +1802,8 @@ public partial class UserController(
     {
         var lapseScheduler = await FsrsSettingsHelper.CreateSchedulerAsync(userContext, userId, CardType.Word, enableFuzzing: false);
 
-        // Step 1: Parse all unique words to get WordId + ReadingIndex
-        var uniqueWords = request.Cards
-                                 .Select(c => c.Card.Word)
-                                 .Where(w => !string.IsNullOrWhiteSpace(w))
-                                 .Distinct()
-                                 .ToList();
-
-        if (uniqueWords.Count == 0)
+        // Step 1: Resolve cards to WordId + ReadingIndex
+        if (!request.Cards.Any(c => !string.IsNullOrWhiteSpace(c.Card.Word)))
             return Results.BadRequest("No valid words found.");
 
         // Track skipped words (no reviews)
@@ -1829,37 +1823,53 @@ public partial class UserController(
             skippedCountNoReviews++;
         }
 
+        // Valid embedded IDs bypass text lookup, and stale ones fall through below.
+        var resolvedByWrapper = await AnkiWordIdGuard.ResolveAsync(jitenContext, reviewedCards);
+
         // Resolve to (WordId, ReadingIndex), keyed by (surface, reading). The optional reading lets
         // us disambiguate cards that share a surface but have different readings — without it they
         // would collapse to a single resolution. ParseWords (conjugated) path stays surface-only.
         var wordLookup = new Dictionary<(string Word, string Reading), (int WordId, byte ReadingIndex)>();
         var surfacesInDictionary = new HashSet<string>();
-        if (request.ParseWords)
-        {
-            var combinedText = string.Join(Environment.NewLine, uniqueWords);
-            var parsedWords = await Parser.Parser.ParseText(contextFactory, combinedText);
-            foreach (var parsed in parsedWords)
-                wordLookup.TryAdd((parsed.OriginalText, ""), (parsed.WordId, parsed.ReadingIndex));
-        }
-        else
-        {
-            var uniquePairs = reviewedCards
-                                     .Where(c => !string.IsNullOrWhiteSpace(c.Card.Word))
-                                     .Select(c => (Word: c.Card.Word.Trim(), Reading: c.Card.Reading?.Trim() ?? ""))
-                                     .Distinct()
-                                     .ToList();
+        var fallbackCards = reviewedCards
+            .Where(c => !resolvedByWrapper.ContainsKey(c) && !string.IsNullOrWhiteSpace(c.Card.Word))
+            .ToList();
 
-            var resolved = await Parser.Parser.GetWordsDirectLookupByReading(contextFactory, uniquePairs, surfacesInDictionary);
-            foreach (var kv in resolved)
-                wordLookup[kv.Key] = (kv.Value.WordId, kv.Value.ReadingIndex);
+        if (fallbackCards.Count > 0)
+        {
+            if (request.ParseWords)
+            {
+                var fallbackWords = fallbackCards.Select(c => c.Card.Word.Trim()).Distinct().ToList();
+                var combinedText = string.Join(Environment.NewLine, fallbackWords);
+                var parsedWords = await Parser.Parser.ParseText(contextFactory, combinedText);
+                foreach (var parsed in parsedWords)
+                    wordLookup.TryAdd((parsed.OriginalText, ""), (parsed.WordId, parsed.ReadingIndex));
+            }
+            else
+            {
+                var uniquePairs = fallbackCards
+                    .Select(c => (Word: c.Card.Word.Trim(), Reading: c.Card.Reading?.Trim() ?? ""))
+                    .Distinct()
+                    .ToList();
+
+                var resolved = await Parser.Parser.GetWordsDirectLookupByReading(contextFactory, uniquePairs, surfacesInDictionary);
+                foreach (var kv in resolved)
+                    wordLookup[kv.Key] = (kv.Value.WordId, kv.Value.ReadingIndex);
+            }
         }
 
         // Step 2: Get existing cards
-        var parsedWordIds = wordLookup.Values.Select(v => v.WordId).Distinct().ToList();
-        var existingCards = await userContext.WordCards
-                                             .Include(c => c.ReviewLogs)
-                                             .Where(c => c.UserId == userId && parsedWordIds.Contains(c.WordId!.Value))
-                                             .ToListAsync();
+        var parsedWordIds = resolvedByWrapper.Values
+            .Concat(wordLookup.Values)
+            .Select(v => v.WordId)
+            .Distinct()
+            .ToList();
+        var existingCards = parsedWordIds.Count > 0
+            ? await userContext.WordCards
+                               .Include(c => c.ReviewLogs)
+                               .Where(c => c.UserId == userId && parsedWordIds.Contains(c.WordId!.Value))
+                               .ToListAsync()
+            : [];
 
         var existingCardsMap = existingCards
             .ToDictionary(c => c.WordKey());
@@ -1886,7 +1896,8 @@ public partial class UserController(
             }
 
             var reading = wrapper.Card.Reading?.Trim() ?? "";
-            if (!wordLookup.TryGetValue((word, reading), out var wordInfo)
+            if (!resolvedByWrapper.TryGetValue(wrapper, out var wordInfo)
+                && !wordLookup.TryGetValue((word, reading), out wordInfo)
                 && (!request.ParseWords || reading.Length == 0 || !wordLookup.TryGetValue((word, ""), out wordInfo)))
             {
                 if (reading.Length > 0 && surfacesInDictionary.Contains(word))
