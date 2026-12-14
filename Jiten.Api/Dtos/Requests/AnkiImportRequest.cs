@@ -31,14 +31,12 @@ public class AnkiCardImport
     public string? Reading { get; set; }
 
     /// <summary>
-    /// Optional Jiten WordId embedded in an exported deck. Used only when it exists and matches
-    /// <see cref="Word"/> (and <see cref="Reading"/> if supplied), otherwise ignored in favour of normal lookup.
+    /// Optional Jiten WordId embedded in an exported deck. Used only when that word has a form with exactly
+    /// <see cref="Word"/> as its text, otherwise ignored in favour of normal lookup.
     /// </summary>
     public int? WordId { get; set; }
 
-    /// <summary>
-    /// Optional Jiten ReadingIndex paired with <see cref="WordId"/>. Both must be supplied to bypass text lookup.
-    /// </summary>
+    /// <summary>Optional Jiten ReadingIndex paired with <see cref="WordId"/>, preferred when it holds <see cref="Word"/>.</summary>
     public int? ReadingIndex { get; set; }
 
     public double? Stability { get; set; }

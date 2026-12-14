@@ -34,13 +34,13 @@ const JITEN_ID_COMMENT = /<!--\s*jiten:(\d+):(\d+)\s*-->/i;
 
 /**
  * Reads an embedded `<!-- jiten:wordId:readingIndex -->` marker from an Anki note's fields.
- * Server-side import validates the ID against the card's current word and reading.
+ * Server-side import validates the ID against the card's current word.
  */
 export function extractJitenWordId(fields: Record<string, { value?: string } | undefined> | null | undefined): { wordId: number; readingIndex: number } | null {
   if (!fields) return null;
   for (const entry of Object.values(fields)) {
     const raw = entry?.value;
-    if (!raw || !raw.toLowerCase().includes('jiten:')) continue;
+    if (!raw) continue;
     const match = JITEN_ID_COMMENT.exec(raw);
     if (!match) continue;
     const wordId = Number(match[1]);

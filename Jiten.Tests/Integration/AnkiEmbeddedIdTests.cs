@@ -301,36 +301,45 @@ public class AnkiEmbeddedIdTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task ResolveEmbeddedWordIds_RejectsStaleOrInvalidIdsAndKeepsValidMatches()
+    public async Task ResolveEmbeddedWordIds_AcceptsAWordIdOnlyWhenThatWordHasTheCardText()
     {
         await SeedHomographsAsync();
-
-        var validBridge = new AnkiCardWrapper { Card = new AnkiCardImport { Word = "橋", Reading = "はし", WordId = 1001, ReadingIndex = 0 } };
-        var validNoReading = new AnkiCardWrapper { Card = new AnkiCardImport { Word = "はし", Reading = "", WordId = 1002, ReadingIndex = 2 } };
-        var editedWord = new AnkiCardWrapper { Card = new AnkiCardImport { Word = "箸", Reading = "はし", WordId = 1001, ReadingIndex = 0 } };
-        var editedReading = new AnkiCardWrapper { Card = new AnkiCardImport { Word = "空", Reading = "から", WordId = 2001, ReadingIndex = 0 } };
-        var missingWordId = new AnkiCardWrapper { Card = new AnkiCardImport { Word = "橋", Reading = "はし", WordId = 999999, ReadingIndex = 0 } };
-        var wrongIndex = new AnkiCardWrapper { Card = new AnkiCardImport { Word = "橋", Reading = "はし", WordId = 1001, ReadingIndex = 9 } };
-        var partialHint = new AnkiCardWrapper { Card = new AnkiCardImport { Word = "橋", Reading = "はし", WordId = 1001, ReadingIndex = null } };
-        var nonPositiveId = new AnkiCardWrapper { Card = new AnkiCardImport { Word = "橋", Reading = "はし", WordId = 0, ReadingIndex = 0 } };
-        var outOfRangeIndex = new AnkiCardWrapper { Card = new AnkiCardImport { Word = "橋", Reading = "はし", WordId = 1001, ReadingIndex = 999 } };
 
         using var scope = factory.Services.CreateScope();
         var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
 
+        jitenDb.JMDictWords.AddRange(
+            new JmDictWord { WordId = 3001, PartsOfSpeech = ["noun"] },
+            new JmDictWord { WordId = 3002, PartsOfSpeech = ["noun"] });
+        jitenDb.WordForms.AddRange(
+            new JmDictWordForm { WordId = 3001, ReadingIndex = 0, Text = "猫", RubyText = "猫[ねこ]", FormType = JmDictFormType.KanjiForm, IsActiveInLatestSource = false },
+            new JmDictWordForm { WordId = 3002, ReadingIndex = 0, Text = "犬", RubyText = "犬[いぬ]", FormType = JmDictFormType.KanjiForm, IsSearchOnly = true });
+        await jitenDb.SaveChangesAsync();
+
+        static AnkiCardWrapper Card(string word, int? wordId, int? readingIndex, string reading = "") =>
+            new() { Card = new AnkiCardImport { Word = word, Reading = reading, WordId = wordId, ReadingIndex = readingIndex } };
+
+        var exact = Card("はし", 1002, 2);
+        var movedInsideWord = Card("はし", 1001, 0);
+        var indexOutOfRange = Card("橋", 1001, 999);
+        var wordIdOnly = Card("橋", 1001, null);
+        var editedReading = Card("空", 2001, 0, "から");
+        var editedWord = Card("箸", 1001, 0);
+        var unknownWordId = Card("橋", 999999, 0);
+        var nonPositiveId = Card("橋", 0, 0);
+        var inactiveForm = Card("猫", 3001, 0);
+        var searchOnlyForm = Card("犬", 3002, 0);
+
         var resolved = await AnkiWordIdGuard.ResolveAsync(jitenDb, [
-            validBridge, validNoReading, editedWord, editedReading, missingWordId, wrongIndex, partialHint, nonPositiveId, outOfRangeIndex,
+            exact, movedInsideWord, indexOutOfRange, wordIdOnly, editedReading,
+            editedWord, unknownWordId, nonPositiveId, inactiveForm, searchOnlyForm,
         ]);
 
-        resolved.Should().HaveCount(2);
-        resolved[validBridge].Should().Be((1001, (byte)0));
-        resolved[validNoReading].Should().Be((1002, (byte)2));
-        resolved.Should().NotContainKey(editedWord);
-        resolved.Should().NotContainKey(editedReading);
-        resolved.Should().NotContainKey(missingWordId);
-        resolved.Should().NotContainKey(wrongIndex);
-        resolved.Should().NotContainKey(partialHint);
-        resolved.Should().NotContainKey(nonPositiveId);
-        resolved.Should().NotContainKey(outOfRangeIndex);
+        resolved.Should().HaveCount(5);
+        resolved[exact].Should().Be((1002, (byte)2));
+        resolved[movedInsideWord].Should().Be((1001, (byte)1));
+        resolved[indexOutOfRange].Should().Be((1001, (byte)0));
+        resolved[wordIdOnly].Should().Be((1001, (byte)0));
+        resolved[editedReading].Should().Be((2001, (byte)0));
     }
 }
