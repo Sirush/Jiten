@@ -323,7 +323,7 @@ public partial class SrsController(
         var leechDetected = (isLapse && LeechHelper.IsNotifyStep(cardAndLog.UpdatedCard.Lapses, threshold))
                             || (!wasLeech && isLeech);
 
-        if (LeechHelper.ShouldSuspend(studySettings.LeechAction, rating, isLeech))
+        if (LeechHelper.ShouldSuspend(studySettings.LeechAction, isLapse, isLeech, cardAndLog.UpdatedCard.Lapses, threshold))
         {
             cardAndLog.UpdatedCard.State = FsrsState.Suspended;
             leechSuspended = true;
@@ -549,7 +549,8 @@ public partial class SrsController(
             var isLeech = LeechHelper.IsLeech(cardAndLog.UpdatedCard.Lapses, scheduler.GetStabilityDays(cardAndLog.UpdatedCard),
                                               studySettings.LeechThreshold);
             var suspendedNow = false;
-            if (LeechHelper.ShouldSuspend(studySettings.LeechAction, rating, isLeech))
+            if (LeechHelper.ShouldSuspend(studySettings.LeechAction, isLapse, isLeech, cardAndLog.UpdatedCard.Lapses,
+                                          studySettings.LeechThreshold))
             {
                 cardAndLog.UpdatedCard.State = FsrsState.Suspended;
                 leechSuspended.Add(key.WordId);

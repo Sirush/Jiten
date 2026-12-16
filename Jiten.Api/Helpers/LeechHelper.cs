@@ -17,8 +17,9 @@ public static class LeechHelper
         && lapses >= leechThreshold
         && (stabilityDays ?? 0) < RetentionCalculator.MatureThresholdDays;
 
-    public static bool ShouldSuspend(LeechAction action, FsrsRating rating, bool isLeech) =>
-        action == LeechAction.Suspend && rating == FsrsRating.Again && isLeech;
+    /// <summary>Suspends only on a lapse that lands on a notify step, so a card the user unsuspended gets half a threshold of further lapses before it is suspended again.</summary>
+    public static bool ShouldSuspend(LeechAction action, bool isLapse, bool isLeech, int lapses, int leechThreshold) =>
+        action == LeechAction.Suspend && isLapse && isLeech && IsNotifyStep(lapses, leechThreshold);
 
     public static bool IsNotifyStep(int lapses, int leechThreshold)
     {

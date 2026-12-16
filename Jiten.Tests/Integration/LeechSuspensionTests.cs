@@ -88,12 +88,25 @@ public class LeechSuspensionTests(JitenWebApplicationFactory factory)
         (await GetCard(1)).State.Should().Be(FsrsState.Suspended);
     }
 
-    /// <summary>The reported bug: lapses past the threshold but off the half-threshold notify step.</summary>
     [Fact]
-    public async Task FailingAnAlreadyFlaggedLeech_Suspends_EvenOffTheNotifyStep()
+    public async Task FailingAnUnsuspendedLeech_BetweenSteps_LeavesItInTheQueue()
     {
         await SetLeechAction(LeechAction.Suspend);
-        await SeedCard(1, lapses: Threshold + 1, FsrsState.Review, stability: 4);
+        await SeedCard(1, lapses: Threshold, FsrsState.Review, stability: 4);
+
+        var body = await Review(1, FsrsRating.Again);
+
+        body.GetProperty("leechSuspended").GetBoolean().Should().BeFalse();
+        var card = await GetCard(1);
+        card.State.Should().Be(FsrsState.Relearning);
+        card.Lapses.Should().Be(Threshold + 1);
+    }
+
+    [Fact]
+    public async Task FailingAnUnsuspendedLeech_OnTheNextHalfThresholdStep_SuspendsAgain()
+    {
+        await SetLeechAction(LeechAction.Suspend);
+        await SeedCard(1, lapses: Threshold + Threshold / 2 - 1, FsrsState.Review, stability: 4);
 
         var body = await Review(1, FsrsRating.Again);
 
@@ -101,18 +114,17 @@ public class LeechSuspensionTests(JitenWebApplicationFactory factory)
         (await GetCard(1)).State.Should().Be(FsrsState.Suspended);
     }
 
-    /// <summary>A relearning card takes no lapse, so only the flag itself can trigger the suspension.</summary>
     [Fact]
-    public async Task FailingALeechInRelearning_Suspends_WithoutCountingALapse()
+    public async Task FailingALeechInRelearning_CountsNoLapse_AndDoesNotSuspend()
     {
         await SetLeechAction(LeechAction.Suspend);
         await SeedCard(1, lapses: Threshold, FsrsState.Relearning, stability: 3);
 
         var body = await Review(1, FsrsRating.Again);
 
-        body.GetProperty("leechSuspended").GetBoolean().Should().BeTrue();
+        body.GetProperty("leechSuspended").GetBoolean().Should().BeFalse();
         var card = await GetCard(1);
-        card.State.Should().Be(FsrsState.Suspended);
+        card.State.Should().Be(FsrsState.Relearning);
         card.Lapses.Should().Be(Threshold);
     }
 
@@ -155,18 +167,27 @@ public class LeechSuspensionTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task BatchReview_Suspends_AnAlreadyFlaggedLeech()
+    public async Task BatchReview_SuspendsOnAStep_AndNotBetweenSteps()
     {
         await SetLeechAction(LeechAction.Suspend);
-        await SeedCard(1, lapses: Threshold + 1, FsrsState.Review, stability: 4);
+        await SeedCard(1, lapses: Threshold + Threshold / 2 - 1, FsrsState.Review, stability: 4);
+        await SeedCard(2, lapses: Threshold, FsrsState.Review, stability: 4);
 
         var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/srs/batch-review")
                                                .WithUser(TestUsers.UserA)
-                                               .WithJsonContent(new { reviews = new[] { new { wordId = 1, readingIndex = 0, rating = 1 } } }));
+                                               .WithJsonContent(new
+                                                                {
+                                                                    reviews = new[]
+                                                                              {
+                                                                                  new { wordId = 1, readingIndex = 0, rating = 1 },
+                                                                                  new { wordId = 2, readingIndex = 0, rating = 1 }
+                                                                              }
+                                                                }));
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
 
-        body.GetProperty("leechSuspended").EnumerateArray().Select(e => e.GetInt32()).Should().Contain(1);
+        body.GetProperty("leechSuspended").EnumerateArray().Select(e => e.GetInt32()).Should().Equal(1);
         (await GetCard(1)).State.Should().Be(FsrsState.Suspended);
+        (await GetCard(2)).State.Should().Be(FsrsState.Relearning);
     }
 }
