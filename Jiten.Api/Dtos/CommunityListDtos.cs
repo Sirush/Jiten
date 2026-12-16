@@ -59,12 +59,27 @@ public class CommunityListItemDto
     public int Position { get; set; }
 
     public string? Note { get; set; }
+
+    /// <summary>Titles of the Jiten media the note links to; links to missing media are left out.</summary>
+    public List<LinkedDeckDto> NoteDecks { get; set; } = [];
+
     public required DeckDto Deck { get; set; }
+}
+
+public class LinkedDeckDto
+{
+    public int DeckId { get; set; }
+    public required string OriginalTitle { get; set; }
+    public string? RomajiTitle { get; set; }
+    public string? EnglishTitle { get; set; }
 }
 
 public class CommunityListDetailDto : CommunityListSummaryDto
 {
     public bool CanEdit { get; set; }
+
+    /// <summary>Titles of the Jiten media the description links to; links to missing media are left out.</summary>
+    public List<LinkedDeckDto> DescriptionDecks { get; set; } = [];
 
     /// <summary>Null for anonymous viewers.</summary>
     public CommunityListCoverageSummaryDto? Coverage { get; set; }

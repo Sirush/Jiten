@@ -3535,11 +3535,22 @@ export interface CommunityListItem {
   /** 1-based rank in curator order, whatever order the page is sorted in. */
   position: number;
   note: string | null;
+  /** Titles of the Jiten media the note links to. */
+  noteDecks: LinkedDeck[];
   deck: Deck;
+}
+
+export interface LinkedDeck {
+  deckId: number;
+  originalTitle: string;
+  romajiTitle: string | null;
+  englishTitle: string | null;
 }
 
 export interface CommunityListDetail extends CommunityListSummary {
   canEdit: boolean;
+  /** Titles of the Jiten media the description links to. */
+  descriptionDecks: LinkedDeck[];
   coverage: CommunityListCoverageSummary | null;
   statusCounts: { status: DeckStatus; count: number }[] | null;
   items: PaginatedResponse<CommunityListItem[]>;
