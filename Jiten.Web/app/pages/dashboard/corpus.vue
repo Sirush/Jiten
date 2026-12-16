@@ -12,6 +12,7 @@
   import Checkbox from 'primevue/checkbox';
   import { Bar, Line } from 'vue-chartjs';
   import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, LineElement, PointElement, Tooltip, Legend } from 'chart.js';
+  import '~/utils/chartFont';
   import { MediaType } from '~/types/enums';
   import { getMediaTypeText } from '~/utils/mediaTypeMapper';
   import type {

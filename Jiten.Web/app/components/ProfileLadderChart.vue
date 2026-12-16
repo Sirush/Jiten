@@ -1,6 +1,7 @@
 <script setup lang="ts">
   import { Scatter } from 'vue-chartjs';
   import { Chart as ChartJS, LinearScale, LineElement, PointElement, Tooltip as ChartTooltip, type ChartData, type ChartOptions } from 'chart.js';
+  import '~/utils/chartFont';
   import type { ProfileLadderPoint } from '~/types';
   import { formatDateShort, formatMonthShort } from '~/utils/dateFormat';
   import { difficultyNames, EXPERT_BAND, shelfDifficultyBand } from '~/utils/difficultyColours';

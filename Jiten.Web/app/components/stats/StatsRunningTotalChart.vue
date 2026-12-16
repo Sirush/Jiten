@@ -2,6 +2,7 @@
   import { formatNumber } from '~/utils/formatNumber';
   import { Line } from 'vue-chartjs';
   import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip, type ChartData, type ChartOptions } from 'chart.js';
+  import '~/utils/chartFont';
   import type { SiteStatsMonthPoint } from '~/types';
   import { formatCompact, formatMonth } from '~/utils/siteStats';
 

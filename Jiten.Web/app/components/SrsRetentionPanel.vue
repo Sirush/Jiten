@@ -1,6 +1,7 @@
 <script setup lang="ts">
   import { Line } from 'vue-chartjs';
   import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend, type ChartOptions, type ChartData, type Scale } from 'chart.js';
+  import '~/utils/chartFont';
   import type { RetentionResponseDto, RetentionWindowDto, RetentionBucketDto, PeriodRetentionDto } from '~/types';
   import { formatDateShort, formatDayMonth, formatMonthShort, formatMonthYear } from '~/utils/dateFormat';
 

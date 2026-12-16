@@ -13,6 +13,7 @@
     type ChartOptions,
     type ChartData,
   } from 'chart.js';
+  import '~/utils/chartFont';
   import type { JourneyPoint, GrowthPoint, JourneyMilestone, JourneyGranularity } from '~/types';
   import { coverageToTail, coverageWindow, coverageTickDecimals, formatCoverageTick, tailWindow, tailTicks, type CoverageScale } from '~/utils/coverageAxis';
 

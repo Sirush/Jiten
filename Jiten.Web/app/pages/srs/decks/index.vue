@@ -7,6 +7,7 @@
   import { studyDeckPresentation } from '~/utils/studyDeckPresentation';
   import { Bar } from 'vue-chartjs';
   import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Tooltip as ChartTooltip } from 'chart.js';
+  import '~/utils/chartFont';
   import ChartDataLabels from 'chartjs-plugin-datalabels';
   import { formatDayMonth, formatWeekdayDayMonth } from '~/utils/dateFormat';
   import { deckFeedsMode } from '~/utils/kanjiDeck';

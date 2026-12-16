@@ -2,6 +2,7 @@
   import { formatNumber } from '~/utils/formatNumber';
   import { Line } from 'vue-chartjs';
   import { Chart as ChartJS, LinearScale, PointElement, LineElement, Tooltip, Legend, type ChartOptions, type ChartData } from 'chart.js';
+  import '~/utils/chartFont';
   import type { SentenceProjectionPoint } from '~/types';
 
   ChartJS.register(LinearScale, PointElement, LineElement, Tooltip, Legend);

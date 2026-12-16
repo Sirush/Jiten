@@ -2,6 +2,7 @@
   import { computed } from 'vue';
   import { Bar } from 'vue-chartjs';
   import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, LineElement, PointElement, Tooltip, Legend } from 'chart.js';
+  import '~/utils/chartFont';
   import { averageColour, formatDifficultyValue } from '~/utils/difficultyColours';
 
   ChartJS.register(CategoryScale, LinearScale, BarElement, LineElement, PointElement, Tooltip, Legend);

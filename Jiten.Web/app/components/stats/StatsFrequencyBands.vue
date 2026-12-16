@@ -2,6 +2,7 @@
   import { formatNumber } from '~/utils/formatNumber';
   import { Line } from 'vue-chartjs';
   import { Chart as ChartJS, LogarithmicScale, LinearScale, PointElement, LineElement, Filler, Tooltip, type ChartData, type ChartOptions } from 'chart.js';
+  import '~/utils/chartFont';
   import type { SiteStatsFrequencyBand } from '~/types';
   import { bandPosition, describeShare, medianShareOfTopWords, rankLabel } from '~/utils/siteStats';
 
