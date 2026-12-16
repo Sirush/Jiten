@@ -51,6 +51,7 @@ export interface CardListAdapter<T extends CardListRow> {
   forget: (card: T) => Promise<unknown>;
   describe: (card: T) => BulkCardInfo | BulkKanjiInfo;
   addToListTarget: (cards: T[]) => AddToListTarget;
+  openHistory: (card: T) => void;
   local?: CardListLocalRows<T>;
 }
 

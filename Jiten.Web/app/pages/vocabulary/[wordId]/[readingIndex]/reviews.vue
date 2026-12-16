@@ -1,8 +1,9 @@
 <script setup lang="ts">
-  import { FsrsState, type ReviewHistoryDto } from '~/types';
+  import type { ReviewHistoryDto } from '~/types';
   import { stripRuby } from '~/utils/stripRuby';
   import type { Word } from '~/types/types';
   import { useSrsStore } from '~/stores/srsStore';
+  import { getFsrsStateName, getFsrsStateTextClass } from '~/utils/fsrsStateMapper';
   import { cardIsLeech } from '~/utils/leech';
 
   definePageMeta({ middleware: ['auth'] });
@@ -28,31 +29,8 @@
     title: `Review History - ${title.value}`,
   }));
 
-  const stateLabel = computed(() => {
-    if (!data.value?.card) return '';
-    const map: Record<number, string> = {
-      [FsrsState.Learning]: 'Learning',
-      [FsrsState.Review]: 'Review',
-      [FsrsState.Relearning]: 'Relearning',
-      [FsrsState.Blacklisted]: 'Blacklisted',
-      [FsrsState.Mastered]: 'Mastered',
-      [FsrsState.Suspended]: 'Suspended',
-    };
-    return map[data.value.card.state] ?? 'Unknown';
-  });
-
-  const stateColor = computed(() => {
-    if (!data.value?.card) return '';
-    const map: Record<number, string> = {
-      [FsrsState.Learning]: 'text-blue-500',
-      [FsrsState.Review]: 'text-green-500',
-      [FsrsState.Relearning]: 'text-orange-500',
-      [FsrsState.Blacklisted]: 'text-gray-500 dark:text-gray-400',
-      [FsrsState.Mastered]: 'text-green-600',
-      [FsrsState.Suspended]: 'text-gray-400',
-    };
-    return map[data.value.card.state] ?? '';
-  });
+  const stateLabel = computed(() => (data.value?.card ? getFsrsStateName(data.value.card.state) : ''));
+  const stateColor = computed(() => (data.value?.card ? getFsrsStateTextClass(data.value.card.state) : ''));
 </script>
 
 <template>

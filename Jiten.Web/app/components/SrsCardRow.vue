@@ -10,7 +10,9 @@
     menuLabel: string;
   }>();
 
-  const emit = defineEmits<{ toggleExpand: []; toggleSelect: []; toggleMenu: []; action: [action: CardMenuAction] }>();
+  const emit = defineEmits<{ toggleExpand: []; toggleSelect: []; toggleMenu: []; action: [action: CardMenuAction]; history: [] }>();
+
+  const menuItemClass = 'w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-surface-100 dark:hover:bg-surface-800 transition-colors text-left';
 </script>
 
 <template>
@@ -51,12 +53,16 @@
               v-for="action in actions"
               :key="action"
               role="menuitem"
-              class="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-surface-100 dark:hover:bg-surface-800 transition-colors text-left"
-              :class="CARD_MENU_ACTIONS[action].danger ? 'text-red-600 dark:text-red-400' : ''"
+              :class="[menuItemClass, CARD_MENU_ACTIONS[action].danger ? 'text-red-600 dark:text-red-400' : '']"
               @click="emit('action', action)"
             >
               <i :class="CARD_MENU_ACTIONS[action].icon" class="text-xs" />
               {{ CARD_MENU_ACTIONS[action].label }}
+            </button>
+            <div role="separator" class="my-1 border-t border-surface-200 dark:border-surface-700" />
+            <button role="menuitem" :class="menuItemClass" @click="emit('history')">
+              <i class="pi pi-history text-xs" />
+              Review history
             </button>
           </div>
         </Transition>

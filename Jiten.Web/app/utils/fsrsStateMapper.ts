@@ -21,6 +21,25 @@ export function getFsrsStateName(state: FsrsState): string {
   }
 }
 
+export function getFsrsStateTextClass(state: FsrsState): string {
+  switch (state) {
+    case FsrsState.Learning:
+      return 'text-blue-500';
+    case FsrsState.Review:
+      return 'text-green-500';
+    case FsrsState.Relearning:
+      return 'text-orange-500';
+    case FsrsState.Blacklisted:
+      return 'text-gray-500 dark:text-gray-400';
+    case FsrsState.Mastered:
+      return 'text-green-600';
+    case FsrsState.Suspended:
+      return 'text-gray-400';
+    default:
+      return '';
+  }
+}
+
 export function getFsrsStateSeverity(state: FsrsState): string {
   switch (state) {
     case FsrsState.New:
