@@ -1,6 +1,7 @@
 import type { Definition } from '~/types';
 import type { ResolvedDefinitionGroup } from './useYomitanDictionary';
 import { JMDICT_DICTIONARY_ID } from './useYomitanDictionary';
+import { stripRubyMarkup } from '~/utils/stripRubyMarkup';
 
 // Ensures the (shared, singleton) dictionary metadata is only loaded once even
 // when dozens of entries mount at the same time, instead of each one kicking off
@@ -11,7 +12,7 @@ function parseFurigana(furiganaText: string): { expression: string; reading: str
   if (!furiganaText) return { expression: '', reading: '' };
 
   const expression = furiganaText.replace(/\[.*?\]/g, '');
-  const reading = furiganaText.replace(/([^[\]]+)\[([^\]]+)\]/g, '$2').replace(/\[|\]/g, '');
+  const reading = stripRubyMarkup(furiganaText).replace(/\[|\]/g, '');
 
   return { expression, reading };
 }

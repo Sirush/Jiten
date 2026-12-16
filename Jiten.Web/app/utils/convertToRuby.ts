@@ -1,11 +1,14 @@
 import type { KnownState } from '~/types';
 import type { HeadwordFuriganaMode } from '~/utils/displayProfile';
+import { RUBY_KANA, RUBY_KANJI, RUBY_SINGLE } from '~/utils/rubyMarkup';
 import { isKnownForFurigana } from '~/utils/wordState';
 
 const MARK_OPEN = '\uE000';
 const MARK_CLOSE = '\uE001';
 
-const RUBY_MARKUP = /((?:\uE000?[㐀-䶿一-鿿\uF900-\uFAFF\u{20000}-\u{3FFFF}０-ｚ々ヵヶ]+\uE001?)+)\[([぀-ゟ゠-ヿ]+)\]/gu;
+/** RUBY_BASE with range marks allowed inside; a base never starts on a closing mark, which belongs to the text before it. */
+const MARKED_BASE = `${MARK_OPEN}?(?:[${RUBY_KANJI}][${RUBY_KANJI}${MARK_OPEN}${MARK_CLOSE}]*[${RUBY_KANA}${MARK_OPEN}${MARK_CLOSE}]*|[${RUBY_SINGLE}]${MARK_CLOSE}?)`;
+const RUBY_MARKUP = new RegExp(`(${MARKED_BASE})\\[([${RUBY_KANA}]+)\\]`, 'gu');
 
 /** With `revealOnHover`, a hidden reading is still rendered but stays invisible until its word is hovered. */
 export function convertToRubyWithFurigana(text: string, displayFurigana: boolean, revealOnHover = false): string {

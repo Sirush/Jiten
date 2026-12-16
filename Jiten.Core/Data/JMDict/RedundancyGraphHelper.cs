@@ -129,7 +129,7 @@ public static class RedundancyGraphHelper
                 // The reading annotates the trailing kanji run of the pending text; any leading kana
                 // are literal okurigana that precede it.
                 var pendingStr = pending.ToString();
-                int k = pendingStr.Length;
+                int k = RubyTextHelper.BaseKanaStart(pendingStr);
                 while (k > 0 && JapaneseTextHelper.IsKanji(pendingStr[k - 1])) k--;
 
                 if (k > 0)

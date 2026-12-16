@@ -2,6 +2,7 @@
   import { formatNumber } from '~/utils/formatNumber';
   import { NO_OCCURRENCES } from '~/utils/frequencySource';
   import { stripRuby } from '~/utils/stripRuby';
+  import { stripRubyMarkup } from '~/utils/stripRubyMarkup';
 
   const props = defineProps<{
     text?: string;
@@ -11,15 +12,11 @@
     usedInMediaAmount?: number;
   }>();
 
-  function extractReading(text: string): string {
-    return text.replace(/([\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u{20000}-\u{3FFFF}\uFF10-\uFF5A々]+)\[([\u3040-\u309F\u30A0-\u30FF]+)\]/gu, (_m, _k, f) => f);
-  }
-
   const wordText = computed(() => (props.text ? stripRuby(props.text) : ''));
 
   const readingText = computed(() => {
     if (!props.text) return '';
-    const reading = extractReading(props.text);
+    const reading = stripRubyMarkup(props.text);
     return reading !== wordText.value ? reading : '';
   });
 

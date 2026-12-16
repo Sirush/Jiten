@@ -729,7 +729,7 @@ public class TtsService(
         queryDict["accent_phrases"] = await resp.Content.ReadFromJsonAsync<JsonElement>(ct);
     }
 
-    private static readonly Regex RubyPattern = new(@"(?:[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF10-\uFF5A々]|[\uD840-\uD8BF][\uDC00-\uDFFF])+\[([\u3040-\u309F\u30A0-\u30FF]+)\]", RegexOptions.Compiled);
+    private static readonly Regex RubyPattern = new(RubyTextHelper.BasePattern + @"\[([\u3040-\u309F\u30A0-\u30FF]+)\]", RegexOptions.Compiled);
 
     /// <summary>Readings stay hiragana so OpenJTalk keeps long vowels (どう as dō, not do-u); only a single-mora は/へ/を reading becomes katakana, as OpenJTalk would read it as a particle.</summary>
     internal static string RubyToTtsKana(string rubyText) =>
