@@ -216,6 +216,45 @@ describe('kanji cards in a study session', () => {
     expect(store.requestedSessionMode).toBeNull();
   });
 
+  it.each(['Words', 'Kanji'] as const)('switches a mixed session to %s when Study More asks for it', async (sessionMode) => {
+    const store = useSrsStore();
+    batchCards = [word(1), kanji('一')];
+    batchMode = 'Interleaved';
+    await store.fetchBatch();
+
+    batchMode = sessionMode;
+    store.startStudyMore({ mode: 'extraNew', sessionMode, extraNewCards: 5 });
+    await store.fetchBatch();
+
+    const batchRequests = calls.filter((c) => c.path.startsWith('srs/study-batch'));
+    expect(batchRequests[1]!.path).toContain(`mode=${sessionMode}`);
+    expect(batchRequests[1]!.path).toContain('extraNewCards=5');
+    expect(store.activeSessionMode).toBe(sessionMode);
+  });
+
+  it('spends the extra new cards of a mixed session per card type', async () => {
+    const store = useSrsStore();
+    store.studySettings.pauseBetweenBatches = false;
+    batchCards = [{ ...word(1), isNewCard: true }, kanji('一'), kanji('二')];
+    batchMode = 'Interleaved';
+    store.startStudyMore({ mode: 'extraNew', sessionMode: 'Interleaved', extraNewCards: 2 });
+    await store.fetchBatch();
+    for (let i = 0; i < 3; i++) {
+      store.isFlipped = true;
+      store.gradeCard(4);
+      await flush();
+    }
+
+    const extras = calls
+      .filter((c) => c.path.startsWith('srs/study-batch'))
+      .map((c) => new URLSearchParams(c.path.split('?')[1]))
+      .map((p) => [p.get('extraNewCards'), p.get('extraNewKanji')]);
+    expect(extras).toEqual([
+      ['2', '2'],
+      ['1', '0'],
+    ]);
+  });
+
   it('fills unset kanji card layout options with every section on', () => {
     const store = useSrsStore();
     store.studySettings = { ...store.studySettings, kanjiCardLayout: { showReadings: false } as unknown as KanjiCardLayoutSettings };

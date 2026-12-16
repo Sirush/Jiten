@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DueSummaryDto, StudySessionMode } from '../app/types';
-import { componentLockedText, lockedWordsText, studyEmptyReason, studyEmptyText, studyMoreReviewBudgetHit } from '../app/utils/srsStudyEmpty';
+import { componentLockedText, lockedWordsText, studyEmptyReason, studyEmptyText, studyMoreLockedNotes, studyMoreReviewBudgetHit } from '../app/utils/srsStudyEmpty';
 
 function summary(reviewsDue: number, reviewBudgetLeft: number, reviewsToday = 0, extra: Partial<DueSummaryDto> = {}): DueSummaryDto {
   return { reviewsDue, reviewBudgetLeft, newCardsAvailable: 0, reviewsToday, newCardsToday: 0, nextReviewAt: null, hasStudyDecks: true, ...extra };
@@ -78,6 +78,19 @@ describe('empty study screen', () => {
       studyEmptyText('Kanji', 'reviewCap', summary(1, 0), settings, null)
     );
     expect(texts).toMatchSnapshot();
+  });
+
+  it('explains locked words in Study More, except for a kanji session', () => {
+    const locked = both(summary(0, 10, 3, { lockedWords: 17, lockedBehindKanji: 9, componentLockedWords: 4, lockedBehindWords: 1 }), open);
+    const components = '4 new words are locked behind 1 component word. Each one unlocks once its component words are learned.';
+    expect(studyMoreLockedNotes('Words', locked)).toEqual(['17 new words are locked behind 9 kanji. Choose Kanji above to learn them first.', components]);
+    expect(studyMoreLockedNotes('Interleaved', locked)).toEqual([
+      '17 new words are locked behind 9 kanji. Each one unlocks once its kanji are learned.',
+      components,
+    ]);
+    expect(studyMoreLockedNotes('Kanji', locked)).toEqual([]);
+    expect(studyMoreLockedNotes('Words', both(open, open))).toEqual([]);
+    expect(studyMoreLockedNotes('Words', null)).toEqual([]);
   });
 
   it('offers more reviews once each type has reached its own cap', () => {

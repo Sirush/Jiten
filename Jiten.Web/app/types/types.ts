@@ -1881,6 +1881,7 @@ export type StudyMoreMode = 'extraNew' | 'extraReview' | 'ahead' | 'mistakes';
 
 export interface StudyMoreParams {
   mode: StudyMoreMode;
+  sessionMode?: StudySessionMode;
   extraNewCards?: number;
   extraReviews?: number;
   aheadMinutes?: number;

@@ -44,6 +44,17 @@ export function componentLockedText(summary: DueSummaryDto | null | undefined): 
   return `${locked} new ${pluralise(locked, 'word is', 'words are')} locked behind ${components} component ${pluralise(components, 'word', 'words')}.`;
 }
 
+/** Why Study More may offer fewer new words than asked for, and what unlocks the rest; empty for a kanji session. */
+export function studyMoreLockedNotes(mode: StudySessionMode, summary: DueSummaryDto | null | undefined): string[] {
+  if (mode === 'Kanji') return [];
+  const kanji = lockedWordsText(summary);
+  const components = componentLockedText(summary);
+  const notes: string[] = [];
+  if (kanji) notes.push(`${kanji} ${mode === 'Words' ? 'Choose Kanji above to learn them first.' : 'Each one unlocks once its kanji are learned.'}`);
+  if (components) notes.push(`${components} Each one unlocks once its component words are learned.`);
+  return notes;
+}
+
 function lockedText(summary: DueSummaryDto | null | undefined): { title: string; body: string } {
   const kanji = lockedWordsText(summary);
   const components = componentLockedText(summary);

@@ -50,33 +50,78 @@
 
       <section class="rounded-lg border border-surface-200 bg-surface-0 p-6 dark:border-surface-700 dark:bg-surface-900">
         <h2 class="mb-3 text-xl font-semibold text-gray-900 dark:text-gray-100">Where the data comes from</h2>
-        <p class="mb-4">
-          Dictionary data comes from
-          <a href="https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project" target="_blank" rel="noopener">JMdict</a>, JMnedict and KANJIDIC,
-          property of the Electronic Dictionary Research and Development Group and used under its licence. Kanji stroke order and components come from
-          <a href="https://kanjivg.tagaini.net" target="_blank" rel="noopener">KanjiVG</a> by Ulrich Apel, under
-          <a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a>. The Kanken, WaniKani, RTK and KLC kanji
-          groups come from <a href="https://github.com/Kuuuube/kanjigrid" target="_blank" rel="noopener">Kanji Grid</a> by Kuuube, under
-          <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener">AGPL-3.0</a>, and the JLPT kanji levels from Jonathan Waller's
-          <a href="https://www.tanos.co.uk/jlpt/" target="_blank" rel="noopener">JLPT Resources</a>, under CC BY. Those JLPT levels are unofficial, since the
-          test publishes no kanji list. The TMW kanji ranks come from the
-          <a href="https://learnjapanese.moe" target="_blank" rel="noopener">TheMoeWay</a> Discord server. The textbook font option falls back to
-          <a href="https://fonts.google.com/specimen/Klee+One" target="_blank" rel="noopener">Klee One</a> by Fontworks, under the
-          <a href="https://openfontlicense.org" target="_blank" rel="noopener">SIL Open Font License 1.1</a>. The media metadata (covers, titles, descriptions,
-          release dates, ...) comes from sources such as AniList, VNDB, TMDB, IGDB and Google Books. They are fully listed in the
-          <NuxtLink to="/guides/data-sources">data sources guide</NuxtLink>.
-        </p>
-        <p class="mb-4">
-          Audio pronunciations are generated using <a href="https://voicevox.hiroshiba.jp/" target="_blank" rel="noopener">VOICEVOX</a> with the voices
-          <a href="https://zunko.jp/con_ongen_kiyaku.html" target="_blank" rel="noopener">四国めたん</a> (Female 1),
-          <a href="https://zunko.jp/con_ongen_kiyaku.html" target="_blank" rel="noopener">九州そら</a> (Female 2, ASMR),
-          <a href="https://frontier.creatia.cc/fanclubs/413/posts/4507" target="_blank" rel="noopener">剣崎雌雄</a> (Male 1) and
-          <a href="https://virvoxproject.wixsite.com/official/voicevox" target="_blank" rel="noopener">青山龍星</a> (Male 2).
-        </p>
+        <dl class="m-0 mb-5 divide-y divide-surface-200 border-y border-surface-200 dark:divide-surface-700 dark:border-surface-700">
+          <div class="grid gap-x-4 py-3 sm:grid-cols-[11rem_1fr]">
+            <dt class="font-semibold">Dictionary</dt>
+            <dd class="m-0">
+              <a href="https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project" target="_blank" rel="noopener">JMdict</a>, JMnedict, and KANJIDIC,
+              property of the Electronic Dictionary Research and Development Group and used under its licence
+            </dd>
+          </div>
+          <div class="grid gap-x-4 py-3 sm:grid-cols-[11rem_1fr]">
+            <dt class="font-semibold">Kanji strokes & components</dt>
+            <dd class="m-0">
+              <a href="https://kanjivg.tagaini.net" target="_blank" rel="noopener">KanjiVG</a> by Ulrich Apel (<a
+                href="https://creativecommons.org/licenses/by-sa/3.0/"
+                target="_blank"
+                rel="noopener"
+                >CC BY-SA 3.0</a
+              >)
+            </dd>
+          </div>
+          <div class="grid gap-x-4 py-3 sm:grid-cols-[11rem_1fr]">
+            <dt class="font-semibold">Kanji groups</dt>
+            <dd class="m-0">
+              <ul class="m-0 list-none space-y-1 p-0">
+                <li>
+                  Kanken, WaniKani, RTK, and KLC: <a href="https://github.com/Kuuuube/kanjigrid" target="_blank" rel="noopener">Kanji Grid</a> by Kuuube (<a
+                    href="https://www.gnu.org/licenses/agpl-3.0.html"
+                    target="_blank"
+                    rel="noopener"
+                    >AGPL-3.0</a
+                  >)
+                </li>
+                <li>
+                  JLPT: <a href="https://www.tanos.co.uk/jlpt/" target="_blank" rel="noopener">JLPT Resources</a> by Jonathan Waller (CC BY). These levels are
+                  unofficial, since the test publishes no kanji list.
+                </li>
+                <li>TMW: <a href="https://learnjapanese.moe" target="_blank" rel="noopener">TheMoeWay</a> Discord server</li>
+              </ul>
+            </dd>
+          </div>
+          <div class="grid gap-x-4 py-3 sm:grid-cols-[11rem_1fr]">
+            <dt class="font-semibold">Media details</dt>
+            <dd class="m-0">
+              Covers, titles, descriptions, and release dates from AniList, VNDB, TMDB, IGDB, Google Books, and others. The
+              <NuxtLink to="/guides/data-sources">data sources guide</NuxtLink> has the full list.
+            </dd>
+          </div>
+          <div class="grid gap-x-4 py-3 sm:grid-cols-[11rem_1fr]">
+            <dt class="font-semibold">Audio</dt>
+            <dd class="m-0">
+              Generated using <a href="https://voicevox.hiroshiba.jp/" target="_blank" rel="noopener">VOICEVOX</a> with the voices
+              <a href="https://zunko.jp/con_ongen_kiyaku.html" target="_blank" rel="noopener">四国めたん</a> (Female 1),
+              <a href="https://zunko.jp/con_ongen_kiyaku.html" target="_blank" rel="noopener">九州そら</a> (Female 2, ASMR),
+              <a href="https://frontier.creatia.cc/fanclubs/413/posts/4507" target="_blank" rel="noopener">剣崎雌雄</a> (Male 1), and
+              <a href="https://virvoxproject.wixsite.com/official/voicevox" target="_blank" rel="noopener">青山龍星</a> (Male 2)
+            </dd>
+          </div>
+          <div class="grid gap-x-4 py-3 sm:grid-cols-[11rem_1fr]">
+            <dt class="font-semibold">Textbook font fallback</dt>
+            <dd class="m-0">
+              <a href="https://fonts.google.com/specimen/Klee+One" target="_blank" rel="noopener">Klee One</a> by Fontworks (<a
+                href="https://openfontlicense.org"
+                target="_blank"
+                rel="noopener"
+                >SIL Open Font License 1.1</a
+              >)
+            </dd>
+          </div>
+        </dl>
         <p>
-          Every data derived by Jiten from that analysis including the decks, frequency lists and statistics, is published under
-          <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. You can use them in your own projects as
-          long as you respect the <NuxtLink to="/guides/deck-licensing">licensing guide</NuxtLink> and the
+          The data Jiten derives from its own analysis, including the decks, frequency lists, and statistics, is published under
+          <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. You can use it in your own projects as long
+          as you respect the <NuxtLink to="/guides/deck-licensing">licensing guide</NuxtLink> and the
           <NuxtLink to="/guides/api-and-scraping">API terms</NuxtLink>.
         </p>
       </section>

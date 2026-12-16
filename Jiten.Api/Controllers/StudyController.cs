@@ -2021,7 +2021,8 @@ public partial class StudyController(
     }
 
     [HttpGet("study-batch")]
-    [SwaggerOperation(Summary = "Get a batch of cards for study")]
+    [SwaggerOperation(Summary = "Get a batch of cards for study",
+                      Description = "extraNewCards and extraReviews apply to each card type in the session; extraNewKanji and extraKanjiReviews replace them for kanji.")]
     public async Task<IResult> GetStudyBatch(
         [FromQuery] int limit = 20,
         [FromQuery] string? sessionId = null,
@@ -2030,7 +2031,9 @@ public partial class StudyController(
         [FromQuery] int? aheadMinutes = null,
         [FromQuery] int? mistakeDays = null,
         [FromQuery] DateTimeOffset? reviewedBefore = null,
-        [FromQuery] StudySessionMode? mode = null)
+        [FromQuery] StudySessionMode? mode = null,
+        [FromQuery] int? extraNewKanji = null,
+        [FromQuery] int? extraKanjiReviews = null)
     {
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
@@ -2042,6 +2045,8 @@ public partial class StudyController(
 
         if (extraNewCards.HasValue) extraNewCards = Math.Clamp(extraNewCards.Value, 0, 200);
         if (extraReviews.HasValue) extraReviews = Math.Clamp(extraReviews.Value, 0, 500);
+        extraNewKanji = extraNewKanji.HasValue ? Math.Clamp(extraNewKanji.Value, 0, 200) : extraNewCards;
+        extraKanjiReviews = extraKanjiReviews.HasValue ? Math.Clamp(extraKanjiReviews.Value, 0, 500) : extraReviews;
         if (aheadMinutes.HasValue) aheadMinutes = Math.Clamp(aheadMinutes.Value, 60, 10080);
         if (mistakeDays.HasValue) mistakeDays = Math.Clamp(mistakeDays.Value, 1, 7);
 
@@ -2062,7 +2067,9 @@ public partial class StudyController(
         var studyMore = aheadMinutes.HasValue || mistakeDays.HasValue;
         var todayByType = await LoadTodayStatsByType(userId, todayStart, SessionCardType(sessionMode));
         var budgets = SessionCardTypes(sessionMode)
-            .ToDictionary(type => type, type => BudgetFor(settings, type, todayByType[type], extraNewCards, extraReviews, studyMore));
+            .ToDictionary(type => type, type => type == CardType.Kanji
+                                            ? BudgetFor(settings, type, todayByType[type], extraNewKanji, extraKanjiReviews, studyMore)
+                                            : BudgetFor(settings, type, todayByType[type], extraNewCards, extraReviews, studyMore));
         var newCardBudget = budgets.GetValueOrDefault(CardType.Word).NewCardBudget;
 
         var gateFeedsKanji = KanjiGateService.Effective(settings) != KanjiGate.Off
