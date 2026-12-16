@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Jiten.Api.Enums;
 using Jiten.Api.Services;
 using Jiten.Core;
@@ -28,6 +29,19 @@ public static class VocabularyFilterHelper
             .Select(w => w.WordId)
             .ToListAsync())
             .ToHashSet();
+    }
+
+    /// <summary>Keeps the words carrying one of a study deck's saved tags; every word passes when none are saved.</summary>
+    public static IQueryable<DeckWord> ApplyPosFilter(JitenDbContext context, IQueryable<DeckWord> query, string? posFilter)
+    {
+        if (string.IsNullOrEmpty(posFilter)) return query;
+
+        var posTags = JsonSerializer.Deserialize<string[]>(posFilter);
+        if (posTags is not { Length: > 0 }) return query;
+
+        var wordIdsWithPos = context.JMDictWords.AsNoTracking()
+                                    .Where(w => w.PartsOfSpeech.Any(p => posTags.Contains(p)));
+        return query.Where(dw => wordIdsWithPos.Any(w => w.WordId == dw.WordId));
     }
 
     /// <summary>Search text, parts of speech to keep or drop, and kana-only words, as the vocabulary lists accept them.</summary>

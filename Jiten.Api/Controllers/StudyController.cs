@@ -1473,18 +1473,8 @@ public partial class StudyController(
                     return Results.BadRequest("Media deck not linked.");
 
                 var source = await wordSources.ResolveAsync(studyDeck) ?? DeckWordSource.Merged([]);
-                var query = deckWordResolver.QuerySource(source);
-
-                if (!string.IsNullOrEmpty(studyDeck.PosFilter))
-                {
-                    var posTags = JsonSerializer.Deserialize<string[]>(studyDeck.PosFilter);
-                    if (posTags is { Length: > 0 })
-                    {
-                        var wordIdsWithPos = context.JMDictWords.AsNoTracking()
-                            .Where(w => w.PartsOfSpeech.Any(p => posTags.Contains(p)));
-                        query = query.Where(dw => wordIdsWithPos.Any(w => w.WordId == dw.WordId));
-                    }
-                }
+                var taggedWords = VocabularyFilterHelper.ApplyPosFilter(context, deckWordResolver.QuerySource(source), studyDeck.PosFilter);
+                var query = taggedWords;
 
                 if (!string.IsNullOrWhiteSpace(search))
                 {
@@ -1501,7 +1491,7 @@ public partial class StudyController(
                         break;
                     case DeckDownloadType.TopDeckFrequency:
                     {
-                        var rangeIds = await deckWordResolver.QuerySource(source)
+                        var rangeIds = await taggedWords
                             .OrderByDescending(dw => dw.Occurrences)
                             .ThenBy(dw => context.WordFormFrequencies
                                                  .Where(wff => wff.WordId == dw.WordId
@@ -1510,8 +1500,8 @@ public partial class StudyController(
                                                  .Select(wff => (int?)wff.FrequencyRank)
                                                  .FirstOrDefault() ?? int.MaxValue)
                             .ThenBy(dw => dw.DeckWordId)
-                            .Skip(studyDeck.MinFrequency)
-                            .Take(studyDeck.MaxFrequency - studyDeck.MinFrequency)
+                            .Skip(Math.Max(0, studyDeck.MinFrequency))
+                            .Take(Math.Max(0, studyDeck.MaxFrequency - studyDeck.MinFrequency))
                             .Select(dw => dw.DeckWordId)
                             .ToListAsync();
                         query = query.Where(dw => rangeIds.Contains(dw.DeckWordId));
@@ -1519,10 +1509,10 @@ public partial class StudyController(
                     }
                     case DeckDownloadType.TopChronological:
                     {
-                        var rangeIds = await deckWordResolver.QuerySource(source)
+                        var rangeIds = await taggedWords
                             .OrderBy(dw => dw.DeckWordId)
-                            .Skip(studyDeck.MinFrequency)
-                            .Take(studyDeck.MaxFrequency - studyDeck.MinFrequency)
+                            .Skip(Math.Max(0, studyDeck.MinFrequency))
+                            .Take(Math.Max(0, studyDeck.MaxFrequency - studyDeck.MinFrequency))
                             .Select(dw => dw.DeckWordId)
                             .ToListAsync();
                         query = query.Where(dw => rangeIds.Contains(dw.DeckWordId));
@@ -1972,7 +1962,7 @@ public partial class StudyController(
                     request.PosFilter, request.StartFromKnown));
 
                 if (error != null) return error;
-                if (words == null || words.Count == 0) return Results.Ok(0);
+                if (words == null || words.Count == 0) return Results.Ok(new { total = 0, unlearned = 0 });
 
                 wordPairs = words.Select(w => (w.WordId, w.ReadingIndex)).ToList();
             }
@@ -4875,7 +4865,7 @@ public partial class StudyController(
             return Results.Ok(totalWords);
         }
 
-        var count = await deckWordResolver.QuerySource(source)
+        var count = await VocabularyFilterHelper.ApplyPosFilter(context, deckWordResolver.QuerySource(source), studyDeck.PosFilter)
             .Where(dw => context.WordFormFrequencies
                              .Any(wff => wff.WordId == dw.WordId &&
                                          wff.ReadingIndex == (short)dw.ReadingIndex &&
@@ -4916,7 +4906,7 @@ public partial class StudyController(
             return Results.Ok(totalWords);
         }
 
-        var query = deckWordResolver.QuerySource(source);
+        var query = VocabularyFilterHelper.ApplyPosFilter(context, deckWordResolver.QuerySource(source), studyDeck.PosFilter);
         if (minOccurrences.HasValue)
             query = query.Where(dw => dw.Occurrences >= minOccurrences.Value);
         if (maxOccurrences.HasValue)

@@ -275,7 +275,11 @@
     return formatOptions.value.find((f) => f.value === format.value) || formatOptions.value[0];
   });
 
+  /** The immediate estimates assume the whole title, while a study deck adds its own tags, so only the server count matches the download. */
+  const drawsFromFilteredTitle = computed(() => props.studyDeck?.deckType === StudyDeckType.MediaDeck || isGroupStudyDeck.value);
+
   const requiresAccurateCardAmount = computed(() => {
+    if (drawsFromFilteredTitle.value) return true;
     if (downloadMode.value === 'target') return true;
     if (effectiveExcludeKana.value) return true;
     if (effectiveExcludeMatureMasteredBlacklisted.value || effectiveExcludeAllTrackedWords.value) return true;

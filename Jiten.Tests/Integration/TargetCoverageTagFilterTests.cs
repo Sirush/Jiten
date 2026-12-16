@@ -20,6 +20,7 @@ public class TargetCoverageTagFilterTests(JitenWebApplicationFactory factory)
     private const int DeckId = 1;
     private const string Verbs = """["v1","v5k"]""";
     private const string Nouns = """["n"]""";
+    private const string ClassicalVerbs = """["v4r","v2a-s"]""";
 
     public async Task InitializeAsync()
     {
@@ -64,17 +65,26 @@ public class TargetCoverageTagFilterTests(JitenWebApplicationFactory factory)
         await userDb.SaveChangesAsync();
     }
 
-    private async Task<int> PreviewTotalAsync(float target, string posFilter, bool startFromKnown)
+    private async Task<int> PreviewTotalAsync(float target, string posFilter, bool startFromKnown, int downloadType = 5)
     {
         var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/srs/study-decks/preview-count")
                                                .WithUser(TestUsers.UserA)
                                                .WithJsonContent(new
                                                {
-                                                   deckId = DeckId, downloadType = 5, order = 3, targetPercentage = target, posFilter,
+                                                   deckId = DeckId, downloadType, order = 3, targetPercentage = target, posFilter,
                                                    startFromKnown
                                                }));
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("total").GetInt32();
+    }
+
+    private async Task<JsonElement> SendAsync(HttpMethod method, string url, object? body = null)
+    {
+        var request = new HttpRequestMessage(method, url).WithUser(TestUsers.UserA);
+        if (body != null) request = request.WithJsonContent(body);
+        var response = await _client.SendAsync(request);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        return await response.Content.ReadFromJsonAsync<JsonElement>();
     }
 
     /// <summary>Unfiltered 85% needs words 2 and 3; only 2 is a verb.</summary>
@@ -101,5 +111,37 @@ public class TargetCoverageTagFilterTests(JitenWebApplicationFactory factory)
     public async Task UnreachableTarget_TakesEveryMatchingWord()
     {
         (await PreviewTotalAsync(95, Nouns, startFromKnown: true)).Should().Be(2);
+    }
+
+    /// <summary>The top two nouns (3 and 5) rank third and fifth in the deck, so a range cut before the tags would hold neither.</summary>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task DeckRange_CountsTheSameTaggedWordsEverywhere(int downloadType)
+    {
+        var deck = new { deckType = 0, deckId = DeckId, downloadType, order = 3, minFrequency = 0, maxFrequency = 2, posFilter = Nouns };
+        (await SendAsync(HttpMethod.Post, "/api/srs/study-decks/preview-count", deck)).GetProperty("total").GetInt32().Should().Be(2);
+
+        var id = (await SendAsync(HttpMethod.Post, "/api/srs/study-decks", deck)).GetProperty("userStudyDeckId").GetInt32();
+
+        (await SendAsync(HttpMethod.Get, "/api/srs/study-decks"))[0].GetProperty("totalWords").GetInt32().Should().Be(2);
+        (await SendAsync(HttpMethod.Get, $"/api/srs/study-decks/{id}/vocabulary")).GetProperty("totalItems").GetInt32().Should().Be(2);
+    }
+
+    [Fact]
+    public async Task StudyDeckOccurrenceCount_KeepsTheDeckTags()
+    {
+        var deck = new { deckType = 0, deckId = DeckId, downloadType = 1, order = 3, posFilter = Nouns };
+        var id = (await SendAsync(HttpMethod.Post, "/api/srs/study-decks", deck)).GetProperty("userStudyDeckId").GetInt32();
+
+        (await SendAsync(HttpMethod.Get, $"/api/srs/study-decks/{id}/vocabulary-count-occurrences?minOccurrences=10")).GetInt32().Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(5)]
+    public async Task TagFilterMatchingNothing_ReportsAZeroTotal(int downloadType)
+    {
+        (await PreviewTotalAsync(85, ClassicalVerbs, startFromKnown: false, downloadType)).Should().Be(0);
     }
 }

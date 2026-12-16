@@ -224,7 +224,7 @@
         occurrenceFilterType.value = 'lte';
         occurrenceThreshold.value = deck.maxOccurrences;
       }
-      mediaPosFilter.value = deck.posFilter ? JSON.parse(deck.posFilter) : [];
+      mediaPosFilter.value = parseSavedPosFilter(deck.posFilter);
       excludeKana.value = deck.excludeKana;
       step.value = 'filters';
     } else if (deck.deckType === StudyDeckType.GlobalDynamic) {
@@ -233,7 +233,7 @@
       globalOrder.value = deck.order;
       globalMinFreq.value = deck.minGlobalFrequency;
       globalMaxFreq.value = deck.maxGlobalFrequency;
-      globalPosFilter.value = deck.posFilter ? JSON.parse(deck.posFilter) : [];
+      globalPosFilter.value = parseSavedPosFilter(deck.posFilter);
       excludeKana.value = deck.excludeKana;
       freqSource.value = frequencySourceKey(deck.frequencyMediaType, deck.frequencyListId);
       globalNameTouched.value = true;
