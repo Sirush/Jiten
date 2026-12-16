@@ -109,6 +109,7 @@
     <LazyConfirmDialog />
     <ClientOnly>
       <UpdateAvailablePrompt v-if="!isStudyMode" />
+      <BackToReviewButton v-if="!isStudyMode && !isBare" />
       <LazyCompletionRatingDialog v-if="ratingDialogUsed" />
       <LazyMediaListHistoryDialog v-if="historyDeck" :key="historyDeck.deckId" />
       <LazyProfilePinReplaceDialog v-if="pinReplaceRequest" />

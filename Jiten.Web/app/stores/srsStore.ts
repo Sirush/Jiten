@@ -1734,6 +1734,24 @@ export const useSrsStore = defineStore('srs', () => {
     }
   }
 
+  function isResumable(blob: PersistedSession): boolean {
+    return (
+      blob.version === SESSION_CACHE_VERSION &&
+      typeof blob.savedAt === 'number' &&
+      Date.now() - blob.savedAt <= SESSION_CACHE_TTL_MS &&
+      Array.isArray(blob.currentBatch) &&
+      blob.currentBatch.length > 0 &&
+      // `<=` (not `<`) so a session parked at the batch checkpoint — cursor exactly past the end —
+      // still restores; onBatchExhausted() re-derives the checkpoint instead of losing progress.
+      blob.currentCardIndex <= blob.currentBatch.length
+    );
+  }
+
+  function peekResumableSession(): { mode: StudySessionMode; savedAt: number } | null {
+    const blob = readPersistedSession();
+    return blob && isResumable(blob) ? { mode: sessionModeOf(blob), savedAt: blob.savedAt } : null;
+  }
+
   function sessionCacheKey(): string {
     const auth = useAuthStore();
     const uid = auth.user?.id ?? auth.user?.email ?? 'anon';
@@ -1807,18 +1825,7 @@ export const useSrsStore = defineStore('srs', () => {
     const blob = readPersistedSession();
     if (!blob) return false;
 
-    const valid =
-      blob &&
-      blob.version === SESSION_CACHE_VERSION &&
-      typeof blob.savedAt === 'number' &&
-      Date.now() - blob.savedAt <= SESSION_CACHE_TTL_MS &&
-      Array.isArray(blob.currentBatch) &&
-      blob.currentBatch.length > 0 &&
-      // `<=` (not `<`) so a session parked at the batch checkpoint — cursor exactly past the end —
-      // still restores; onBatchExhausted() below re-derives the checkpoint instead of losing progress.
-      blob.currentCardIndex <= blob.currentBatch.length;
-
-    if (!valid || !canResume(sessionModeOf(blob))) {
+    if (!isResumable(blob) || !canResume(sessionModeOf(blob))) {
       clearPersistedSession();
       return false;
     }
@@ -2011,6 +2018,7 @@ export const useSrsStore = defineStore('srs', () => {
     loadSessionStreak,
     loadSessionForecast,
     persistSession,
+    peekResumableSession,
     tryRestoreSession,
     invalidateSession,
     sessionDirty,
