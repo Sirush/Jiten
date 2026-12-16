@@ -25,6 +25,14 @@ public interface IExampleSentenceQueryService
 
 public class ExampleSentenceQueryService(JitenDbContext context, ISentenceTokenService sentenceTokens) : IExampleSentenceQueryService
 {
+    /// <summary>The site shows three sentences per page and asks for one more to know whether another page exists.</summary>
+    private const int MaxAnonymousTake = 4;
+
+    private const int MaxAuthenticatedTake = 10;
+
+    public static int ClampTake(int take, bool isAuthenticated) =>
+        Math.Clamp(take, 1, isAuthenticated ? MaxAuthenticatedTake : MaxAnonymousTake);
+
     private const float BandSize = 0.5f;
 
     /// <summary>Candidate pool standing in for a word's full sentence set, which for a common word is too large to sort.</summary>
@@ -80,7 +88,6 @@ public class ExampleSentenceQueryService(JitenDbContext context, ISentenceTokenS
                                                                                  float maxDifficulty, bool descending, int take,
                                                                                  int[]? priorityDeckIds = null)
     {
-        take = Math.Clamp(take, 1, 20);
         const int maxIterations = 40;
 
         priorityDeckIds = await NarrowToDecksHoldingWord(wordId, readingIndex, priorityDeckIds, excludedDeckIds);

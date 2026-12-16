@@ -3993,7 +3993,7 @@ public partial class StudyController(
             ? []
             : await ActiveStudyDeckSentenceSources(userId);
 
-        var take = Math.Clamp(request.Take, 1, 20);
+        var take = ExampleSentenceQueryService.ClampTake(request.Take, isAuthenticated: true);
         var readingIndex = (byte)request.ReadingIndex;
         var served = (await sessionService.GetServedCards(userId, [WordFormHelper.EncodeWordKey(request.WordId, readingIndex)])).Count > 0;
 
