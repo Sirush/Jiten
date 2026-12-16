@@ -38,6 +38,7 @@ public class StripeService(
     private readonly StripeOptions _options = options.Value;
     private readonly Legal.LegalDocumentsOptions _legalOptions = legalOptions.Value;
 
+    /// <summary>For a recurring plan, callers must first check that the user consented to the current renewal terms; the consent is recorded on the Stripe subscription.</summary>
     public async Task<CheckoutOutcome> CreateCheckoutAsync(string userId, CheckoutPlan plan, CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
@@ -80,11 +81,19 @@ public class StripeService(
             user.StripeCustomerId!, mode, priceId, userId,
             SuccessUrl: $"{SiteUrl}/settings/subscription?checkout=success",
             CancelUrl: $"{SiteUrl}/jiten-plus?checkout=cancelled",
-            CouponId: couponId);
+            CouponId: couponId,
+            RenewalConsent: SubscriptionPlanFor(plan) is { } recurring ? new RenewalConsent(_options.RenewalTermsFor(recurring), now) : null);
 
         var result = await gateway.CreateCheckoutSessionAsync(request, ct);
         return new CheckoutOutcome(true, result.Url, null);
     }
+
+    public static SubscriptionPlan? SubscriptionPlanFor(CheckoutPlan plan) => plan switch
+    {
+        CheckoutPlan.Monthly => SubscriptionPlan.Monthly,
+        CheckoutPlan.Yearly => SubscriptionPlan.Yearly,
+        _ => null
+    };
 
     public async Task<CheckoutOutcome> CreatePortalAsync(string userId, CancellationToken ct = default)
     {

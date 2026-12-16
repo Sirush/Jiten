@@ -29,9 +29,9 @@ public class RenewalReminderJob(
         await using var context = await contextFactory.CreateDbContextAsync();
         var now = DateTime.UtcNow;
 
-        // Send from 2.5 months out: safely inside the legal window with 6 weeks of retry room before it closes.
+        // 30 to 45 days out satisfies both the French window (1 to 3 months) and the Californian one (15 to 45 days).
         var windowStart = now + TimeSpan.FromDays(30);
-        var sendFrom = now + TimeSpan.FromDays(75);
+        var sendFrom = now + TimeSpan.FromDays(45);
 
         var candidates = await context.Users
                                       .Where(u => u.StripeSubscriptionActive &&

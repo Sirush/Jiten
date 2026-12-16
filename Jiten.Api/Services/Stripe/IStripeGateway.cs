@@ -23,7 +23,11 @@ public record StripeCheckoutRequest(
     string UserId,
     string SuccessUrl,
     string CancelUrl,
-    string? CouponId);
+    string? CouponId,
+    RenewalConsent? RenewalConsent);
+
+/// <summary>Consent to automatic renewal, with the terms exactly as displayed next to the checkbox.</summary>
+public record RenewalConsent(string Terms, DateTime AcceptedAt);
 
 public record StripeCheckoutResult(string SessionId, string Url);
 

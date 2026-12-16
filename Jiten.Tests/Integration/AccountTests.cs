@@ -434,7 +434,8 @@ public class AccountTests(JitenWebApplicationFactory factory)
 
         using var scope = factory.Services.CreateScope();
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
-        (await userManager.FindByNameAsync("valid_user1")).Should().NotBeNull();
+        var user = await userManager.FindByNameAsync("valid_user1");
+        user.Should().NotBeNull();
     }
 
     private async Task EnsureUserRoleAsync()
@@ -494,6 +495,41 @@ public class AccountTests(JitenWebApplicationFactory factory)
                   TimeSpan.FromMinutes(5));
         return _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/auth/complete-google-registration")
             .WithJsonContent(new { tempToken, username, tosAccepted = true, ageConfirmed = true, receiveNewsletter = false }));
+    }
+
+    [Fact]
+    public async Task Register_WithoutAgeConfirmation_Returns400_AndCreatesNoUser()
+    {
+        var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/auth/register")
+            .WithJsonContent(new
+            {
+                username = "no_age_user",
+                email = "reg_no_age@test.dev",
+                password = DefaultPassword,
+                recaptchaResponse = "test",
+                tosAccepted = true
+            }));
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        body.Should().Contain("at least 15");
+
+        using var scope = factory.Services.CreateScope();
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        (await userDb.Users.AnyAsync(u => u.Email == "reg_no_age@test.dev")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task CompleteGoogleRegistration_WithoutAgeConfirmation_Returns400()
+    {
+        var tempToken = "tok_no_age_" + Guid.NewGuid().ToString("N");
+        factory.Services.GetRequiredService<IMemoryCache>()
+               .Set($"google_registration_{tempToken}",
+                    new GoogleRegistrationData { Email = "google_no_age@test.dev", Name = "Google User", TempToken = tempToken },
+                    TimeSpan.FromMinutes(5));
+        var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/auth/complete-google-registration")
+            .WithJsonContent(new { tempToken, username = "no_age_google", tosAccepted = true }));
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("at least 15");
     }
 
     [Fact]

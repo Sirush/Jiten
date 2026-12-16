@@ -56,6 +56,11 @@ public class JitenPlusController(
                 yearlyCents = stripe.YearlyPriceCents,
                 lifetimeCents = stripe.LifetimePriceCents
             },
+            renewalTerms = new
+            {
+                monthly = stripe.RenewalTermsFor(SubscriptionPlan.Monthly),
+                yearly = stripe.RenewalTermsFor(SubscriptionPlan.Yearly)
+            },
             cardMediaStorage = new { trialBytes = storage.TrialBytes, fullBytes = storage.FullBytes },
             limits = new
             {

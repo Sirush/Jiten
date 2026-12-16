@@ -34,7 +34,7 @@ public class SignupSourceTests(JitenWebApplicationFactory factory)
                 email = $"{name}@test.dev",
                 password = "Str0ngPassw0rd!",
                 recaptchaResponse = "test",
-                tosAccepted = true,
+                tosAccepted = true, ageConfirmed = true,
                 receiveNewsletter = false,
                 signupSource
             }));

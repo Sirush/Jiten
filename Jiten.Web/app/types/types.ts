@@ -861,6 +861,7 @@ export interface CompleteGoogleRegistrationRequest {
   tempToken: string;
   username: string;
   tosAccepted: boolean;
+  ageConfirmed: boolean;
   receiveNewsletter: boolean;
   signupSource?: import('~/utils/firstTouch').SignupSource;
 }
@@ -3203,6 +3204,7 @@ export interface JitenPlusPricingInfo {
   lifetimeWindowEnd: string;
   lifetimeAvailable: boolean;
   prices: { monthlyCents: number; yearlyCents: number; lifetimeCents: number };
+  renewalTerms: { monthly: string; yearly: string };
   cardMediaStorage: { trialBytes: number; fullBytes: number };
   limits: {
     studyDecks: JitenPlusLimitPair;

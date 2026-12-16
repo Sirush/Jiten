@@ -47,11 +47,24 @@ public class StripeCheckoutTests(JitenWebApplicationFactory factory)
 
     public Task DisposeAsync() => Task.CompletedTask;
 
-    private async Task<HttpResponseMessage> Checkout(string userId, string plan)
+    private string? RenewalTerms(string plan)
+    {
+        var options = factory.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<StripeOptions>>().Value;
+        return plan switch
+        {
+            "monthly" => options.RenewalTermsFor(SubscriptionPlan.Monthly),
+            "yearly" => options.RenewalTermsFor(SubscriptionPlan.Yearly),
+            _ => null
+        };
+    }
+
+    private Task<HttpResponseMessage> Checkout(string userId, string plan) => Checkout(userId, plan, RenewalTerms(plan));
+
+    private async Task<HttpResponseMessage> Checkout(string userId, string plan, string? acceptedRenewalTerms)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, "/api/stripe/checkout")
             .WithUser(userId)
-            .WithJsonContent(new { plan });
+            .WithJsonContent(new { plan, acceptedRenewalTerms });
         return await _client.SendAsync(request);
     }
 
@@ -130,6 +143,43 @@ public class StripeCheckoutTests(JitenWebApplicationFactory factory)
         recorded.CouponId.Should().BeNull();
     }
 
+    [Theory]
+    [InlineData("monthly", null)]
+    [InlineData("yearly", null)]
+    [InlineData("monthly", "€1 today, then €1 every month.")]
+    public async Task Checkout_RecurringWithoutConsentToCurrentTerms_Returns409(string plan, string? acceptedTerms)
+    {
+        await AcceptCgv(TestUsers.UserA);
+        var response = await Checkout(TestUsers.UserA, plan, acceptedTerms);
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        body.GetProperty("error").GetString().Should().Be("renewal-consent-required");
+        factory.Stripe.CheckoutRequests.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("monthly", "€5 every month")]
+    [InlineData("yearly", "€50 every year")]
+    public async Task Checkout_Recurring_SendsTheAcceptedTermsToStripe(string plan, string price)
+    {
+        await AcceptCgv(TestUsers.UserA);
+        (await Checkout(TestUsers.UserA, plan)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var consent = factory.Stripe.CheckoutRequests.Should().ContainSingle().Subject.RenewalConsent;
+        consent!.Terms.Should().Contain(price).And.Contain("Renews automatically until cancelled");
+        consent.AcceptedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromMinutes(1));
+    }
+
+    [Fact]
+    public async Task Pricing_ServesTheTermsCheckoutExpects()
+    {
+        var body = await _client.GetFromJsonAsync<JsonElement>("/api/jiten-plus/pricing");
+        var terms = body.GetProperty("renewalTerms");
+        terms.GetProperty("monthly").GetString().Should().Be(RenewalTerms("monthly"));
+        terms.GetProperty("yearly").GetString().Should().Be(RenewalTerms("yearly"));
+    }
+
     [Fact]
     public async Task Checkout_Lifetime_UsesPaymentMode()
     {
@@ -139,6 +189,7 @@ public class StripeCheckoutTests(JitenWebApplicationFactory factory)
 
         var recorded = factory.Stripe.CheckoutRequests.Should().ContainSingle().Subject;
         recorded.Mode.Should().Be(StripeCheckoutMode.Payment);
+        recorded.RenewalConsent.Should().BeNull();
         recorded.PriceId.Should().Be("price_lifetime");
     }
 

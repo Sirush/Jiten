@@ -35,6 +35,12 @@ public class StripeGateway : IStripeGateway
         return customer.Metadata is not null && customer.Metadata.TryGetValue("userId", out var id) ? id : null;
     }
 
+    private static void RecordRenewalConsent(SessionSubscriptionDataOptions subscription, RenewalConsent consent)
+    {
+        subscription.Metadata["renewalTerms"] = consent.Terms;
+        subscription.Metadata["renewalConsentAt"] = consent.AcceptedAt.ToString("O");
+    }
+
     public async Task<StripeCheckoutResult> CreateCheckoutSessionAsync(StripeCheckoutRequest request, CancellationToken ct = default)
     {
         var options = new SessionCreateOptions
@@ -62,6 +68,12 @@ public class StripeGateway : IStripeGateway
             {
                 Metadata = new Dictionary<string, string> { ["userId"] = request.UserId }
             };
+
+        if (request.RenewalConsent is { } consent)
+        {
+            options.CustomText.Submit = new SessionCustomTextSubmitOptions { Message = consent.Terms };
+            RecordRenewalConsent(options.SubscriptionData, consent);
+        }
 
         if (!string.IsNullOrEmpty(request.CouponId))
             options.Discounts = [new SessionDiscountOptions { Coupon = request.CouponId }];
