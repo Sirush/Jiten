@@ -172,6 +172,15 @@
       >
         <ToggleSwitch v-model="form.countFailedReviews" input-id="countFailedReviews" />
       </SettingsRow>
+      <SettingsRow
+        label="Pause new cards when reviews exceed the daily limit"
+        for="pauseNewCardsOverReviewLimit"
+        description="When enabled, no new cards are introduced while more reviews are due than the daily limit allows."
+        keywords="stop new cards backlog overdue due limit"
+        inline
+      >
+        <ToggleSwitch v-model="form.pauseNewCardsOverReviewLimit" input-id="pauseNewCardsOverReviewLimit" />
+      </SettingsRow>
     </div>
   </SettingsSrsSection>
 

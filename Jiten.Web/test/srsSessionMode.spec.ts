@@ -74,6 +74,12 @@ describe('session mode', () => {
     expect(newCardTarget('Words', settings)).toBe(20);
     expect(newCardTarget('Kanji', settings)).toBe(5);
     expect(newCardTarget('Interleaved', settings)).toBe(25);
+
+    const part = { reviewsDue: 0, newCardsAvailable: 0, reviewsToday: 0, newCardsToday: 3, reviewBudgetLeft: 0, nextReviewAt: null, hasStudyDecks: true };
+    const paused = { ...part, newCardsPaused: true };
+    expect(newCardTarget('Words', settings, part)).toBe(20);
+    expect(newCardTarget('Words', settings, paused)).toBe(3);
+    expect(newCardTarget('Interleaved', settings, { ...part, sessionMode: 'Interleaved', words: paused, kanji: part })).toBe(8);
   });
 
   it('maps each mode to its card types', () => {

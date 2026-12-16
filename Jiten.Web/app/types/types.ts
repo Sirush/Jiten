@@ -2111,6 +2111,7 @@ export interface StudySettingsDto {
   maxReviewsPerDay: number;
   kanjiNewCardsPerDay: number;
   kanjiMaxReviewsPerDay: number;
+  pauseNewCardsOverReviewLimit?: boolean;
   kanjiStudyEnabled?: boolean;
   kanjiGate?: KanjiGate;
   componentGate?: ComponentGate;
@@ -2280,6 +2281,8 @@ export interface DueSummaryDto {
   reviewBudgetLeft: number;
   nextReviewAt: string | null;
   hasStudyDecks: boolean;
+  /** New cards are held back until the due reviews fit the daily limit; on an interleaved summary, read it from each part. */
+  newCardsPaused?: boolean;
   /** New words the kanji gate locks; absent when none. */
   lockedWords?: number;
   /** Kanji those locked words wait for. */

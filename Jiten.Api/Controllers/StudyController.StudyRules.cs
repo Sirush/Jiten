@@ -31,7 +31,7 @@ public partial class StudyController
 
     /// <param name="NewCardsRemaining">Left under the daily new-card limit; extra new cards asked for do not raise it.</param>
     private readonly record struct StudyBudget(int NewCardBudget, int ReviewBudget, int NewCardsToday, int ReviewsToday, int NewCardsRemaining,
-                                               int ReviewBudgetLeft);
+                                               int ReviewBudgetLeft, bool NewCardsPaused = false);
 
     /// <param name="studyMore">Ahead and recent-mistakes sessions serve no new cards and have no review cap.</param>
     private static StudyBudget BudgetFor(StudySettingsDto settings, CardType cardType, TodayReviewStats today, int? extraNewCards = null,
@@ -44,6 +44,21 @@ public partial class StudyController
         return new StudyBudget(studyMore ? 0 : extraNewCards ?? newCardsRemaining,
                                studyMore ? int.MaxValue : extraReviews ?? reviewBudgetLeft,
                                today.NewCardsToday, reviewsToday, newCardsRemaining, reviewBudgetLeft);
+    }
+
+    /// <summary>Takes the new cards out of the budget while more reviews wait than today's limit still allows, when the user turned that on. Cards already reviewed today are left out on both sides, so learning steps and lapses cannot start the pause mid-session.</summary>
+    private async Task<StudyBudget> PauseNewCardsOverReviewLimit(StudyBudget budget, string userId, CardType cardType, StudySettingsDto settings,
+                                                                 TodayReviewStats today, DateTime todayStart, DateTime dueCutoff,
+                                                                 List<UserStudyDeck>? activeStudyDecks = null, HashSet<long>? baseKeys = null)
+    {
+        if (settings.PauseNewCardsOverReviewLimit != true || budget.NewCardBudget <= 0)
+            return budget;
+
+        var waiting = ReviewableCards(userId, cardType)
+            .Where(c => c.State != FsrsState.New && c.Due <= dueCutoff && (!c.LastReview.HasValue || c.LastReview < todayStart));
+        var waitingCount = (await CountInReviewScope(userId, cardType, settings, waiting, activeStudyDecks, baseKeys)).Count;
+        var limitLeft = Math.Max(0, LimitsFor(settings, cardType).MaxReviewsPerDay - today.UniqueCardsToday);
+        return waitingCount > limitLeft ? budget with { NewCardBudget = 0, NewCardsRemaining = 0, NewCardsPaused = true } : budget;
     }
 
     private IQueryable<FsrsCard> ReviewableCards(string userId, CardType cardType)

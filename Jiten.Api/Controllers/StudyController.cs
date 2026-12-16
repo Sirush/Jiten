@@ -2066,10 +2066,16 @@ public partial class StudyController(
 
         var studyMore = aheadMinutes.HasValue || mistakeDays.HasValue;
         var todayByType = await LoadTodayStatsByType(userId, todayStart, SessionCardType(sessionMode));
-        var budgets = SessionCardTypes(sessionMode)
-            .ToDictionary(type => type, type => type == CardType.Kanji
-                                            ? BudgetFor(settings, type, todayByType[type], extraNewKanji, extraKanjiReviews, studyMore)
-                                            : BudgetFor(settings, type, todayByType[type], extraNewCards, extraReviews, studyMore));
+        var baseCutoff = GetDueCutoff(now, settings);
+        var budgets = new Dictionary<CardType, StudyBudget>();
+        foreach (var type in SessionCardTypes(sessionMode))
+        {
+            var (extraNew, extraDue) = type == CardType.Kanji ? (extraNewKanji, extraKanjiReviews) : (extraNewCards, extraReviews);
+            var budget = BudgetFor(settings, type, todayByType[type], extraNew, extraDue, studyMore);
+            budgets[type] = extraNew.HasValue
+                ? budget
+                : await PauseNewCardsOverReviewLimit(budget, userId, type, settings, todayByType[type], todayStart, baseCutoff);
+        }
         var newCardBudget = budgets.GetValueOrDefault(CardType.Word).NewCardBudget;
 
         var gateFeedsKanji = KanjiGateService.Effective(settings) != KanjiGate.Off
@@ -2086,7 +2092,6 @@ public partial class StudyController(
         StudyDeckReviewScope.RemoveHiddenKanjiDecks(studyDecks, settings);
 
         // ── Phase 3: Collect due reviews ──
-        var baseCutoff = GetDueCutoff(now, settings);
         var dueCutoff = aheadMinutes.HasValue ? baseCutoff.AddMinutes(aheadMinutes.Value) : baseCutoff;
         var learnAheadCutoff = GetLearnAheadCutoff(now, settings);
         if (learnAheadCutoff < dueCutoff) learnAheadCutoff = dueCutoff;
@@ -2470,6 +2475,7 @@ public partial class StudyController(
             request.CardLayoutPresets = stored.CardLayoutPresets;
         request.LearningSteps ??= stored?.LearningSteps;
         request.RelearningSteps ??= stored?.RelearningSteps;
+        request.PauseNewCardsOverReviewLimit ??= stored?.PauseNewCardsOverReviewLimit;
         request.KanjiStudyEnabled ??= stored?.KanjiStudyEnabled;
         request.KanjiGate ??= stored?.KanjiGate;
         request.ComponentGate ??= stored?.ComponentGate;
@@ -2733,6 +2739,7 @@ public partial class StudyController(
         }
 
         var (reviewsDue, deckFilter) = await CountInReviewScope(userId, cardType, settings, dueNowQuery, scopeDecks, studyDeckBaseKeys);
+        budget = await PauseNewCardsOverReviewLimit(budget, userId, cardType, settings, todayStats, todayStart, dueCutoff, scopeDecks, studyDeckBaseKeys);
 
         var gate = await LoadGateOverview(userId, settings, activeStudyDecks);
         List<int>? newCardDeckIds = null;
@@ -2806,6 +2813,7 @@ public partial class StudyController(
             ReviewsToday = budget.ReviewsToday,
             NewCardsToday = budget.NewCardsToday,
             ReviewBudgetLeft = budget.ReviewBudgetLeft,
+            NewCardsPaused = budget.NewCardsPaused,
             NextReviewAt = nextReviewAt,
             LockedWords = cardType == CardType.Word ? gate?.LockedWords ?? 0 : 0,
             LockedBehindKanji = cardType == CardType.Word ? gate?.BlockingKanji ?? 0 : 0,

@@ -48,6 +48,7 @@ export const DEFAULT_STUDY_SETTINGS: Omit<StudySettingsDto, 'keybinds'> = {
   maxReviewsPerDay: 200,
   kanjiNewCardsPerDay: 5,
   kanjiMaxReviewsPerDay: 100,
+  pauseNewCardsOverReviewLimit: false,
   kanjiStudyEnabled: false,
   kanjiGate: 'Off',
   componentGate: 'Off',

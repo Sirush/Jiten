@@ -100,6 +100,7 @@ public static class FsrsSettingsHelper
     /// <summary>Fields stored as null mean "never set"; readers see their defaults.</summary>
     public static StudySettingsDto FillUnsetDefaults(StudySettingsDto settings)
     {
+        settings.PauseNewCardsOverReviewLimit ??= false;
         settings.KanjiStudyEnabled ??= false;
         settings.KanjiGate ??= KanjiGate.Off;
         settings.ComponentGate ??= ComponentGate.Off;

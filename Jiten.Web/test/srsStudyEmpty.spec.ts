@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { DueSummaryDto, StudySessionMode } from '../app/types';
-import { componentLockedText, lockedWordsText, studyEmptyReason, studyEmptyText, studyMoreLockedNotes, studyMoreReviewBudgetHit } from '../app/utils/srsStudyEmpty';
+import {
+  componentLockedText,
+  lockedWordsText,
+  newCardsPausedText,
+  studyEmptyReason,
+  studyEmptyText,
+  studyMoreLockedNotes,
+  studyMoreReviewBudgetHit,
+} from '../app/utils/srsStudyEmpty';
 
 function summary(reviewsDue: number, reviewBudgetLeft: number, reviewsToday = 0, extra: Partial<DueSummaryDto> = {}): DueSummaryDto {
   return { reviewsDue, reviewBudgetLeft, newCardsAvailable: 0, reviewsToday, newCardsToday: 0, nextReviewAt: null, hasStudyDecks: true, ...extra };
@@ -78,6 +86,21 @@ describe('empty study screen', () => {
       studyEmptyText('Kanji', 'reviewCap', summary(1, 0), settings, null)
     );
     expect(texts).toMatchSnapshot();
+  });
+
+  it('says which new cards are paused by the review limit', () => {
+    const pausedWords = { ...wordsCapped, newCardsPaused: true };
+    const pausedKanji = { ...kanjiCapped, newCardsPaused: true };
+    expect(newCardsPausedText(null)).toBeNull();
+    expect(newCardsPausedText(wordsCapped)).toBeNull();
+    expect(newCardsPausedText(both(wordsCapped, kanjiCapped))).toBeNull();
+    expect(newCardsPausedText(pausedWords)).toBe('New cards are paused until due reviews fit within the daily limit.');
+    expect(newCardsPausedText(both(pausedWords, open))).toBe('New words are paused until due word reviews fit within their daily limit.');
+    expect(newCardsPausedText(both(open, pausedKanji))).toBe('New kanji are paused until due kanji reviews fit within their daily limit.');
+    expect(newCardsPausedText(both(pausedWords, pausedKanji))).toBe('New words and kanji are paused until due reviews fit within their daily limits.');
+
+    const body = (words: DueSummaryDto) => studyEmptyText('Words', 'reviewCap', words, settings, null).body;
+    expect(body(pausedWords)).toBe(`${body(wordsCapped)} New cards are paused until due reviews fit within the daily limit.`);
   });
 
   it('explains locked words in Study More, except for a kanji session', () => {

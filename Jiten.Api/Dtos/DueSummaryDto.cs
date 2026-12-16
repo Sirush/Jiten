@@ -12,6 +12,10 @@ public class DueSummaryDto
     public DateTime? NextReviewAt { get; set; }
     public bool HasStudyDecks { get; set; }
 
+    /// <summary>New cards are held back until the due reviews fit the daily limit; set on each type's own summary, never on an interleaved total.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool NewCardsPaused { get; set; }
+
     /// <summary>New words the kanji gate locks, over every active deck; absent when none.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int LockedWords { get; set; }

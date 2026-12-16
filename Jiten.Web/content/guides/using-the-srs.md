@@ -6,7 +6,7 @@ level: beginner
 order: 10
 icon: material-symbols-light:school-outline
 draft: false
-updated: 2026-11-24
+updated: 2026-12-16
 ---
 
 Jiten has a built-in spaced repetition system (SRS) powered by the modern FSRS-7. It shows you each word so you see it just before you would forget it, which helps you remember words while minimizing the time you spend studying them. You can access directly from the **Study** in the header while you are logged in.
@@ -62,6 +62,8 @@ Several presets are built-in and you can load them from either view. In the adva
 
 ## The settings that decide your workload
 
-Two matter more than the rest: **New cards per day**, 20 by default and you can set it to 0 to pause new words while you clear your backlog, and **Max reviews per day**, 200 by default, will limit the amount of time you spend daily, but be careful of build up and forgetting them. Both are under **Daily Study** in your SRS settings. The **Study Settings** dialog during a session only has what you can see change right away: the card, the audio, the study screen and the shortcuts.
+Two matter more than the rest: **New cards per day**, 20 by default and you can set it to 0 to pause new words, and **Max reviews per day**, 200 by default, will limit the amount of time you spend daily, but be careful of build up and forgetting them. Both are under **Daily Study** in your SRS settings. The **Study Settings** dialog during a session only has what you can see change right away: the card, the audio, the study screen and the shortcuts.
+
+If your reviews tend to pile up, turn on **Pause new cards when reviews exceed the daily limit**, also under **Daily Study**. You won't get any new cards while you have more reviews due than your limit allows, and they come back by themselves once your due reviews fit within it again. Words and kanji each follow their own limit. It's off by default, and you can still add new cards during a pause with **Study More**.
 
 Alongside them sit how new cards and reviews interleave, where new cards come from, whether reviews come from every word you track or only your active decks, and how leeches are handled. Once you have a few months of history, [Tuning FSRS](/guides/tuning-fsrs) covers the retention target and the optimiser, and [Understanding your SRS stats](/guides/understanding-your-stats) covers reading the results.
