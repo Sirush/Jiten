@@ -30,6 +30,65 @@ const ANKI_REVLOG_STATE: Record<number, FsrsState> = {
 };
 
 const REVLOG_FILTERED = 3;
+const JITEN_ID_COMMENT = /<!--\s*jiten:(\d+):(\d+)\s*-->/i;
+
+/**
+ * Reads an embedded `<!-- jiten:wordId:readingIndex -->` marker from an Anki note's fields.
+ * Server-side import validates the ID against the card's current word.
+ */
+export function extractJitenWordId(fields: Record<string, { value?: string } | undefined> | null | undefined): { wordId: number; readingIndex: number } | null {
+  if (!fields) return null;
+  for (const entry of Object.values(fields)) {
+    const raw = entry?.value;
+    if (!raw) continue;
+    const match = JITEN_ID_COMMENT.exec(raw);
+    if (!match) continue;
+    const wordId = Number(match[1]);
+    const readingIndex = Number(match[2]);
+    if (wordId > 0 && readingIndex >= 0 && readingIndex <= 255) {
+      return { wordId, readingIndex };
+    }
+  }
+  return null;
+}
+
+export type AnkiDedupeCard = {
+  Card: {
+    Word: string;
+    Reading?: string;
+    WordId?: number;
+    ReadingIndex?: number;
+  };
+};
+
+/**
+ * Deduplicates Anki import payloads in original order before chunked upload. Cards with an
+ * embedded ID deduplicate by `(WordId, ReadingIndex, Word, Reading)` so homographs with distinct
+ * IDs survive and differently edited cards sharing a stale ID both reach server-side validation;
+ * cards without an ID are skipped when the same `(Word, Reading)` was already kept.
+ */
+export function dedupeAnkiPayloads<T extends AnkiDedupeCard>(payloads: T[]): T[] {
+  const seenIds = new Set<string>();
+  const seenText = new Set<string>();
+  const kept: T[] = [];
+
+  for (const payload of payloads) {
+    const textKey = `${payload.Card.Word} ${payload.Card.Reading || ''}`;
+    if (payload.Card.WordId !== undefined && payload.Card.ReadingIndex !== undefined) {
+      const idKey = `${payload.Card.WordId}:${payload.Card.ReadingIndex}:${textKey}`;
+      if (seenIds.has(idKey)) continue;
+      seenIds.add(idKey);
+      seenText.add(textKey);
+      kept.push(payload);
+    } else {
+      if (seenText.has(textKey)) continue;
+      seenText.add(textKey);
+      kept.push(payload);
+    }
+  }
+
+  return kept;
+}
 
 /**
  * Classifies an Anki card for import. Checking `card.type` alongside `card.queue` ensures buried

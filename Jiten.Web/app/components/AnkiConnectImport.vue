@@ -5,7 +5,7 @@
   import { useAnkiImportStore, defaultImportSelection } from '~/stores/ankiImportStore';
   import { extractSentenceFromField } from '~/utils/ankiSentenceExtract';
   import { readingFromField, wordFromField } from '~/utils/ankiWordField';
-  import { classifyAnkiCard, filterAnkiReviews, type AnkiRawReview, type CardReviews } from '~/utils/ankiCardImport';
+  import { classifyAnkiCard, dedupeAnkiPayloads, extractJitenWordId, filterAnkiReviews, type AnkiRawReview, type CardReviews } from '~/utils/ankiCardImport';
   import {
     base64ToBytes,
     extractAudioRef,
@@ -657,10 +657,14 @@
     // fall back to the last review, then to now, rather than throwing.
     if (!isValidDate(due)) due = lastReview ?? new Date();
 
+    const embeddedId = extractJitenWordId(card.fields);
+
     return {
       Card: {
         Word: word,
         Reading: reading || undefined,
+        WordId: embeddedId?.wordId,
+        ReadingIndex: embeddedId?.readingIndex,
         Stability: stability,
         Difficulty: difficulty,
         Reps: card.reps,
@@ -953,17 +957,7 @@
             return payloads;
           });
 
-          const seenWords = new Set<string>();
-          const allPayloads: any[] = [];
-          for (const chunkPayloads of allChunkPayloads) {
-            for (const payload of chunkPayloads) {
-              // Dedup by surface + reading so homographs with different readings both survive.
-              const dedupKey = payload.Card.Word + ' ' + (payload.Card.Reading || '');
-              if (seenWords.has(dedupKey)) continue;
-              seenWords.add(dedupKey);
-              allPayloads.push(payload);
-            }
-          }
+          const allPayloads = dedupeAnkiPayloads(allChunkPayloads.flat());
 
           const apiChunkSize = 2000;
           const apiChunks: any[][] = [];
