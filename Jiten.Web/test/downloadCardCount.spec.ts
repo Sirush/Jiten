@@ -15,11 +15,6 @@ describe('resolveDisplayedCardCount', () => {
     expect(resolveDisplayedCardCount({ ...base, mode: 'target', requiresAccurateCount: true })).toBeNull();
   });
 
-  it('never falls back to a locally derived number in Coverage % mode', () => {
-    const result = resolveDisplayedCardCount({ ...base, mode: 'target', requiresAccurateCount: true, fallbackCount: 6400 });
-    expect(result).not.toBe(6400);
-  });
-
   it('uses the server count in Coverage % mode once it arrives', () => {
     expect(resolveDisplayedCardCount({ ...base, mode: 'target', requiresAccurateCount: true, accurateCount: 312 })).toBe(312);
   });

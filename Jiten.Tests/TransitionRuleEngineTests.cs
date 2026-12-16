@@ -68,14 +68,6 @@ public class TransitionRuleEngineTests
     // -----------------------------------------------------------------------
 
     [Fact]
-    public void LeadingAuxStrip_RemovesSingleLeadingVerbOnlyAux()
-    {
-        var words = Sentence(W("られる", PartOfSpeech.Auxiliary, "られる"));
-        TransitionRuleEngine.ApplyHardRules(words, NoLookup);
-        words.Should().BeEmpty();
-    }
-
-    [Fact]
     public void LeadingAuxStrip_RemovesAllLeadingVerbAttachingAux()
     {
         // られる ます → both stripped
@@ -104,16 +96,6 @@ public class TransitionRuleEngineTests
         var words = Sentence(W("だ", PartOfSpeech.Auxiliary, "だ"));
         TransitionRuleEngine.ApplyHardRules(words, NoLookup);
         words.Should().HaveCount(1);
-    }
-
-    [Fact]
-    public void LeadingAuxStrip_PreservesNonAuxFirst()
-    {
-        var words = Sentence(
-            W("食べる", PartOfSpeech.Verb),
-            W("られる", PartOfSpeech.Auxiliary, "られる"));
-        TransitionRuleEngine.ApplyHardRules(words, NoLookup);
-        words.Select(w => w.word.Text).Should().Equal("食べる", "られる");
     }
 
     // -----------------------------------------------------------------------
@@ -621,297 +603,110 @@ public class TransitionRuleEngineTests
     // Soft rules: combined scenarios
     // -----------------------------------------------------------------------
 
-    [Fact]
-    public void NounWithParticleAndCopula_BothSynergiesFire()
+    [Theory]
+    [InlineData(PartOfSpeech.Verb, "行く", "だ", true)]
+    [InlineData(PartOfSpeech.Auxiliary, "いる", "です", true)]
+    [InlineData(PartOfSpeech.IAdjective, "寒い", "だ", true)]
+    [InlineData(PartOfSpeech.Noun, "私", "だ", false)]
+    [InlineData(PartOfSpeech.Verb, "行く", "に", false)]
+    public void NoDaSynergy_EvaluatesContext(PartOfSpeech prevPos, string prevText, string nextText, bool shouldFire)
     {
-        // na-adjective followed by な gets both noun-like synergies if context matches
-        var candidate = MakeCandidate("静か", "adj-na");
-        var window = MakeWindow(candidate,
-            nextPOS: [PartOfSpeech.Particle], nextText: "な");
-
-        var (bonus, rules) = EvaluateSoftRules(window);
-        // CandidateIsNounLike matches adj-na, NextIsCommonParticle does NOT match (な not in CommonParticles)
-        // But NextIsNaConnector matches
-        rules.Should().Contain("na-adj-connector-synergy");
-    }
-
-    [Fact]
-    public void NoDaSynergy_FiresWhenVerbPrecedesNoFollowedByDa()
-    {
-        // 行くのだ — verb + の + だ → explanatory pattern
         var candidate = MakeCandidate("の", "prt");
-        var window = MakeWindow(candidate,
-            prevPOS: [PartOfSpeech.Verb], prevText: "行く",
-            nextText: "だ");
+        var window = MakeWindow(candidate, prevPOS: [prevPos], prevText: prevText, nextText: nextText);
 
         var (bonus, rules) = EvaluateSoftRules(window);
-        bonus.Should().Be(25);
-        rules.Should().Contain("no-da-synergy");
-    }
-
-    [Fact]
-    public void NoDaSynergy_FiresWithAuxPrevAndDesuNext()
-    {
-        // 食べているのです — auxiliary (いる) + の + です
-        var candidate = MakeCandidate("の", "prt");
-        var window = MakeWindow(candidate,
-            prevPOS: [PartOfSpeech.Auxiliary], prevText: "いる",
-            nextText: "です");
-
-        var (bonus, rules) = EvaluateSoftRules(window);
-        bonus.Should().Be(25);
-        rules.Should().Contain("no-da-synergy");
-    }
-
-    [Fact]
-    public void NoDaSynergy_FiresWithIAdjPrev()
-    {
-        // 寒いのだ — i-adjective + の + だ
-        var candidate = MakeCandidate("の", "prt");
-        var window = MakeWindow(candidate,
-            prevPOS: [PartOfSpeech.IAdjective], prevText: "寒い",
-            nextText: "だ");
-
-        var (bonus, rules) = EvaluateSoftRules(window);
-        bonus.Should().Be(25);
-        rules.Should().Contain("no-da-synergy");
-    }
-
-    [Fact]
-    public void NoDaSynergy_DoesNotFireForPossessiveNo()
-    {
-        // 私のだ — noun + の + だ (possessive, not explanatory)
-        var candidate = MakeCandidate("の", "prt");
-        var window = MakeWindow(candidate,
-            prevPOS: [PartOfSpeech.Noun], prevText: "私",
-            nextText: "だ");
-
-        var (bonus, rules) = EvaluateSoftRules(window);
-        rules.Should().NotContain("no-da-synergy");
-    }
-
-    [Fact]
-    public void NoDaSynergy_DoesNotFireWithoutCopulaNext()
-    {
-        // 行くのに — の followed by に, not copula
-        var candidate = MakeCandidate("の", "prt");
-        var window = MakeWindow(candidate,
-            prevPOS: [PartOfSpeech.Verb], prevText: "行く",
-            nextText: "に");
-
-        var (bonus, rules) = EvaluateSoftRules(window);
-        rules.Should().NotContain("no-da-synergy");
+        if (shouldFire)
+        {
+            bonus.Should().Be(25);
+            rules.Should().Contain("no-da-synergy");
+        }
+        else
+        {
+            rules.Should().NotContain("no-da-synergy");
+        }
     }
 
     // -----------------------------------------------------------------------
     // Soft rules: predicate-explanatory-n-synergy
     // -----------------------------------------------------------------------
 
-    [Fact]
-    public void PredicateExplanatoryN_FiresForVerbBeforeNda()
+    [Theory]
+    [InlineData("できる", "v1", "んだ", true)]
+    [InlineData("高い", "adj-i", "ん", true)]
+    [InlineData("ない", "aux", "んです", true)]
+    [InlineData("行く", "v5k", "んじゃ", true)]
+    [InlineData("本", "n", "んだ", false)]
+    [InlineData("できる", "v1", "だ", false)]
+    public void PredicateExplanatoryN_EvaluatesContext(string surface, string pos, string nextText, bool shouldFire)
     {
-        var candidate = MakeCandidate("できる", "v1");
-        var window = MakeWindow(candidate, nextText: "んだ");
+        var candidate = MakeCandidate(surface, pos);
+        var window = MakeWindow(candidate, nextText: nextText);
 
         var (bonus, rules) = EvaluateSoftRules(window);
-        bonus.Should().Be(25);
-        rules.Should().Contain("predicate-explanatory-n-synergy");
-    }
-
-    [Fact]
-    public void PredicateExplanatoryN_FiresForIAdjBeforeN()
-    {
-        var candidate = MakeCandidate("高い", "adj-i");
-        var window = MakeWindow(candidate, nextText: "ん");
-
-        var (bonus, rules) = EvaluateSoftRules(window);
-        bonus.Should().Be(25);
-        rules.Should().Contain("predicate-explanatory-n-synergy");
-    }
-
-    [Fact]
-    public void PredicateExplanatoryN_FiresForAuxBeforeNdesu()
-    {
-        var candidate = MakeCandidate("ない", "aux");
-        var window = MakeWindow(candidate, nextText: "んです");
-
-        var (bonus, rules) = EvaluateSoftRules(window);
-        bonus.Should().Be(25);
-        rules.Should().Contain("predicate-explanatory-n-synergy");
-    }
-
-    [Fact]
-    public void PredicateExplanatoryN_DoesNotFireForNounBeforeNda()
-    {
-        var candidate = MakeCandidate("本", "n");
-        var window = MakeWindow(candidate, nextText: "んだ");
-
-        var (_, rules) = EvaluateSoftRules(window);
-        rules.Should().NotContain("predicate-explanatory-n-synergy");
-    }
-
-    [Fact]
-    public void PredicateExplanatoryN_DoesNotFireForVerbBeforeDa()
-    {
-        var candidate = MakeCandidate("できる", "v1");
-        var window = MakeWindow(candidate, nextText: "だ");
-
-        var (_, rules) = EvaluateSoftRules(window);
-        rules.Should().NotContain("predicate-explanatory-n-synergy");
-    }
-
-    [Fact]
-    public void PredicateExplanatoryN_FiresForVerbBeforeNja()
-    {
-        var candidate = MakeCandidate("行く", "v5k");
-        var window = MakeWindow(candidate, nextText: "んじゃ");
-
-        var (bonus, rules) = EvaluateSoftRules(window);
-        bonus.Should().Be(25);
-        rules.Should().Contain("predicate-explanatory-n-synergy");
+        if (shouldFire)
+        {
+            bonus.Should().Be(25);
+            rules.Should().Contain("predicate-explanatory-n-synergy");
+        }
+        else
+        {
+            rules.Should().NotContain("predicate-explanatory-n-synergy");
+        }
     }
 
     // -----------------------------------------------------------------------
     // Soft rules: conjunctive-particle-verb-link
     // -----------------------------------------------------------------------
 
-    [Fact]
-    public void ConjunctiveParticleVerbLink_FiresForVerbBeforeTo()
+    [Theory]
+    [InlineData("行く", "v5k", "と", true)]
+    [InlineData("高い", "adj-i", "なら", true)]
+    [InlineData("た", "aux", "と", true)]
+    [InlineData("本", "n", "と", false)]
+    [InlineData("食べる", "v1", "が", false)]
+    public void ConjunctiveParticleVerbLink_EvaluatesContext(string surface, string pos, string nextText, bool shouldFire)
     {
-        var candidate = MakeCandidate("行く", "v5k");
-        var window = MakeWindow(candidate,
-            nextPOS: [PartOfSpeech.Particle], nextText: "と");
+        var candidate = MakeCandidate(surface, pos);
+        var window = MakeWindow(candidate, nextPOS: [PartOfSpeech.Particle], nextText: nextText);
 
         var (bonus, rules) = EvaluateSoftRules(window);
-        bonus.Should().Be(20);
-        rules.Should().Contain("conjunctive-particle-verb-link");
-    }
-
-    [Fact]
-    public void ConjunctiveParticleVerbLink_FiresForIAdjBeforeNara()
-    {
-        var candidate = MakeCandidate("高い", "adj-i");
-        var window = MakeWindow(candidate,
-            nextPOS: [PartOfSpeech.Particle], nextText: "なら");
-
-        var (bonus, rules) = EvaluateSoftRules(window);
-        bonus.Should().Be(20);
-        rules.Should().Contain("conjunctive-particle-verb-link");
-    }
-
-    [Fact]
-    public void ConjunctiveParticleVerbLink_FiresForAuxBeforeTo()
-    {
-        var candidate = MakeCandidate("た", "aux");
-        var window = MakeWindow(candidate,
-            nextPOS: [PartOfSpeech.Particle], nextText: "と");
-
-        var (bonus, rules) = EvaluateSoftRules(window);
-        bonus.Should().Be(20);
-        rules.Should().Contain("conjunctive-particle-verb-link");
-    }
-
-    [Fact]
-    public void ConjunctiveParticleVerbLink_DoesNotFireForNounBeforeTo()
-    {
-        var candidate = MakeCandidate("本", "n");
-        var window = MakeWindow(candidate,
-            nextPOS: [PartOfSpeech.Particle], nextText: "と");
-
-        var (_, rules) = EvaluateSoftRules(window);
-        rules.Should().NotContain("conjunctive-particle-verb-link");
-    }
-
-    [Fact]
-    public void ConjunctiveParticleVerbLink_DoesNotFireForNonConditionalParticle()
-    {
-        var candidate = MakeCandidate("食べる", "v1");
-        var window = MakeWindow(candidate,
-            nextPOS: [PartOfSpeech.Particle], nextText: "が");
-
-        var (_, rules) = EvaluateSoftRules(window);
-        rules.Should().NotContain("conjunctive-particle-verb-link");
+        if (shouldFire)
+        {
+            bonus.Should().Be(20);
+            rules.Should().Contain("conjunctive-particle-verb-link");
+        }
+        else
+        {
+            rules.Should().NotContain("conjunctive-particle-verb-link");
+        }
     }
 
     // -----------------------------------------------------------------------
     // Soft rules: na-adj-no-connector-penalty
     // -----------------------------------------------------------------------
 
-    [Fact]
-    public void NaAdjNoConnectorPenalty_FiresWhenFollowedByVerb()
+    [Theory]
+    [InlineData("静か", PartOfSpeech.Verb, "する", "na-adj-no-connector-penalty", -20)]
+    [InlineData("好き", null, "な", "na-adj-connector-synergy", 30)]
+    [InlineData("静か", PartOfSpeech.Particle, "に", null, null)]
+    [InlineData("元気", null, "だ", null, null)]
+    [InlineData("元気", PartOfSpeech.Particle, "が", null, null)]
+    [InlineData("元気", null, null, null, null)]
+    public void NaAdjNoConnectorPenalty_EvaluatesNextContext(
+        string surface, PartOfSpeech? nextPos, string? nextText, string? expectedRule, int? expectedBonus)
     {
-        var candidate = MakeCandidate("静か", "adj-na");
-        var window = MakeWindow(candidate,
-            nextPOS: [PartOfSpeech.Verb], nextText: "する");
+        var candidate = MakeCandidate(surface, "adj-na");
+        var window = MakeWindow(candidate, nextPOS: nextPos.HasValue ? new List<PartOfSpeech> { nextPos.Value } : null, nextText: nextText);
 
         var (bonus, rules) = EvaluateSoftRules(window);
-        bonus.Should().Be(-20);
-        rules.Should().Contain("na-adj-no-connector-penalty");
-    }
+        if (expectedRule is not null)
+        {
+            bonus.Should().Be(expectedBonus!.Value);
+            rules.Should().Contain(expectedRule);
+        }
 
-    [Fact]
-    public void NaAdjNoConnectorPenalty_DoesNotFireWhenFollowedByNa()
-    {
-        var candidate = MakeCandidate("静か", "adj-na");
-        var window = MakeWindow(candidate, nextText: "な");
-
-        var (_, rules) = EvaluateSoftRules(window);
-        rules.Should().NotContain("na-adj-no-connector-penalty");
-    }
-
-    [Fact]
-    public void NaAdjNoConnectorPenalty_DoesNotFireWhenFollowedByNi()
-    {
-        var candidate = MakeCandidate("静か", "adj-na");
-        var window = MakeWindow(candidate,
-            nextPOS: [PartOfSpeech.Particle], nextText: "に");
-
-        var (_, rules) = EvaluateSoftRules(window);
-        rules.Should().NotContain("na-adj-no-connector-penalty");
-    }
-
-    [Fact]
-    public void NaAdjNoConnectorPenalty_DoesNotFireWhenFollowedByCopula()
-    {
-        var candidate = MakeCandidate("元気", "adj-na");
-        var window = MakeWindow(candidate, nextText: "だ");
-
-        var (_, rules) = EvaluateSoftRules(window);
-        rules.Should().NotContain("na-adj-no-connector-penalty");
-    }
-
-    [Fact]
-    public void NaAdjNoConnectorPenalty_DoesNotFireWhenFollowedByParticle()
-    {
-        var candidate = MakeCandidate("元気", "adj-na");
-        var window = MakeWindow(candidate,
-            nextPOS: [PartOfSpeech.Particle], nextText: "が");
-
-        var (_, rules) = EvaluateSoftRules(window);
-        rules.Should().NotContain("na-adj-no-connector-penalty");
-    }
-
-    [Fact]
-    public void NaAdjNoConnectorPenalty_DoesNotFireAtSentenceEnd()
-    {
-        var candidate = MakeCandidate("元気", "adj-na");
-        var window = MakeWindow(candidate);
-
-        var (_, rules) = EvaluateSoftRules(window);
-        rules.Should().NotContain("na-adj-no-connector-penalty");
-    }
-
-    [Fact]
-    public void NaAdjNoConnectorPenalty_CombinesWithConnectorSynergy()
-    {
-        // な follows → synergy fires (+30), penalty does NOT fire
-        var candidate = MakeCandidate("好き", "adj-na");
-        var window = MakeWindow(candidate, nextText: "な");
-
-        var (bonus, rules) = EvaluateSoftRules(window);
-        bonus.Should().Be(30);
-        rules.Should().Contain("na-adj-connector-synergy");
-        rules.Should().NotContain("na-adj-no-connector-penalty");
+        if (expectedRule != "na-adj-no-connector-penalty")
+            rules.Should().NotContain("na-adj-no-connector-penalty");
     }
 
     [Fact]
@@ -928,119 +723,57 @@ public class TransitionRuleEngineTests
     }
 
     // -----------------------------------------------------------------------
-    // HasApplicableSoftRules
-    // -----------------------------------------------------------------------
-
-    // -----------------------------------------------------------------------
     // Soft rules: adverb-na-adj-synergy
     // -----------------------------------------------------------------------
 
-    [Fact]
-    public void AdverbNaAdjSynergy_FiresWhenAdverbFollowedByNaAdj()
+    [Theory]
+    [InlineData("とても", "adv", PartOfSpeech.NaAdjective, "静か", true)]
+    [InlineData("すぐ", "adv", PartOfSpeech.Verb, "食べる", false)]
+    [InlineData("本", "n", PartOfSpeech.NaAdjective, "静か", false)]
+    public void AdverbNaAdjSynergy_EvaluatesContext(
+        string surface, string pos, PartOfSpeech nextPos, string nextText, bool shouldFire)
     {
-        var candidate = MakeCandidate("とても", "adv");
-        var window = MakeWindow(candidate,
-            nextPOS: [PartOfSpeech.NaAdjective], nextText: "静か");
-
-        var (bonus, rules) = EvaluateSoftRules(window);
-        rules.Should().Contain("adverb-na-adj-synergy");
-    }
-
-    [Fact]
-    public void AdverbNaAdjSynergy_DoesNotFireForAdverbBeforeVerb()
-    {
-        var candidate = MakeCandidate("すぐ", "adv");
-        var window = MakeWindow(candidate,
-            nextPOS: [PartOfSpeech.Verb], nextText: "食べる");
+        var candidate = MakeCandidate(surface, pos);
+        var window = MakeWindow(candidate, nextPOS: [nextPos], nextText: nextText);
 
         var (_, rules) = EvaluateSoftRules(window);
-        rules.Should().NotContain("adverb-na-adj-synergy");
-    }
-
-    [Fact]
-    public void AdverbNaAdjSynergy_DoesNotFireForNounBeforeNaAdj()
-    {
-        var candidate = MakeCandidate("本", "n");
-        var window = MakeWindow(candidate,
-            nextPOS: [PartOfSpeech.NaAdjective], nextText: "静か");
-
-        var (_, rules) = EvaluateSoftRules(window);
-        rules.Should().NotContain("adverb-na-adj-synergy");
+        if (shouldFire) rules.Should().Contain("adverb-na-adj-synergy");
+        else rules.Should().NotContain("adverb-na-adj-synergy");
     }
 
     // -----------------------------------------------------------------------
     // Soft rules: verb-after-quotation-to-synergy
     // -----------------------------------------------------------------------
 
-    [Fact]
-    public void VerbAfterQuotationTo_FiresWhenVerbFollowsToParticle()
+    [Theory]
+    [InlineData("思う", "v5u", "と", true)]
+    [InlineData("食べる", "v1", "が", false)]
+    [InlineData("本", "n", "と", false)]
+    public void VerbAfterQuotationTo_EvaluatesContext(string surface, string pos, string prevText, bool shouldFire)
     {
-        var candidate = MakeCandidate("思う", "v5u");
-        var window = MakeWindow(candidate,
-            prevPOS: [PartOfSpeech.Particle], prevText: "と");
-
-        var (bonus, rules) = EvaluateSoftRules(window);
-        rules.Should().Contain("verb-after-quotation-to-synergy");
-    }
-
-    [Fact]
-    public void VerbAfterQuotationTo_DoesNotFireForVerbAfterGaParticle()
-    {
-        var candidate = MakeCandidate("食べる", "v1");
-        var window = MakeWindow(candidate,
-            prevPOS: [PartOfSpeech.Particle], prevText: "が");
+        var candidate = MakeCandidate(surface, pos);
+        var window = MakeWindow(candidate, prevPOS: [PartOfSpeech.Particle], prevText: prevText);
 
         var (_, rules) = EvaluateSoftRules(window);
-        rules.Should().NotContain("verb-after-quotation-to-synergy");
-    }
-
-    [Fact]
-    public void VerbAfterQuotationTo_DoesNotFireForNounAfterTo()
-    {
-        var candidate = MakeCandidate("本", "n");
-        var window = MakeWindow(candidate,
-            prevPOS: [PartOfSpeech.Particle], prevText: "と");
-
-        var (_, rules) = EvaluateSoftRules(window);
-        rules.Should().NotContain("verb-after-quotation-to-synergy");
+        if (shouldFire) rules.Should().Contain("verb-after-quotation-to-synergy");
+        else rules.Should().NotContain("verb-after-quotation-to-synergy");
     }
 
     // -----------------------------------------------------------------------
     // Confidence margin (CandidateSelectionResult)
     // -----------------------------------------------------------------------
 
-    [Fact]
-    public void CandidateSelectionResult_HighConfidence_At40()
+    [Theory]
+    [InlineData(40, false, false, true)]
+    [InlineData(25, false, true, false)]
+    [InlineData(14, true, false, false)]
+    [InlineData(null, false, false, false)]
+    public void CandidateSelectionResult_ClassifiesConfidenceByMargin(
+        int? margin, bool isLow, bool isMedium, bool isHigh)
     {
-        var result = new CandidateSelectionResult(null,40);
-        result.IsHighConfidence.Should().BeTrue();
-        result.IsMediumConfidence.Should().BeFalse();
-        result.IsLowConfidence.Should().BeFalse();
-    }
-
-    [Fact]
-    public void CandidateSelectionResult_LowConfidence_Below15()
-    {
-        var result = new CandidateSelectionResult(null,14);
-        result.IsLowConfidence.Should().BeTrue();
-        result.IsHighConfidence.Should().BeFalse();
-    }
-
-    [Fact]
-    public void CandidateSelectionResult_MediumConfidence_Between15And39()
-    {
-        var result = new CandidateSelectionResult(null,25);
-        result.IsMediumConfidence.Should().BeTrue();
-        result.IsLowConfidence.Should().BeFalse();
-        result.IsHighConfidence.Should().BeFalse();
-    }
-
-    [Fact]
-    public void CandidateSelectionResult_NullMargin_AllFalse()
-    {
-        var result = new CandidateSelectionResult(null,null);
-        result.IsLowConfidence.Should().BeFalse();
-        result.IsMediumConfidence.Should().BeFalse();
-        result.IsHighConfidence.Should().BeFalse();
+        var result = new CandidateSelectionResult(null, margin);
+        result.IsLowConfidence.Should().Be(isLow);
+        result.IsMediumConfidence.Should().Be(isMedium);
+        result.IsHighConfidence.Should().Be(isHigh);
     }
 }

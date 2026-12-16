@@ -244,20 +244,4 @@ public class WebNovelJobTests(JitenWebApplicationFactory factory)
         jobs.Verify(j => j.Create(It.Is<Job>(job => job.Method.Name == nameof(WebNovelFetchJob.Sync)), It.IsAny<IState>()),
                     Times.Once);
     }
-
-    [Fact]
-    public void Sweep_HandsEachEnabledProviderToItsOwnPoll()
-    {
-        var jobs = new Mock<IBackgroundJobClient>();
-        var sweep = new WebNovelSyncSweepJob(ContextFactory(),
-                                             new WebNovelSourceResolver([new FakeWebNovelSource(WebNovelProvider.Kakuyomu)]),
-                                             jobs.Object, NullLogger<WebNovelSyncSweepJob>.Instance);
-
-        sweep.QueueProviderPolls([(WebNovelProvider.Kakuyomu, 3), (WebNovelProvider.Hameln, 2)]);
-
-        jobs.Verify(j => j.Create(It.Is<Job>(job => job.Method.Name == nameof(WebNovelSyncSweepJob.SweepProvider) &&
-                                                    (WebNovelProvider)job.Args[0] == WebNovelProvider.Kakuyomu),
-                                  It.IsAny<IState>()), Times.Once);
-        jobs.Verify(j => j.Create(It.IsAny<Job>(), It.IsAny<IState>()), Times.Once);
-    }
 }

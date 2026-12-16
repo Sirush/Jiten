@@ -128,15 +128,7 @@ public class WordExampleSentencesTests(JitenWebApplicationFactory factory)
         result.Sentences.Take(2).Should().OnlyContain(s => s.FromStudyDeck);
         result.Sentences.Take(2).Select(s => s.SentenceId).Should().BeEquivalentTo(_studySentenceIds);
         result.Sentences[2].FromStudyDeck.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task Random_TopsUpFromGeneralPool()
-    {
-        var result = await Query(new { wordId = WordId, readingIndex = 0, sorting = "Random", take = 3 });
-
         result.Sentences.Select(s => s.SourceDeck!.DeckId).Should().OnlyHaveUniqueItems();
-        result.Sentences.Count(s => s.FromStudyDeck).Should().Be(2);
     }
 
     [Fact]

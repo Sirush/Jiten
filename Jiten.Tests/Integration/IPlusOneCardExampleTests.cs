@@ -189,7 +189,12 @@ public class IPlusOneCardExampleTests(JitenWebApplicationFactory factory)
     {
         await ServeBatch();
 
-        (await PickedSentences(20)).Should().Equal(_readableId);
+        var picks = new List<SentenceRef>();
+        for (var i = 0; i < 20; i++)
+            picks.Add(await CardExample());
+
+        picks.Select(p => p.SentenceId).Distinct().Should().Equal(_readableId);
+        picks.Should().OnlyContain(p => p.IsIPlusOne);
     }
 
     [Fact]
@@ -223,7 +228,12 @@ public class IPlusOneCardExampleTests(JitenWebApplicationFactory factory)
     [Fact]
     public async Task CardOutsideTheBatch_KeepsTheRandomPick()
     {
-        (await PickedSentences(30)).Should().Contain(_unknownId);
+        var picks = new List<SentenceRef>();
+        for (var i = 0; i < 30; i++)
+            picks.Add(await CardExample());
+
+        picks.Select(p => p.SentenceId).Should().Contain(_unknownId);
+        picks.Should().OnlyContain(p => !p.IsIPlusOne);
     }
 
     [Fact]
@@ -253,23 +263,6 @@ public class IPlusOneCardExampleTests(JitenWebApplicationFactory factory)
         await ServeBatch();
 
         (await PickedSentences(30)).Should().Contain(_readableId).And.Contain(_unknownId);
-    }
-
-    [Fact]
-    public async Task ServedCard_ReadablePick_IsFlagged()
-    {
-        await ServeBatch();
-
-        var example = await CardExample();
-        example.SentenceId.Should().Be(_readableId);
-        example.IsIPlusOne.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task CardOutsideTheBatch_IsNeverFlagged()
-    {
-        for (var i = 0; i < 20; i++)
-            (await CardExample()).IsIPlusOne.Should().BeFalse();
     }
 
     [Fact]

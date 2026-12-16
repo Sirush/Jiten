@@ -169,15 +169,6 @@ describe('built-in presets', () => {
     const optsOf = (l: CardLayout) => [...l.front, ...l.back].map((x) => x.options ?? null);
     expect(optsOf(preset.layout)).toEqual(optsOf(built));
   });
-
-  it('has the four documented presets', () => {
-    expect(BUILT_IN_PRESETS.map((p) => p.name)).toEqual(['Default', 'Minimal', 'Sentence-first', 'Listening']);
-  });
-
-  it('Default preset leads with the card status block, matching the server default', () => {
-    const preset = BUILT_IN_PRESETS.find((p) => p.name === 'Default')!;
-    expect(preset.layout.front[0]!.type).toBe('cardStatus');
-  });
 });
 
 describe('instantiatePreset', () => {

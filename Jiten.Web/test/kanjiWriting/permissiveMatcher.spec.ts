@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { assignRows } from '../../app/utils/kanjiWriting/assignment';
 import { joinStrokes, reverseStroke, type Stroke } from '../../app/utils/kanjiWriting/geometry';
-import { confusableOfAccepted, gradeDrawing, matchErrors } from '../../app/utils/kanjiWriting/permissiveMatcher';
+import { confusableOfAccepted, gradeDrawing, matchErrors, type PermissiveVerdict } from '../../app/utils/kanjiWriting/permissiveMatcher';
 import { buildConfusables, type ConfusableReference } from '../../app/utils/kanjiWriting/reference';
 import { fixtureKanji, kanji, referencesOf, strokesOf, transformed } from './fixture';
 
@@ -16,6 +16,39 @@ const confusablesOf = (character: string): ConfusableReference[] =>
   );
 
 const grade = (character: string, drawing: Stroke[]) => gradeDrawing(drawing, referencesOf(character), confusablesOf(character));
+
+const stretched = (strokes: Stroke[], sx: number, sy: number) =>
+  strokes.map((s) => s.map((p) => ({ x: 54.5 + (p.x - 54.5) * sx, y: 54.5 + (p.y - 54.5) * sy })));
+
+function drawingsOf(character: string): Stroke[][] {
+  const own = strokesOf(character);
+  const lookAlikes = LOOK_ALIKES.filter((group) => group.includes(character))
+    .flatMap((group) => [...group])
+    .filter((c) => c !== character)
+    .map(strokesOf);
+  return [
+    own,
+    transformed(own, 0.7, 14, 9),
+    stretched(own, 0.6, 1.1),
+    stretched(own, 1.2, 0.7),
+    own.slice(0, -1),
+    own.slice(1),
+    [...own].reverse(),
+    ...lookAlikes,
+  ];
+}
+
+const summary = (verdict: PermissiveVerdict) => {
+  const { reference, distance, totalFit, pairedFit, misplacedInk: _misplacedInk, imperfectInk: _imperfectInk, ...notes } = verdict.match;
+  const round = (n: number) => (Number.isFinite(n) ? Math.round(n * 1e6) / 1e6 : n);
+  return [verdict.passed, verdict.confusable, reference.name, notes, round(distance), round(totalFit), round(pairedFit)];
+};
+
+function digest(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return hash.toString(16);
+}
 
 const halves = (stroke: Stroke): [Stroke, Stroke] => {
   const middle = Math.floor(stroke.length / 2);
@@ -69,7 +102,6 @@ describe('permissive grading', () => {
       Array.from({ length: 12 }, (_, i) => ({ x: x1 + ((x2 - x1) * i) / 11, y: y1 + ((y2 - y1) * i) / 11 }));
     const tallShi = [line(27, 30, 83, 30), line(55, 14, 55, 88), line(36, 88, 73, 88)];
     const tallTsuchi = [line(44, 40, 71, 40), line(57, 10, 57, 95), line(35, 95, 80, 95)];
-    const stretched = (strokes: Stroke[], sx: number, sy: number) => strokes.map((s) => s.map((p) => ({ x: 54.5 + (p.x - 54.5) * sx, y: 54.5 + (p.y - 54.5) * sy })));
 
     it('passes a kanji drawn tall and plainly', () => {
       expect(grade('士', tallShi).passed).toBe(true);
@@ -211,5 +243,14 @@ describe('permissive grading', () => {
 
     expect(confusableOfAccepted(strokesOf('末'), reference, confusablesOf('未'))).toBe('末');
     expect(confusableOfAccepted(strokesOf('未'), reference, confusablesOf('未'))).toBeNull();
+  });
+
+  it('gives the same verdicts on the fixture drawings', () => {
+    const verdicts = fixtureKanji.flatMap((k) =>
+      drawingsOf(k.character).map((drawing) => summary(grade(k.character, drawing)))
+    );
+    expect(verdicts.length).toMatchInlineSnapshot(`370`);
+    expect(verdicts.filter((v) => v[0]).length).toMatchInlineSnapshot(`238`);
+    expect(digest(JSON.stringify(verdicts))).toMatchInlineSnapshot(`"d557b599"`);
   });
 });

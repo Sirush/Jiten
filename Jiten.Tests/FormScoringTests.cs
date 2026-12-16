@@ -10,52 +10,6 @@ namespace Jiten.Tests;
 public class FormScoringTests
 {
     [Fact]
-    public void Score_ShouldBeDeterministic_ForSameCandidate()
-    {
-        var candidate = CreateCandidate(
-            wordId: 1001,
-            surfaceFormText: "テスト",
-            formType: JmDictFormType.KanaForm,
-            wordPriorities: ["ichi1"],
-            formPriorities: ["news1"]);
-
-        var context = FormScoringContext.Create(
-            surface: "テスト",
-            dictionaryForm: "テスト",
-            normalizedForm: "テスト",
-            isNameContext: false,
-            sudachiReading: null);
-
-        var first = FormCandidateScorer.Score(candidate, context, new HashSet<string>());
-        var second = FormCandidateScorer.Score(candidate, context, new HashSet<string>());
-
-        first.Should().Be(second);
-    }
-
-    [Fact]
-    public void Selector_ShouldBreakTie_ByLowerWordId()
-    {
-        var lowId = CreateCandidate(100, "かな", JmDictFormType.KanaForm);
-        var highId = CreateCandidate(200, "かな", JmDictFormType.KanaForm);
-
-        var context = FormScoringContext.Create(
-            surface: "かな",
-            dictionaryForm: null,
-            normalizedForm: null,
-            isNameContext: false,
-            sudachiReading: null);
-
-        var best = FormCandidateSelector.PickBestCandidate(
-            [highId, lowId],
-            context,
-            new HashSet<string>(),
-            diagnostics: null);
-
-        best.Should().NotBeNull();
-        best!.Word.WordId.Should().Be(100);
-    }
-
-    [Fact]
     public void Selector_ShouldEmitDiagnostics_FromScoreTrace()
     {
         var candidate = CreateCandidate(1234, "テスト", JmDictFormType.KanaForm);

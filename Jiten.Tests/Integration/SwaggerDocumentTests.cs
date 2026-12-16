@@ -19,15 +19,7 @@ public class SwaggerDocumentTests(JitenWebApplicationFactory factory) : IClassFi
         var body = await response.Content.ReadAsStringAsync();
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, body[..Math.Min(2000, body.Length)]);
-    }
-
-    [Theory]
-    [InlineData("/api/frequency-list/download")]
-    [InlineData("/api/user/vocabulary/known-ids")]
-    public async Task DocumentsPublicApiSurface(string path)
-    {
-        var body = await _client.GetStringAsync("/swagger/v1/swagger.json");
-
-        body.Should().Contain($"\"{path}\"");
+        body.Should().Contain("\"/api/frequency-list/download\"");
+        body.Should().Contain("\"/api/user/vocabulary/known-ids\"");
     }
 }

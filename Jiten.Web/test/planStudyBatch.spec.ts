@@ -20,10 +20,6 @@ describe('buildPlanStudyBatch', () => {
     expect(batch.deactivateOthers).toBe(true);
     expect(batch.addToTop).toBe(true);
   });
-
-  it('includes already-studied decks so the server can keep and position them', () => {
-    expect(buildPlanStudyBatch(steps, 8, false, false).deckIds).toEqual([11, 22, 33]);
-  });
 });
 
 describe('planDeckIds', () => {

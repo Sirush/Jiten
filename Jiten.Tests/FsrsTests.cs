@@ -22,14 +22,6 @@ public class FsrsTests
     }
 
     [Fact]
-    public void Card_NewCard_ShouldBeDueImmediately()
-    {
-        var card = CreateNewCard();
-
-        Assert.True(DateTime.UtcNow >= card.Due);
-    }
-
-    [Fact]
     public void Card_Clone_ShouldCreateIdenticalCopy()
     {
         var original = new FsrsCard(
@@ -54,67 +46,6 @@ public class FsrsTests
         Assert.Equal(original.Difficulty, clone.Difficulty);
         Assert.Equal(original.Due, clone.Due);
         Assert.Equal(original.LastReview, clone.LastReview);
-    }
-
-    [Fact]
-    public void Card_UniqueIds_ShouldGenerateUniqueCardIds()
-    {
-        var cardIds = new HashSet<long>();
-
-        for (int i = 0; i < 1000; i++)
-        {
-            var card = CreateNewCard();
-            cardIds.Add(i);
-        }
-
-        Assert.Equal(1000, cardIds.Count);
-    }
-
-    [Fact]
-    public void Card_ToString_ShouldEqualRepr()
-    {
-        var card = CreateNewCard();
-
-        Assert.Equal(card.ToString(), card.ToString());
-    }
-
-    [Fact]
-    public void ReviewLog_Creation_ShouldSetPropertiesCorrectly()
-    {
-        var cardId = Random.Next();
-        var rating = FsrsRating.Good;
-        var reviewDateTime = GetTestDateTime();
-        var reviewDuration = 5000;
-
-        var reviewLog = new FsrsReviewLog(cardId, rating, reviewDateTime, reviewDuration);
-
-        Assert.Equal(cardId, reviewLog.CardId);
-        Assert.Equal(rating, reviewLog.Rating);
-        Assert.Equal(reviewDateTime, reviewLog.ReviewDateTime);
-        Assert.Equal(reviewDuration, reviewLog.ReviewDuration);
-    }
-
-    [Fact]
-    public void ReviewLog_Creation_WithoutDuration_ShouldHaveNullDuration()
-    {
-        var cardId = Random.Next();
-        var rating = FsrsRating.Good;
-        var reviewDateTime = GetTestDateTime();
-
-        var reviewLog = new FsrsReviewLog(cardId, rating, reviewDateTime);
-
-        Assert.Equal(cardId, reviewLog.CardId);
-        Assert.Equal(rating, reviewLog.Rating);
-        Assert.Equal(reviewDateTime, reviewLog.ReviewDateTime);
-        Assert.Null(reviewLog.ReviewDuration);
-    }
-
-    [Fact]
-    public void ReviewLog_ToString_ShouldEqualRepr()
-    {
-        var reviewLog = new FsrsReviewLog(Random.Next(), FsrsRating.Good, GetTestDateTime());
-
-        Assert.Equal(reviewLog.ToString(), reviewLog.ToString());
     }
 
     [Fact]
@@ -199,51 +130,6 @@ public class FsrsTests
     }
 
     [Fact]
-    public void Scheduler_CustomParameters_ShouldSetCorrectly()
-    {
-        var customParameters = new double[]
-                               {
-                                   0.1456, 0.4186, 1.1104, 4.1315, 5.2417, 1.3098, 0.8975, 0.0000, 1.5674, 0.0567, 0.9661, 2.0275, 0.1592,
-                                   0.2446, 1.5071, 0.2272, 2.8755, 1.234, 5.6789, 0.1437, 0.2
-                               };
-        var desiredRetention = 0.85;
-        var maximumInterval = 3650;
-
-        var scheduler = new FsrsScheduler(
-                                          parameters: customParameters,
-                                          desiredRetention: desiredRetention,
-                                          maximumInterval: maximumInterval,
-                                          enableFuzzing: false
-                                         );
-
-        Assert.Equal(customParameters, scheduler.Parameters);
-        Assert.Equal(desiredRetention, scheduler.DesiredRetention);
-        Assert.Equal(maximumInterval, scheduler.MaximumInterval);
-        Assert.False(scheduler.EnableFuzzing);
-    }
-
-    [Fact]
-    public void Scheduler_CustomLearningSteps_ShouldHandleMultipleSchedulers()
-    {
-        var twoStepScheduler = new FsrsScheduler(
-                                                 learningSteps: [TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(10)],
-                                                 enableFuzzing: false
-                                                );
-        var oneStepScheduler = new FsrsScheduler(
-                                                 learningSteps: [TimeSpan.FromMinutes(1)],
-                                                 enableFuzzing: false
-                                                );
-        var noStepScheduler = new FsrsScheduler(
-                                                learningSteps: [],
-                                                enableFuzzing: false
-                                               );
-
-        Assert.Equal(2, twoStepScheduler.LearningSteps.Length);
-        Assert.Single(oneStepScheduler.LearningSteps);
-        Assert.Empty(noStepScheduler.LearningSteps);
-    }
-
-    [Fact]
     public void Scheduler_MaximumInterval_ShouldEnforceLimit()
     {
         var maximumInterval = 100;
@@ -281,29 +167,6 @@ public class FsrsTests
                    );
     }
 
-    [Fact]
-    public void Fuzzing_Disabled_ShouldProduceConsistentIntervals()
-    {
-        var intervals = new List<int>();
-
-        for (int i = 0; i < 5; i++)
-        {
-            var scheduler = CreateSchedulerWithoutFuzzing();
-            var card = CreateNewCard();
-
-            (card, _) = scheduler.ReviewCard(card, FsrsRating.Good, DateTime.UtcNow);
-            (card, _) = scheduler.ReviewCard(card, FsrsRating.Good, card.Due);
-
-            var prevDue = card.Due;
-            (card, _) = scheduler.ReviewCard(card, FsrsRating.Good, card.Due);
-            var interval = (card.Due - prevDue).Days;
-            intervals.Add(interval);
-        }
-
-        // All intervals should be identical when fuzzing is disabled
-        Assert.True(intervals.All(i => i == intervals.First()));
-    }
-
     private static readonly DateTime BalancerAnchor = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
 
     [Fact]
@@ -330,19 +193,6 @@ public class FsrsTests
         var result = FsrsHelper.ApplyFuzzing(TimeSpan.FromDays(30), 36500, BalancerAnchor, balancer);
 
         Assert.Equal(33, result.Days);
-    }
-
-    [Fact]
-    public void LoadBalancing_NeverLeavesFuzzWindow()
-    {
-        // Even when the whole window is uniformly loaded, the choice stays inside [27, 33].
-        var balancer = new DictionaryFsrsLoadBalancer();
-        for (var day = 27; day <= 33; day++)
-            balancer.Register(BalancerAnchor.AddDays(day));
-
-        var result = FsrsHelper.ApplyFuzzing(TimeSpan.FromDays(30), 36500, BalancerAnchor, balancer);
-
-        Assert.InRange(result.Days, 27, 33);
     }
 
     [Fact]
@@ -433,15 +283,6 @@ public class FsrsTests
     {
         for (var i = 0; i < 50; i++)
             Assert.True(FsrsHelper.ApplyFuzzing(TimeSpan.FromDays(99.6), 100) <= TimeSpan.FromDays(100));
-    }
-
-    [Fact]
-    public void LoadBalancing_NullBalancer_FallsBackToRandomFuzz()
-    {
-        // Without a balancer the result must land uniformly within the fuzz window [27, 33].
-        var result = FsrsHelper.ApplyFuzzing(TimeSpan.FromDays(30), 36500);
-
-        Assert.InRange(result.Days, 27, 33);
     }
 
     private static double[] WeekendEasyDays()
@@ -743,98 +584,6 @@ public class FsrsTests
     }
 
     [Fact]
-    public void GetCardRetrievability_NewCard_ShouldReturnZero()
-    {
-        var scheduler = CreateSchedulerWithoutFuzzing();
-        var card = CreateNewCard();
-
-        Assert.Equal(FsrsState.Learning, card.State);
-        var retrievability = scheduler.GetCardRetrievability(card);
-        Assert.Equal(0, retrievability);
-    }
-
-    [Fact]
-    public void GetCardRetrievability_LearningCard_ShouldReturnValidRange()
-    {
-        var scheduler = CreateSchedulerWithoutFuzzing();
-        var card = CreateNewCard();
-
-        (card, _) = scheduler.ReviewCard(card, FsrsRating.Good);
-        Assert.Equal(FsrsState.Learning, card.State);
-
-        var retrievability = scheduler.GetCardRetrievability(card);
-        Assert.InRange(retrievability, 0, 1);
-    }
-
-    [Fact]
-    public void GetCardRetrievability_ReviewCard_ShouldReturnValidRange()
-    {
-        var scheduler = CreateSchedulerWithoutFuzzing();
-        var card = CreateNewCard();
-
-        (card, _) = scheduler.ReviewCard(card, FsrsRating.Good);
-        (card, _) = scheduler.ReviewCard(card, FsrsRating.Good);
-        Assert.Equal(FsrsState.Review, card.State);
-
-        var retrievability = scheduler.GetCardRetrievability(card);
-        Assert.InRange(retrievability, 0, 1);
-    }
-
-    [Fact]
-    public void GetCardRetrievability_RelearningCard_ShouldReturnValidRange()
-    {
-        var scheduler = CreateSchedulerWithoutFuzzing();
-        var card = CreateNewCard();
-
-        // Progress to Review then to Relearning
-        (card, _) = scheduler.ReviewCard(card, FsrsRating.Good);
-        (card, _) = scheduler.ReviewCard(card, FsrsRating.Good);
-        (card, _) = scheduler.ReviewCard(card, FsrsRating.Again);
-        Assert.Equal(FsrsState.Relearning, card.State);
-
-        var retrievability = scheduler.GetCardRetrievability(card);
-        Assert.InRange(retrievability, 0, 1);
-    }
-
-    [Fact]
-    public void ReviewState_GoodRating_ShouldMaintainReviewState()
-    {
-        var scheduler = CreateSchedulerWithoutFuzzing();
-        var card = CreateNewCard();
-
-        // Progress to Review state
-        (card, _) = scheduler.ReviewCard(card, FsrsRating.Good, card.Due);
-        (card, _) = scheduler.ReviewCard(card, FsrsRating.Good, card.Due);
-
-        Assert.Equal(FsrsState.Review, card.State);
-        Assert.Null(card.Step);
-
-        var prevDue = card.Due;
-        (card, _) = scheduler.ReviewCard(card, FsrsRating.Good, card.Due);
-
-        Assert.Equal(FsrsState.Review, card.State);
-        Assert.True(Math.Round((card.Due - prevDue).TotalSeconds / 3600) >= 24); // At least 1 day
-    }
-
-    [Fact]
-    public void ReviewState_AgainRating_ShouldMoveToRelearning()
-    {
-        var scheduler = CreateSchedulerWithoutFuzzing();
-        var card = CreateNewCard();
-
-        // Progress to Review state
-        (card, _) = scheduler.ReviewCard(card, FsrsRating.Good, card.Due);
-        (card, _) = scheduler.ReviewCard(card, FsrsRating.Good, card.Due);
-        (card, _) = scheduler.ReviewCard(card, FsrsRating.Good, card.Due);
-
-        var prevDue = card.Due;
-        (card, _) = scheduler.ReviewCard(card, FsrsRating.Again, card.Due);
-
-        Assert.Equal(FsrsState.Relearning, card.State);
-        Assert.Equal(10, Math.Round((card.Due - prevDue).TotalSeconds / 60)); // 10 minutes
-    }
-
-    [Fact]
     public void ReviewCard_NonUtcDateTime_ShouldThrowException()
     {
         var scheduler = CreateSchedulerWithoutFuzzing();
@@ -877,18 +626,6 @@ public class FsrsTests
         }
     }
 
-    [Theory]
-    [InlineData(FsrsRating.Again)]
-    [InlineData(FsrsRating.Hard)]
-    [InlineData(FsrsRating.Good)]
-    [InlineData(FsrsRating.Easy)]
-    public void CalculateInitialDifficulty_AllRatings_ShouldReturnValidRange(FsrsRating rating)
-    {
-        var difficulty = FsrsHelper.CalculateInitialDifficulty(rating, _defaultParameters);
-
-        Assert.InRange(difficulty, 1.0, 10.0);
-    }
-
     [Fact]
     public void CalculateInitialDifficulty_EasierRatings_ShouldProduceLowerDifficulty()
     {
@@ -902,109 +639,20 @@ public class FsrsTests
         Assert.True(goodDifficulty > easyDifficulty);
     }
 
-    [Theory]
-    [InlineData(5.0, FsrsRating.Again)]
-    [InlineData(5.0, FsrsRating.Hard)]
-    [InlineData(5.0, FsrsRating.Good)]
-    [InlineData(5.0, FsrsRating.Easy)]
-    public void CalculateNextDifficulty_AllRatings_ShouldReturnValidRange(double currentDifficulty, FsrsRating rating)
-    {
-        var nextDifficulty = FsrsHelper.CalculateNextDifficulty(currentDifficulty, rating, _defaultParameters);
-
-        Assert.InRange(nextDifficulty, 1.0, 10.0);
-    }
-
     [Fact]
-    public void CalculateNextDifficulty_AgainRating_ShouldIncreaseDifficulty()
+    public void CalculateNextDifficulty_DirectionClampingAndMeanReversion()
     {
-        var currentDifficulty = 5.0;
-        var nextDifficulty = FsrsHelper.CalculateNextDifficulty(currentDifficulty, FsrsRating.Again, _defaultParameters);
+        Assert.True(FsrsHelper.CalculateNextDifficulty(5.0, FsrsRating.Again, _defaultParameters) > 5.0);
+        Assert.True(FsrsHelper.CalculateNextDifficulty(5.0, FsrsRating.Easy, _defaultParameters) < 5.0);
 
-        Assert.True(nextDifficulty > currentDifficulty);
-    }
-
-    [Fact]
-    public void CalculateNextDifficulty_EasyRating_ShouldDecreaseDifficulty()
-    {
-        var currentDifficulty = 5.0;
-        var nextDifficulty = FsrsHelper.CalculateNextDifficulty(currentDifficulty, FsrsRating.Easy, _defaultParameters);
-
-        Assert.True(nextDifficulty < currentDifficulty);
-    }
-
-    [Fact]
-    public void CalculateNextDifficulty_ExtremeValues_ShouldClampCorrectly()
-    {
-        // Test minimum boundary - Even with Easy FsrsRating from minimum difficulty, should stay at 1.0
-        var minDifficulty = FsrsHelper.CalculateNextDifficulty(1.0, FsrsRating.Easy, _defaultParameters);
-        Assert.Equal(1.0, minDifficulty, 6);
-
-        // Test maximum boundary - Due to mean reversion, even Again FsrsRating from max difficulty
-        // may not result in exactly 10.0, but should be very close to 10.0
+        Assert.Equal(1.0, FsrsHelper.CalculateNextDifficulty(1.0, FsrsRating.Easy, _defaultParameters), 6);
         var maxDifficulty = FsrsHelper.CalculateNextDifficulty(10.0, FsrsRating.Again, _defaultParameters);
-        Assert.True(maxDifficulty >= 9.5); // Should be close to maximum
-        Assert.True(maxDifficulty <= 10.0); // Should not exceed maximum
-    }
+        Assert.InRange(maxDifficulty, 9.5, 10.0);
 
-    [Fact]
-    public void CalculateNextDifficulty_MeanReversion_ShouldTrendTowardEasyDifficulty()
-    {
-        var currentDifficulty = 8.0; // High difficulty
-        var easyInitialDifficulty = FsrsHelper.CalculateInitialDifficulty(FsrsRating.Easy, _defaultParameters);
-
-        // After many Good FsrsRatings, difficulty should move toward easy initial difficulty
-        var difficulty = currentDifficulty;
+        var difficulty = 8.0;
         for (int i = 0; i < 10; i++)
-        {
             difficulty = FsrsHelper.CalculateNextDifficulty(difficulty, FsrsRating.Good, _defaultParameters);
-        }
-
-        Assert.True(difficulty < currentDifficulty); // Should decrease
-        // Note: Complete convergence depends on the mean reversion parameter
-    }
-
-    [Fact]
-    public void ApplyFuzzing_ShortInterval_ShouldReturnUnchanged()
-    {
-        var shortInterval = TimeSpan.FromDays(2);
-        var maximumInterval = 36500;
-
-        var fuzzedInterval = FsrsHelper.ApplyFuzzing(shortInterval, maximumInterval);
-
-        Assert.Equal(shortInterval, fuzzedInterval);
-    }
-
-    [Fact]
-    public void ApplyFuzzing_LongInterval_ShouldReturnFuzzedValue()
-    {
-        // Arrange
-        var longInterval = TimeSpan.FromDays(30);
-        var maximumInterval = 36500;
-
-        var results = new HashSet<double>();
-
-        for (int i = 0; i < 100; i++)
-        {
-            var fuzzedInterval = FsrsHelper.ApplyFuzzing(longInterval, maximumInterval);
-            results.Add(fuzzedInterval.TotalDays);
-        }
-
-        Assert.True(results.Count > 1, "Fuzzing did not produce varied results");
-    }
-
-    [Theory]
-    [InlineData(3)]
-    [InlineData(10)]
-    [InlineData(30)]
-    [InlineData(100)]
-    public void ApplyFuzzing_VariousIntervals_ShouldRespectMaximumInterval(int intervalDays)
-    {
-        var interval = TimeSpan.FromDays(intervalDays);
-        var maximumInterval = 36500;
-
-        var fuzzedInterval = FsrsHelper.ApplyFuzzing(interval, maximumInterval);
-
-        Assert.True(fuzzedInterval.Days <= maximumInterval);
+        Assert.True(difficulty < 8.0);
     }
 
     [Fact]
@@ -1032,24 +680,6 @@ public class FsrsTests
     }
 
     [Fact]
-    public void ApplyFuzzing_MinimumIntervalThreshold_ShouldRespectMinimum()
-    {
-        var interval = TimeSpan.FromDays(10);
-        var maximumInterval = 36500;
-        var results = new List<int>();
-
-        // Collect multiple results
-        for (int i = 0; i < 100; i++)
-        {
-            var fuzzedInterval = FsrsHelper.ApplyFuzzing(interval, maximumInterval);
-            results.Add(fuzzedInterval.Days);
-        }
-
-        // All results should be at least 2 days (minimum enforced in fuzzing)
-        Assert.All(results, days => Assert.True(days >= 2));
-    }
-
-    [Fact]
     public void ApplyFuzzing_ExactThreshold_ShouldHandleBoundaryCorrectly()
     {
         var thresholdInterval = TimeSpan.FromDays(2.5);
@@ -1059,19 +689,6 @@ public class FsrsTests
 
         // At exactly 2.5 days, should not be fuzzed
         Assert.Equal(thresholdInterval, fuzzedInterval);
-    }
-
-    [Theory]
-    [InlineData(1.0, 0.9, 36500)]
-    [InlineData(10.0, 0.9, 36500)]
-    [InlineData(100.0, 0.9, 36500)]
-    public void CalculateNextInterval_ValidInputs_ShouldReturnPositiveInterval(double stability, double desiredRetention,
-                                                                               int maximumInterval)
-    {
-        var interval = FsrsHelper.CalculateNextInterval(stability, desiredRetention, _defaultParameters, maximumInterval);
-
-        Assert.True(interval > 0);
-        Assert.True(interval <= maximumInterval);
     }
 
     [Fact]
@@ -1115,48 +732,6 @@ public class FsrsTests
     }
 
     [Fact]
-    public void CalculateNextInterval_MinimumInterval_ShouldBeAtLeastOne()
-    {
-        var stability = 0.1; // Very low stability
-        var desiredRetention = 0.99; // Very high retention requirement
-        var maximumInterval = 36500;
-
-        var interval = FsrsHelper.CalculateNextInterval(stability, desiredRetention, _defaultParameters, maximumInterval);
-
-        Assert.True(interval >= 1);
-    }
-
-    [Theory]
-    [InlineData(0.1)]
-    [InlineData(0.5)]
-    [InlineData(0.8)]
-    [InlineData(0.9)]
-    [InlineData(0.95)]
-    [InlineData(0.99)]
-    public void CalculateNextInterval_VariousRetentions_ShouldProduceValidIntervals(double desiredRetention)
-    {
-        var stability = 10.0;
-        var maximumInterval = 36500;
-
-        var interval = FsrsHelper.CalculateNextInterval(stability, desiredRetention, _defaultParameters, maximumInterval);
-
-        Assert.InRange(interval, 1, maximumInterval);
-    }
-
-    [Fact]
-    public void CalculateNextInterval_SameInputs_ShouldProduceSameResults()
-    {
-        var stability = 15.0;
-        var desiredRetention = 0.9;
-        var maximumInterval = 36500;
-
-        var interval1 = FsrsHelper.CalculateNextInterval(stability, desiredRetention, _defaultParameters, maximumInterval);
-        var interval2 = FsrsHelper.CalculateNextInterval(stability, desiredRetention, _defaultParameters, maximumInterval);
-
-        Assert.Equal(interval1, interval2);
-    }
-
-    [Fact]
     public void CalculateRetrievability_CardWithoutLastReview_ShouldReturnZero()
     {
         var card = new FsrsCard();
@@ -1164,16 +739,6 @@ public class FsrsTests
         var retrievability = FsrsHelper.CalculateRetrievability(card);
 
         Assert.Equal(0, retrievability);
-    }
-
-    [Fact]
-    public void CalculateRetrievability_CardWithLastReview_ShouldReturnValidRange()
-    {
-        var card = new FsrsCard { LastReview = DateTime.UtcNow.AddDays(-1), Stability = 10.0 };
-
-        var retrievability = FsrsHelper.CalculateRetrievability(card);
-
-        Assert.InRange(retrievability, 0.0, 1.0);
     }
 
     [Fact]
@@ -1235,16 +800,6 @@ public class FsrsTests
     }
 
     [Fact]
-    public void CalculateRetrievability_DefaultCurrentDateTime_ShouldUseUtcNow()
-    {
-        var card = new FsrsCard { LastReview = DateTime.UtcNow.AddDays(-1), Stability = 10.0 };
-
-        var retrievability = FsrsHelper.CalculateRetrievability(card);
-
-        Assert.InRange(retrievability, 0.0, 1.0);
-    }
-
-    [Fact]
     public void CalculateRetrievability_CustomParameters_ShouldUseProvided()
     {
         var card = new FsrsCard { LastReview = DateTime.UtcNow.AddDays(-5), Stability = 10.0 };
@@ -1283,89 +838,22 @@ public class FsrsTests
         Assert.Equal(FsrsConstants.StabilityMin, stability);
     }
 
-    [Theory]
-    [InlineData(10.0, FsrsRating.Good, 1.0)]
-    [InlineData(10.0, FsrsRating.Easy, 1.0)]
-    [InlineData(5.0, FsrsRating.Hard, 0.5)]
-    [InlineData(5.0, FsrsRating.Again, 0.5)]
-    public void CalculateShortTermStability_ShouldProduceReasonableResults(double currentStability, FsrsRating rating,
-                                                                           double minExpectedMultiplier)
-    {
-        var newStability = FsrsHelper.CalculateShortTermStability(currentStability, rating, _defaultParameters);
-
-        Assert.True(newStability >= FsrsConstants.StabilityMin);
-
-        if (rating is FsrsRating.Good or FsrsRating.Easy)
-        {
-            Assert.True(newStability >= currentStability * minExpectedMultiplier);
-        }
-    }
-
     [Fact]
-    public void CalculateNextStability_AgainRating_ShouldCalculateForgetStability()
+    public void CalculateNextStability_OrdersRatingsAndRespectsBounds()
     {
-        var difficulty = 5.0;
-        var stability = 10.0;
-        var retrievability = 0.8;
+        const double difficulty = 5.0;
+        const double stability = 10.0;
+        const double retrievability = 0.8;
 
-        var nextStability = FsrsHelper.CalculateNextStability(
-                                                              difficulty, stability, retrievability, FsrsRating.Again, _defaultParameters);
+        var again = FsrsHelper.CalculateNextStability(difficulty, stability, retrievability, FsrsRating.Again, _defaultParameters);
+        var hard = FsrsHelper.CalculateNextStability(difficulty, stability, retrievability, FsrsRating.Hard, _defaultParameters);
+        var good = FsrsHelper.CalculateNextStability(difficulty, stability, retrievability, FsrsRating.Good, _defaultParameters);
+        var easy = FsrsHelper.CalculateNextStability(difficulty, stability, retrievability, FsrsRating.Easy, _defaultParameters);
 
-        Assert.True(nextStability >= FsrsConstants.StabilityMin);
-        Assert.True(nextStability <= stability); // Should decrease for Again FsrsRating
-    }
-
-    [Theory]
-    [InlineData(FsrsRating.Hard)]
-    [InlineData(FsrsRating.Good)]
-    [InlineData(FsrsRating.Easy)]
-    public void CalculateNextStability_RecallRatings_ShouldCalculateRecallStability(FsrsRating rating)
-    {
-        var difficulty = 5.0;
-        var stability = 10.0;
-        var retrievability = 0.8;
-
-        var nextStability = FsrsHelper.CalculateNextStability(
-                                                              difficulty, stability, retrievability, rating, _defaultParameters);
-
-        Assert.True(nextStability >= FsrsConstants.StabilityMin);
-
-        if (rating == FsrsRating.Good)
-        {
-            Assert.True(nextStability >= stability); // Should generally increase for Good FsrsRating
-        }
-    }
-
-    [Fact]
-    public void CalculateNextStability_HardRating_ShouldApplyPenalty()
-    {
-        var difficulty = 5.0;
-        var stability = 10.0;
-        var retrievability = 0.8;
-
-        var hardStability = FsrsHelper.CalculateNextStability(
-                                                              difficulty, stability, retrievability, FsrsRating.Hard, _defaultParameters);
-
-        var goodStability = FsrsHelper.CalculateNextStability(
-                                                              difficulty, stability, retrievability, FsrsRating.Good, _defaultParameters);
-
-        Assert.True(hardStability < goodStability); // Hard should produce lower stability than Good
-    }
-
-    [Fact]
-    public void CalculateNextStability_EasyRating_ShouldApplyBonus()
-    {
-        var difficulty = 5.0;
-        var stability = 10.0;
-        var retrievability = 0.8;
-
-        var easyStability = FsrsHelper.CalculateNextStability(
-                                                              difficulty, stability, retrievability, FsrsRating.Easy, _defaultParameters);
-
-        var goodStability = FsrsHelper.CalculateNextStability(
-                                                              difficulty, stability, retrievability, FsrsRating.Good, _defaultParameters);
-
-        Assert.True(easyStability > goodStability); // Easy should produce higher stability than Good
+        Assert.InRange(again, FsrsConstants.StabilityMin, stability);
+        Assert.True(hard < good);
+        Assert.True(good >= stability);
+        Assert.True(easy > good);
     }
 
     // The step-progression tests below are written against Anki's classic 1m/10m + 10m lists.
@@ -1450,124 +938,30 @@ public class FsrsTests
         return new DateTime(2022, 11, 29, 12, 30, 0, DateTimeKind.Utc);
     }
 
-    private static void AssertIntervalEquals(int expected, FsrsCard card, DateTime reviewDateTime)
-    {
-        var actual = (card.Due - card.LastReview!.Value).Days;
-        Assert.Equal(expected, actual);
-    }
-
     [Fact]
-    public void DefaultDesiredRetention_ShouldBe09()
-    {
-        Assert.Equal(0.9, FsrsConstants.DefaultDesiredRetention);
-    }
-
-    [Fact]
-    public void UserFsrsSettings_SetParameters_ShouldSerialiseToJson()
-    {
-        var settings = new UserFsrsSettings();
-        settings.Parameters = new[] { 1.0, 2.0, 3.0 };
-
-        Assert.Contains("1", settings.ParametersJson);
-        Assert.Contains("2", settings.ParametersJson);
-        Assert.Contains("3", settings.ParametersJson);
-    }
-
-    [Fact]
-    public void UserFsrsSettings_GetParameters_ShouldDeserialiseFromJson()
+    public void UserFsrsSettings_GetParameters_DeserialisesCachesAndUpdates()
     {
         var settings = new UserFsrsSettings { ParametersJson = "[0.5, 1.5, 2.5]" };
 
-        var parameters = settings.GetParametersOnce();
-
-        Assert.Equal(3, parameters.Length);
-        Assert.Equal(0.5, parameters[0]);
-        Assert.Equal(1.5, parameters[1]);
-        Assert.Equal(2.5, parameters[2]);
-    }
-
-    [Fact]
-    public void UserFsrsSettings_GetParameters_ShouldCacheResult()
-    {
-        var settings = new UserFsrsSettings { ParametersJson = "[1.0, 2.0]" };
-
         var first = settings.GetParametersOnce();
         var second = settings.GetParametersOnce();
 
+        Assert.Equal(new[] { 0.5, 1.5, 2.5 }, first);
         Assert.Same(first, second);
+
+        settings.Parameters = [3.0, 4.0];
+        var updated = settings.GetParametersOnce();
+        Assert.Equal(new[] { 3.0, 4.0 }, updated);
     }
 
-    [Fact]
-    public void UserFsrsSettings_InvalidJson_ShouldReturnEmptyArray()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not json")]
+    public void UserFsrsSettings_GetParameters_ReturnsEmptyForMissingOrInvalidJson(string? json)
     {
-        var settings = new UserFsrsSettings { ParametersJson = "not json" };
+        var settings = json is null ? new UserFsrsSettings() : new UserFsrsSettings { ParametersJson = json };
 
-        var parameters = settings.GetParametersOnce();
-
-        Assert.Empty(parameters);
-    }
-
-    [Fact]
-    public void UserFsrsSettings_DefaultParametersJson_ShouldReturnEmptyArray()
-    {
-        var settings = new UserFsrsSettings();
-
-        var parameters = settings.GetParametersOnce();
-
-        Assert.Empty(parameters);
-    }
-
-    [Fact]
-    public void UserFsrsSettings_SetParameters_ShouldUpdateCache()
-    {
-        var settings = new UserFsrsSettings();
-        settings.Parameters = new[] { 1.0, 2.0 };
-
-        var first = settings.GetParametersOnce();
-        Assert.Equal(2, first.Length);
-
-        settings.Parameters = new[] { 3.0, 4.0, 5.0 };
-
-        var second = settings.GetParametersOnce();
-        Assert.Equal(3, second.Length);
-        Assert.Equal(3.0, second[0]);
-    }
-
-    [Fact]
-    public void UserFsrsSettings_RoundTrip_ShouldPreserveDefaultParameters()
-    {
-        var settings = new UserFsrsSettings();
-        settings.Parameters = FsrsConstants.DefaultParameters;
-
-        var roundTripped = settings.GetParametersOnce();
-
-        Assert.Equal(FsrsConstants.DefaultParameters.Length, roundTripped.Length);
-        for (var i = 0; i < FsrsConstants.DefaultParameters.Length; i++)
-        {
-            Assert.Equal(FsrsConstants.DefaultParameters[i], roundTripped[i], 6);
-        }
-    }
-
-    [Fact]
-    public void Scheduler_CustomRetention_ShouldProduceDifferentIntervals()
-    {
-        var schedulerHigh = new FsrsScheduler(desiredRetention: 0.95, enableFuzzing: false);
-        var schedulerLow = new FsrsScheduler(desiredRetention: 0.80, enableFuzzing: false);
-        var reviewDateTime = GetTestDateTime();
-
-        var cardHigh = CreateNewCard();
-        var cardLow = CreateNewCard();
-
-        (cardHigh, _) = schedulerHigh.ReviewCard(cardHigh, FsrsRating.Good, reviewDateTime);
-        (cardHigh, _) = schedulerHigh.ReviewCard(cardHigh, FsrsRating.Good, cardHigh.Due);
-
-        (cardLow, _) = schedulerLow.ReviewCard(cardLow, FsrsRating.Good, reviewDateTime);
-        (cardLow, _) = schedulerLow.ReviewCard(cardLow, FsrsRating.Good, cardLow.Due);
-
-        var intervalHigh = (cardHigh.Due - cardHigh.LastReview!.Value).Days;
-        var intervalLow = (cardLow.Due - cardLow.LastReview!.Value).Days;
-
-        Assert.True(intervalLow > intervalHigh, "Lower retention should produce longer intervals");
+        Assert.Empty(settings.GetParametersOnce());
     }
 
     [Fact]

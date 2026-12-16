@@ -155,13 +155,6 @@ public class DerivationLinkCacheTests : IDisposable
 
         cache.GetCoveringKeys(Tsuyosa, 0, new HashSet<DerivationCategory> { DerivationCategory.Garu })
              .Should().BeEmpty();
-    }
-
-    [Fact]
-    public void EmptyCategorySet_ResolvesNothing()
-    {
-        var cache = BuildCache(FormClosure(Tsuyoi, Tsuyosa, DerivationCategory.SaNominal));
-
         cache.GetCoveringKeys(Tsuyosa, 0, new HashSet<DerivationCategory>()).Should().BeEmpty();
     }
 
@@ -173,9 +166,9 @@ public class DerivationLinkCacheTests : IDisposable
             ..FormClosure(Tsuyoi, Tsuyogaru, DerivationCategory.Garu)
         ]);
 
-        cache.GetCoveringKeys(Tsuyosa, 0, AllCategories)
-             .Select(c => c.WordId)
-             .Should().BeEquivalentTo(new[] { Tsuyoi, Tsuyogaru });
+        var covers = cache.GetCoveringKeys(Tsuyosa, 0, AllCategories);
+        covers.Select(c => c.WordId).Should().BeEquivalentTo(new[] { Tsuyoi, Tsuyogaru });
+        covers.Should().OnlyContain(c => c.ViaCategory == DerivationCategory.SaNominal);
     }
 
     [Fact]
@@ -189,19 +182,6 @@ public class DerivationLinkCacheTests : IDisposable
         cache.GetCoveringKeys(Tsuyosa, 0, new HashSet<DerivationCategory> { DerivationCategory.SaNominal })
              .Select(c => c.WordId)
              .Should().BeEquivalentTo(new[] { Tsuyoi });
-    }
-
-    [Fact]
-    public void ReportedCategoryIsTheOneTouchingTheCoveredForm()
-    {
-        var cache = BuildCache([
-            ..FormClosure(Tsuyoi, Tsuyosa, DerivationCategory.SaNominal),
-            ..FormClosure(Tsuyoi, Tsuyogaru, DerivationCategory.Garu)
-        ]);
-
-        var covers = cache.GetCoveringKeys(Tsuyosa, 0, AllCategories);
-
-        covers.Should().OnlyContain(c => c.ViaCategory == DerivationCategory.SaNominal);
     }
 
     [Fact]

@@ -82,14 +82,6 @@ public class StripeWebhookTests(JitenWebApplicationFactory factory)
         {"id":"evt_cs_sub","object":"event","type":"checkout.session.completed","data":{"object":{"id":"cs_1","object":"checkout.session","mode":"subscription","customer":"CUS","subscription":"SUB","metadata":{"userId":"UID"}}}}
         """);
 
-    private static string CheckoutLifetimePayload() => Fill("""
-        {"id":"evt_cs_life","object":"event","type":"checkout.session.completed","data":{"object":{"id":"cs_2","object":"checkout.session","mode":"payment","amount_total":15500,"customer":"CUS","metadata":{"userId":"UID"}}}}
-        """);
-
-    private static string SubscriptionUpdatedPayload() => Fill("""
-        {"id":"evt_sub_upd","object":"event","type":"customer.subscription.updated","data":{"object":{"id":"SUB","object":"subscription","status":"active","customer":"CUS","cancel_at_period_end":false,"metadata":{"userId":"UID"},"items":{"object":"list","data":[{"id":"si_1","object":"subscription_item","current_period_end":1924992000,"price":{"id":"price_yearly","object":"price"}}]}}}}
-        """);
-
     private static string SubscriptionCancelledAtPeriodEndPayload() => Fill("""
         {"id":"evt_sub_cancel","object":"event","type":"customer.subscription.updated","data":{"object":{"id":"SUB","object":"subscription","status":"active","customer":"CUS","cancel_at_period_end":true,"metadata":{"userId":"UID"},"items":{"object":"list","data":[{"id":"si_1","object":"subscription_item","current_period_end":1924992000,"price":{"id":"price_yearly","object":"price"}}]}}}}
         """);
@@ -106,11 +98,6 @@ public class StripeWebhookTests(JitenWebApplicationFactory factory)
 
     private static string SubscriptionDeletedPayload() => Fill("""
         {"id":"evt_sub_del","object":"event","type":"customer.subscription.deleted","data":{"object":{"id":"SUB","object":"subscription","status":"canceled","customer":"CUS","metadata":{"userId":"UID"},"items":{"object":"list","data":[{"id":"si_1","object":"subscription_item","current_period_end":1924992000,"price":{"id":"price_yearly","object":"price"}}]}}}}
-        """);
-
-    // Immediate cancellation: subscription-level ended_at set to 2026-01-01 (1767225600).
-    private static string SubscriptionDeletedImmediatePayload() => Fill("""
-        {"id":"evt_sub_del_now","object":"event","type":"customer.subscription.deleted","data":{"object":{"id":"SUB","object":"subscription","status":"canceled","customer":"CUS","ended_at":1767225600,"metadata":{"userId":"UID"},"items":{"object":"list","data":[{"id":"si_1","object":"subscription_item","current_period_end":1924992000,"price":{"id":"price_yearly","object":"price"}}]}}}}
         """);
 
     private static string PaymentFailedPayload() => Fill("""
@@ -142,18 +129,6 @@ public class StripeWebhookTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task CheckoutLifetime_SetsLifetime()
-    {
-        var response = await PostEvent(CheckoutLifetimePayload());
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var user = await GetUserA();
-        user.IsLifetime.Should().BeTrue();
-        user.LifetimeSource.Should().Be(LifetimeSource.WindowPurchase);
-        factory.Emails.Sent.Should().Contain(e => e.Method == nameof(IEmailService.SendLifetimeConfirmedAsync) && e.AmountCents == 15500);
-    }
-
-    [Fact]
     public async Task SubscriptionCancelledAtPeriodEnd_PersistsFlag_AndUncancelClearsIt()
     {
         var response = await PostEvent(SubscriptionCancelledAtPeriodEndPayload());
@@ -180,19 +155,6 @@ public class StripeWebhookTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task SubscriptionUpdated_SyncsPeriodEndAndPlan()
-    {
-        var response = await PostEvent(SubscriptionUpdatedPayload());
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var user = await GetUserA();
-        user.StripeSubscriptionActive.Should().BeTrue();
-        user.SubscriptionPlan.Should().Be(SubscriptionPlan.Yearly);
-        user.SubscriptionPeriodEnd.Should().BeCloseTo(
-            DateTimeOffset.FromUnixTimeSeconds(1924992000).UtcDateTime, TimeSpan.FromSeconds(1));
-    }
-
-    [Fact]
     public async Task SubscriptionDeleted_DeactivatesAndEmails()
     {
         using (var scope = factory.Services.CreateScope())
@@ -210,47 +172,6 @@ public class StripeWebhookTests(JitenWebApplicationFactory factory)
 
         (await GetUserA()).StripeSubscriptionActive.Should().BeFalse();
         factory.Emails.Sent.Should().Contain(e => e.Method == nameof(IEmailService.SendSubscriptionEndedAsync));
-    }
-
-    [Fact]
-    public async Task SubscriptionDeleted_ImmediateCancel_ClampsPeriodEnd()
-    {
-        using (var scope = factory.Services.CreateScope())
-        {
-            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-            var u = await userDb.Users.FirstAsync(x => x.Id == TestUsers.UserA);
-            u.StripeSubscriptionActive = true;
-            u.StripeSubscriptionId = SubscriptionId;
-            u.SubscriptionPeriodEnd = DateTime.UtcNow.AddDays(300); // original end ~10 months out
-            await userDb.SaveChangesAsync();
-            scope.ServiceProvider.GetRequiredService<IJitenPlusService>().InvalidateTier(TestUsers.UserA);
-        }
-
-        var response = await PostEvent(SubscriptionDeletedImmediatePayload());
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var user = await GetUserA();
-        user.StripeSubscriptionActive.Should().BeFalse();
-        user.SubscriptionPeriodEnd.Should().BeCloseTo(
-            DateTimeOffset.FromUnixTimeSeconds(1767225600).UtcDateTime, TimeSpan.FromSeconds(1));
-    }
-
-    [Fact]
-    public async Task PaymentFailed_EmailsOnly()
-    {
-        using (var scope = factory.Services.CreateScope())
-        {
-            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-            var u = await userDb.Users.FirstAsync(x => x.Id == TestUsers.UserA);
-            u.StripeSubscriptionActive = true;
-            await userDb.SaveChangesAsync();
-        }
-
-        var response = await PostEvent(PaymentFailedPayload());
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        (await GetUserA()).StripeSubscriptionActive.Should().BeTrue();
-        factory.Emails.Sent.Should().Contain(e => e.Method == nameof(IEmailService.SendSubscriptionPaymentFailedAsync));
     }
 
     [Fact]

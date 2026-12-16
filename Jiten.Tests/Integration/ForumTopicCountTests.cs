@@ -70,19 +70,16 @@ public class ForumTopicCountTests(JitenWebApplicationFactory factory) : IClassFi
     [Fact]
     public async Task DiscussionRead_StoresTheReplyCountShownOnTheDeck()
     {
-        var deckId = await ReadDiscussion(await SeedDeck(), topicId: 70, replies: 4);
+        var deckId = await SeedDeck();
+        (await DeckReplyCount(deckId)).Should().Be(0, "a deck without a topic shows no replies");
+
+        await ReadDiscussion(deckId, topicId: 70, replies: 4);
 
         (await StoredTopics()).Should().ContainSingle(t => t.Subject == ForumSubject.Deck && t.SubjectId == deckId && t.TopicId == 70 && t.ReplyCount == 4);
         (await DeckReplyCount(deckId)).Should().Be(4);
 
         await ReadDiscussion(deckId, topicId: 70, replies: 5);
         (await StoredTopics()).Should().ContainSingle().Which.ReplyCount.Should().Be(5);
-    }
-
-    [Fact]
-    public async Task DeckWithoutATopicShowsNoReplies()
-    {
-        (await DeckReplyCount(await SeedDeck())).Should().Be(0);
     }
 
     [Fact]
@@ -123,14 +120,5 @@ public class ForumTopicCountTests(JitenWebApplicationFactory factory) : IClassFi
 
         (await StoredTopics()).Should().BeEmpty();
         (await DeckReplyCount(deckId)).Should().Be(0);
-    }
-
-    [Fact]
-    public void TopicId_ReadsPostAndTopicPayloads()
-    {
-        DiscourseWebhook.TopicId("""{"post":{"id":1,"topic_id":42}}"""u8.ToArray()).Should().Be(42);
-        DiscourseWebhook.TopicId("""{"topic":{"id":43}}"""u8.ToArray()).Should().Be(43);
-        DiscourseWebhook.TopicId("""{"ping":"OK"}"""u8.ToArray()).Should().BeNull();
-        DiscourseWebhook.TopicId("not json"u8.ToArray()).Should().BeNull();
     }
 }

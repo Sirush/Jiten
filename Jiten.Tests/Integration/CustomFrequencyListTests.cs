@@ -273,13 +273,25 @@ public class CustomFrequencyListTests(JitenWebApplicationFactory factory)
     {
         await MakeFull(TestUsers.UserA);
 
-        // Fill the saved cap directly at creation.
-        for (var i = 0; i < CustomFrequencyListController.MAX_SAVED_LISTS; i++)
+        // Leave one slot open under the saved cap.
+        for (var i = 0; i < CustomFrequencyListController.MAX_SAVED_LISTS - 1; i++)
             await CreateOk(FilterBody($"saved {i}", save: true), TestUsers.UserA);
 
+        // Promote a transient list into the last saved slot.
+        var (promotedId, _) = await CreateOk(FilterBody("transient 1", save: false), TestUsers.UserA);
+        var promoteRes = await _client.SendAsync(Post($"/api/frequency-lists/{promotedId}/save", new { }, TestUsers.UserA));
+        promoteRes.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+            var promoted = await userDb.UserFrequencyLists.FirstAsync(f => f.Id == promotedId);
+            promoted.IsSaved.Should().BeTrue();
+        }
+
         // One more transient, then try to save it -> cap hit.
-        var (transientId, _) = await CreateOk(FilterBody("transient", save: false), TestUsers.UserA);
-        var res = await _client.SendAsync(Post($"/api/frequency-lists/{transientId}/save", new { }, TestUsers.UserA));
+        var (overflowId, _) = await CreateOk(FilterBody("transient 2", save: false), TestUsers.UserA);
+        var res = await _client.SendAsync(Post($"/api/frequency-lists/{overflowId}/save", new { }, TestUsers.UserA));
         res.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 

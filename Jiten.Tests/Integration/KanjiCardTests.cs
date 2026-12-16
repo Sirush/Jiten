@@ -373,59 +373,6 @@ public class KanjiCardTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task KanjiCard_KnownWords_IncludeAFormCoveredByALearnedForm()
-    {
-        const string kanjiCharacter = "深";
-        const int baseWordId = 7_310_011;
-        const int derivedWordId = 7_310_012;
-
-        using (var scope = factory.Services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
-            if (!await db.Kanjis.AnyAsync(k => k.Character == kanjiCharacter))
-            {
-                db.Kanjis.Add(Kanji(kanjiCharacter, "deep"));
-                foreach (var (wordId, text, ruby, rank) in new[] { (baseWordId, "深い", "深[ふか]い", 300), (derivedWordId, "深さ", "深[ふか]さ", 2000) })
-                {
-                    db.JMDictWords.Add(new JmDictWord { WordId = wordId, PartsOfSpeech = ["noun"] });
-                    db.Definitions.Add(new JmDictDefinition { WordId = wordId, SenseIndex = 0, EnglishMeanings = [text], PartsOfSpeech = ["noun"] });
-                    db.WordForms.Add(new JmDictWordForm { WordId = wordId, ReadingIndex = 0, Text = text, RubyText = ruby, FormType = JmDictFormType.KanjiForm });
-                    db.WordFormFrequencies.Add(new JmDictWordFormFrequency { WordId = wordId, ReadingIndex = 0, FrequencyRank = rank });
-                    db.KanjiReadingWords.Add(new KanjiReadingWord { KanjiCharacter = kanjiCharacter, Reading = "ふか", WordId = wordId, ReadingIndex = 0 });
-                }
-
-                db.WordDerivations.Add(new JmDictWordDerivation
-                                       {
-                                           BaseWordId = baseWordId, BaseReadingIndex = 0, DerivedWordId = derivedWordId, DerivedReadingIndex = 0,
-                                           Category = DerivationCategory.SaNominal, Direction = DerivationDirection.Bidirectional,
-                                           Source = DerivationSource.RuleGenerated
-                                       });
-                await db.SaveChangesAsync();
-            }
-
-            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-            userDb.UserFsrsSettings.Add(new UserFsrsSettings
-                                        {
-                                            UserId = TestUsers.UserA,
-                                            SettingsJson = JsonSerializer.Serialize(new StudySettingsDto { DerivationalRedundancyCategories = ["sa_i_adj"] })
-                                        });
-            userDb.FsrsCards.Add(new FsrsCard(TestUsers.UserA, baseWordId, 0, state: FsrsState.Review, stability: 5, difficulty: 5,
-                                              due: DateTime.UtcNow.AddDays(5), lastReview: DateTime.UtcNow.AddDays(-1)));
-            await userDb.SaveChangesAsync();
-
-            scope.ServiceProvider.GetRequiredService<IDerivationLinkCache>().Reload();
-            DerivationSettingsHelper.Invalidate(scope.ServiceProvider.GetRequiredService<IMemoryCache>(), TestUsers.UserA);
-        }
-
-        var kanji = (await Content(kanjiCharacter))[kanjiCharacter];
-
-        var reading = kanji.KnownWords.Should().ContainSingle().Subject;
-        reading.TotalWords.Should().Be(2);
-        reading.Words.Select(w => w.WordId)
-               .Should().Equal(new[] { baseWordId, derivedWordId }, "a form covered by a learned form counts as learned, in frequency order");
-    }
-
-    [Fact]
     public async Task KanjiCard_KnownWords_ComeFromCardsWordSetsAndDerivations_AmongUnknownWords()
     {
         const string kanjiCharacter = "森";

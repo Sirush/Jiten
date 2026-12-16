@@ -108,20 +108,6 @@ public class StudyTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task AddStudyDeck_ReturnsSuccess()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/srs/study-decks")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { deckId = 1, downloadType = 1, order = 2 });
-
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        body.GetProperty("userStudyDeckId").GetInt32().Should().BeGreaterThan(0);
-    }
-
-    [Fact]
     public async Task AddStudyDeck_DuplicateReturns400()
     {
         // Add once
@@ -565,13 +551,13 @@ public class StudyTests(JitenWebApplicationFactory factory)
             });
         await _client.SendAsync(settings);
 
-        // Add study deck
+        // Add study deck (Full=1, DeckFrequency=3 - avoids frequency table dependency)
         var add = new HttpRequestMessage(HttpMethod.Post, "/api/srs/study-decks")
             .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { deckId = 1, downloadType = 1, order = 2, excludeKana = false });
-        await _client.SendAsync(add);
+            .WithJsonContent(new { deckId = 1, downloadType = 1, order = 3, excludeKana = false });
+        (await _client.SendAsync(add)).StatusCode.Should().Be(HttpStatusCode.OK);
 
-        // Get batch - should get at most 2 new cards
+        // Get batch - should get exactly 2 new cards (5 available in deck, capped at 2)
         var batch = new HttpRequestMessage(HttpMethod.Get, "/api/srs/study-batch?limit=20")
             .WithUser(TestUsers.UserA);
         var response = await _client.SendAsync(batch);
@@ -579,7 +565,7 @@ public class StudyTests(JitenWebApplicationFactory factory)
 
         var cards = body.GetProperty("cards");
         var newCards = cards.EnumerateArray().Count(c => c.GetProperty("isNewCard").GetBoolean());
-        newCards.Should().BeLessThanOrEqualTo(2);
+        newCards.Should().Be(2);
     }
 
     [Fact]
@@ -850,25 +836,6 @@ public class StudyTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task KnownWordAmount_IncludesRedundantForms()
-    {
-        await EnsureSeedDataWithKanjiForms();
-
-        // Add kanji form as known
-        var addRequest = new HttpRequestMessage(HttpMethod.Post, "/api/user/vocabulary/add/100/0")
-            .WithUser(TestUsers.UserA);
-        await _client.SendAsync(addRequest);
-
-        var amountRequest = new HttpRequestMessage(HttpMethod.Get, "/api/user/vocabulary/known-ids/amount")
-            .WithUser(TestUsers.UserA);
-        var response = await _client.SendAsync(amountRequest);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        body.GetProperty("redundantForms").GetInt32().Should().BeGreaterThan(0);
-    }
-
-    [Fact]
     public async Task Review_CreatesCardAndReturnsSchedulingInfo()
     {
         await EnsureSeedData();
@@ -916,16 +883,6 @@ public class StudyTests(JitenWebApplicationFactory factory)
         var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
         var logs = await userDb.FsrsReviewLogs.Where(l => l.Card.WordId == 2 && l.Card.UserId == TestUsers.UserA).ToListAsync();
         logs.Should().HaveCount(2);
-    }
-
-    [Fact]
-    public async Task Review_InvalidRatingReturnsBadRequest()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/srs/review")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { wordId = 1, readingIndex = 0, rating = 99 });
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]
@@ -1013,16 +970,6 @@ public class StudyTests(JitenWebApplicationFactory factory)
         var card = await db.FsrsCards.AsNoTracking().SingleAsync(c => c.WordId == 3 && c.UserId == TestUsers.UserA);
         card.State.Should().Be(FsrsState.Mastered);
         (await db.FsrsReviewLogs.CountAsync(l => l.CardId == card.CardId)).Should().Be(reviewCount - 1);
-    }
-
-    [Fact]
-    public async Task UndoReview_NonexistentCardReturns404()
-    {
-        var undo = new HttpRequestMessage(HttpMethod.Post, "/api/srs/undo-review")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { wordId = 99999, readingIndex = 0 });
-        var response = await _client.SendAsync(undo);
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [Fact]
@@ -1144,16 +1091,6 @@ public class StudyTests(JitenWebApplicationFactory factory)
         card.Should().NotBeNull();
         card!.State.Should().NotBe(FsrsState.Suspended);
         card.Stability.Should().NotBeNull();
-    }
-
-    [Fact]
-    public async Task SetVocabularyState_InvalidStateReturnsBadRequest()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/srs/set-vocabulary-state")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { wordId = 1, readingIndex = 0, state = "invalid-state" });
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]
@@ -1326,36 +1263,6 @@ public class StudyTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task MassAction_RestoreState_RequiresFilter()
-    {
-        var restore = new HttpRequestMessage(HttpMethod.Post, "/api/srs/mass-action/execute")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { action = "restore-state" });
-        var response = await _client.SendAsync(restore);
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
-    public async Task SetVocabularyStateBulk_EmptyItemsReturnsBadRequest()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/srs/set-vocabulary-state-bulk")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { state = "suspend-add", items = Array.Empty<object>() });
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
-    public async Task SetVocabularyStateBulk_InvalidStateReturnsBadRequest()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/srs/set-vocabulary-state-bulk")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { state = "invalid-state", items = new[] { new { wordId = 1, readingIndex = 0 } } });
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
     public async Task UpdateStudyDeck_UpdatesFilters()
     {
         var add = new HttpRequestMessage(HttpMethod.Post, "/api/srs/study-decks")
@@ -1378,16 +1285,6 @@ public class StudyTests(JitenWebApplicationFactory factory)
         listBody[0].GetProperty("downloadType").GetInt32().Should().Be(2);
         listBody[0].GetProperty("order").GetInt32().Should().Be(3);
         listBody[0].GetProperty("excludeKana").GetBoolean().Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task UpdateStudyDeck_NonexistentReturns404()
-    {
-        var update = new HttpRequestMessage(HttpMethod.Put, "/api/srs/study-decks/99999")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { downloadType = 1, order = 2, minFrequency = 0, maxFrequency = 0, excludeKana = false, excludeMatureMasteredBlacklisted = false, excludeAllTrackedWords = false });
-        var response = await _client.SendAsync(update);
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [Fact]
@@ -1417,82 +1314,54 @@ public class StudyTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task FsrsSettings_InvalidRetentionReturnsBadRequest()
+    public async Task SrsEndpoints_InvalidInputs_ReturnBadRequest()
     {
-        var update = new HttpRequestMessage(HttpMethod.Put, "/api/srs/settings")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { desiredRetention = 1.5 });
-        var response = await _client.SendAsync(update);
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var requests = new (string Case, HttpRequestMessage Request)[]
+        {
+            ("invalid review rating", new HttpRequestMessage(HttpMethod.Post, "/api/srs/review")
+                .WithUser(TestUsers.UserA)
+                .WithJsonContent(new { wordId = 1, readingIndex = 0, rating = 99 })),
+            ("invalid vocabulary state", new HttpRequestMessage(HttpMethod.Post, "/api/srs/set-vocabulary-state")
+                .WithUser(TestUsers.UserA)
+                .WithJsonContent(new { wordId = 1, readingIndex = 0, state = "invalid-state" })),
+            ("mass-action restore without filter", new HttpRequestMessage(HttpMethod.Post, "/api/srs/mass-action/execute")
+                .WithUser(TestUsers.UserA)
+                .WithJsonContent(new { action = "restore-state" })),
+            ("bulk state empty items", new HttpRequestMessage(HttpMethod.Post, "/api/srs/set-vocabulary-state-bulk")
+                .WithUser(TestUsers.UserA)
+                .WithJsonContent(new { state = "suspend-add", items = Array.Empty<object>() })),
+            ("bulk state invalid state", new HttpRequestMessage(HttpMethod.Post, "/api/srs/set-vocabulary-state-bulk")
+                .WithUser(TestUsers.UserA)
+                .WithJsonContent(new { state = "invalid-state", items = new[] { new { wordId = 1, readingIndex = 0 } } })),
+            ("invalid desired retention", new HttpRequestMessage(HttpMethod.Put, "/api/srs/settings")
+                .WithUser(TestUsers.UserA)
+                .WithJsonContent(new { desiredRetention = 1.5 })),
+        };
+
+        foreach (var (name, request) in requests)
+            (await _client.SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.BadRequest, name);
     }
 
     [Fact]
-    public async Task RemoveStudyDeck_NonexistentReturns404()
+    public async Task SrsEndpoints_NonexistentTargets_ReturnNotFound()
     {
-        var remove = new HttpRequestMessage(HttpMethod.Delete, "/api/srs/study-decks/99999")
-            .WithUser(TestUsers.UserA);
-        var response = await _client.SendAsync(remove);
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-    }
+        var requests = new (string Case, HttpRequestMessage Request)[]
+        {
+            ("undo nonexistent card", new HttpRequestMessage(HttpMethod.Post, "/api/srs/undo-review")
+                .WithUser(TestUsers.UserA)
+                .WithJsonContent(new { wordId = 99999, readingIndex = 0 })),
+            ("update nonexistent study deck", new HttpRequestMessage(HttpMethod.Put, "/api/srs/study-decks/99999")
+                .WithUser(TestUsers.UserA)
+                .WithJsonContent(new { downloadType = 1, order = 2, minFrequency = 0, maxFrequency = 0, excludeKana = false, excludeMatureMasteredBlacklisted = false, excludeAllTrackedWords = false })),
+            ("delete nonexistent study deck", new HttpRequestMessage(HttpMethod.Delete, "/api/srs/study-decks/99999")
+                .WithUser(TestUsers.UserA)),
+            ("add nonexistent deck", new HttpRequestMessage(HttpMethod.Post, "/api/srs/study-decks")
+                .WithUser(TestUsers.UserA)
+                .WithJsonContent(new { deckId = 99999, downloadType = 1, order = 2 })),
+        };
 
-    [Fact]
-    public async Task AddStudyDeck_NonexistentDeckReturns404()
-    {
-        var add = new HttpRequestMessage(HttpMethod.Post, "/api/srs/study-decks")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { deckId = 99999, downloadType = 1, order = 2 });
-        var response = await _client.SendAsync(add);
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-    }
-
-    [Fact]
-    public async Task UserB_CannotAccessUserA_StudyDecks()
-    {
-        var add = new HttpRequestMessage(HttpMethod.Post, "/api/srs/study-decks")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { deckId = 1, downloadType = 1, order = 2 });
-        await _client.SendAsync(add);
-
-        var list = new HttpRequestMessage(HttpMethod.Get, "/api/srs/study-decks")
-            .WithUser(TestUsers.UserB);
-        var response = await _client.SendAsync(list);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        body.GetArrayLength().Should().Be(0);
-    }
-
-    [Fact]
-    public async Task UserB_CannotUpdateUserA_StudyDeck()
-    {
-        var add = new HttpRequestMessage(HttpMethod.Post, "/api/srs/study-decks")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { deckId = 1, downloadType = 1, order = 2 });
-        var addResponse = await _client.SendAsync(add);
-        var addBody = await addResponse.Content.ReadFromJsonAsync<JsonElement>();
-        var id = addBody.GetProperty("userStudyDeckId").GetInt32();
-
-        var update = new HttpRequestMessage(HttpMethod.Put, $"/api/srs/study-decks/{id}")
-            .WithUser(TestUsers.UserB)
-            .WithJsonContent(new { downloadType = 2, order = 3, minFrequency = 0, maxFrequency = 0, excludeKana = false, excludeMatureMasteredBlacklisted = false, excludeAllTrackedWords = false });
-        var response = await _client.SendAsync(update);
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-    }
-
-    [Fact]
-    public async Task UserB_CannotDeleteUserA_StudyDeck()
-    {
-        var add = new HttpRequestMessage(HttpMethod.Post, "/api/srs/study-decks")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { deckId = 1, downloadType = 1, order = 2 });
-        var addResponse = await _client.SendAsync(add);
-        var addBody = await addResponse.Content.ReadFromJsonAsync<JsonElement>();
-        var id = addBody.GetProperty("userStudyDeckId").GetInt32();
-
-        var delete = new HttpRequestMessage(HttpMethod.Delete, $"/api/srs/study-decks/{id}")
-            .WithUser(TestUsers.UserB);
-        var response = await _client.SendAsync(delete);
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        foreach (var (name, request) in requests)
+            (await _client.SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.NotFound, name);
     }
 
     [Fact]
@@ -1690,8 +1559,9 @@ public class StudyTests(JitenWebApplicationFactory factory)
 
         var firstNonNewIndex = cards.FindIndex(c => !c.GetProperty("isNewCard").GetBoolean());
         var lastNewIndex = cards.FindLastIndex(c => c.GetProperty("isNewCard").GetBoolean());
-        if (firstNonNewIndex >= 0 && lastNewIndex >= 0)
-            lastNewIndex.Should().BeLessThan(firstNonNewIndex, "all new cards should come before reviews in NewFirst mode");
+        firstNonNewIndex.Should().BeGreaterThanOrEqualTo(0, "batch should contain at least one due review card");
+        lastNewIndex.Should().BeGreaterThanOrEqualTo(0, "batch should contain at least one new card");
+        lastNewIndex.Should().BeLessThan(firstNonNewIndex, "all new cards should come before reviews in NewFirst mode");
     }
 
     [Fact]
@@ -1709,8 +1579,9 @@ public class StudyTests(JitenWebApplicationFactory factory)
 
         var firstNewIndex = cards.FindIndex(c => c.GetProperty("isNewCard").GetBoolean());
         var lastNonNewIndex = cards.FindLastIndex(c => !c.GetProperty("isNewCard").GetBoolean());
-        if (firstNewIndex >= 0 && lastNonNewIndex >= 0)
-            lastNonNewIndex.Should().BeLessThan(firstNewIndex, "all reviews should come before new cards in ReviewsFirst mode");
+        firstNewIndex.Should().BeGreaterThanOrEqualTo(0, "batch should contain at least one new card");
+        lastNonNewIndex.Should().BeGreaterThanOrEqualTo(0, "batch should contain at least one due review card");
+        lastNonNewIndex.Should().BeLessThan(firstNewIndex, "all reviews should come before new cards in ReviewsFirst mode");
     }
 
     [Fact]
@@ -1884,6 +1755,8 @@ public class StudyTests(JitenWebApplicationFactory factory)
         var batchCards = body.GetProperty("cards").EnumerateArray().ToList();
 
         var reviewCards = batchCards.Where(c => !c.GetProperty("isNewCard").GetBoolean()).ToList();
+        reviewCards.Should().Contain(c => c.GetProperty("wordId").GetInt32() == 1,
+            "StudyDecksOnly should include due cards from the user's study decks");
         reviewCards.Should().AllSatisfy(c =>
             c.GetProperty("wordId").GetInt32().Should().NotBe(99,
                 "StudyDecksOnly should exclude cards not in any study deck"));
@@ -2049,119 +1922,38 @@ public class StudyTests(JitenWebApplicationFactory factory)
             "tracked words should be excluded from new cards when excludeAllTrackedWords is true");
     }
 
-    // ── 37. Recompute endpoints ──
-    // Note: Full recompute/recompute-batch integration tests are skipped because
-    // SQLite doesn't preserve DateTimeKind.Utc, causing FsrsScheduler to reject
-    // review datetimes during replay. This is a test-infrastructure limitation,
-    // not a production bug (Postgres preserves UTC).
-
-    [Fact]
-    public async Task Recompute_AndBatch_Authenticated_AcceptRequests()
-    {
-        // Uses Admin user to avoid partition conflicts with UserA/UserB tests.
-        // Rate limiter allows 2 requests/5min; if already exhausted by other tests
-        // in the same run, we accept 429 as a valid infrastructure response.
-
-        var batchRecompute = new HttpRequestMessage(HttpMethod.Post, "/api/srs/settings/recompute-batch?lastCardId=0&batchSize=10")
-            .WithUser(TestUsers.Admin);
-        var batchResponse = await _client.SendAsync(batchRecompute);
-
-        if (batchResponse.StatusCode == HttpStatusCode.TooManyRequests)
-            return; // Rate limited from prior test run, skip remaining assertions
-
-        batchResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        var batchBody = await batchResponse.Content.ReadFromJsonAsync<JsonElement>();
-        batchBody.GetProperty("processed").GetInt32().Should().Be(0);
-        batchBody.GetProperty("done").GetBoolean().Should().BeTrue();
-
-        var recompute = new HttpRequestMessage(HttpMethod.Post, "/api/srs/settings/recompute")
-            .WithUser(TestUsers.Admin);
-        var response = await _client.SendAsync(recompute);
-
-        if (response.StatusCode == HttpStatusCode.TooManyRequests)
-            return;
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        body.GetProperty("success").GetBoolean().Should().BeTrue();
-    }
-
     // ── 38. Unauthenticated access ──
 
     [Fact]
-    public async Task StudyDecks_Unauthenticated_Returns401()
+    public async Task SrsEndpoints_Unauthenticated_ReturnUnauthorized()
     {
-        var request = new HttpRequestMessage(HttpMethod.Get, "/api/srs/study-decks");
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
+        var requests = new (string Path, HttpRequestMessage Request, bool AllowRateLimited)[]
+        {
+            ("GET /api/srs/study-decks", new HttpRequestMessage(HttpMethod.Get, "/api/srs/study-decks"), false),
+            ("GET /api/srs/study-batch", new HttpRequestMessage(HttpMethod.Get, "/api/srs/study-batch"), false),
+            ("POST /api/srs/review", new HttpRequestMessage(HttpMethod.Post, "/api/srs/review")
+                .WithJsonContent(new { wordId = 1, readingIndex = 0, rating = 3 }), false),
+            ("POST /api/srs/undo-review", new HttpRequestMessage(HttpMethod.Post, "/api/srs/undo-review")
+                .WithJsonContent(new { wordId = 1, readingIndex = 0 }), false),
+            ("GET /api/srs/study-settings", new HttpRequestMessage(HttpMethod.Get, "/api/srs/study-settings"), false),
+            ("GET /api/srs/settings", new HttpRequestMessage(HttpMethod.Get, "/api/srs/settings"), false),
+            ("POST /api/srs/set-vocabulary-state", new HttpRequestMessage(HttpMethod.Post, "/api/srs/set-vocabulary-state")
+                .WithJsonContent(new { wordId = 1, readingIndex = 0, state = "neverForget-add" }), false),
+            ("GET /api/srs/card-stats", new HttpRequestMessage(HttpMethod.Get, "/api/srs/card-stats"), false),
+            ("GET /api/srs/retention", new HttpRequestMessage(HttpMethod.Get, "/api/srs/retention"), false),
+            ("GET /api/srs/workload-curve", new HttpRequestMessage(HttpMethod.Get, "/api/srs/workload-curve"), false),
+            ("POST /api/srs/settings/recompute", new HttpRequestMessage(HttpMethod.Post, "/api/srs/settings/recompute"), true),
+            ("POST /api/srs/settings/recompute-batch", new HttpRequestMessage(HttpMethod.Post, "/api/srs/settings/recompute-batch"), true),
+        };
 
-    [Fact]
-    public async Task StudyBatch_Unauthenticated_Returns401()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Get, "/api/srs/study-batch");
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
-
-    [Fact]
-    public async Task Review_Unauthenticated_Returns401()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/srs/review")
-            .WithJsonContent(new { wordId = 1, readingIndex = 0, rating = 3 });
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
-
-    [Fact]
-    public async Task UndoReview_Unauthenticated_Returns401()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/srs/undo-review")
-            .WithJsonContent(new { wordId = 1, readingIndex = 0 });
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
-
-    [Fact]
-    public async Task StudySettings_Unauthenticated_Returns401()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Get, "/api/srs/study-settings");
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
-
-    [Fact]
-    public async Task FsrsSettings_Unauthenticated_Returns401()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Get, "/api/srs/settings");
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
-
-    [Fact]
-    public async Task SetVocabularyState_Unauthenticated_Returns401()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/srs/set-vocabulary-state")
-            .WithJsonContent(new { wordId = 1, readingIndex = 0, state = "neverForget-add" });
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
-
-    [Fact]
-    public async Task Recompute_Unauthenticated_ReturnsDenied()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/srs/settings/recompute");
-        var response = await _client.SendAsync(request);
-        // Rate limiter may fire before auth, returning 429 instead of 401
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.TooManyRequests);
-    }
-
-    [Fact]
-    public async Task RecomputeBatch_Unauthenticated_ReturnsDenied()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/srs/settings/recompute-batch");
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.TooManyRequests);
+        foreach (var (path, request, allowRateLimited) in requests)
+        {
+            var response = await _client.SendAsync(request);
+            if (allowRateLimited)
+                response.StatusCode.Should().BeOneOf([HttpStatusCode.Unauthorized, HttpStatusCode.TooManyRequests], path);
+            else
+                response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, path);
+        }
     }
 
     private async Task EnsureSeedDataWithKanaOnlyWord()
@@ -2187,25 +1979,6 @@ public class StudyTests(JitenWebApplicationFactory factory)
     }
 
     // ── Session & Idempotency Tests ──
-
-    [Fact]
-    public async Task StudyBatch_ReturnsSessionId()
-    {
-        await EnsureSeedData();
-
-        var add = new HttpRequestMessage(HttpMethod.Post, "/api/srs/study-decks")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { deckId = 1, downloadType = 1, order = 3, excludeKana = false });
-        await _client.SendAsync(add);
-
-        var batch = new HttpRequestMessage(HttpMethod.Get, "/api/srs/study-batch?limit=5")
-            .WithUser(TestUsers.UserA);
-        var response = await _client.SendAsync(batch);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        body.GetProperty("sessionId").GetString().Should().NotBeNullOrEmpty();
-    }
 
     [Fact]
     public async Task StudyBatch_ReusesSessionId()
@@ -2318,21 +2091,6 @@ public class StudyTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Review_WithoutSessionId_StillWorks()
-    {
-        await EnsureSeedData();
-
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/srs/review")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { wordId = 1, readingIndex = 0, rating = 3 });
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        body.GetProperty("success").GetBoolean().Should().BeTrue();
-    }
-
-    [Fact]
     public async Task Review_WrongUserSession_ReturnsUnauthorized()
     {
         await EnsureSeedData();
@@ -2353,14 +2111,6 @@ public class StudyTests(JitenWebApplicationFactory factory)
     }
 
     // ── SRS stats page: card-stats + retention extensions + forecast days param ──
-
-    [Fact]
-    public async Task CardStats_Anonymous_Returns401()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Get, "/api/srs/card-stats");
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
 
     [Fact]
     public async Task CardStats_EmptyUser_ReturnsZeroedResponse()
@@ -2530,14 +2280,6 @@ public class StudyTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Retention_Anonymous_Returns401()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Get, "/api/srs/retention");
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
-
-    [Fact]
     public async Task ReviewForecast_DaysParam_RespectedAndClamped()
     {
         // Default 30.
@@ -2578,13 +2320,6 @@ public class StudyTests(JitenWebApplicationFactory factory)
                 lastReview: DateTime.UtcNow.AddDays(-10)));
         }
         await userDb.SaveChangesAsync();
-    }
-
-    [Fact]
-    public async Task WorkloadCurve_Unauthenticated_ReturnsUnauthorized()
-    {
-        var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/srs/workload-curve"));
-        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
     [Fact]

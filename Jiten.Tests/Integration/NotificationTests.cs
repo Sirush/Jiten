@@ -146,6 +146,11 @@ public class NotificationTests(JitenWebApplicationFactory factory)
         var notif = verifyBody.GetProperty("data")[0];
         notif.GetProperty("isRead").GetBoolean().Should().BeTrue();
         notif.GetProperty("readAt").GetString().Should().NotBeNull();
+
+        // Idempotent second call
+        var secondRead = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, $"/api/notifications/{notifId}/read")
+            .WithUser(TestUsers.UserA));
+        secondRead.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -191,37 +196,11 @@ public class NotificationTests(JitenWebApplicationFactory factory)
         var verifyResponse = await _client.SendAsync(verifyRequest);
         var verifyBody = await verifyResponse.Content.ReadFromJsonAsync<JsonElement>();
         verifyBody.GetProperty("data").GetArrayLength().Should().Be(0);
-    }
 
-    [Fact]
-    public async Task MarkAsRead_Idempotent()
-    {
-        await SeedNotification(TestUsers.UserA);
-
-        var listRequest = new HttpRequestMessage(HttpMethod.Get, "/api/notifications")
-            .WithUser(TestUsers.UserA);
-        var listResponse = await _client.SendAsync(listRequest);
-        var listBody = await listResponse.Content.ReadFromJsonAsync<JsonElement>();
-        var notifId = listBody.GetProperty("data")[0].GetProperty("id").GetInt32();
-
-        // Mark as read twice
-        var r1 = new HttpRequestMessage(HttpMethod.Post, $"/api/notifications/{notifId}/read")
-            .WithUser(TestUsers.UserA);
-        await _client.SendAsync(r1);
-
-        var r2 = new HttpRequestMessage(HttpMethod.Post, $"/api/notifications/{notifId}/read")
-            .WithUser(TestUsers.UserA);
-        var response = await _client.SendAsync(r2);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-    }
-
-    [Fact]
-    public async Task DeleteNotification_Idempotent()
-    {
-        // Delete non-existent notification
-        var request = new HttpRequestMessage(HttpMethod.Delete, "/api/notifications/99999")
-            .WithUser(TestUsers.UserA);
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        // Deleting an already-deleted or non-existent notification is idempotent
+        (await _client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, $"/api/notifications/{notifId}").WithUser(TestUsers.UserA)))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        (await _client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/notifications/99999").WithUser(TestUsers.UserA)))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
     }
 }

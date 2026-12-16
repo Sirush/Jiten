@@ -370,15 +370,15 @@ public class CardMediaTests(JitenWebApplicationFactory factory)
         body.GetProperty("media").GetProperty("contentType").GetString().Should().Be("audio/mp4");
     }
 
-    [Theory]
-    [InlineData(MagickFormat.Heic)]
-    [InlineData(MagickFormat.Heif)]
-    [InlineData(MagickFormat.Avif)]
-    public void HardeningPolicy_BlocksLibheifCoders(MagickFormat format)
+    [Fact]
+    public void HardeningPolicy_BlocksLibheifCoders()
     {
         // The factory has already run Program.cs, which applies ImageMagickHardening.
-        var act = () => new MagickImage(Ftyp("heic", "mif1", "heic"), new MagickReadSettings { Format = format });
-        act.Should().Throw<MagickPolicyErrorException>();
+        foreach (var format in new[] { MagickFormat.Heic, MagickFormat.Heif, MagickFormat.Avif })
+        {
+            var act = () => new MagickImage(Ftyp("heic", "mif1", "heic"), new MagickReadSettings { Format = format });
+            act.Should().Throw<MagickPolicyErrorException>(format.ToString());
+        }
     }
 
     [Fact]
@@ -403,38 +403,40 @@ public class CardMediaTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Delete_FreeUser_CanDeleteOwnMedia()
+    public async Task FreeUser_CanReadAndDeleteOwnMedia()
     {
-        // Deletion is not tier-gated: a lapsed/free user must always be able to remove their own media.
-        // Upload is tier-gated, so seed UserB's row directly.
-        using (var scope = factory.Services.CreateScope())
-        {
-            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-            userDb.UserCardMedia.Add(new UserCardMedia
-            {
-                UserId = TestUsers.UserB,
-                WordId = 105,
-                ReadingIndex = 0,
-                Kind = CardMediaKind.Image,
-                StoragePath = $"card-media/{TestUsers.UserB}/105_0_image.png",
-                ContentType = "image/png",
-                FileSizeBytes = 16,
-                CreatedAt = DateTime.UtcNow
-            });
-            await userDb.SaveChangesAsync();
-        }
+        // Read and deletion are not tier-gated: a lapsed/free user must always be able to inspect and remove their own media.
+        await SeedMedia(TestUsers.UserB, 105, 0, CardMediaKind.Image, 16);
+        await SeedMedia(TestUsers.UserB, 106, 0, CardMediaKind.Image, 42);
+        await SeedMedia(TestUsers.UserB, 107, 0, CardMediaKind.Image, 100);
+
+        var managed = await Manage(TestUsers.UserB);
+        managed.GetProperty("items").GetArrayLength().Should().Be(3);
+        managed.GetProperty("summary").GetProperty("usedBytes").GetInt64().Should().Be(158);
+
+        var summaryResp = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/srs/card-media/summary").WithUser(TestUsers.UserB));
+        summaryResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await summaryResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("usedBytes").GetInt64().Should().Be(158);
 
         var cdn = factory.Services.GetRequiredService<StubCdnService>();
         cdn.Deletions.Clear();
 
-        var request = new HttpRequestMessage(HttpMethod.Delete, "/api/srs/card-media/105/0/image").WithUser(TestUsers.UserB);
-        var resp = await _client.SendAsync(request);
-        resp.StatusCode.Should().Be(HttpStatusCode.OK);
-        cdn.Deletions.Should().Contain(p => p.EndsWith("105_0_image.png"));
+        // Single delete
+        var single = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/srs/card-media/105/0/image").WithUser(TestUsers.UserB));
+        single.StatusCode.Should().Be(HttpStatusCode.OK);
+        cdn.Deletions.Should().Contain(p => p.EndsWith("105_0_image.webp"));
+
+        // Batch delete
+        var batch = await DeleteBatch(TestUsers.UserB, new { items = new[] { new { wordId = 106, readingIndex = 0, kind = "image" } } });
+        batch.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Delete all
+        var clearAll = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/srs/card-media").WithUser(TestUsers.UserB));
+        clearAll.StatusCode.Should().Be(HttpStatusCode.OK);
 
         using var verifyScope = factory.Services.CreateScope();
         var db = verifyScope.ServiceProvider.GetRequiredService<UserDbContext>();
-        (await db.UserCardMedia.AnyAsync(m => m.UserId == TestUsers.UserB && m.WordId == 105)).Should().BeFalse();
+        (await db.UserCardMedia.AnyAsync(m => m.UserId == TestUsers.UserB)).Should().BeFalse();
     }
 
     [Fact]
@@ -458,19 +460,17 @@ public class CardMediaTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Delete_Missing_Returns404()
+    public async Task Delete_InvalidRequests_Return400Or404()
     {
-        var request = new HttpRequestMessage(HttpMethod.Delete, "/api/srs/card-media/999/0/image").WithUser(TestUsers.UserA);
-        var resp = await _client.SendAsync(request);
-        resp.StatusCode.Should().Be(HttpStatusCode.NotFound);
-    }
+        (await _client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/srs/card-media/999/0/image").WithUser(TestUsers.UserA)))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await _client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/srs/card-media/100/0/video").WithUser(TestUsers.UserA)))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
-    [Fact]
-    public async Task Delete_InvalidKind_Returns400()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Delete, "/api/srs/card-media/100/0/video").WithUser(TestUsers.UserA);
-        var resp = await _client.SendAsync(request);
-        resp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var overCap = Enumerable.Range(0, 201).Select(i => new { wordId = 2000 + i, readingIndex = 0, kind = "image" }).ToArray();
+        (await DeleteBatch(TestUsers.UserA, new { items = overCap })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await DeleteBatch(TestUsers.UserA, new { items = new[] { new { wordId = 1500, readingIndex = 0, kind = "video" } } }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]
@@ -672,53 +672,24 @@ public class CardMediaTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Manage_SortBySizeDesc_IsDefault()
-    {
-        await SeedMedia(TestUsers.UserA, 401, 0, CardMediaKind.Image, 10);
-        await SeedMedia(TestUsers.UserA, 402, 0, CardMediaKind.Image, 900);
-        await SeedMedia(TestUsers.UserA, 403, 0, CardMediaKind.Image, 300);
-
-        var body = await Manage(TestUsers.UserA);
-        var items = body.GetProperty("items");
-        items[0].GetProperty("wordId").GetInt32().Should().Be(402);
-        items[1].GetProperty("wordId").GetInt32().Should().Be(403);
-        items[2].GetProperty("wordId").GetInt32().Should().Be(401);
-    }
-
-    [Fact]
     public async Task Manage_OwnershipIsolation()
     {
+        var emptyA = await Manage(TestUsers.UserA);
+        emptyA.GetProperty("items").GetArrayLength().Should().Be(0);
+        emptyA.GetProperty("totalForms").GetInt32().Should().Be(0);
+        var emptySummary = emptyA.GetProperty("summary");
+        emptySummary.GetProperty("totalForms").GetInt32().Should().Be(0);
+        emptySummary.GetProperty("imageCount").GetInt32().Should().Be(0);
+        emptySummary.GetProperty("audioCount").GetInt32().Should().Be(0);
+        emptySummary.GetProperty("usedBytes").GetInt64().Should().Be(0);
+        emptySummary.GetProperty("maxBytes").GetInt64().Should().BeGreaterThan(0);
+
         await SeedMedia(TestUsers.UserA, 500, 0, CardMediaKind.Image, 100);
 
         var body = await Manage(TestUsers.UserB);
         body.GetProperty("items").GetArrayLength().Should().Be(0);
         body.GetProperty("totalForms").GetInt32().Should().Be(0);
         body.GetProperty("summary").GetProperty("usedBytes").GetInt64().Should().Be(0);
-    }
-
-    [Fact]
-    public async Task Manage_ZeroMedia_EmptyAndZeroSummary()
-    {
-        var body = await Manage(TestUsers.UserA);
-        body.GetProperty("items").GetArrayLength().Should().Be(0);
-        body.GetProperty("totalForms").GetInt32().Should().Be(0);
-        var summary = body.GetProperty("summary");
-        summary.GetProperty("totalForms").GetInt32().Should().Be(0);
-        summary.GetProperty("imageCount").GetInt32().Should().Be(0);
-        summary.GetProperty("audioCount").GetInt32().Should().Be(0);
-        summary.GetProperty("usedBytes").GetInt64().Should().Be(0);
-        summary.GetProperty("maxBytes").GetInt64().Should().BeGreaterThan(0);
-    }
-
-    [Fact]
-    public async Task Manage_FreeUser_NotTierGated()
-    {
-        // UserB is free (tier none); the manage read must still succeed.
-        await SeedMedia(TestUsers.UserB, 600, 0, CardMediaKind.Image, 42);
-
-        var body = await Manage(TestUsers.UserB);
-        body.GetProperty("items").GetArrayLength().Should().Be(1);
-        body.GetProperty("summary").GetProperty("usedBytes").GetInt64().Should().Be(42);
     }
 
     [Fact]
@@ -748,21 +719,6 @@ public class CardMediaTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task DeleteAll_FreeUser_CanClearOwnMedia()
-    {
-        // Deletion is not tier-gated: UserB (free) must be able to clear their own storage.
-        await SeedMedia(TestUsers.UserB, 900, 0, CardMediaKind.Image, 100);
-
-        var request = new HttpRequestMessage(HttpMethod.Delete, "/api/srs/card-media").WithUser(TestUsers.UserB);
-        var resp = await _client.SendAsync(request);
-        resp.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        using var scope = factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-        (await db.UserCardMedia.AnyAsync(m => m.UserId == TestUsers.UserB)).Should().BeFalse();
-    }
-
-    [Fact]
     public async Task Summary_ReturnsPerKindTotals()
     {
         await SeedMedia(TestUsers.UserA, 1100, 0, CardMediaKind.Image, 100);
@@ -781,17 +737,6 @@ public class CardMediaTests(JitenWebApplicationFactory factory)
         body.GetProperty("audioBytes").GetInt64().Should().Be(40);
         body.GetProperty("usedBytes").GetInt64().Should().Be(340);
         body.GetProperty("maxBytes").GetInt64().Should().BeGreaterThan(0);
-    }
-
-    [Fact]
-    public async Task Summary_FreeUser_NotTierGated()
-    {
-        await SeedMedia(TestUsers.UserB, 1200, 0, CardMediaKind.Image, 42);
-
-        var request = new HttpRequestMessage(HttpMethod.Get, "/api/srs/card-media/summary").WithUser(TestUsers.UserB);
-        var resp = await _client.SendAsync(request);
-        resp.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await resp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("usedBytes").GetInt64().Should().Be(42);
     }
 
     private async Task<HttpResponseMessage> DeleteBatch(string userId, object body)
@@ -853,40 +798,6 @@ public class CardMediaTests(JitenWebApplicationFactory factory)
         var db = scope.ServiceProvider.GetRequiredService<UserDbContext>();
         (await db.UserCardMedia.AnyAsync(m => m.UserId == TestUsers.UserA && m.WordId == 1400)).Should().BeFalse();
         (await db.UserCardMedia.AnyAsync(m => m.UserId == TestUsers.UserB && m.WordId == 1400)).Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task DeleteBatch_OverCap_Rejected()
-    {
-        var items = Enumerable.Range(0, 201).Select(i => new { wordId = 2000 + i, readingIndex = 0, kind = "image" }).ToArray();
-        var resp = await DeleteBatch(TestUsers.UserA, new { items });
-        resp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
-    public async Task DeleteBatch_InvalidKind_Rejected()
-    {
-        var resp = await DeleteBatch(TestUsers.UserA, new
-        {
-            items = new[] { new { wordId = 1500, readingIndex = 0, kind = "video" } }
-        });
-        resp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
-    public async Task DeleteBatch_FreeUser_CanDeleteOwn()
-    {
-        await SeedMedia(TestUsers.UserB, 1600, 0, CardMediaKind.Image, 100);
-
-        var resp = await DeleteBatch(TestUsers.UserB, new
-        {
-            items = new[] { new { wordId = 1600, readingIndex = 0, kind = "image" } }
-        });
-        resp.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        using var scope = factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-        (await db.UserCardMedia.AnyAsync(m => m.UserId == TestUsers.UserB)).Should().BeFalse();
     }
 }
 

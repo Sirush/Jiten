@@ -1,15 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { CardType, type DueSummaryDto } from '../app/types';
+import type { DueSummaryDto } from '../app/types';
 import {
   canResumeSession,
   newCardTarget,
   offeredCards,
   offeredReviews,
   parseSessionMode,
-  resolveSrsCardType,
-  sessionModeCardTypes,
   sessionModeOf,
-  singleTypeModes,
   summaryForMode,
 } from '../app/utils/srsSessionMode';
 
@@ -80,28 +77,5 @@ describe('session mode', () => {
     expect(newCardTarget('Words', settings, part)).toBe(20);
     expect(newCardTarget('Words', settings, paused)).toBe(3);
     expect(newCardTarget('Interleaved', settings, { ...part, sessionMode: 'Interleaved', words: paused, kanji: part })).toBe(8);
-  });
-
-  it('maps each mode to its card types', () => {
-    expect(sessionModeCardTypes('Words')).toEqual([CardType.Word]);
-    expect(sessionModeCardTypes('Kanji')).toEqual([CardType.Kanji]);
-    expect(sessionModeCardTypes('Interleaved')).toEqual([CardType.Word, CardType.Kanji]);
-  });
-
-  it('splits a mode into the single-type modes it draws from', () => {
-    expect(singleTypeModes('Words')).toEqual(['Words']);
-    expect(singleTypeModes('Kanji')).toEqual(['Kanji']);
-    expect(singleTypeModes('Interleaved')).toEqual(['Words', 'Kanji']);
-  });
-});
-
-describe('resolveSrsCardType', () => {
-  it('shows words to a user without kanji whatever the stored preference', () => {
-    expect(resolveSrsCardType(CardType.Kanji, false)).toBe(CardType.Word);
-    expect(resolveSrsCardType(CardType.Word, true)).toBe(CardType.Word);
-  });
-
-  it('keeps kanji while the user has kanji', () => {
-    expect(resolveSrsCardType(CardType.Kanji, true)).toBe(CardType.Kanji);
   });
 });

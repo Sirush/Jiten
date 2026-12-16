@@ -134,6 +134,7 @@ public class RequestBoostTests(JitenWebApplicationFactory factory)
         var response = await Boost(TestUsers.UserA, id);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await GetRequestDto(TestUsers.UserA, id)).GetProperty("boostCount").GetInt32().Should().Be(1);
     }
 
     [Fact]
@@ -152,22 +153,8 @@ public class RequestBoostTests(JitenWebApplicationFactory factory)
 
         var after = await GetList(TestUsers.UserA);
         after[0].GetProperty("id").GetInt32().Should().Be(older);
-    }
-
-    [Fact]
-    public async Task Boost_SameRequest_SecondTime_Returns409()
-    {
-        await GrantTrial(TestUsers.UserA);
-        var id = await CreateRequest(TestUsers.UserB, "Boost twice");
-
-        (await Boost(TestUsers.UserA, id)).StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var second = await Boost(TestUsers.UserA, id);
-        second.StatusCode.Should().Be(HttpStatusCode.Conflict);
-
-        // Count stays at 1 — the rejected boost added nothing.
-        var dto = await GetRequestDto(TestUsers.UserA, id);
-        dto.GetProperty("boostCount").GetInt32().Should().Be(1);
+        after[0].GetProperty("boostCount").GetInt32().Should().Be(1);
+        after[0].GetProperty("hasUserBoosted").GetBoolean().Should().BeTrue();
     }
 
     [Fact]
@@ -177,6 +164,10 @@ public class RequestBoostTests(JitenWebApplicationFactory factory)
         var id = await CreateRequest(TestUsers.UserB, "Boost once ever");
 
         (await Boost(TestUsers.UserA, id)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Immediate repeat is rejected and leaves the count untouched.
+        (await Boost(TestUsers.UserA, id)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await GetRequestDto(TestUsers.UserA, id)).GetProperty("boostCount").GetInt32().Should().Be(1);
 
         // Backdate the boost into a previous month. Boosting is once-per-request-ever, so even with a
         // fresh monthly allowance the same request must not be boostable again.
@@ -188,8 +179,8 @@ public class RequestBoostTests(JitenWebApplicationFactory factory)
             await db.SaveChangesAsync();
         }
 
-        var second = await Boost(TestUsers.UserA, id);
-        second.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var later = await Boost(TestUsers.UserA, id);
+        later.StatusCode.Should().Be(HttpStatusCode.Conflict);
 
         var dto = await GetRequestDto(TestUsers.UserA, id);
         dto.GetProperty("boostCount").GetInt32().Should().Be(1);
@@ -244,19 +235,6 @@ public class RequestBoostTests(JitenWebApplicationFactory factory)
         var response = await Boost(TestUsers.UserA, id);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
-    public async Task Boost_VisibleInListDto_ForBooster()
-    {
-        await GrantTrial(TestUsers.UserA);
-        var id = await CreateRequest(TestUsers.UserB, "In list");
-        (await Boost(TestUsers.UserA, id)).StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var list = await GetList(TestUsers.UserA);
-        var dto = list.Single(r => r.GetProperty("id").GetInt32() == id);
-        dto.GetProperty("boostCount").GetInt32().Should().Be(1);
-        dto.GetProperty("hasUserBoosted").GetBoolean().Should().BeTrue();
     }
 
     [Fact]

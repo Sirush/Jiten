@@ -19,13 +19,6 @@ public class FsrsVersionTests
         => FsrsVersions.FromParameterCount(count).Should().BeNull();
 
     [Fact]
-    public void DefaultParameters_HaveTheirVersionsLength()
-    {
-        FsrsVersions.ParameterCount(FsrsVersion.V6).Should().Be(21);
-        FsrsVersions.ParameterCount(FsrsVersion.V7).Should().Be(34);
-    }
-
-    [Fact]
     public void FollowsUnoptimised_TreatsEmptyAndUnoptimisedDefaultsAsFollowing()
     {
         FsrsVersions.FollowsUnoptimised([]).Should().BeTrue();

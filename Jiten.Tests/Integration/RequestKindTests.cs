@@ -74,46 +74,20 @@ public class RequestKindTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Create_Update_WithoutTargetDeck_Returns400()
-    {
-        var response = await PostRequest(new
-        {
-            title = "Missing target",
-            mediaType = (int)MediaType.Anime,
-            kind = (int)MediaRequestKind.Update
-        });
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
-    public async Task Create_New_WithTargetDeck_Returns400()
+    public async Task Create_InvalidKindAndTargetCombinations_Return400()
     {
         var deckId = await SeedDeck();
 
-        var response = await PostRequest(new
+        var invalidPayloads = new (string Case, object Body)[]
         {
-            title = "New but targeted",
-            mediaType = (int)MediaType.Anime,
-            kind = (int)MediaRequestKind.New,
-            targetDeckId = deckId
-        });
+            ("update without target deck", new { title = "Missing target", mediaType = (int)MediaType.Anime, kind = (int)MediaRequestKind.Update }),
+            ("new with target deck", new { title = "New but targeted", mediaType = (int)MediaType.Anime, kind = (int)MediaRequestKind.New, targetDeckId = deckId }),
+            ("update with unknown deck", new { title = "Ghost deck", mediaType = (int)MediaType.Anime, kind = (int)MediaRequestKind.Update, targetDeckId = 999_999 }),
+            ("new without title", new { mediaType = (int)MediaType.Anime }),
+        };
 
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
-    public async Task Create_Update_WithUnknownDeck_Returns400()
-    {
-        var response = await PostRequest(new
-        {
-            title = "Ghost deck",
-            mediaType = (int)MediaType.Anime,
-            kind = (int)MediaRequestKind.Update,
-            targetDeckId = 999_999
-        });
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        foreach (var (name, body) in invalidPayloads)
+            (await PostRequest(body)).StatusCode.Should().Be(HttpStatusCode.BadRequest, name);
     }
 
     [Fact]
@@ -140,14 +114,6 @@ public class RequestKindTests(JitenWebApplicationFactory factory)
 
         var dto = await GetRequest(id);
         dto.GetProperty("title").GetString().Should().Be("Steins;Gate");
-    }
-
-    [Fact]
-    public async Task Create_New_WithoutTitle_Returns400()
-    {
-        var response = await PostRequest(new { mediaType = (int)MediaType.Anime });
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]

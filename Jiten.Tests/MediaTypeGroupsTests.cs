@@ -5,69 +5,26 @@ namespace Jiten.Tests;
 
 public class MediaTypeGroupsTests
 {
-    [Fact]
-    public void AreComparable_SameType_ReturnsTrue()
+    [Theory]
+    [InlineData(MediaType.Novel, MediaType.Novel, true)]
+    [InlineData(MediaType.Novel, MediaType.WebNovel, true)]
+    [InlineData(MediaType.Manga, MediaType.Novel, true)]
+    [InlineData(MediaType.Novel, MediaType.Anime, false)]
+    [InlineData(MediaType.Anime, MediaType.Drama, true)]
+    public void AreComparable_MatchesExpected(MediaType a, MediaType b, bool expected)
     {
-        MediaTypeGroups.AreComparable(MediaType.Novel, MediaType.Novel).Should().BeTrue();
+        MediaTypeGroups.AreComparable(a, b).Should().Be(expected);
     }
 
-    [Fact]
-    public void AreComparable_SameGroup_ReturnsTrue()
+    [Theory]
+    [InlineData(MediaType.Anime, MediaType.Anime, 1.0)]
+    [InlineData(MediaType.Novel, MediaType.WebNovel, 0.7)]
+    [InlineData(MediaType.Audio, MediaType.Anime, 0.3)]
+    [InlineData(MediaType.Manga, MediaType.Novel, 0.5)]
+    [InlineData(MediaType.NonFiction, MediaType.Novel, 0.3)]
+    [InlineData(MediaType.Novel, MediaType.Anime, 0.0)]
+    public void GetComparisonWeight_MatchesExpected(MediaType a, MediaType b, double expected)
     {
-        MediaTypeGroups.AreComparable(MediaType.Novel, MediaType.WebNovel).Should().BeTrue();
-    }
-
-    [Fact]
-    public void AreComparable_CrossTextGroups_ReturnsTrue()
-    {
-        MediaTypeGroups.AreComparable(MediaType.Manga, MediaType.Novel).Should().BeTrue();
-    }
-
-    [Fact]
-    public void AreComparable_TextVsAudioVisual_ReturnsFalse()
-    {
-        MediaTypeGroups.AreComparable(MediaType.Novel, MediaType.Anime).Should().BeFalse();
-    }
-
-    [Fact]
-    public void AreComparable_AudioVisualTypes_ReturnsTrue()
-    {
-        MediaTypeGroups.AreComparable(MediaType.Anime, MediaType.Drama).Should().BeTrue();
-    }
-
-    [Fact]
-    public void GetComparisonWeight_SameType_Returns1()
-    {
-        MediaTypeGroups.GetComparisonWeight(MediaType.Anime, MediaType.Anime).Should().Be(1.0m);
-    }
-
-    [Fact]
-    public void GetComparisonWeight_SameGroupDifferentType_Returns07()
-    {
-        MediaTypeGroups.GetComparisonWeight(MediaType.Novel, MediaType.WebNovel).Should().Be(0.7m);
-    }
-
-    [Fact]
-    public void GetComparisonWeight_AudioWithOtherAV_Returns03()
-    {
-        MediaTypeGroups.GetComparisonWeight(MediaType.Audio, MediaType.Anime).Should().Be(0.3m);
-    }
-
-    [Fact]
-    public void GetComparisonWeight_CrossTextGroups_Returns05()
-    {
-        MediaTypeGroups.GetComparisonWeight(MediaType.Manga, MediaType.Novel).Should().Be(0.5m);
-    }
-
-    [Fact]
-    public void GetComparisonWeight_NonFictionCross_Returns03()
-    {
-        MediaTypeGroups.GetComparisonWeight(MediaType.NonFiction, MediaType.Novel).Should().Be(0.3m);
-    }
-
-    [Fact]
-    public void GetComparisonWeight_TextVsAV_Returns0()
-    {
-        MediaTypeGroups.GetComparisonWeight(MediaType.Novel, MediaType.Anime).Should().Be(0m);
+        MediaTypeGroups.GetComparisonWeight(a, b).Should().Be((decimal)expected);
     }
 }

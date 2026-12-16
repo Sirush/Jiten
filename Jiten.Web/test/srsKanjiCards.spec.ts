@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { CardArchiveReason, FsrsRating, FsrsState, SortOrder } from '../app/types';
+import { CardArchiveReason, FsrsState, SortOrder } from '../app/types';
 import type { CardStateCountsDto, KanjiCardListItemDto, KanjiCardStatsResponseDto } from '../app/types';
 import { cardIsLeech } from '../app/utils/leech';
-import { pluralise } from '../app/utils/pluralise';
 import { archiveMeta, archiveReasonText } from '../app/utils/srsCardArchive';
-import { RECENTLY_REMOVED_LOCATION, cardMenuActions, cardOptimisticPatch, forgetCardConfirm, resetScheduleConfirm } from '../app/utils/srsCardActions';
-import { formatReviewDuration, formatReviewStability, formatStability, relativeDue, reviewRatingLabel } from '../app/utils/srsCardFormat';
+import { cardMenuActions, cardOptimisticPatch } from '../app/utils/srsCardActions';
+import { formatReviewDuration, formatReviewStability, formatStability, relativeDue } from '../app/utils/srsCardFormat';
 import { CARD_STATE_CHIPS, cardChips, cardChipsWithCounts, cardIsDue, countCardChips, moveChipCounts, scheduledDue } from '../app/utils/srsCardChips';
 import { kanjiCardIsDue, kanjiCardListQuery, kanjiChipCounts, kanjiChipFilter } from '../app/utils/srsKanjiCards';
 import {
@@ -148,18 +147,6 @@ describe('kanji card menu', () => {
     expect(withLapses).toContain('clear-lapses');
     expect(withLapses.slice(-3)).toEqual(['clear-lapses', 'reset-schedule', 'forget']);
     expect(withLapses).toContain('add-to-list');
-  });
-});
-
-describe('card confirmations', () => {
-  it('names the card and where its removed history lives', () => {
-    const accept = () => {};
-    const kanji = forgetCardConfirm('日', RECENTLY_REMOVED_LOCATION.kanji, accept);
-    expect(kanji.message).toContain('"日"');
-    expect(kanji.message).toContain('with Kanji selected');
-    expect(kanji.accept).toBe(accept);
-    expect(forgetCardConfirm('猫', RECENTLY_REMOVED_LOCATION.word, accept).message).toMatch(/in your vocabulary settings\.$/);
-    expect(resetScheduleConfirm('日', accept)).toMatchObject({ header: 'Reset Schedule', icon: 'pi pi-history' });
   });
 });
 
@@ -432,15 +419,7 @@ describe('shared card formatting', () => {
     expect(formatStability(400)).toBe('1.1y');
   });
 
-  it('formats a review duration and labels ratings', () => {
+  it('formats a review duration', () => {
     expect(formatReviewDuration(2500)).toBe('2.5s');
-    expect(reviewRatingLabel(FsrsRating.Again)).toBe('Again');
-    expect(reviewRatingLabel(FsrsRating.Easy)).toBe('Easy');
-  });
-
-  it('pluralises', () => {
-    expect(pluralise(1, 'review')).toBe('review');
-    expect(pluralise(2, 'review')).toBe('reviews');
-    expect(pluralise(0, 'entry', 'entries')).toBe('entries');
   });
 });

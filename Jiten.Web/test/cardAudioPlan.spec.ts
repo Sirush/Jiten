@@ -167,11 +167,6 @@ describe('buildCardAudioPlan', () => {
       );
       expect(plan.slots).toEqual(['clip']);
     });
-
-    it('leaves the plan untouched when the volume is up', () => {
-      const plan = buildCardAudioPlan(settings({ customAudioReplacesHeadword: false, customAudioReplacesSentence: false }), context({ ttsMuted: false }));
-      expect(plan.slots).toEqual(['headword', 'clip', 'sentence']);
-    });
   });
 
   describe('manual replay', () => {

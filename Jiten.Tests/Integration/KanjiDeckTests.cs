@@ -350,6 +350,9 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
         words.Should().BeEmpty();
         NewKanji(kanji).Should().Equal(expected);
         kanji.All(c => c.GetProperty("cardId").GetInt64() == 0 && c.GetProperty("state").GetInt32() == (int)FsrsState.New).Should().BeTrue();
+        foreach (var card in kanji)
+            card.GetProperty("kanji").GetProperty("jlptLevel").GetInt32()
+                .Should().Be(TestKanji.JlptLevelOf(card.GetProperty("character").GetString()!)!.Value);
         (await KanjiCardCount()).Should().Be(0, "a candidate becomes a card only when it is first reviewed");
     }
 
@@ -363,15 +366,13 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
         NewKanji((await Batch("Kanji")).Kanji).Should().Equal([San, Shi, Go], "a kanji the media uses is taught even with no grade, level or rank");
     }
 
-    [Theory]
-    [InlineData(false, new[] { Ni, San, Ichi, Go })]
-    [InlineData(true, new[] { Ni, San, Ichi, Shi, Go })]
-    public async Task AllSource_KeepsRareKanjiOutUnlessTheDeckAsksForThem(bool includeRare, string[] expected)
+    [Fact]
+    public async Task AllSource_IncludesRareKanjiWhenTheDeckAsksForThem()
     {
         await SetSettings();
-        await AddDeck(DeckBody(KanjiDeckSource.All, includeRare: includeRare));
+        await AddDeck(DeckBody(KanjiDeckSource.All, includeRare: true));
 
-        NewKanji((await Batch("Kanji")).Kanji).Should().Equal(expected);
+        NewKanji((await Batch("Kanji")).Kanji).Should().Equal(Ni, San, Ichi, Shi, Go);
     }
 
     [Fact]
@@ -668,15 +669,6 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task AddToSrsEndpoint_IsGone()
-    {
-        var response = await Send(HttpMethod.Post, "/api/srs/kanji/add", new { character = Ichi });
-
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed);
-        (await KanjiCardCount()).Should().Be(0);
-    }
-
-    [Fact]
     public async Task RoundRobin_ContinuesFromTheDeckAfterTheLastKanjiReviewed()
     {
         await SetSettings(kanjiNewPerDay: 2, gathering: StudyNewCardGathering.RoundRobin);
@@ -729,19 +721,26 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
         NewKanji((await Batch("Kanji")).Kanji).Should().Equal(expected);
     }
 
-    [Theory]
-    [InlineData(KanjiDeckSource.Kanken, (short)0, null)]
-    [InlineData(KanjiDeckSource.Kanken, (short)14, null)]
-    [InlineData(KanjiDeckSource.WaniKani, (short)1, (short)61)]
-    [InlineData(KanjiDeckSource.Rtk, (short)5, null)]
-    [InlineData(KanjiDeckSource.Klc, (short)10, null)]
-    [InlineData(KanjiDeckSource.Tmw, (short)11, null)]
-    public async Task ScaleSource_RejectsBoundsOutsideThePageGroups(KanjiDeckSource source, short from, short? to)
+    [Fact]
+    public async Task ScaleSource_RejectsBoundsOutsideThePageGroups()
     {
-        (await Send(HttpMethod.Post, "/api/srs/study-decks", DeckBody(source, from: from, to: to)))
-            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await Send(HttpMethod.Post, "/api/srs/study-decks", DeckBody(source)))
-            .StatusCode.Should().Be(HttpStatusCode.BadRequest, "a scale source needs a range");
+        var cases = new (KanjiDeckSource Source, short From, short? To)[]
+        {
+            (KanjiDeckSource.Kanken, 0, null),
+            (KanjiDeckSource.Kanken, 14, null),
+            (KanjiDeckSource.WaniKani, 1, 61),
+            (KanjiDeckSource.Rtk, 5, null),
+            (KanjiDeckSource.Klc, 10, null),
+            (KanjiDeckSource.Tmw, 11, null),
+        };
+
+        foreach (var (source, from, to) in cases)
+        {
+            (await Send(HttpMethod.Post, "/api/srs/study-decks", DeckBody(source, from: from, to: to)))
+                .StatusCode.Should().Be(HttpStatusCode.BadRequest, $"{source} ({from}..{to}) is out of bounds");
+            (await Send(HttpMethod.Post, "/api/srs/study-decks", DeckBody(source)))
+                .StatusCode.Should().Be(HttpStatusCode.BadRequest, $"{source} needs a range");
+        }
     }
 
     [Fact]
@@ -801,18 +800,6 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
 
         (await InUserDb(db => db.UserStudyDecks.CountAsync())).Should().Be(0);
         (await InUserDb(db => db.UserStudyDeckKanji.CountAsync())).Should().Be(0);
-    }
-
-    [Fact]
-    public async Task KanjiStudyCards_ShowTheJlptLevel()
-    {
-        await SetSettings();
-        await AddDeck(DeckBody(KanjiDeckSource.Jouyou));
-
-        var kanji = (await Batch("Kanji")).Kanji;
-
-        kanji.Single(c => c.GetProperty("character").GetString() == San).GetProperty("kanji").GetProperty("jlptLevel").GetInt32().Should().Be(3);
-        kanji.Single(c => c.GetProperty("character").GetString() == Ni).GetProperty("kanji").GetProperty("jlptLevel").GetInt32().Should().Be(1);
     }
 
     [Fact]

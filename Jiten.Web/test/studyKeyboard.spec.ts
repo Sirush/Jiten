@@ -3,6 +3,8 @@ import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StudyCardDto } from '../app/types';
 
+// The store and the composable rely on Nuxt auto-imports; provide the ones they touch, plus the DOM
+// constructors the keydown guards test with `instanceof` (the suite runs in the node environment).
 vi.stubGlobal('ref', ref);
 vi.stubGlobal('computed', computed);
 vi.stubGlobal('watch', watch);
@@ -34,6 +36,18 @@ vi.stubGlobal('window', {
 });
 vi.stubGlobal('onMounted', (fn: () => void) => fn());
 vi.stubGlobal('onUnmounted', () => {});
+
+let openOverlay: object | null = null;
+let assertDialogSelector = false;
+vi.stubGlobal('document', {
+  querySelector: (selector: string) => {
+    if (assertDialogSelector) {
+      expect(selector).toContain('[role="dialog"][aria-modal="true"]');
+      expect(selector).toContain('[role="alertdialog"]');
+    }
+    return openOverlay;
+  },
+});
 
 function card(wordId: number): StudyCardDto {
   return {
@@ -77,6 +91,16 @@ const { useStudyKeyboard, displayKeyName, normalizeKey, mouseToken, isMouseToken
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+let now = 1_700_000_000_000;
+
+function resetHarness() {
+  for (const k of Object.keys(listeners)) listeners[k] = undefined;
+  openOverlay = null;
+  assertDialogSelector = false;
+  now = 1_700_000_000_000;
+  setActivePinia(createPinia());
+}
+
 function spies() {
   return {
     onGrade: vi.fn(),
@@ -94,6 +118,24 @@ function spies() {
     onContinueBatch: vi.fn(),
     onEndSession: vi.fn(),
   };
+}
+
+function press(key: string, over: Record<string, unknown> = {}) {
+  const code = /^[0-9]$/.test(key) ? `Digit${key}` : key.length === 1 ? `Key${key.toUpperCase()}` : key;
+  const preventDefault = vi.fn();
+  listeners.keydown!({
+    key,
+    code,
+    repeat: false,
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+    target: null,
+    timeStamp: now,
+    preventDefault,
+    ...over,
+  } as unknown as KeyboardEvent);
+  return preventDefault;
 }
 
 type FakeMouseEvent = MouseEvent & { preventDefault: ReturnType<typeof vi.fn> };
@@ -125,6 +167,278 @@ async function storeWithBatch() {
   return store;
 }
 
+async function storeAtCheckpoint() {
+  const store = await storeWithBatch();
+
+  store.revealCard();
+  store.gradeCard(3);
+  await flush();
+  store.revealCard();
+  store.gradeCard(3);
+  await flush();
+  await flush();
+
+  expect(store.batchComplete).toBe(true);
+  return store;
+}
+
+describe('batch-complete checkpoint keyboard', () => {
+  beforeEach(() => {
+    resetHarness();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // Grading the last card sets batchComplete in the same tick, so a fast double-tap of Enter would
+  // otherwise grade Good and continue past a checkpoint the user never saw.
+  it('ignores Enter inside the dwell window of the checkpoint appearing', async () => {
+    await storeAtCheckpoint();
+    const cb = spies();
+    useStudyKeyboard(cb);
+
+    press('Enter');
+    expect(cb.onContinueBatch).not.toHaveBeenCalled();
+
+    now += 350;
+    press('Enter');
+    expect(cb.onContinueBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not skip the checkpoint when Enter grades the last card and is tapped again', async () => {
+    const store = await storeWithBatch();
+
+    const cb = { ...spies(), onGrade: (rating: number) => store.gradeCard(rating), onContinueBatch: vi.fn() };
+    useStudyKeyboard(cb);
+
+    let stamp = 0;
+    for (let i = 0; i < 2; i++) {
+      press('Enter', { timeStamp: stamp });
+      stamp += 400;
+      press('Enter', { timeStamp: stamp });
+      stamp += 400;
+      await flush();
+    }
+    await flush();
+
+    expect(store.batchComplete).toBe(true);
+    press('Enter', { timeStamp: stamp });
+    expect(cb.onContinueBatch).not.toHaveBeenCalled();
+  });
+
+  it('ignores a held Enter', async () => {
+    await storeAtCheckpoint();
+    const cb = spies();
+    useStudyKeyboard(cb);
+
+    now += 400;
+    press('Enter', { repeat: true });
+
+    expect(cb.onContinueBatch).not.toHaveBeenCalled();
+  });
+
+  it('ends the session on Escape, not through wrap-up', async () => {
+    await storeAtCheckpoint();
+    const cb = spies();
+    useStudyKeyboard(cb);
+
+    press('Escape');
+
+    expect(cb.onEndSession).toHaveBeenCalledTimes(1);
+    expect(cb.onWrapUp).not.toHaveBeenCalled();
+  });
+
+  it('ends the session on the wrap-up keybind', async () => {
+    await storeAtCheckpoint();
+    const cb = spies();
+    useStudyKeyboard(cb);
+
+    press('w');
+
+    expect(cb.onEndSession).toHaveBeenCalledTimes(1);
+    expect(cb.onWrapUp).not.toHaveBeenCalled();
+  });
+
+  it('leaves no checkpoint residue when Escape ends the session', async () => {
+    const store = await storeAtCheckpoint();
+    const cb = { ...spies(), onEndSession: () => store.endSessionFromBatch() };
+    useStudyKeyboard(cb);
+
+    press('Escape');
+
+    expect(store.isSessionComplete).toBe(true);
+    expect(store.batchComplete).toBe(false);
+    expect(store.isWrappingUp).toBe(false);
+  });
+
+  it('swallows every other study key at the checkpoint', async () => {
+    await storeAtCheckpoint();
+    const cb = spies();
+    useStudyKeyboard(cb);
+
+    for (const key of ['1', '2', '3', '4', ' ', 'z', 'p', 'r', 'b', 'f', 'm', 's', 'h']) press(key);
+
+    for (const [name, spy] of Object.entries(cb)) {
+      expect(spy, name).not.toHaveBeenCalled();
+    }
+  });
+
+  it('leaves mid-card keys unchanged', async () => {
+    const store = await storeWithBatch();
+
+    const cb = spies();
+    useStudyKeyboard(cb);
+
+    press('Enter', { timeStamp: 0 });
+    expect(store.isFlipped).toBe(true);
+    expect(cb.onGrade).not.toHaveBeenCalled();
+
+    press('Enter', { timeStamp: 400 });
+    expect(cb.onGrade).toHaveBeenCalledTimes(1);
+
+    press('Escape');
+    expect(cb.onWrapUp).toHaveBeenCalledTimes(1);
+    expect(cb.onEndSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('study keyboard with an open dialog', () => {
+  async function flippedStore() {
+    const store = useSrsStore();
+    await store.fetchBatch();
+    store.revealCard();
+    return store;
+  }
+
+  beforeEach(() => {
+    resetHarness();
+    assertDialogSelector = true;
+    now = 10_000;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // Forget opens a ConfirmDialog with Accept focused; Enter must activate that button, not grade Good.
+  it('lets Enter reach the confirm button instead of grading', async () => {
+    await flippedStore();
+    const cb = spies();
+    useStudyKeyboard(cb);
+
+    openOverlay = {};
+    const preventDefault = press('Enter');
+
+    expect(cb.onGrade).not.toHaveBeenCalled();
+    expect(preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('does not toggle wrap-up when Escape closes a dialog', async () => {
+    await flippedStore();
+    const cb = spies();
+    useStudyKeyboard(cb);
+
+    openOverlay = {};
+    press('Escape');
+
+    expect(cb.onWrapUp).not.toHaveBeenCalled();
+  });
+
+  it('ignores grade and action keys while a dialog is open', async () => {
+    await flippedStore();
+    const cb = spies();
+    useStudyKeyboard(cb);
+
+    openOverlay = {};
+    press('3');
+    press('f');
+    press(' ');
+
+    expect(cb.onGrade).not.toHaveBeenCalled();
+    expect(cb.onForget).not.toHaveBeenCalled();
+  });
+
+  it('resumes handling once the dialog is gone', async () => {
+    await flippedStore();
+    const cb = spies();
+    useStudyKeyboard(cb);
+
+    openOverlay = {};
+    press('3');
+    openOverlay = null;
+    press('3');
+
+    expect(cb.onGrade).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('study keyboard on a write-in reveal', () => {
+  async function revealedStore() {
+    const store = useSrsStore();
+    await store.fetchBatch();
+    return store;
+  }
+
+  beforeEach(() => {
+    resetHarness();
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('commits the suggested Again on Enter instead of Good', async () => {
+    const store = await revealedStore();
+    const cb = { ...spies(), suggestedRating: () => 1 as const };
+    useStudyKeyboard(cb);
+    store.revealCard();
+
+    press('Enter', { timeStamp: 2000 });
+
+    expect(cb.onGrade).toHaveBeenCalledWith(1);
+  });
+
+  it('commits the suggested Again on Space with two grading buttons', async () => {
+    const store = await revealedStore();
+    store.studySettings.gradingButtons = 2;
+    const cb = { ...spies(), suggestedRating: () => 1 as const };
+    useStudyKeyboard(cb);
+    store.revealCard();
+
+    press(' ', { code: 'Space', timeStamp: 2000 });
+
+    expect(cb.onGrade).toHaveBeenCalledWith(1);
+  });
+
+  it('grades Good when nothing is suggested', async () => {
+    const store = await revealedStore();
+    const cb = { ...spies(), suggestedRating: () => null };
+    useStudyKeyboard(cb);
+    store.revealCard();
+
+    press('Enter', { timeStamp: 2000 });
+
+    expect(cb.onGrade).toHaveBeenCalledWith(3);
+  });
+
+  // The write-in submit reveals from inside the input, so the global handler never sees that keypress.
+  it('ignores Enter inside the dwell window of a reveal it did not handle', async () => {
+    const store = await revealedStore();
+    const cb = { ...spies(), suggestedRating: () => 1 as const };
+    useStudyKeyboard(cb);
+    store.revealCard();
+
+    press('Enter', { timeStamp: 1100 });
+    expect(cb.onGrade).not.toHaveBeenCalled();
+
+    press('Enter', { timeStamp: 1400 });
+    expect(cb.onGrade).toHaveBeenCalledWith(1);
+  });
+});
+
 describe('mouse tokens', () => {
   it('maps bindable buttons to tokens and labels', () => {
     expect(mouseToken(0)).toBeNull();
@@ -152,8 +466,7 @@ describe('mouse tokens', () => {
 
 describe('mouse bindings during review', () => {
   beforeEach(() => {
-    for (const k of Object.keys(listeners)) listeners[k] = undefined;
-    setActivePinia(createPinia());
+    resetHarness();
   });
 
   afterEach(() => {

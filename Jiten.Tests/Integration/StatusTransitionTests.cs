@@ -52,6 +52,13 @@ public class StatusTransitionTests(JitenWebApplicationFactory factory)
         return deck.DeckId;
     }
 
+    private async Task<MediaRequest> GetRequestEntity(int id)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+        return (await db.MediaRequests.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id))!;
+    }
+
     [Theory]
     [InlineData(MediaRequestStatus.InProgress)]
     [InlineData(MediaRequestStatus.Rejected)]
@@ -67,6 +74,10 @@ public class StatusTransitionTests(JitenWebApplicationFactory factory)
             .WithJsonContent(payload);
         var response = await _client.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var updated = await GetRequestEntity(id);
+        updated.Status.Should().Be(target);
+        if (target == MediaRequestStatus.Rejected)
+            updated.CompletedAt.Should().NotBeNull();
     }
 
     [Fact]
@@ -75,11 +86,24 @@ public class StatusTransitionTests(JitenWebApplicationFactory factory)
         var id = await CreateRequest();
         var deckId = await SeedDeck();
 
+        // Setting the same status is idempotent and leaves it Open.
+        var sameStatus = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Put, $"/api/requests/{id}/status")
+            .WithAdmin()
+            .WithJsonContent(new { status = (int)MediaRequestStatus.Open }));
+        sameStatus.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await GetRequestEntity(id)).Status.Should().Be(MediaRequestStatus.Open);
+
         var request = new HttpRequestMessage(HttpMethod.Put, $"/api/requests/{id}/status")
             .WithAdmin()
             .WithJsonContent(new { status = (int)MediaRequestStatus.Completed, fulfilledDeckId = deckId });
         var response = await _client.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var updated = await GetRequestEntity(id);
+        updated.Status.Should().Be(MediaRequestStatus.Completed);
+        updated.FulfilledDeckId.Should().Be(deckId);
+        updated.CompletedAt.Should().NotBeNull();
+        updated.CompletedAt!.Value.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(10));
     }
 
     [Fact]
@@ -95,6 +119,10 @@ public class StatusTransitionTests(JitenWebApplicationFactory factory)
             .WithJsonContent(new { status = (int)MediaRequestStatus.Completed, fulfilledDeckId = deckId });
         var response = await _client.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var updated = await GetRequestEntity(id);
+        updated.Status.Should().Be(MediaRequestStatus.Completed);
+        updated.FulfilledDeckId.Should().Be(deckId);
     }
 
     [Fact]
@@ -108,6 +136,10 @@ public class StatusTransitionTests(JitenWebApplicationFactory factory)
             .WithJsonContent(new { status = (int)MediaRequestStatus.Rejected, adminNote = "Duplicate" });
         var response = await _client.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var updated = await GetRequestEntity(id);
+        updated.Status.Should().Be(MediaRequestStatus.Rejected);
+        updated.AdminNote.Should().Be("Duplicate");
     }
 
     [Theory]
@@ -129,6 +161,7 @@ public class StatusTransitionTests(JitenWebApplicationFactory factory)
             .WithJsonContent(payload);
         var response = await _client.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await GetRequestEntity(id)).Status.Should().Be(to);
     }
 
     [Theory]
@@ -153,18 +186,6 @@ public class StatusTransitionTests(JitenWebApplicationFactory factory)
             .WithJsonContent(payload);
         var response = await _client.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
-    }
-
-    [Fact]
-    public async Task SameStatusIdempotency_Returns200()
-    {
-        var id = await CreateRequest();
-
-        var request = new HttpRequestMessage(HttpMethod.Put, $"/api/requests/{id}/status")
-            .WithAdmin()
-            .WithJsonContent(new { status = (int)MediaRequestStatus.Open });
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -204,34 +225,6 @@ public class StatusTransitionTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Completed_SetsCompletedAt()
-    {
-        var id = await CreateRequest();
-        var deckId = await SeedDeck();
-
-        await SetStatus(id, MediaRequestStatus.Completed, fulfilledDeckId: deckId);
-
-        using var scope = factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
-        var request = await db.MediaRequests.FindAsync(id);
-        request!.CompletedAt.Should().NotBeNull();
-        request.CompletedAt!.Value.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(10));
-    }
-
-    [Fact]
-    public async Task Rejected_SetsCompletedAt()
-    {
-        var id = await CreateRequest();
-
-        await SetStatus(id, MediaRequestStatus.Rejected, adminNote: "Not suitable");
-
-        using var scope = factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
-        var request = await db.MediaRequests.FindAsync(id);
-        request!.CompletedAt.Should().NotBeNull();
-    }
-
-    [Fact]
     public async Task GetRequest_ExposesCompletedAt_WhenCompleted()
     {
         var id = await CreateRequest();
@@ -253,9 +246,10 @@ public class StatusTransitionTests(JitenWebApplicationFactory factory)
 
         var response = await _client.SendAsync(
             new HttpRequestMessage(HttpMethod.Get, $"/api/requests/{id}").WithUser(TestUsers.UserA));
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        if (body.TryGetProperty("completedAt", out var completedAt))
-            completedAt.ValueKind.Should().Be(JsonValueKind.Null);
+        body.GetProperty("id").GetInt32().Should().Be(id);
+        body.GetProperty("completedAt").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
     [Fact]

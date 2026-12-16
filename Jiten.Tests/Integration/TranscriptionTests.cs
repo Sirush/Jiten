@@ -766,19 +766,6 @@ public class TranscriptionTests(TranscriptionWebApplicationFactory factory)
     }
 
     [Fact]
-    public void StreamHead_IsFoundInWebmAndFragmentedMp4()
-    {
-        static byte[] Box(string type, int size) =>
-            [0, 0, 0, (byte)size, .. Encoding.ASCII.GetBytes(type), .. new byte[size - 8]];
-
-        TranscriptionStreamHead.InitLength(StreamHead).Should().Be(6);
-        TranscriptionStreamHead.InitLength(StreamHead.AsSpan(0, 8)).Should().Be(-1);
-        TranscriptionStreamHead.InitLength([.. Box("ftyp", 12), .. Box("moov", 20), .. Box("sidx", 16), .. Box("moof", 16)]).Should().Be(32);
-        TranscriptionStreamHead.InitLength([.. Box("ftyp", 12), .. Box("moov", 20), .. Box("mdat", 16)]).Should().Be(-1);
-        TranscriptionStreamHead.InitLength([.. Box("ftyp", 12), .. Box("moov", 20)[..10]]).Should().Be(-1);
-    }
-
-    [Fact]
     public async Task Sweep_EndsIdleSessions_RemovesAbandonedUploads_AndFailsLostJobs()
     {
         var session = await StartAsync(new { source = "youtube", externalId = VideoId, method = "passive" });

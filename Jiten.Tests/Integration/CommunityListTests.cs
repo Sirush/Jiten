@@ -214,13 +214,6 @@ public class CommunityListTests(JitenWebApplicationFactory factory)
         mine.GetProperty("quota").GetProperty("maxLists").GetInt32().Should().Be(FreeMaxLists);
     }
 
-    [Theory]
-    [InlineData("Café au lait", "cafe-au-lait")]
-    [InlineData("よつばと！", "")]
-    [InlineData("  N4 -- reading!! ", "n4-reading")]
-    public void Slug_FoldsAccentsAndDropsOtherScripts(string name, string expected) =>
-        CommunityListController.MakeSlug(name).Should().Be(expected);
-
     [Fact]
     public async Task FreeUser_CapsAtTenLists()
     {

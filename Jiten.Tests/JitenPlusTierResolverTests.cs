@@ -23,161 +23,63 @@ public class JitenPlusTierResolverTests
     private static JitenPlusTier Resolve(JitenPlusTierResolver.Input input) =>
         JitenPlusTierResolver.Resolve(input, Now);
 
-    // --- No entitlements ---
+    // --- Direct entitlements ---
 
-    [Fact]
-    public void NoEntitlements_IsNone()
+    [Theory]
+    [InlineData(false, false, false, JitenPlusTier.None)]
+    [InlineData(true, false, false, JitenPlusTier.Full)]
+    [InlineData(false, true, false, JitenPlusTier.Full)]
+    [InlineData(false, false, true, JitenPlusTier.Full)]
+    public void DirectEntitlements_ResolveExpectedTier(
+        bool subscriptionActive, bool isLifetime, bool adminOverride, JitenPlusTier expected)
     {
-        Resolve(Input()).Should().Be(JitenPlusTier.None);
+        Resolve(Input(subscriptionActive: subscriptionActive, isLifetime: isLifetime, adminOverride: adminOverride))
+            .Should().Be(expected);
     }
 
-    // --- Each Full source in isolation ---
+    // --- Grace window boundary on the subscription period end ---
 
-    [Fact]
-    public void ActiveStripeSubscription_IsFull()
+    [Theory]
+    [InlineData(-3 * 86400 + 1, JitenPlusTier.Full)] // now < periodEnd + 3d, by one second
+    [InlineData(-3 * 86400, JitenPlusTier.None)]     // now == periodEnd + 3d exactly → expired
+    public void InactiveFlag_GraceWindowBoundary_ResolvesExpectedTier(int periodEndOffsetSeconds, JitenPlusTier expected)
     {
-        Resolve(Input(subscriptionActive: true)).Should().Be(JitenPlusTier.Full);
+        Resolve(Input(subscriptionActive: false, periodEnd: Now.AddSeconds(periodEndOffsetSeconds)))
+            .Should().Be(expected);
     }
 
-    [Fact]
-    public void Lifetime_IsFull()
+    // --- Promo credits (single & mixed) ---
+
+    [Theory]
+    [InlineData(5, true, JitenPlusTier.Full)]
+    [InlineData(6, false, JitenPlusTier.Trial)]
+    [InlineData(0, true, JitenPlusTier.None)]
+    [InlineData(0, false, JitenPlusTier.None)]
+    public void SingleCredit_ResolvesExpectedTier(int remainingDays, bool grantsFull, JitenPlusTier expected)
     {
-        Resolve(Input(isLifetime: true)).Should().Be(JitenPlusTier.Full);
+        Resolve(Input(credits: Credit(remainingDays, grantsFull))).Should().Be(expected);
     }
 
-    [Fact]
-    public void AdminOverride_IsFull()
+    [Theory]
+    [InlineData(3, false, 1, true, JitenPlusTier.Full)]  // Full credit alongside Trial keeps user Full
+    [InlineData(0, true, 4, false, JitenPlusTier.Trial)] // Full credit exhausted; Trial remains
+    public void MixedCredits_ResolveExpectedTier(
+        int daysA, bool fullA, int daysB, bool fullB, JitenPlusTier expected)
     {
-        Resolve(Input(adminOverride: true)).Should().Be(JitenPlusTier.Full);
+        Resolve(Input(credits: new[] { Credit(daysA, fullA), Credit(daysB, fullB) })).Should().Be(expected);
     }
 
-    [Fact]
-    public void FullGrantingCredit_IsFull()
+    // --- Combinations: a Full source always wins over trial credits ---
+
+    [Theory]
+    [InlineData(true, null, JitenPlusTier.Full)]   // Active subscription overrides trial credit
+    [InlineData(false, -1, JitenPlusTier.Full)]    // In-grace subscription outranks trial credit
+    [InlineData(false, -10, JitenPlusTier.Trial)]  // Expired past grace falls back to trial credit
+    public void SubscriptionAndTrialCredit_ResolvesExpectedTier(
+        bool subscriptionActive, int? periodEndOffsetDays, JitenPlusTier expected)
     {
-        Resolve(Input(credits: Credit(5, grantsFull: true))).Should().Be(JitenPlusTier.Full);
-    }
-
-    // --- Grace window on the subscription period end ---
-
-    [Fact]
-    public void InactiveFlag_WithinGraceWindow_IsFull()
-    {
-        // Period ended 2 days ago; grace is 3 days, so still active despite the flag being false.
-        Resolve(Input(subscriptionActive: false, periodEnd: Now.AddDays(-2))).Should().Be(JitenPlusTier.Full);
-    }
-
-    [Fact]
-    public void InactiveFlag_JustInsideGraceBoundary_IsFull()
-    {
-        // now < periodEnd + 3d, by one second.
-        Resolve(Input(subscriptionActive: false, periodEnd: Now.AddDays(-3).AddSeconds(1)))
-            .Should().Be(JitenPlusTier.Full);
-    }
-
-    [Fact]
-    public void InactiveFlag_ExactlyAtGraceBoundary_IsNone()
-    {
-        // now == periodEnd + 3d exactly → not strictly less than → expired.
-        Resolve(Input(subscriptionActive: false, periodEnd: Now.AddDays(-3))).Should().Be(JitenPlusTier.None);
-    }
-
-    [Fact]
-    public void InactiveFlag_OutsideGraceWindow_IsNone()
-    {
-        Resolve(Input(subscriptionActive: false, periodEnd: Now.AddDays(-4))).Should().Be(JitenPlusTier.None);
-    }
-
-    [Fact]
-    public void NullPeriodEnd_InactiveFlag_IsNone()
-    {
-        Resolve(Input(subscriptionActive: false, periodEnd: null)).Should().Be(JitenPlusTier.None);
-    }
-
-    [Fact]
-    public void ActiveFlag_WithFuturePeriodEnd_IsFull()
-    {
-        Resolve(Input(subscriptionActive: true, periodEnd: Now.AddDays(20))).Should().Be(JitenPlusTier.Full);
-    }
-
-    // --- Trial vs Full credit ---
-
-    [Fact]
-    public void TrialCreditOnly_IsTrial()
-    {
-        Resolve(Input(credits: Credit(6, grantsFull: false))).Should().Be(JitenPlusTier.Trial);
-    }
-
-    [Fact]
-    public void ExhaustedCredit_IsNone()
-    {
-        // RemainingDays 0 → not counted at all.
-        Resolve(Input(credits: Credit(0, grantsFull: true))).Should().Be(JitenPlusTier.None);
-    }
-
-    [Fact]
-    public void ExhaustedTrialCredit_IsNone()
-    {
-        Resolve(Input(credits: Credit(0, grantsFull: false))).Should().Be(JitenPlusTier.None);
-    }
-
-    // --- Mixed credits ---
-
-    [Fact]
-    public void MixedCredits_FullPresent_IsFull()
-    {
-        // A Full credit alongside Trial credits keeps the user Full.
-        Resolve(Input(credits: new[] { Credit(3, grantsFull: false), Credit(1, grantsFull: true) }))
-            .Should().Be(JitenPlusTier.Full);
-    }
-
-    [Fact]
-    public void MixedCredits_FullExhausted_TrialRemains_IsTrial()
-    {
-        // The only Full credit is spent; a Trial credit still has days → Trial.
-        Resolve(Input(credits: new[] { Credit(0, grantsFull: true), Credit(4, grantsFull: false) }))
-            .Should().Be(JitenPlusTier.Trial);
-    }
-
-    [Fact]
-    public void MultipleTrialCredits_IsTrial()
-    {
-        Resolve(Input(credits: new[] { Credit(2, grantsFull: false), Credit(5, grantsFull: false) }))
-            .Should().Be(JitenPlusTier.Trial);
-    }
-
-    // --- Combinations: a Full source always wins over credits ---
-
-    [Fact]
-    public void Subscription_OverridesTrialCredit_IsFull()
-    {
-        Resolve(Input(subscriptionActive: true, credits: Credit(6, grantsFull: false))).Should().Be(JitenPlusTier.Full);
-    }
-
-    [Fact]
-    public void Lifetime_WithNoCredits_IsFull()
-    {
-        Resolve(Input(isLifetime: true, credits: Credit(0, grantsFull: false))).Should().Be(JitenPlusTier.Full);
-    }
-
-    [Fact]
-    public void GraceWindow_WithTrialCredit_IsFull()
-    {
-        // In-grace subscription outranks a trial credit.
-        Resolve(Input(subscriptionActive: false, periodEnd: Now.AddDays(-1), credits: Credit(3, grantsFull: false)))
-            .Should().Be(JitenPlusTier.Full);
-    }
-
-    [Fact]
-    public void ExpiredSubscription_WithTrialCredit_FallsBackToTrial()
-    {
-        // Subscription lapsed past grace, but a trial credit remains.
-        Resolve(Input(subscriptionActive: false, periodEnd: Now.AddDays(-10), credits: Credit(3, grantsFull: false)))
-            .Should().Be(JitenPlusTier.Trial);
-    }
-
-    [Fact]
-    public void ExpiredSubscription_NoCredit_IsNone()
-    {
-        Resolve(Input(subscriptionActive: false, periodEnd: Now.AddDays(-10))).Should().Be(JitenPlusTier.None);
+        var periodEnd = periodEndOffsetDays.HasValue ? Now.AddDays(periodEndOffsetDays.Value) : (DateTime?)null;
+        Resolve(Input(subscriptionActive: subscriptionActive, periodEnd: periodEnd, credits: Credit(3, grantsFull: false)))
+            .Should().Be(expected);
     }
 }

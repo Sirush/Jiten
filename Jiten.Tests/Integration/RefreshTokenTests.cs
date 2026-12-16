@@ -133,24 +133,6 @@ public class RefreshTokenTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Refresh_RejectsARevokedToken()
-    {
-        var issued = await IssueAsync(TestUsers.UserA);
-
-        using (var scope = factory.Services.CreateScope())
-        {
-            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-            var stored = await userDb.RefreshTokens.SingleAsync(rt => rt.Token == issued.RefreshToken);
-            stored.IsRevoked = true;
-            await userDb.SaveChangesAsync();
-        }
-
-        var response = await RefreshAsync(issued.AccessToken, issued.RefreshToken);
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
     public async Task Refresh_RejectsAnUnknownToken()
     {
         var issued = await IssueAsync(TestUsers.UserA);

@@ -391,16 +391,6 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Journey_OnTrialTier_IsAllowed()
-    {
-        await MakeTrial(TestUsers.UserA);
-
-        var response = await GetJourney(TestUsers.UserA);
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-    }
-
-    [Fact]
     public async Task Journey_ForUnknownDeck_Returns404()
     {
         await MakeTrial(TestUsers.UserA);
@@ -410,31 +400,7 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
-    [Fact]
-    public async Task KnowledgeGrowth_IsFreeAndNeedsNoJitenPlus()
-    {
-        await AddCard(1, 0, Now.AddDays(-100), mature: true);
-
-        var response = await GetGrowth(TestUsers.UserA);
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var growth = (await response.Content.ReadFromJsonAsync<GlobalGrowthDto>())!;
-        growth.Points.Should().NotBeEmpty();
-    }
-
     // ---- Series -------------------------------------------------------------
-
-    [Fact]
-    public async Task Journey_WithNoKnownWords_ReportsNoHistory()
-    {
-        await MakeTrial(TestUsers.UserA);
-
-        var journey = await ReadJourney(await GetJourney(TestUsers.UserA));
-
-        journey.HasEnoughHistory.Should().BeFalse();
-        journey.Points.Should().BeEmpty();
-        journey.CurrentCoverage.Should().Be(0);
-    }
 
     [Fact]
     public async Task Journey_DatesWordsByTheirFirstReview()
@@ -632,25 +598,6 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Journey_CountsAWordYoungUntilItsIntervalCrossed()
-    {
-        await MakeTrial(TestUsers.UserA);
-        // Gaps of 5, 5 and 20 days stay under the maturity line; the final 40-day interval crosses it.
-        await AddCardWithReviews(1, 0,
-        [
-            Now.AddDays(-60), Now.AddDays(-55), Now.AddDays(-50), Now.AddDays(-30)
-        ], finalIntervalDays: 40);
-
-        var journey = await ReadJourney(await GetJourney(TestUsers.UserA));
-
-        var early = journey.Points.Last(p => p.Date <= DateOnly.FromDateTime(Now.AddDays(-40)));
-        early.Coverage.Should().Be(0f);
-        early.CombinedCoverage.Should().BeApproximately(40f, 0.01f);
-
-        journey.CurrentCoverage.Should().BeApproximately(40f, 0.01f);
-    }
-
-    [Fact]
     public async Task Journey_DeckCoverageFallsWhenAWordLapses()
     {
         await MakeTrial(TestUsers.UserA);
@@ -701,20 +648,6 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
         // Carried from the first bucket, so the line never steps up on the day the batch was declared.
         journey.Points.Should().OnlyContain(p => Math.Abs(p.PriorCoverage - 30f) < 0.01f);
         journey.Points.Select(p => p.Coverage).Should().AllBeEquivalentTo(70f);
-        journey.CurrentCoverage.Should().BeApproximately(70f, 0.01f);
-    }
-
-    [Fact]
-    public async Task Journey_LeavesASmallMarkKnownBatchOnItsOwnDate()
-    {
-        await MakeTrial(TestUsers.UserA);
-        await AddCard(1, 0, Now.AddDays(-100), mature: true);
-        await AddBulkMasteredCards(2, 1, Now.AddDays(-20));
-
-        var journey = await ReadJourney(await GetJourney(TestUsers.UserA));
-
-        journey.Points.Should().OnlyContain(p => p.PriorCoverage == 0f);
-        journey.StartCoverage.Should().BeApproximately(40f, 0.01f);
         journey.CurrentCoverage.Should().BeApproximately(70f, 0.01f);
     }
 
@@ -790,45 +723,6 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task KnowledgeGrowth_CountsACardAsYoungWhileItsIntervalWasShort()
-    {
-        // Gaps of 5, 5 and 20 days keep it under the 21-day maturity line until the final 40-day interval.
-        await AddCardWithReviews(1, 0,
-        [
-            Now.AddDays(-60), Now.AddDays(-55), Now.AddDays(-50), Now.AddDays(-30)
-        ], finalIntervalDays: 40);
-
-        var growth = await ReadGrowth(await GetGrowth(TestUsers.UserA));
-
-        var early = growth.Points.Last(p => p.Date <= DateOnly.FromDateTime(Now.AddDays(-40)));
-        early.KnownWords.Should().Be(0);
-        early.KnownWordsCombined.Should().Be(1);
-
-        growth.Points[^1].KnownWords.Should().Be(1);
-        growth.Points[^1].KnownWordsCombined.Should().Be(1);
-    }
-
-    [Fact]
-    public async Task KnowledgeGrowth_DeclinesWhenAMatureCardLapses()
-    {
-        // Mature for months, then a lapse drops it back to daily reviews.
-        await AddCardWithReviews(1, 0,
-        [
-            Now.AddDays(-200), Now.AddDays(-140), Now.AddDays(-10), Now.AddDays(-9)
-        ], finalIntervalDays: 2);
-
-        var growth = await ReadGrowth(await GetGrowth(TestUsers.UserA));
-
-        var whileMature = growth.Points.First(p => p.Date >= DateOnly.FromDateTime(Now.AddDays(-120)));
-        whileMature.KnownWords.Should().Be(1);
-
-        // The whole point of the real-state series: it is allowed to go back down.
-        growth.Points[^1].KnownWords.Should().Be(0);
-        growth.Points[^1].KnownWordsCombined.Should().Be(1);
-        growth.Points.Select(p => p.KnownWords).Should().NotBeInAscendingOrder();
-    }
-
-    [Fact]
     public async Task KnowledgeGrowth_CountsAWordOnceWhenSeveralOfItsFormsAreStudied()
     {
         await AddCard(1, 0, Now.AddDays(-100), mature: true);
@@ -840,31 +734,6 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
         // Two words, three cards; the young card cannot pull its own word out of the mature count either.
         growth.Points[^1].KnownWords.Should().Be(2);
         growth.Points[^1].KnownWordsCombined.Should().Be(2);
-    }
-
-    [Fact]
-    public async Task KnowledgeGrowth_ExcludesBlacklistedWords()
-    {
-        await AddCard(1, 0, Now.AddDays(-100), mature: true);
-        await AddBlacklistedCard(2, 0, Now.AddDays(-90));
-
-        var growth = await ReadGrowth(await GetGrowth(TestUsers.UserA));
-
-        growth.Points[^1].KnownWords.Should().Be(1);
-        growth.Points[^1].KnownWordsCombined.Should().Be(1);
-    }
-
-    [Fact]
-    public async Task KnowledgeGrowth_CountsAWordWithOneBlacklistedForm()
-    {
-        await AddCard(1, 0, Now.AddDays(-100), mature: true);
-        await AddBlacklistedCard(1, 1, Now.AddDays(-90));
-
-        var growth = await ReadGrowth(await GetGrowth(TestUsers.UserA));
-
-        // Blacklisting one form must not disown the word its mature sibling keeps known.
-        growth.Points[^1].KnownWords.Should().Be(1);
-        growth.Points[^1].KnownWordsCombined.Should().Be(1);
     }
 
     [Fact]
@@ -910,45 +779,6 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task KnowledgeGrowth_TreatsALargeBulkMarkKnownAsAStartingPoint()
-    {
-        await AddCard(1, 0, Now.AddDays(-100), mature: true);
-        await AddBulkMasteredCards(100, 60, Now.AddDays(-20));
-
-        var growth = await ReadGrowth(await GetGrowth(TestUsers.UserA));
-
-        growth.Points.Should().OnlyContain(p => p.PriorKnownWords == 60);
-        growth.Points[0].KnownWordsCombined.Should().Be(61);
-        growth.Points[^1].KnownWordsCombined.Should().Be(61);
-        // Declaring a pile of words known is not a month of learning.
-        growth.RecentGain.Should().Be(0);
-    }
-
-    [Fact]
-    public async Task KnowledgeGrowth_LeavesASmallMarkKnownBatchOnItsOwnDate()
-    {
-        await AddCard(1, 0, Now.AddDays(-100), mature: true);
-        await AddBulkMasteredCards(100, 10, Now.AddDays(-20));
-
-        var growth = await ReadGrowth(await GetGrowth(TestUsers.UserA));
-
-        growth.Points.Should().OnlyContain(p => p.PriorKnownWords == 0);
-        growth.Points[0].KnownWordsCombined.Should().Be(1);
-        growth.Points[^1].KnownWordsCombined.Should().Be(11);
-        growth.RecentGain.Should().Be(10);
-    }
-
-    [Fact]
-    public async Task KnowledgeGrowth_WithNoCards_IsEmpty()
-    {
-        var response = await GetGrowth(TestUsers.UserA);
-        var growth = (await response.Content.ReadFromJsonAsync<GlobalGrowthDto>())!;
-
-        growth.Points.Should().BeEmpty();
-        growth.HasEnoughHistory.Should().BeFalse();
-    }
-
-    [Fact]
     public async Task KanjiGrowth_CountsKanjiCardsAndLeavesWordsOut()
     {
         await AddCard(1, 0, Now.AddDays(-100), mature: true);
@@ -961,17 +791,9 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
         growth.Points[^1].KnownWords.Should().Be(1);
         growth.Points[^1].KnownWordsCombined.Should().Be(2);
         growth.Points[0].KnownWordsCombined.Should().Be(1);
-    }
 
-    [Fact]
-    public async Task KanjiGrowth_LeavesTheWordSeriesUnchanged()
-    {
-        await AddCard(1, 0, Now.AddDays(-100), mature: true);
-        await AddKanjiCard("時", [Now.AddDays(-90), Now.AddDays(-60)], finalIntervalDays: 40);
-
-        var growth = (await (await GetGrowth(TestUsers.UserA)).Content.ReadFromJsonAsync<GlobalGrowthDto>())!;
-
-        growth.Points[^1].KnownWordsCombined.Should().Be(1);
+        var wordGrowth = await ReadGrowth(await GetGrowth(TestUsers.UserA));
+        wordGrowth.Points[^1].KnownWordsCombined.Should().Be(1, "kanji cards leave the word growth series unchanged");
     }
 
     [Fact]

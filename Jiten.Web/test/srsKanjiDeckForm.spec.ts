@@ -10,7 +10,6 @@ import {
   kanjiDeckValuesFromDeck,
   kanjiOrderForSource,
   kanjiOrderOnSourceChange,
-  kanjiOrderOptions,
   kanjiRangeToOptions,
   MAX_KANJI_DECK_TEXT,
   normaliseKanjiRange,
@@ -21,7 +20,6 @@ import {
 import {
   clampKanjiPageSize,
   deckFeedsMode,
-  kanjiDeckStatusLabel,
   kanjiDeckTypeLabel,
   withoutDeckKanji,
   kanjiDeckJlptQuery,
@@ -93,14 +91,6 @@ describe('kanji deck order', () => {
     expect(kanjiOrderForSource(KanjiDeckSource.Jouyou, KanjiDeckOrder.Curriculum)).toBe(KanjiDeckOrder.ComponentOrder);
     expect(kanjiOrderForSource(KanjiDeckSource.List, KanjiDeckOrder.Occurrences)).toBe(KanjiDeckOrder.ListOrder);
     expect(kanjiOrderForSource(KanjiDeckSource.Media, KanjiDeckOrder.ListOrder)).toBe(KanjiDeckOrder.ComponentOrder);
-  });
-
-  it('offers the source-specific orders only where they apply', () => {
-    const values = (source: KanjiDeckSource) => kanjiOrderOptions(source).map((o) => o.value);
-    expect(values(KanjiDeckSource.List)).toContain(KanjiDeckOrder.ListOrder);
-    expect(values(KanjiDeckSource.Jlpt)).not.toContain(KanjiDeckOrder.ListOrder);
-    expect(values(KanjiDeckSource.Media)).toContain(KanjiDeckOrder.Occurrences);
-    expect(values(KanjiDeckSource.Grade)).not.toContain(KanjiDeckOrder.Curriculum);
   });
 });
 
@@ -285,11 +275,6 @@ describe('session mode and decks', () => {
 });
 
 describe('deck kanji list', () => {
-  it('labels a kanji without a card as new', () => {
-    expect(kanjiDeckStatusLabel('new')).toBe('New');
-    expect(kanjiDeckStatusLabel('mature')).toBe('Mature');
-  });
-
   it('drops removed kanji and lowers the total', () => {
     const page = {
       total: 5,

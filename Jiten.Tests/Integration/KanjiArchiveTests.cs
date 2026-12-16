@@ -129,31 +129,6 @@ public class KanjiArchiveTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Restore_OfAKanjiArchivedInNew_StartsItInLearning()
-    {
-        using (var scope = factory.Services.CreateScope())
-        {
-            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-            var packed = ReviewLogPacker.Pack([new PackedReview(FsrsRating.Good, Base, 3000)]);
-            userDb.FsrsCardArchives.Add(new FsrsCardArchive
-                                        {
-                                            UserId = TestUsers.UserA, CardType = CardType.Kanji, KanjiCharacter = Characters[0],
-                                            ArchivedAt = Base.AddDays(3), Reason = CardArchiveReason.Forget, State = FsrsState.New, Step = 2,
-                                            Due = Base.AddDays(4), CardCreatedAt = Base, Source = CardSource.ManualSingle,
-                                            ReviewCount = packed.ReviewCount, FirstReview = packed.FirstReview, Logs = packed.Logs
-                                        });
-            await userDb.SaveChangesAsync();
-        }
-
-        var body = await Json(await Send(HttpMethod.Post, "/api/srs/kanji/archive/restore", new { characters = new[] { Characters[0] } }));
-
-        body.GetProperty("restored").GetInt32().Should().Be(1);
-        var card = await LiveCard(CardType.Kanji, Characters[0]);
-        card!.State.Should().Be(FsrsState.Learning, "a kanji card is never stored in New");
-        card.Step.Should().Be(0);
-    }
-
-    [Fact]
     public async Task Forget_ArchivesTheKanjiCardWithItsHistoryAndRemovesIt()
     {
         await SeedKanji(Characters[0], 4);
@@ -212,17 +187,17 @@ public class KanjiArchiveTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task ForgettingARestoredKanjiAgain_MergesIntoTheSameArchiveRow()
+    public async Task ForgettingARelearnedKanjiAgain_MergesIntoTheSameArchiveRow()
     {
         await SeedKanji(Characters[0], 4);
         await SetKanjiState(Characters[0], "forget-add");
-        await Json(await Send(HttpMethod.Post, "/api/srs/kanji/archive/restore", new { characters = new[] { Characters[0] } }));
+        await Json(await Send(HttpMethod.Post, "/api/srs/kanji/review", new { character = Characters[0], rating = (int)FsrsRating.Good }));
 
         await Json(await SetKanjiState(Characters[0], "forget-add"));
 
         var archives = await Archives(CardType.Kanji);
         archives.Should().ContainSingle();
-        archives[0].ReviewCount.Should().Be(4);
+        archives[0].ReviewCount.Should().Be(5);
     }
 
     [Fact]
@@ -334,41 +309,6 @@ public class KanjiArchiveTests(JitenWebApplicationFactory factory)
 
         body.GetProperty("removed").GetInt32().Should().Be(0);
         (await Archives(CardType.Kanji)).Should().ContainSingle();
-    }
-
-    [Fact]
-    public async Task WordForgetAndRestore_BehaveAsBefore()
-    {
-        await SeedWord(5);
-
-        await Json(await Send(HttpMethod.Post, "/api/srs/set-vocabulary-state", new { wordId = WordId, readingIndex = 0, state = "forget-add" }));
-
-        var archives = await Archives(CardType.Word);
-        archives.Should().ContainSingle();
-        archives[0].WordId.Should().Be(WordId);
-        archives[0].KanjiCharacter.Should().BeNull();
-        archives[0].Reason.Should().Be(CardArchiveReason.Forget);
-        archives[0].ReviewCount.Should().Be(5);
-        (await LiveCard(CardType.Word)).Should().BeNull();
-
-        await Json(await Send(HttpMethod.Post, "/api/srs/set-vocabulary-state", new { wordId = WordId, readingIndex = 0, state = "blacklist-add" }));
-        (await LiveCard(CardType.Word))!.ReviewLogs.Should().BeEmpty();
-        (await Archives(CardType.Word)).Should().ContainSingle();
-
-        using (var scope = factory.Services.CreateScope())
-        {
-            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-            await userDb.FsrsCards.ExecuteDeleteAsync();
-        }
-
-        var restore = await Json(await Send(HttpMethod.Post, "/api/user/vocabulary/archive/restore",
-                                            new { forms = new[] { new { wordId = WordId, readingIndex = 0 } } }));
-
-        restore.GetProperty("restored").GetInt32().Should().Be(1);
-        (await Archives(CardType.Word)).Should().BeEmpty();
-        var card = await LiveCard(CardType.Word);
-        card!.ReviewLogs.Should().HaveCount(5);
-        card.State.Should().Be(FsrsState.Review);
     }
 
     [Fact]

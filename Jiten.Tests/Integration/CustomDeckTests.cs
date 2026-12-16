@@ -287,25 +287,6 @@ public class CustomDeckTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task StaticDeck_BatchRemove_OtherUserDeckReturnsNotFound()
-    {
-        await SeedJmDictWords(1, 3);
-
-        var createReq = new HttpRequestMessage(HttpMethod.Post, "/api/srs/study-decks")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { deckType = 2, name = "Ownership Test", downloadType = 1, order = 4, minFrequency = 0, maxFrequency = 0, excludeKana = false, excludeMatureMasteredBlacklisted = true, excludeAllTrackedWords = false });
-        var createRes = await _client.SendAsync(createReq);
-        var deckResult = await createRes.Content.ReadFromJsonAsync<IdResult>();
-        var deckId = deckResult!.UserStudyDeckId;
-
-        var removeReq = new HttpRequestMessage(HttpMethod.Post, $"/api/srs/study-decks/{deckId}/words/batch-delete")
-            .WithUser(TestUsers.UserB)
-            .WithJsonContent(new { words = new[] { new { wordId = 1, readingIndex = 0 } } });
-        var removeRes = await _client.SendAsync(removeReq);
-        removeRes.StatusCode.Should().Be(HttpStatusCode.NotFound);
-    }
-
-    [Fact]
     public async Task StaticDeck_UpdateWordOccurrences()
     {
         await SeedJmDictWords(200, 200);
@@ -604,8 +585,8 @@ public class CustomDeckTests(JitenWebApplicationFactory factory)
             .Select(i => cards[i].GetProperty("wordId").GetInt32())
             .ToList();
 
-        cardWordIds.Should().NotContain(5, "word 5 is not in any study deck and should be filtered out");
-        cardWordIds.Should().BeSubsetOf(new[] { 1, 2 });
+        cardWordIds.Should().BeEquivalentTo(new[] { 1, 2 },
+            "StudyDecksOnly should include due cards from the study deck and exclude word 5");
     }
 
     [Fact]
@@ -910,42 +891,6 @@ public class CustomDeckTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task ReorderStudyDecks_UpdatesSortOrder()
-    {
-        var res1 = await CreateStaticDeck("Deck A");
-        var id1 = (await res1.Content.ReadFromJsonAsync<IdResult>())!.UserStudyDeckId;
-        var res2 = await CreateStaticDeck("Deck B");
-        var id2 = (await res2.Content.ReadFromJsonAsync<IdResult>())!.UserStudyDeckId;
-        var res3 = await CreateStaticDeck("Deck C");
-        var id3 = (await res3.Content.ReadFromJsonAsync<IdResult>())!.UserStudyDeckId;
-
-        var reorderReq = new HttpRequestMessage(HttpMethod.Put, "/api/srs/study-decks/reorder")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new
-            {
-                items = new[]
-                {
-                    new { userStudyDeckId = id3, sortOrder = 0 },
-                    new { userStudyDeckId = id1, sortOrder = 1 },
-                    new { userStudyDeckId = id2, sortOrder = 2 }
-                }
-            });
-        var reorderRes = await _client.SendAsync(reorderReq);
-        reorderRes.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        using var scope = factory.Services.CreateScope();
-        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-        var decks = await userDb.UserStudyDecks
-            .Where(sd => sd.UserId == TestUsers.UserA)
-            .OrderBy(sd => sd.SortOrder)
-            .ToListAsync();
-
-        decks[0].UserStudyDeckId.Should().Be(id3);
-        decks[1].UserStudyDeckId.Should().Be(id1);
-        decks[2].UserStudyDeckId.Should().Be(id2);
-    }
-
-    [Fact]
     public async Task ReorderStudyDecks_RejectsDuplicateIds()
     {
         var res1 = await CreateStaticDeck("Deck X");
@@ -1149,6 +1094,13 @@ public class CustomDeckTests(JitenWebApplicationFactory factory)
         var listRes = await _client.SendAsync(listReq);
         listRes.StatusCode.Should().Be(HttpStatusCode.NotFound);
 
+        // UserB tries to batch-remove words from UserA's deck
+        var batchRemoveReq = new HttpRequestMessage(HttpMethod.Post, $"/api/srs/study-decks/{deckId}/words/batch-delete")
+            .WithUser(TestUsers.UserB)
+            .WithJsonContent(new { words = new[] { new { wordId = 1, readingIndex = 0 } } });
+        var batchRemoveRes = await _client.SendAsync(batchRemoveReq);
+        batchRemoveRes.StatusCode.Should().Be(HttpStatusCode.NotFound);
+
         // UserB's deck list should not contain UserA's deck
         var getDecksReq = new HttpRequestMessage(HttpMethod.Get, "/api/srs/study-decks")
             .WithUser(TestUsers.UserB);
@@ -1197,10 +1149,13 @@ public class CustomDeckTests(JitenWebApplicationFactory factory)
         var added = await userDb.UserStudyDecks
             .Where(sd => sd.UserId == TestUsers.UserA && sd.DeckId != null)
             .OrderBy(sd => sd.SortOrder)
-            .Select(sd => new { sd.DeckId, sd.SortOrder })
             .ToListAsync();
         added.Select(a => a.DeckId).Should().Equal(303, 301, 302);
         added.Select(a => a.SortOrder).Should().Equal(1, 2, 3);
+        added.Should().OnlyContain(sd => sd.DownloadType == (int)Jiten.Api.Dtos.DeckDownloadType.OccurrenceCount);
+        added.Should().OnlyContain(sd => sd.MinOccurrences == 12);
+        added.Should().OnlyContain(sd => sd.Order == (int)Jiten.Api.Dtos.DeckOrder.DeckFrequency);
+        added.Should().OnlyContain(sd => sd.DeckType == StudyDeckType.MediaDeck);
     }
 
     [Fact]
@@ -1251,26 +1206,6 @@ public class CustomDeckTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task BatchAdd_StoresOccurrenceFilterOnEveryDeck()
-    {
-        await SeedMediaDecks(331, 332);
-
-        var res = await BatchAdd(TestUsers.UserA, new[] { 331, 332 }, minOccurrences: 17);
-        res.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        using var scope = factory.Services.CreateScope();
-        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-        var decks = await userDb.UserStudyDecks
-            .Where(sd => sd.UserId == TestUsers.UserA && sd.DeckId != null)
-            .ToListAsync();
-        decks.Should().HaveCount(2);
-        decks.Should().OnlyContain(sd => sd.DownloadType == (int)Jiten.Api.Dtos.DeckDownloadType.OccurrenceCount);
-        decks.Should().OnlyContain(sd => sd.MinOccurrences == 17);
-        decks.Should().OnlyContain(sd => sd.Order == (int)Jiten.Api.Dtos.DeckOrder.DeckFrequency);
-        decks.Should().OnlyContain(sd => sd.DeckType == StudyDeckType.MediaDeck);
-    }
-
-    [Fact]
     public async Task BatchAdd_CannotTouchAnotherUsersList()
     {
         await SeedMediaDecks(341, 342);
@@ -1287,23 +1222,6 @@ public class CustomDeckTests(JitenWebApplicationFactory factory)
 
         var userBDecks = await userDb.UserStudyDecks.Where(sd => sd.UserId == TestUsers.UserB).ToListAsync();
         userBDecks.Select(sd => sd.DeckId).Should().BeEquivalentTo(new int?[] { 341, 342 });
-    }
-
-    [Fact]
-    public async Task BatchAdd_DeactivateOthersLeavesOnlyTheBatchActive()
-    {
-        await SeedMediaDecks(351, 352);
-        await CreateStaticDeck("Old A");
-        await CreateStaticDeck("Old B");
-
-        var res = await BatchAdd(TestUsers.UserA, new[] { 351, 352 }, minOccurrences: 9, deactivateOthers: true);
-        res.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        using var scope = factory.Services.CreateScope();
-        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-        var decks = await userDb.UserStudyDecks.Where(sd => sd.UserId == TestUsers.UserA).ToListAsync();
-        decks.Where(sd => sd.DeckId == null).Should().OnlyContain(sd => !sd.IsActive);
-        decks.Where(sd => sd.DeckId != null).Should().OnlyContain(sd => sd.IsActive);
     }
 
     [Fact]

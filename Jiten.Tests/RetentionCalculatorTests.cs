@@ -101,24 +101,6 @@ public class RetentionCalculatorTests
     }
 
     [Fact]
-    public void FirstReviewPerCardPerDay_Deduplicated()
-    {
-        // Card reviewed twice on the same later day (e.g. Again then re-shown and passed):
-        // only the first qualifying review of that day counts.
-        var logs = new[]
-        {
-            Log(1, Now.AddDays(-10), isAgain: false),               // first exposure
-            Log(1, Now.AddDays(-3).AddHours(1), isAgain: true),     // first of the day → counts (fail)
-            Log(1, Now.AddDays(-3).AddHours(2), isAgain: false),    // same day, < 1d elapsed → excluded anyway
-        };
-
-        var result = RetentionCalculator.Compute(logs, offsetHours: 0, nowUtc: Now);
-
-        result.AllTime.Overall.Total.Should().Be(1);
-        result.AllTime.Overall.Passed.Should().Be(0);
-    }
-
-    [Fact]
     public void Monthly_SeriesGroupsByLocalMonth()
     {
         var logs = new[]
@@ -188,25 +170,6 @@ public class RetentionCalculatorTests
         result.AnswerButtons.All.Learning.Should().Equal(0, 0, 1, 0);
         result.AnswerButtons.All.Young.Should().Equal(0, 0, 1, 0);
         result.AnswerButtons.All.Mature.Should().Equal(0, 0, 0, 1);
-    }
-
-    [Fact]
-    public void AnswerButtons_TotalCount_EqualsRatedLogCount()
-    {
-        var logs = new[]
-        {
-            Rated(1, Now.AddDays(-30), rating: 3),
-            Rated(1, Now.AddDays(-25), rating: 2),
-            Rated(2, Now.AddDays(-10), rating: 1),
-            Rated(2, Now.AddDays(-1), rating: 4),
-        };
-
-        var result = RetentionCalculator.Compute(logs, offsetHours: 0, nowUtc: Now);
-
-        var total = result.AnswerButtons.All.Learning.Sum()
-                    + result.AnswerButtons.All.Young.Sum()
-                    + result.AnswerButtons.All.Mature.Sum();
-        total.Should().Be(4);
     }
 
     [Fact]

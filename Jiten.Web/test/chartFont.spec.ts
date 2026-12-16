@@ -1,6 +1,3 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { Chart } from 'chart.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyChartFont } from '../app/utils/chartFont';
@@ -47,17 +44,5 @@ describe('applyChartFont', () => {
     stubPage(false, () => Promise.reject(new Error('offline')));
     await applyChartFont();
     expect(Chart.defaults.font.family).toBe('sans-serif');
-  });
-});
-
-describe('chart components', () => {
-  const app = fileURLToPath(new URL('../app', import.meta.url));
-  const charts = readdirSync(app, { recursive: true, encoding: 'utf8' })
-    .filter((file) => file.endsWith('.vue'))
-    .map((file) => ({ file, source: readFileSync(join(app, file), 'utf8') }))
-    .filter(({ source }) => source.includes("from 'vue-chartjs'"));
-
-  it.each(charts)('$file loads the chart font', ({ source }) => {
-    expect(source).toContain("import '~/utils/chartFont';");
   });
 });

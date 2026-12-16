@@ -52,7 +52,7 @@ public class SmartDeckDirtyServiceTests
     public async Task BurstOfMarks_SchedulesOneJob_AndCountsEveryMark()
     {
         await _service.SetEnabled("u1", true);
-        for (var i = 0; i < 500; i++) await _service.MarkDirty("u1");
+        for (var i = 0; i < 500; i++) (await _service.MarkDirty("u1")).Should().BeTrue();
 
         _jobs.Verify(j => j.Create(It.IsAny<Job>(), It.IsAny<ScheduledState>()), Times.Once);
         (await _service.ConsumeDirty("u1")).Should().Be(500);
@@ -66,16 +66,6 @@ public class SmartDeckDirtyServiceTests
 
         _jobs.Verify(j => j.Create(It.IsAny<Job>(), It.IsAny<IState>()), Times.Never);
         (await _service.ConsumeDirty("nobody")).Should().Be(0);
-    }
-
-    [Fact]
-    public async Task MarkDirty_ReportsSuccess_WhetherItScheduledOrJoinedTheGate()
-    {
-        await _service.SetEnabled("u1", true);
-
-        (await _service.MarkDirty("u1")).Should().BeTrue();
-        (await _service.MarkDirty("u1")).Should().BeTrue();
-        _jobs.Verify(j => j.Create(It.IsAny<Job>(), It.IsAny<ScheduledState>()), Times.Once);
     }
 
     [Fact]

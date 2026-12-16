@@ -116,14 +116,18 @@ public class DisplayProfilesTests(JitenWebApplicationFactory factory)
         saved.Values["readingSpeeds"].GetArrayLength().Should().Be(6);
     }
 
-    [Theory]
-    [InlineData(new[] { 20000, 17000, 14000 })]
-    [InlineData(new[] { 20000, 17000, 14000, 11000, 9000, 50 })]
-    public async Task Put_DropsMalformedPerDifficultySpeeds(int[] speeds)
+    [Fact]
+    public async Task Put_DropsMalformedPerDifficultySpeeds()
     {
-        var saved = await PutOk(TestUsers.UserA, "desk", Body("Desk", new { readingSpeeds = speeds, difficultyPalette = "rainbow" }));
-
-        saved.Values.Should().BeEmpty();
+        foreach (var speeds in new[]
+                 {
+                     new[] { 20000, 17000, 14000 },
+                     new[] { 20000, 17000, 14000, 11000, 9000, 50 }
+                 })
+        {
+            var saved = await PutOk(TestUsers.UserA, "desk", Body("Desk", new { readingSpeeds = speeds, difficultyPalette = "rainbow" }));
+            saved.Values.Should().BeEmpty();
+        }
     }
 
     [Fact]
@@ -158,19 +162,25 @@ public class DisplayProfilesTests(JitenWebApplicationFactory factory)
         saved.Values.Keys.Should().Equal("japaneseFont");
     }
 
-    [Theory]
-    [InlineData("Meiryo", true)]
-    [InlineData("Hiragino Sans W3", true)]
-    [InlineData("游ゴシック", true)]
-    [InlineData("", true)]
-    [InlineData("Evil\"; } body { display: none", false)]
-    [InlineData(@"back\slash", false)]
-    public async Task Put_KeepsOnlyCssSafeCustomFontNames(string name, bool kept)
+    [Fact]
+    public async Task Put_KeepsOnlyCssSafeCustomFontNames()
     {
-        var saved = await PutOk(TestUsers.UserA, "desk", Body("Desk", new { japaneseFont = "custom", japaneseCustomFont = name }));
+        var cases = new (string Name, bool Kept)[]
+        {
+            ("Meiryo", true),
+            ("Hiragino Sans W3", true),
+            ("游ゴシック", true),
+            ("", true),
+            ("Evil\"; } body { display: none", false),
+            (@"back\slash", false),
+        };
 
-        saved.Values["japaneseFont"].GetString().Should().Be("custom");
-        saved.Values.ContainsKey("japaneseCustomFont").Should().Be(kept);
+        foreach (var (name, kept) in cases)
+        {
+            var saved = await PutOk(TestUsers.UserA, "desk", Body("Desk", new { japaneseFont = "custom", japaneseCustomFont = name }));
+            saved.Values["japaneseFont"].GetString().Should().Be("custom");
+            saved.Values.ContainsKey("japaneseCustomFont").Should().Be(kept, name);
+        }
     }
 
     [Fact]

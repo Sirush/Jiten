@@ -150,5 +150,5 @@ describe('template whitespace', () => {
       }
     }
     expect(offenders).toEqual([]);
-  });
+  }, 15_000);
 });

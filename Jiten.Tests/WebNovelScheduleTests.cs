@@ -1,6 +1,14 @@
 using FluentAssertions;
+using Hangfire;
+using Hangfire.Common;
+using Hangfire.States;
+using Jiten.Api.Jobs;
+using Jiten.Core;
 using Jiten.Core.Data.WebNovel;
 using Jiten.Core.WebNovel;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Xunit;
 
 namespace Jiten.Tests;
@@ -74,5 +82,24 @@ public class WebNovelScheduleTests
 
         var stale = Tracked(100, lastSynced: DateTimeOffset.UtcNow - WebNovelSchedule.MaxSyncLag, lastSourceUpdate: seen);
         WebNovelSchedule.ShouldSync(stale, Polled(100, revised)).Should().BeTrue();
+    }
+
+    [Fact]
+    public void Sweep_HandsEachEnabledProviderToItsOwnPoll()
+    {
+        var jobs = new Mock<IBackgroundJobClient>();
+        var kakuyomu = new Mock<IWebNovelSource>();
+        kakuyomu.SetupGet(s => s.Provider).Returns(WebNovelProvider.Kakuyomu);
+
+        var sweep = new WebNovelSyncSweepJob(new Mock<IDbContextFactory<JitenDbContext>>().Object,
+                                             new WebNovelSourceResolver([kakuyomu.Object]),
+                                             jobs.Object, NullLogger<WebNovelSyncSweepJob>.Instance);
+
+        sweep.QueueProviderPolls([(WebNovelProvider.Kakuyomu, 3), (WebNovelProvider.Hameln, 2)]);
+
+        jobs.Verify(j => j.Create(It.Is<Job>(job => job.Method.Name == nameof(WebNovelSyncSweepJob.SweepProvider) &&
+                                                    (WebNovelProvider)job.Args[0] == WebNovelProvider.Kakuyomu),
+                                  It.IsAny<IState>()), Times.Once);
+        jobs.Verify(j => j.Create(It.IsAny<Job>(), It.IsAny<IState>()), Times.Once);
     }
 }

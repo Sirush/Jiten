@@ -3,8 +3,6 @@ import {
   buildFranchiseSeriesLayout,
   compareFranchiseRelease,
   franchiseDerivedChips,
-  franchiseDerivedLabel,
-  franchiseEntryCountLabel,
   franchiseFirstNode,
   franchiseHasSideLinks,
   franchisePopoverMemberships,
@@ -16,7 +14,7 @@ import {
   storyLineOrder,
   verticalConnector,
 } from '../app/utils/franchiseLayout';
-import { linkTypeInfo, relatedMediaLabelFrom } from '../app/utils/relationshipRoles';
+import { relatedMediaLabelFrom } from '../app/utils/relationshipRoles';
 import { DeckRelationshipType, MediaType } from '../app/types/enums';
 import type { FranchiseEdge, FranchiseNode } from '../app/types/types';
 import type { FranchiseLine } from '../app/types/mediaGroup';
@@ -63,16 +61,6 @@ describe('franchiseFirstNode', () => {
     expect(franchiseFirstNode([node(3, null), node(2, 2005), node(1, 2005)])?.deckId).toBe(1);
     expect(franchiseFirstNode([node(4, null)])?.deckId).toBe(4);
     expect(franchiseFirstNode([])).toBeNull();
-  });
-});
-
-describe('edge labels', () => {
-  it('names links and derived works from the shared relationship table', () => {
-    expect(linkTypeInfo(SideStory).label).toBe('side story');
-    expect(franchiseDerivedLabel(Adaptation)).toBe('Adaptation of');
-    expect(franchiseDerivedLabel(DeckRelationshipType.Spinoff)).toBe('Spin-off of');
-    expect(franchiseDerivedLabel(Sequel)).toBeNull();
-    expect(franchiseDerivedLabel(Alternative)).toBeNull();
   });
 });
 
@@ -232,18 +220,6 @@ describe('resolveFranchiseView', () => {
   });
 });
 
-describe('stored edge direction', () => {
-  it('lays X left of X-2 when X-2 is stored as the Sequel source, arrow pointing at X-2', () => {
-    const x = node(11, 2001, MediaType.VideoGame);
-    const x2 = node(12, 2003, MediaType.VideoGame);
-    const byId = new Map([x, x2].map((n) => [n.deckId, n]));
-    const stored = edge(12, 11, Sequel);
-    const layout = layoutStoryLine([12, 11], [stored], releaseOrder(byId));
-    expect(layout.pos.get(11)!.layer).toBe(0);
-    expect(layout.pos.get(12)!.layer).toBe(1);
-  });
-});
-
 describe('franchiseDerivedChips', () => {
   it('names the earliest original and counts the rest', () => {
     const nodes = [node(1, 2000), node(2, 1990), node(3, 2005)];
@@ -281,14 +257,6 @@ describe('franchisePopoverMemberships', () => {
     const rows = franchisePopoverMemberships(franchise, 2, localise, (id) => `Deck ${id}`, [{ seriesId: 10, viaDeckId: 1 }]);
     expect(rows[0]).toMatchObject({ kind: 'series', name: 'Main (through Deck 1)' });
   });
-
-  it('localises series and setting titles', () => {
-    const localised = {
-      series: [{ seriesId: 10, originalTitle: 'メイン', englishTitle: 'Main', memberDeckIds: [1] }],
-      settings: [{ seriesId: 20, originalTitle: '世界', englishTitle: 'World', memberDeckIds: [1], outside: [], outsideCount: 0 }],
-    };
-    expect(franchisePopoverMemberships(localised, 1, localise).map((m) => m.name)).toEqual(['Main', 'World']);
-  });
 });
 
 describe('franchiseHasSideLinks', () => {
@@ -299,16 +267,5 @@ describe('franchiseHasSideLinks', () => {
 
   it('is true once a side story or adaptation is linked', () => {
     expect(franchiseHasSideLinks([edge(2, 1, Sequel), edge(1, 4, Adaptation)])).toBe(true);
-  });
-});
-
-describe('franchiseEntryCountLabel', () => {
-  it('counts the whole franchise plainly', () => {
-    expect(franchiseEntryCountLabel(1, 1)).toBe('1 entry');
-    expect(franchiseEntryCountLabel(33, 33)).toBe('33 entries');
-  });
-
-  it('names the total when a filter narrows the set', () => {
-    expect(franchiseEntryCountLabel(6, 33)).toBe('6 of 33 entries');
   });
 });

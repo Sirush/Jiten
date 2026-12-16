@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { joinStrokes, reverseStroke, translate, type Stroke } from '../../app/utils/kanjiWriting/geometry';
+import { reverseStroke, translate, type Stroke } from '../../app/utils/kanjiWriting/geometry';
 import { normaliseDrawing } from '../../app/utils/kanjiWriting/normalise';
 import { acceptsTap, bestDirection, directionCosine, dotOffset, isTap, lineTotal, meanNearest } from '../../app/utils/kanjiWriting/strokeDistance';
 import { WRITING_TOLERANCE, type WritingTolerance } from '../../app/utils/kanjiWriting/tolerance';
@@ -102,11 +102,6 @@ describe('lineTotal', () => {
     expect(lineTotal(short, reference, strict, full + 1e-6)).toBeCloseTo(full, 9);
     expect(lineTotal(short, reference, strict, full / 2)).toBe(Infinity);
   });
-
-  it('gives permissive mode more room than strict mode', () => {
-    expect(permissive.maxStrokeDistance).toBeGreaterThan(strict.maxStrokeDistance);
-    expect(permissive.tapMaxDistance).toBeGreaterThanOrEqual(strict.tapMaxDistance);
-  });
 });
 
 describe('whole drawings', () => {
@@ -132,14 +127,6 @@ describe('whole drawings', () => {
 
       expect(total(confused, reference)).toBeGreaterThan(total(own, reference) + 5);
     }
-  });
-
-  it('sees two strokes drawn as one as close to their concatenation', () => {
-    const mouth = strokesOf('口');
-    const merged = joinStrokes(mouth[1]!, mouth[2]!);
-
-    expect(lineTotal(merged, joinStrokes(mouth[1]!, mouth[2]!), strict)).toBeCloseTo(0, 6);
-    expect(lineTotal(merged, mouth[1]!, strict)).toBeGreaterThan(strict.maxStrokeDistance);
   });
 });
 

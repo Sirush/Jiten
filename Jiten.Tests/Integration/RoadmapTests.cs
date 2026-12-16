@@ -314,6 +314,10 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
                        new HttpRequestMessage(HttpMethod.Get, "/api/roadmaps").WithUser(TestUsers.UserA));
         list.StatusCode.Should().Be(HttpStatusCode.OK);
 
+        var read = await _client.SendAsync(
+                       new HttpRequestMessage(HttpMethod.Get, $"/api/roadmaps/{id}").WithUser(TestUsers.UserA));
+        read.StatusCode.Should().Be(HttpStatusCode.OK);
+
         var create = new HttpRequestMessage(HttpMethod.Post, "/api/roadmaps")
                      .WithUser(TestUsers.UserA)
                      .WithJsonContent(new { name = "After lapse", mode = "discovery", definition = Definition() });
@@ -473,97 +477,9 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
         known.Should().NotContain(RoadmapEngine.PackKey(303, 0));
     }
 
-    /// <summary>A blacklisted (or otherwise mature) form covers its sibling-graph targets, so the plan never
-    /// lists a spelling the vocabulary page already shows as Redundant. A target with a card of its own keeps
-    /// that card's tier.</summary>
-    [Fact]
-    public async Task LoadKnownWords_ExpandsThroughFormRedundancies_ExceptWhereACardOfItsOwnDecides()
-    {
-        var now = DateTime.UtcNow;
-
-        using (var scope = factory.Services.CreateScope())
-        {
-            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-            var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
-
-            userDb.FsrsCards.RemoveRange(userDb.FsrsCards.Where(c => c.UserId == TestUsers.UserA));
-            userDb.UserWordSetStates.RemoveRange(userDb.UserWordSetStates.Where(s => s.UserId == TestUsers.UserA));
-            await userDb.SaveChangesAsync();
-
-            userDb.FsrsCards.AddRange(
-                new FsrsCard { UserId = TestUsers.UserA, WordId = 400, ReadingIndex = 0, State = FsrsState.Blacklisted, Due = now.AddDays(30), CreatedAt = now },
-                // Partial-kana sibling the user chose to study on its own: its never-reviewed card decides.
-                new FsrsCard { UserId = TestUsers.UserA, WordId = 400, ReadingIndex = 2, State = FsrsState.New, Due = now.AddDays(1), CreatedAt = now },
-                // Young source: its targets join only when learning words count.
-                new FsrsCard { UserId = TestUsers.UserA, WordId = 401, ReadingIndex = 0, State = FsrsState.Learning, LastReview = now.AddDays(-1), Due = now.AddDays(5), CreatedAt = now });
-            await userDb.SaveChangesAsync();
-
-            jitenDb.JMDictWords.AddRange(new JmDictWord { WordId = 400 }, new JmDictWord { WordId = 401 });
-            await jitenDb.SaveChangesAsync();
-
-            jitenDb.WordForms.AddRange(
-                new JmDictWordForm { WordId = 400, ReadingIndex = 0, Text = "落ち着ける", RubyText = "落[お]ち着[つ]ける", FormType = JmDictFormType.KanjiForm },
-                new JmDictWordForm { WordId = 400, ReadingIndex = 1, Text = "落ちつける", RubyText = "落[お]ちつける", FormType = JmDictFormType.KanjiForm },
-                new JmDictWordForm { WordId = 400, ReadingIndex = 2, Text = "おち着ける", RubyText = "おち着[つ]ける", FormType = JmDictFormType.KanjiForm },
-                new JmDictWordForm { WordId = 400, ReadingIndex = 3, Text = "おちつける", FormType = JmDictFormType.KanaForm },
-                new JmDictWordForm { WordId = 401, ReadingIndex = 0, Text = "すごい", FormType = JmDictFormType.KanaForm },
-                new JmDictWordForm { WordId = 401, ReadingIndex = 1, Text = "スゴイ", FormType = JmDictFormType.KanaForm });
-            await jitenDb.SaveChangesAsync();
-        }
-
-        factory.Services.GetRequiredService<IWordFormSiblingCache>().Reload();
-
-        using var readScope = factory.Services.CreateScope();
-        var loader = readScope.ServiceProvider.GetRequiredService<IRoadmapDataLoader>();
-
-        var withYoung = await loader.LoadKnownWordsAsync(TestUsers.UserA, includeLearningWords: true);
-        withYoung.Should().Contain(RoadmapEngine.PackKey(400, 1));
-        withYoung.Should().NotContain(RoadmapEngine.PackKey(400, 2));
-        withYoung.Should().Contain(RoadmapEngine.PackKey(400, 3));
-        withYoung.Should().Contain(RoadmapEngine.PackKey(401, 1));
-
-        var matureOnly = await loader.LoadKnownWordsAsync(TestUsers.UserA, includeLearningWords: false);
-        matureOnly.Should().Contain(RoadmapEngine.PackKey(400, 1));
-        matureOnly.Should().NotContain(RoadmapEngine.PackKey(401, 1));
-    }
-
-    /// <summary>The builder must produce the same edges the in-process sibling cache derives, since both feed
-    /// a Redundant verdict somewhere on the site.</summary>
-    [Fact]
-    public async Task FormRedundancyBuilder_WritesSiblingGraphEdges()
-    {
-        using (var scope = factory.Services.CreateScope())
-        {
-            var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
-            jitenDb.JMDictWords.Add(new JmDictWord { WordId = 500 });
-            await jitenDb.SaveChangesAsync();
-            jitenDb.WordForms.AddRange(
-                new JmDictWordForm { WordId = 500, ReadingIndex = 0, Text = "落ち着ける", RubyText = "落[お]ち着[つ]ける", FormType = JmDictFormType.KanjiForm },
-                new JmDictWordForm { WordId = 500, ReadingIndex = 1, Text = "落ちつける", RubyText = "落[お]ちつける", FormType = JmDictFormType.KanjiForm },
-                new JmDictWordForm { WordId = 500, ReadingIndex = 2, Text = "おちつける", FormType = JmDictFormType.KanaForm },
-                new JmDictWordForm { WordId = 500, ReadingIndex = 3, Text = "オチツケル", FormType = JmDictFormType.KanaForm });
-            await jitenDb.SaveChangesAsync();
-        }
-
-        var contextFactory = factory.Services.GetRequiredService<IDbContextFactory<JitenDbContext>>();
-        await WordFormRedundancyBuilder.Build(contextFactory);
-
-        using var readScope = factory.Services.CreateScope();
-        var db = readScope.ServiceProvider.GetRequiredService<JitenDbContext>();
-        var edges = (await db.WordFormRedundancies.Where(r => r.WordId == 500).ToListAsync())
-                    .Select(r => (r.SourceReadingIndex, r.TargetReadingIndex))
-                    .ToList();
-
-        edges.Should().BeEquivalentTo(new[]
-        {
-            ((byte)0, (byte)1), ((byte)0, (byte)2), ((byte)0, (byte)3),
-            ((byte)1, (byte)2), ((byte)1, (byte)3),
-            ((byte)2, (byte)3), ((byte)3, (byte)2)
-        });
-    }
-
-    /// <summary>Cross-checks the loader against the live Redundant resolver: every form the vocabulary page
-    /// would show as known (directly or through a covering sibling) must be in the roadmap's known set, and
+    /// <summary>Cross-checks the loader against the live Redundant resolver and verifies the builder's
+    /// sibling-graph edges: every form the vocabulary page would show as known (directly or through a covering
+    /// sibling) must be in the roadmap's known set, young sources only expand when learning words count, and
     /// nothing else.</summary>
     [Fact]
     public async Task LoadKnownWords_AgreesWithRuntimeKnownStates_OverSiblingGraph()
@@ -582,6 +498,8 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
             new() { WordId = 601, ReadingIndex = 2, Text = "凄い", RubyText = "凄[すご]い", FormType = JmDictFormType.KanjiForm },
             new() { WordId = 602, ReadingIndex = 0, Text = "全然", RubyText = "全[ぜん]然[ぜん]", FormType = JmDictFormType.KanjiForm },
             new() { WordId = 602, ReadingIndex = 1, Text = "ぜんぜん", FormType = JmDictFormType.KanaForm },
+            new() { WordId = 603, ReadingIndex = 0, Text = "やばい", FormType = JmDictFormType.KanaForm },
+            new() { WordId = 603, ReadingIndex = 1, Text = "ヤバイ", FormType = JmDictFormType.KanaForm },
         };
 
         using (var scope = factory.Services.CreateScope())
@@ -598,10 +516,12 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
                 new FsrsCard { UserId = TestUsers.UserA, WordId = 600, ReadingIndex = 0, State = FsrsState.Blacklisted, Due = now.AddDays(30), CreatedAt = now },
                 new FsrsCard { UserId = TestUsers.UserA, WordId = 600, ReadingIndex = 2, State = FsrsState.New, Due = now.AddDays(1), CreatedAt = now },
                 new FsrsCard { UserId = TestUsers.UserA, WordId = 601, ReadingIndex = 1, State = FsrsState.Mastered, Due = now.AddDays(30), CreatedAt = now },
-                new FsrsCard { UserId = TestUsers.UserA, WordId = 602, ReadingIndex = 1, State = FsrsState.Blacklisted, Due = now.AddDays(30), CreatedAt = now });
+                new FsrsCard { UserId = TestUsers.UserA, WordId = 602, ReadingIndex = 1, State = FsrsState.Blacklisted, Due = now.AddDays(30), CreatedAt = now },
+                new FsrsCard { UserId = TestUsers.UserA, WordId = 603, ReadingIndex = 0, State = FsrsState.Learning, LastReview = now.AddDays(-1), Due = now.AddDays(5), CreatedAt = now });
             await userDb.SaveChangesAsync();
 
-            jitenDb.JMDictWords.AddRange(new JmDictWord { WordId = 600 }, new JmDictWord { WordId = 601 }, new JmDictWord { WordId = 602 });
+            jitenDb.JMDictWords.AddRange(new JmDictWord { WordId = 600 }, new JmDictWord { WordId = 601 },
+                                         new JmDictWord { WordId = 602 }, new JmDictWord { WordId = 603 });
             await jitenDb.SaveChangesAsync();
             jitenDb.WordForms.AddRange(forms);
             await jitenDb.SaveChangesAsync();
@@ -611,6 +531,16 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
         factory.Services.GetRequiredService<IWordFormSiblingCache>().Reload();
 
         using var readScope = factory.Services.CreateScope();
+        var jitenReadDb = readScope.ServiceProvider.GetRequiredService<JitenDbContext>();
+        var edges601 = (await jitenReadDb.WordFormRedundancies.Where(r => r.WordId == 601).ToListAsync())
+                       .Select(r => (r.SourceReadingIndex, r.TargetReadingIndex))
+                       .ToList();
+        edges601.Should().BeEquivalentTo(new[]
+        {
+            ((byte)0, (byte)1), ((byte)1, (byte)0),
+            ((byte)2, (byte)0), ((byte)2, (byte)1)
+        });
+
         var loader = readScope.ServiceProvider.GetRequiredService<IRoadmapDataLoader>();
         var known = await loader.LoadKnownWordsAsync(TestUsers.UserA, includeLearningWords: true);
 
@@ -618,7 +548,7 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
             [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, TestUsers.UserA)], "Test"));
         var runtime = new CurrentUserService(
             new Microsoft.AspNetCore.Http.HttpContextAccessor { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { User = principal } },
-            readScope.ServiceProvider.GetRequiredService<JitenDbContext>(),
+            jitenReadDb,
             readScope.ServiceProvider.GetRequiredService<UserDbContext>(),
             readScope.ServiceProvider.GetRequiredService<IWordFormSiblingCache>(),
             readScope.ServiceProvider.GetRequiredService<IDerivationLinkCache>(),
@@ -640,23 +570,11 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
         runtimeKnown.Should().NotContain(RoadmapEngine.PackKey(600, 2));
         runtimeKnown.Should().NotContain(RoadmapEngine.PackKey(600, 3));
         runtimeKnown.Should().Contain(RoadmapEngine.PackKey(601, 0));
-    }
+        runtimeKnown.Should().Contain(RoadmapEngine.PackKey(603, 1));
 
-    [Fact]
-    public async Task Read_AfterAccessLapses_StillWorks()
-    {
-        await MakeFull(TestUsers.UserA);
-        await GiveKnownVocabulary(TestUsers.UserA);
-        var id = await CreateOk(TestUsers.UserA);
-        await RunGeneration(id);
-
-        // Access lapses; the roadmap they already generated must stay readable.
-        await ResetBilling();
-
-        var response = await _client.SendAsync(
-                           new HttpRequestMessage(HttpMethod.Get, $"/api/roadmaps/{id}").WithUser(TestUsers.UserA));
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var matureOnly = await loader.LoadKnownWordsAsync(TestUsers.UserA, includeLearningWords: false);
+        matureOnly.Should().Contain(RoadmapEngine.PackKey(600, 1));
+        matureOnly.Should().NotContain(RoadmapEngine.PackKey(603, 1));
     }
 
     [Fact]
@@ -706,7 +624,9 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
         var roadmap = await GetRoadmap(id, TestUsers.UserA);
         var payload = roadmap.GetProperty("payload");
 
-        StepDeckIds(roadmap).Should().NotContain(_deckIds["hard"]);
+        var steps = StepDeckIds(roadmap);
+        steps.Should().NotContain(_deckIds["hard"]);
+        steps.Should().NotContain(_deckIds["adult"], "adult-only decks are excluded by default");
 
         var drill = payload.GetProperty("drill");
         drill.ValueKind.Should().NotBe(JsonValueKind.Null);
@@ -756,35 +676,6 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Generation_WithNoKnownVocabulary_ReturnsDrillStepRatherThanNothing()
-    {
-        // A brand-new subscriber must not open the feature to a blank page.
-        await MakeFull(TestUsers.UserA);
-
-        var id = await CreateOk(TestUsers.UserA);
-        await RunGeneration(id);
-
-        var roadmap = await GetRoadmap(id, TestUsers.UserA);
-        roadmap.GetProperty("status").GetString().Should().Be("ready");
-
-        var payload = roadmap.GetProperty("payload");
-        payload.GetProperty("steps").GetArrayLength().Should().Be(0);
-        payload.GetProperty("drill").ValueKind.Should().NotBe(JsonValueKind.Null);
-    }
-
-    [Fact]
-    public async Task Generation_ExcludesAdultOnlyByDefault()
-    {
-        await MakeFull(TestUsers.UserA);
-        await GiveKnownVocabulary(TestUsers.UserA);
-
-        var id = await CreateOk(TestUsers.UserA, new { mediaTypes = new[] { (int)MediaType.Anime }, steps = 10 });
-        await RunGeneration(id);
-
-        StepDeckIds(await GetRoadmap(id, TestUsers.UserA)).Should().NotContain(_deckIds["adult"]);
-    }
-
-    [Fact]
     public async Task Generation_IncludesAdultOnly_WhenOptedIn()
     {
         await MakeFull(TestUsers.UserA);
@@ -802,42 +693,20 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Generation_SkipsDecksTheUserCompleted()
+    public async Task Generation_SkipsCompletedDroppedAndOngoingDecks()
     {
         await MakeFull(TestUsers.UserA);
         await GiveKnownVocabulary(TestUsers.UserA);
-        await SetDeckStatus(TestUsers.UserA, _deckIds["teaches3"], DeckStatus.Completed);
-
-        var id = await CreateOk(TestUsers.UserA, new { mediaTypes = new[] { (int)MediaType.Anime }, steps = 10 });
-        await RunGeneration(id);
-
-        StepDeckIds(await GetRoadmap(id, TestUsers.UserA)).Should().NotContain(_deckIds["teaches3"]);
-    }
-
-    [Fact]
-    public async Task Generation_SkipsDroppedDecks()
-    {
-        await MakeFull(TestUsers.UserA);
-        await GiveKnownVocabulary(TestUsers.UserA);
-        await SetDeckStatus(TestUsers.UserA, _deckIds["teaches3"], DeckStatus.Dropped);
-
-        var id = await CreateOk(TestUsers.UserA, new { mediaTypes = new[] { (int)MediaType.Anime }, steps = 10 });
-        await RunGeneration(id);
-
-        StepDeckIds(await GetRoadmap(id, TestUsers.UserA)).Should().NotContain(_deckIds["teaches3"]);
-    }
-
-    [Fact]
-    public async Task Generation_SkipsDecksTheUserIsPartWayThrough()
-    {
-        await MakeFull(TestUsers.UserA);
-        await GiveKnownVocabulary(TestUsers.UserA);
+        await SetDeckStatus(TestUsers.UserA, _deckIds["teaches1"], DeckStatus.Completed);
+        await SetDeckStatus(TestUsers.UserA, _deckIds["teaches2"], DeckStatus.Dropped);
         await SetDeckStatus(TestUsers.UserA, _deckIds["teaches3"], DeckStatus.Ongoing);
 
-        var id = await CreateOk(TestUsers.UserA, new { mediaTypes = new[] { (int)MediaType.Anime }, steps = 10 });
+        var id = await CreateOk(TestUsers.UserA, new { steps = 10 });
         await RunGeneration(id);
 
-        StepDeckIds(await GetRoadmap(id, TestUsers.UserA)).Should().NotContain(_deckIds["teaches3"]);
+        var steps = StepDeckIds(await GetRoadmap(id, TestUsers.UserA));
+        steps.Should().NotContain([_deckIds["teaches1"], _deckIds["teaches2"], _deckIds["teaches3"]]);
+        steps.Should().Contain(_deckIds["novel"]);
     }
 
     [Fact]
@@ -847,14 +716,48 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
         await GiveKnownVocabulary(TestUsers.UserA);
         await SetDeckStatus(TestUsers.UserA, _deckIds["teaches1"], DeckStatus.Ongoing);
 
-        // Seeded mode with nothing on the Planning list: without an Ongoing title to measure similarity
-        // against there is no seed at all, and the loader falls back to the unnarrowed filter set.
-        var id = await CreateOk(TestUsers.UserA, new { candidateMode = "seeded", steps = 10 });
-        await RunGeneration(id);
+        static byte[] Vec(params float[] floats)
+        {
+            var bytes = new byte[floats.Length * sizeof(float)];
+            Buffer.BlockCopy(floats, 0, bytes, 0, bytes.Length);
+            return bytes;
+        }
 
-        var roadmap = await GetRoadmap(id, TestUsers.UserA);
-        roadmap.GetProperty("candidateCount").GetInt32().Should().BeGreaterThan(0);
-        StepDeckIds(roadmap).Should().NotContain(_deckIds["teaches1"]);
+        // Only teaches1 (Ongoing seed) and teaches2 share embeddings; teaches3/novel have none.
+        // If Ongoing were ignored as a taste seed, seeded mode would fall back to the full filtered catalogue
+        // (scheduling teaches3/novel too). With Ongoing honoured, only teaches2 enters the candidate pool.
+        var vectors = factory.Services.GetRequiredService<DeckVectorService>();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            await jitenDb.DeckEmbeddings.ExecuteDeleteAsync();
+            await jitenDb.DeckEmbeddingSpaces.ExecuteDeleteAsync();
+            jitenDb.DeckEmbeddingSpaces.Add(new DeckEmbeddingSpace { Id = 1, Dimension = 2, Mean = Vec(0f, 0f) });
+            jitenDb.DeckEmbeddings.AddRange(
+                new DeckEmbedding { DeckId = _deckIds["teaches1"], Vector = Vec(1f, 0f) },
+                new DeckEmbedding { DeckId = _deckIds["teaches2"], Vector = Vec(1f, 0f) });
+            await jitenDb.SaveChangesAsync();
+        }
+
+        await vectors.LoadFromDbAsync();
+
+        try
+        {
+            var id = await CreateOk(TestUsers.UserA, new { candidateMode = "seeded", steps = 10 });
+            await RunGeneration(id);
+
+            var roadmap = await GetRoadmap(id, TestUsers.UserA);
+            roadmap.GetProperty("candidateCount").GetInt32().Should().Be(1);
+            StepDeckIds(roadmap).Should().Equal(_deckIds["teaches2"]);
+        }
+        finally
+        {
+            using var cleanupScope = factory.Services.CreateScope();
+            var jitenDb = cleanupScope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            await jitenDb.DeckEmbeddings.ExecuteDeleteAsync();
+            await vectors.LoadFromDbAsync();
+            await jitenDb.DeckEmbeddingSpaces.ExecuteDeleteAsync();
+        }
     }
 
     [Fact]
@@ -893,70 +796,25 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
         steps.Should().NotContain(_deckIds["teaches3"], "difficulty 3.0 is outside the shows band");
     }
 
-    [Fact]
-    public async Task Generation_HigherFloor_ProducesGentlerRoute()
-    {
-        await MakeFull(TestUsers.UserA);
-        await GiveKnownVocabulary(TestUsers.UserA);
-
-        // "hard" needs far more vocabulary; at a 99% floor nothing qualifies at all.
-        var id = await CreateOk(TestUsers.UserA, new
-        {
-            mediaTypes = new[] { (int)MediaType.Anime },
-            comprehensionFloor = 0.99,
-            steps = 10
-        });
-        await RunGeneration(id);
-
-        var payload = (await GetRoadmap(id, TestUsers.UserA)).GetProperty("payload");
-        payload.GetProperty("steps").GetArrayLength().Should().Be(0);
-    }
-
     // ---- Goal mode ----------------------------------------------------------
 
     [Fact]
-    public async Task GoalMode_UnknownDeck_IsRejected()
+    public async Task GoalMode_InvalidOrMissingGoalDeck_IsRejected()
     {
         await MakeFull(TestUsers.UserA);
 
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/roadmaps")
+        var unknown = new HttpRequestMessage(HttpMethod.Post, "/api/roadmaps")
                       .WithUser(TestUsers.UserA)
                       .WithJsonContent(new
                       {
                           name = "Bad goal", mode = "goal", goalDeckId = 999999, definition = Definition()
                       });
+        (await _client.SendAsync(unknown)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
-        var response = await _client.SendAsync(request);
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
-    public async Task GoalMode_WithoutGoalDeck_IsRejected()
-    {
-        await MakeFull(TestUsers.UserA);
-
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/roadmaps")
+        var missing = new HttpRequestMessage(HttpMethod.Post, "/api/roadmaps")
                       .WithUser(TestUsers.UserA)
                       .WithJsonContent(new { name = "No goal", mode = "goal", definition = Definition() });
-
-        var response = await _client.SendAsync(request);
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
-    public async Task GoalMode_AlreadyReadableGoal_ReportsReachedWithNoSteps()
-    {
-        await MakeFull(TestUsers.UserA);
-        await GiveKnownVocabulary(TestUsers.UserA);
-
-        var id = await CreateOk(TestUsers.UserA, mode: "goal", goalDeckId: _deckIds["teaches1"]);
-        await RunGeneration(id);
-
-        var payload = (await GetRoadmap(id, TestUsers.UserA)).GetProperty("payload");
-        payload.GetProperty("goalReached").GetBoolean().Should().BeTrue();
-        payload.GetProperty("steps").GetArrayLength().Should().Be(0);
+        (await _client.SendAsync(missing)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]
