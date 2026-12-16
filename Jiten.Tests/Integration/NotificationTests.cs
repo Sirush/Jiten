@@ -203,4 +203,18 @@ public class NotificationTests(JitenWebApplicationFactory factory)
         (await _client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/notifications/99999").WithUser(TestUsers.UserA)))
             .StatusCode.Should().Be(HttpStatusCode.OK);
     }
+
+    [Fact]
+    public async Task DeleteNotification_OfAnotherUser_LeavesItInPlace()
+    {
+        await SeedNotification(TestUsers.UserA);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+        var id = db.Notifications.Single().Id;
+
+        await _client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, $"/api/notifications/{id}").WithUser(TestUsers.UserB));
+
+        db.Notifications.Count().Should().Be(1);
+    }
 }
