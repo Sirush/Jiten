@@ -3,6 +3,7 @@
   import { useSrsStore } from '~/stores/srsStore';
   import { stripRubyMarkup } from '~/utils/stripRubyMarkup';
   import { resolveCardLayout } from '~/utils/cardLayout';
+  import { CARD_NOTE_PLACEHOLDER } from '~/utils/cardNote';
   import { buildCardAudioPlan, resolveSentenceAudioSource } from '~/utils/cardAudioPlan';
   import { isTtsMuted } from '~/utils/ttsVolume';
   import { cardBlockRegistry } from '~/components/srs/card-blocks/cardBlockRegistry';
@@ -231,6 +232,7 @@
 
   const hasCardMedia = computed(() => !!cardImage.value || !!cardAudio.value);
   const showMediaEditor = ref(false);
+  const showCardNoteEditor = ref(false);
   const imageRetried = ref(false);
   const imageManuallyRevealed = ref(false);
 
@@ -379,6 +381,7 @@
       imageRetried.value = false;
       imageManuallyRevealed.value = false;
       showMediaEditor.value = false;
+      showCardNoteEditor.value = false;
       exampleRevealed.value = false;
       startAutoAudio('front');
     },
@@ -442,6 +445,9 @@
     canEditCardMedia: computed(() => authStore.isAuthenticated && canEditMedia.value),
     openMediaEditor: () => {
       showMediaEditor.value = true;
+    },
+    openCardNoteEditor: () => {
+      showCardNoteEditor.value = true;
     },
     headWordTtsText,
     playCustomAudio,
@@ -563,6 +569,13 @@
       </Transition>
     </div>
 
+    <SrsCardNoteDialog
+      v-model:visible="showCardNoteEditor"
+      :subject="card.wordTextPlain"
+      :note="card.cardNote"
+      :placeholder="CARD_NOTE_PLACEHOLDER"
+      :save-note="(cardNote) => srsStore.saveWordNotes(card.wordId, { cardNote })"
+    />
     <Dialog v-model:visible="showMediaEditor" modal header="Card media" :style="{ width: '32rem' }" :breakpoints="{ '640px': '94vw' }">
       <CardMediaEditor :word-id="card.wordId" :reading-index="card.readingIndex" :readings="mediaReadings" :dropped-file="droppedFile" />
     </Dialog>

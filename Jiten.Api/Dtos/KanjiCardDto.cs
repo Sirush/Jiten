@@ -55,6 +55,9 @@ public class StudyKanjiCardDto
 
     /// <summary>A new word locked by the kanji gate until this kanji is learned; null for a kanji that comes from a deck.</summary>
     public string? NeededFor { get; set; }
+
+    /// <summary>The user's own short note for the kanji, shown before the flip.</summary>
+    public string? CardNote { get; set; }
 }
 
 public class KanjiGateListDto

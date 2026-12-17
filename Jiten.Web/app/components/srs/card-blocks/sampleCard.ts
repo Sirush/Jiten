@@ -56,6 +56,7 @@ export const SAMPLE_CARD: CardSampleData = {
   ],
   image: SAMPLE_CARD_IMAGE,
   customMeaning: 'the 事 one — an encyclopedia, not 辞典 (a dictionary)',
+  cardNote: 'Not the dictionary one',
 };
 
 /**
@@ -118,6 +119,7 @@ export function createSampleCardContext(settings: ComputedRef<StudySettingsDto>,
     hasCardMedia: computed(() => false),
     canEditCardMedia,
     openMediaEditor: () => {},
+    openCardNoteEditor: () => {},
     headWordTtsText: computed(() => ''),
     playCustomAudio: () => {},
     onImageError: () => {},

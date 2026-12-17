@@ -192,6 +192,20 @@ public class KanjiCardTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task StudyBatch_CarriesTheKanjiCardNote()
+    {
+        await SetSettings();
+        await SeedDueKanji(ContentKanji);
+        await _client.SendAsync(new HttpRequestMessage(HttpMethod.Put, $"/api/user/kanji-notes/{Uri.EscapeDataString(ContentKanji)}")
+                                .WithUser(TestUsers.UserA).WithJsonContent(new { cardNote = "two trees" }));
+
+        var batch = await Get("/api/srs/study-batch?mode=Kanji&limit=100");
+
+        batch.GetProperty("cards").EnumerateArray().Single(c => c.GetProperty("character").GetString() == ContentKanji)
+             .GetProperty("cardNote").GetString().Should().Be("two trees");
+    }
+
+    [Fact]
     public async Task FirstReview_CreatesTheCard_RejectsADuplicate_AndUndoDeletesIt()
     {
         await SetSettings();

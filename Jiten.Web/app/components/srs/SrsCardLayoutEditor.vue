@@ -17,6 +17,7 @@
   const PALETTE_ORDER: CardBlockType[] = [
     'cardStatus',
     'headword',
+    'cardNote',
     'cardImage',
     'exampleSentence',
     'confusableReadings',

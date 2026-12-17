@@ -6,7 +6,7 @@ level: beginner
 order: 40
 icon: material-symbols-light:edit-note-outline
 draft: false
-updated: 2026-07-28
+updated: 2026-12-17
 ---
 
 A word can stick better when the explanation is yours. You can attach a note or mnemonic to any word and your own example sentences to any reading, which will be displayed during your SRS studies.
@@ -15,15 +15,16 @@ Both need you to be logged in.
 
 ## Your own note
 
-Open a word page and look under **Meanings** for **Add your own notes**. Fill in what you don't get from the dictionaries: a nuance, a mnemonic, anything hthat will help you remember it.
+Open a word page and look under **Meanings** for **Add a card note or custom meaning**. The same editor holds both, and you can fill in either one or both:
 
-- Up to **500 characters**.
+- **Card note**: a short reminder of up to **200 characters**, in plain text. It's shown on the front of your study cards by default, so use it for what you need before flipping, like another word you keep mixing this one up with.
+- **Custom meaning**: up to **500 characters** for what you don't get from the dictionaries: a nuance, a mnemonic, anything that will help you remember it. It's shown on the back of the card by default.
   You can format it with `**bold**`, `*italic*` and lines starting with `- ` for a list. A **Preview** appears under the box as you type.
-- The note belongs to the word, so every form of it shows the same note.
 
-Saving again overwrites the note, and you can **Delete** it at any time.
+Both belong to the word, so every form of it shows the same ones.
 
-On your study cards the note appears as the **Custom notes** block, which sits on the back of the default layout. You can rearrange it or remove it under **Settings → Study (SRS)** with **Customise layout (advanced)**.
+
+On your study cards they appear as the **Card note** and **Custom meaning** blocks. You can rearrange or remove them under **Settings → Study (SRS)** with **Customise layout (advanced)**.
 
 ## Your own example sentences
 

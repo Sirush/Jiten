@@ -161,6 +161,13 @@ describe('built-in presets', () => {
     }
   });
 
+  it('every preset shows the card note under the headword', () => {
+    for (const preset of BUILT_IN_PRESETS) {
+      const front = types(preset.layout.front);
+      expect(front[front.indexOf('headword') + 1], preset.name).toBe('cardNote');
+    }
+  });
+
   it('Default matches the builder output on default settings', () => {
     const preset = BUILT_IN_PRESETS.find((p) => p.name === 'Default')!;
     const built = buildLayoutFromLegacySettings(DEFAULT_CARD_DISPLAY_SETTINGS as StudySettingsDto);

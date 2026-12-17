@@ -2,6 +2,7 @@ import type { Component } from 'vue';
 import type { CardBlockOptions, CardBlockType } from '~/types';
 import {
   cardImageDefaults,
+  cardNoteDefaults,
   confusableReadingsDefaults,
   customMeaningDefaults,
   deckOccurrencesDefaults,
@@ -18,6 +19,7 @@ import {
 } from './cardBlockOptions';
 import CardBlockCardStatus from './CardBlockCardStatus.vue';
 import CardBlockHeadword from './CardBlockHeadword.vue';
+import CardBlockCardNote from './CardBlockCardNote.vue';
 import CardBlockCardImage from './CardBlockCardImage.vue';
 import CardBlockExampleSentence from './CardBlockExampleSentence.vue';
 import CardBlockConfusableReadings from './CardBlockConfusableReadings.vue';
@@ -62,6 +64,15 @@ export const cardBlockRegistry: Record<CardBlockType, CardBlockDef> = {
     icon: 'pi pi-language',
     defaultOptions: headwordDefaults,
     revealsReading: true,
+    revealsMeaning: false,
+    revealsAnswer: false,
+  },
+  cardNote: {
+    component: CardBlockCardNote,
+    label: 'Card note',
+    icon: 'pi pi-comment',
+    defaultOptions: cardNoteDefaults,
+    revealsReading: false,
     revealsMeaning: false,
     revealsAnswer: false,
   },
@@ -121,7 +132,7 @@ export const cardBlockRegistry: Record<CardBlockType, CardBlockDef> = {
   },
   customMeaning: {
     component: CardBlockCustomMeaning,
-    label: 'Custom notes',
+    label: 'Custom meaning',
     icon: 'pi pi-pencil',
     defaultOptions: customMeaningDefaults,
     revealsReading: false,

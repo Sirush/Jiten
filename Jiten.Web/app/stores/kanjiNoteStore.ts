@@ -61,14 +61,19 @@ export const useKanjiNoteStore = defineStore('kanjiNotes', () => {
     keywords.value = dto?.keyword ? { ...others, [character]: dto.keyword } : others;
   }
 
-  /** Empty fields clear the keyword or the notes; both empty removes the entry. */
-  async function save(character: string, keyword: string, text: string) {
+  /** Empty fields are cleared; all empty removes the entry. */
+  const save = (character: string, keyword: string, text: string, cardNote: string) => put(character, { keyword, text, cardNote });
+
+  /** Leaves the keyword and the mnemonic unchanged. */
+  const saveCardNote = (character: string, cardNote: string) => put(character, { cardNote });
+
+  async function put(character: string, body: { keyword?: string; text?: string; cardNote: string }) {
     const dto = await $api<UserKanjiNoteDto | null>(`user/kanji-notes/${encodeURIComponent(character)}`, {
       method: 'PUT',
-      body: { keyword, text },
+      body,
     });
     store(character, dto || null);
   }
 
-  return { keywords, notes, loadKeywords, loadNote, save };
+  return { keywords, notes, loadKeywords, loadNote, save, saveCardNote };
 });

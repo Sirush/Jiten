@@ -414,7 +414,7 @@ public class StudyTests(JitenWebApplicationFactory factory)
             },
         };
 
-        (await PutSettings(TestUsers.UserA, new { cardLayout = layout, cardLayoutPresets = presets }))
+        (await PutSettings(TestUsers.UserA, new { cardLayout = layout, cardLayoutPresets = presets, cardLayoutVersion = 1 }))
             .StatusCode.Should().Be(HttpStatusCode.OK);
 
         var body = await GetSettings(TestUsers.UserA);
@@ -499,7 +499,7 @@ public class StudyTests(JitenWebApplicationFactory factory)
         {
             new { name = "P", layout = new { version = 1, front = Array.Empty<object>(), back = Array.Empty<object>() } },
         };
-        await PutSettings(TestUsers.UserA, new { cardLayout = layout, cardLayoutPresets = presets });
+        await PutSettings(TestUsers.UserA, new { cardLayout = layout, cardLayoutPresets = presets, cardLayoutVersion = 1 });
 
         // A stale client sends no cardLayout/presets fields at all — they must not be wiped.
         await PutSettings(TestUsers.UserA, new { newCardsPerDay = 7 });

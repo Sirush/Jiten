@@ -9,7 +9,13 @@ public class UserCustomMeaningExportDto
 
     /// <summary>The user's own note for the word.</summary>
     [JsonPropertyName("m")]
-    public required string Text { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Text { get; set; }
+
+    /// <summary>The short note shown on the word's study cards.</summary>
+    [JsonPropertyName("n")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CardNote { get; set; }
 
     [JsonPropertyName("ca")]
     public long CreatedAt { get; set; }

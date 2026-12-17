@@ -18,6 +18,7 @@ import type {
   ReviewForecastDto,
   StudyBatchCard,
   StudySessionMode,
+  UserCustomMeaningDto,
   KanjiCardLayoutSettings,
   BatchAddDeckKanjiResult,
 } from '~/types';
@@ -178,7 +179,15 @@ export const useSrsStore = defineStore('srs', () => {
   const requestedSessionMode = ref<StudySessionMode | null>(null);
   const currentCardIndex = ref(0);
   const isFlipped = ref(false);
-  const isNoteEditorOpen = ref(false);
+  const openNoteEditors = ref(new Set<string>());
+  const isNoteEditorOpen = computed(() => openNoteEditors.value.size > 0);
+
+  /** Register editors through useNoteEditorOpen(), which also releases them on unmount. */
+  function setNoteEditorOpen(editorId: string, open: boolean) {
+    if (open) openNoteEditors.value.add(editorId);
+    else openNoteEditors.value.delete(editorId);
+  }
+
   const isLoading = ref(false);
   const isSessionComplete = ref(false);
   watch(isSessionComplete, (complete) => {
@@ -1719,6 +1728,30 @@ export const useSrsStore = defineStore('srs', () => {
     refreshOverview();
   }
 
+  function applyCardNote(matches: (card: StudyBatchCard) => boolean, cardNote: string | null) {
+    const apply = (cards: StudyBatchCard[]) => {
+      for (const c of cards) if (matches(c)) c.cardNote = cardNote;
+    };
+    apply(currentBatch.value);
+    apply(preWrapUpBatch.value);
+    for (const snapshot of undoStack.value) apply(snapshot.batch);
+    void prefetchedBatch?.promise.then((prefetched) => apply(prefetched?.response.cards ?? []));
+    persistSession();
+  }
+
+  /** Saves the word's notes; an omitted one is left unchanged, an empty one is deleted. Queued cards of the word follow. */
+  async function saveWordNotes(wordId: number, notes: { text?: string; cardNote?: string }): Promise<UserCustomMeaningDto> {
+    const saved = await $api<UserCustomMeaningDto>(`user/custom-meanings/${wordId}`, { method: 'PUT', body: notes });
+    if (notes.cardNote !== undefined) applyCardNote((c) => isWordStudyCard(c) && c.wordId === wordId, saved.cardNote);
+    return saved;
+  }
+
+  /** Brings queued cards of the kanji in line with its saved note, so a resumed session shows the same one. */
+  function syncKanjiCardNote(character: string, cardNote: string | null) {
+    const matches = (c: StudyBatchCard) => isKanjiStudyCard(c) && c.character === character;
+    if (currentBatch.value.some((c) => matches(c) && (c.cardNote ?? null) !== cardNote)) applyCardNote(matches, cardNote);
+  }
+
   /** import.meta.client is fixed at build time; a window check is the same in the app and lets unit tests stub the storage. */
   function hasBrowserStorage(): boolean {
     return typeof window !== 'undefined';
@@ -1936,6 +1969,7 @@ export const useSrsStore = defineStore('srs', () => {
     currentCardIndex,
     isFlipped,
     isNoteEditorOpen,
+    setNoteEditorOpen,
     cardShownAt,
     isLoading,
     isSessionComplete,
@@ -2014,6 +2048,8 @@ export const useSrsStore = defineStore('srs', () => {
     cancelWrapUp,
     fetchSettings,
     updateSettings,
+    saveWordNotes,
+    syncKanjiCardNote,
     resetSession,
     loadSessionStreak,
     loadSessionForecast,

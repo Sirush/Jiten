@@ -42,7 +42,7 @@ describe('buildLayoutFromLegacySettings', () => {
   it('produces the minimal default layout with everything off', () => {
     const layout = buildLayoutFromLegacySettings(settings());
     expect(layout.version).toBe(1);
-    expect(types(layout.front)).toEqual(['headword']);
+    expect(types(layout.front)).toEqual(['headword', 'cardNote']);
     // The image block is always emitted; with no explicit position it lands on the back.
     expect(types(layout.back)).toEqual(['cardImage', 'etymology', 'definitions', 'customMeaning', 'deckOccurrences']);
   });
@@ -55,7 +55,7 @@ describe('buildLayoutFromLegacySettings', () => {
 
   it('prepends the card status block on the front when enabled', () => {
     const layout = buildLayoutFromLegacySettings(settings({ showCardStatus: true }));
-    expect(types(layout.front)).toEqual(['cardStatus', 'headword']);
+    expect(types(layout.front)).toEqual(['cardStatus', 'headword', 'cardNote']);
   });
 
   it('leaves the headword furigana at the default (afterFlip) with no options when front furigana is off', () => {
@@ -78,7 +78,7 @@ describe('buildLayoutFromLegacySettings', () => {
 
   it('places the example sentence on the front after the headword', () => {
     const layout = buildLayoutFromLegacySettings(settings({ exampleSentencePosition: 'Front' }));
-    expect(types(layout.front)).toEqual(['headword', 'exampleSentence']);
+    expect(types(layout.front)).toEqual(['headword', 'cardNote', 'exampleSentence']);
     expect(types(layout.back)).not.toContain('exampleSentence');
     const example = layout.front.find((b) => b.type === 'exampleSentence')!;
     expect(example.options).toBeUndefined();
@@ -105,7 +105,7 @@ describe('buildLayoutFromLegacySettings', () => {
 
   it('adds the confusable readings block to the front when enabled', () => {
     const layout = buildLayoutFromLegacySettings(settings({ showConfusableReadings: true }));
-    expect(types(layout.front)).toEqual(['headword', 'confusableReadings']);
+    expect(types(layout.front)).toEqual(['headword', 'cardNote', 'confusableReadings']);
   });
 
   it('adds the frequency rank block to the top of the back when enabled', () => {
@@ -145,7 +145,7 @@ describe('buildLayoutFromLegacySettings', () => {
         showWordUsedIn: true,
       })
     );
-    expect(types(layout.front)).toEqual(['cardStatus', 'headword', 'confusableReadings']);
+    expect(types(layout.front)).toEqual(['cardStatus', 'headword', 'cardNote', 'confusableReadings']);
     expect(types(layout.back)).toEqual([
       'frequencyRank',
       'cardImage',
@@ -163,7 +163,7 @@ describe('buildLayoutFromLegacySettings', () => {
 
   it('emits the image block on the front right after the headword when positioned Front', () => {
     const layout = buildLayoutFromLegacySettings(settings({ cardImagePosition: 'Front' } as Partial<StudySettingsDto>));
-    expect(types(layout.front)).toEqual(['headword', 'cardImage']);
+    expect(types(layout.front)).toEqual(['headword', 'cardNote', 'cardImage']);
     expect(types(layout.back)).not.toContain('cardImage');
   });
 

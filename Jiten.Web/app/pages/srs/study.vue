@@ -109,7 +109,7 @@
   const kanjiHistoryOpen = ref(false);
   const practiceKanji = shallowRef<WritingKanji | null>(null);
   const timerSuspended = computed(
-    () => showSettingsDialog.value || kanjiHistoryOpen.value || learnKanji.value !== null || practiceKanji.value !== null
+    () => showSettingsDialog.value || srsStore.isNoteEditorOpen || kanjiHistoryOpen.value || learnKanji.value !== null || practiceKanji.value !== null
   );
 
   watch(cardKey, () => {

@@ -3,12 +3,15 @@
   import Button from 'primevue/button';
   import Textarea from 'primevue/textarea';
   import { useToast } from 'primevue/usetoast';
+  import { CARD_NOTE_MAX_LENGTH, CARD_NOTE_PLACEHOLDER } from '~/utils/cardNote';
   import { extractApiError } from '~/utils/toast';
 
   const props = defineProps<{
     wordId: number;
     // When true, shows controls to add/edit/delete (used on the vocabulary page and study card).
     editable?: boolean;
+    // Also shows and edits the word's short card note; the study card has a separate block for it.
+    withCardNote?: boolean;
   }>();
 
   const emit = defineEmits<{ editingChange: [editing: boolean] }>();
@@ -17,24 +20,46 @@
 
   const { $api } = useNuxtApp();
   const authStore = useAuthStore();
+  const srsStore = useSrsStore();
   const toast = useToast();
 
+  const cardNoteId = useId();
+  const cardNoteHelpId = useId();
+  const meaningId = useId();
+
   const meaning = ref<string | null>(null);
+  const cardNote = ref<string | null>(null);
   const loaded = ref(false);
   const editing = ref(false);
   const draft = ref('');
+  const cardNoteDraft = ref('');
   const saving = ref(false);
   const deleting = ref(false);
   const confirmingDelete = ref(false);
 
   watch(editing, (value) => emit('editingChange', value));
 
+  const shownCardNote = computed(() => (props.withCardNote ? cardNote.value : null));
+  const hasNotes = computed(() => meaning.value != null || shownCardNote.value != null);
+
   const canSave = computed(() => {
-    const t = draft.value.trim();
-    return t.length > 0 && t.length <= MAX_LENGTH && !saving.value && t !== (meaning.value ?? '');
+    const text = draft.value.trim();
+    const note = props.withCardNote ? cardNoteDraft.value.trim() : '';
+    if (saving.value || (!text && !note) || text.length > MAX_LENGTH || note.length > CARD_NOTE_MAX_LENGTH) return false;
+    return text !== (meaning.value ?? '') || note !== (shownCardNote.value ?? '');
+  });
+
+  const deletePrompt = computed(() => {
+    if (!shownCardNote.value) return 'Delete custom meaning?';
+    return meaning.value ? 'Delete card note and custom meaning?' : 'Delete card note?';
   });
 
   const draftPreview = computed(() => parseCustomMeaningHtml(draft.value));
+
+  function apply(dto: UserCustomMeaningDto | null) {
+    meaning.value = dto?.text ?? null;
+    cardNote.value = dto?.cardNote ?? null;
+  }
 
   async function load() {
     if (!authStore.isAuthenticated) {
@@ -43,9 +68,9 @@
     }
     try {
       const dto = await $api<UserCustomMeaningDto | null>(`user/custom-meanings/${props.wordId}`);
-      meaning.value = dto?.text ?? null;
+      apply(dto);
     } catch {
-      meaning.value = null;
+      apply(null);
     } finally {
       loaded.value = true;
     }
@@ -54,7 +79,7 @@
   watch(
     () => props.wordId,
     () => {
-      meaning.value = null;
+      apply(null);
       loaded.value = false;
       editing.value = false;
       load();
@@ -65,6 +90,7 @@
 
   function startEditing() {
     draft.value = meaning.value ?? '';
+    cardNoteDraft.value = cardNote.value ?? '';
     editing.value = true;
     confirmingDelete.value = false;
   }
@@ -73,18 +99,19 @@
     if (!canSave.value) return;
     saving.value = true;
     try {
-      const dto = await $api<UserCustomMeaningDto>(`user/custom-meanings/${props.wordId}`, {
-        method: 'PUT',
-        body: { text: draft.value.trim() },
-      });
-      meaning.value = dto.text;
+      apply(
+        await srsStore.saveWordNotes(props.wordId, {
+          text: draft.value.trim(),
+          cardNote: props.withCardNote ? cardNoteDraft.value.trim() : undefined,
+        })
+      );
       editing.value = false;
     } catch (e) {
       // Editor stays open so the unsaved draft isn't lost.
       toast.add({
         severity: 'error',
-        summary: 'Could not save note',
-        detail: extractApiError(e, 'Your note was not saved. Please try again.'),
+        summary: props.withCardNote ? 'Could not save' : 'Could not save custom meaning',
+        detail: extractApiError(e, 'The changes were not saved. Try again.'),
         life: 6000,
       });
     } finally {
@@ -95,16 +122,19 @@
   async function remove() {
     deleting.value = true;
     try {
-      await $api(`user/custom-meanings/${props.wordId}`, { method: 'DELETE' });
-      meaning.value = null;
+      if (props.withCardNote) apply(await srsStore.saveWordNotes(props.wordId, { text: '', cardNote: '' }));
+      else {
+        await $api(`user/custom-meanings/${props.wordId}`, { method: 'DELETE' });
+        meaning.value = null;
+      }
       editing.value = false;
       confirmingDelete.value = false;
     } catch (e) {
       confirmingDelete.value = false;
       toast.add({
         severity: 'error',
-        summary: 'Could not delete note',
-        detail: extractApiError(e, 'Your note was not deleted. Please try again.'),
+        summary: props.withCardNote ? 'Could not delete' : 'Could not delete custom meaning',
+        detail: extractApiError(e, 'Nothing was deleted. Try again.'),
         life: 6000,
       });
     } finally {
@@ -123,8 +153,25 @@
         @click.stop
         @pointerdown.stop
       >
-        <label class="text-xs text-surface-400 block mb-1">Custom notes, meanings</label>
+        <div v-if="withCardNote" class="mb-3">
+          <label :for="cardNoteId" class="text-xs text-surface-400 block mb-1">Card note (front)</label>
+          <Textarea
+            :id="cardNoteId"
+            v-model="cardNoteDraft"
+            rows="2"
+            class="w-full"
+            :maxlength="CARD_NOTE_MAX_LENGTH"
+            :aria-describedby="cardNoteHelpId"
+            :placeholder="CARD_NOTE_PLACEHOLDER"
+          />
+          <div class="flex justify-between gap-3 text-xs text-surface-400">
+            <p :id="cardNoteHelpId" class="m-0">A short reminder shown on study cards, before the flip by default.</p>
+            <span class="tabular-nums">{{ cardNoteDraft.length }}/{{ CARD_NOTE_MAX_LENGTH }}</span>
+          </div>
+        </div>
+        <label :for="meaningId" class="text-xs text-surface-400 block mb-1">Custom meaning (back)</label>
         <Textarea
+          :id="meaningId"
           v-model="draft"
           rows="4"
           class="w-full"
@@ -133,9 +180,9 @@
           placeholder="A note or definition that will always be shown for this word"
         />
         <div class="flex gap-2 justify-end items-center mt-2 md:order-last">
-          <template v-if="meaning != null">
+          <template v-if="hasNotes">
             <template v-if="confirmingDelete">
-              <span class="text-xs text-surface-500 dark:text-surface-400 mr-auto">Delete this note?</span>
+              <span class="text-xs text-surface-500 dark:text-surface-400 mr-auto">{{ deletePrompt }}</span>
               <Button severity="danger" size="small" icon="pi pi-trash" label="Delete" :loading="deleting" @click="remove" />
               <Button text size="small" label="Keep" :disabled="deleting" @click="confirmingDelete = false" />
             </template>
@@ -163,20 +210,24 @@
 
       <!-- Display -->
       <template v-else>
-        <div v-if="meaning != null" class="group relative border-l-4 border-primary-500 pl-3 pr-2 py-2 bg-primary-50 dark:bg-primary-950/40 rounded-r">
+        <div v-if="hasNotes" class="group relative border-l-4 border-primary-500 pl-3 pr-2 py-2 bg-primary-50 dark:bg-primary-950/40 rounded-r">
           <div class="flex items-start gap-2">
-            <span class="text-xs tracking-wide text-primary-600 dark:text-primary-400 font-semibold mt-0.5">Notes</span>
+            <span class="text-xs tracking-wide text-primary-600 dark:text-primary-400 font-semibold mt-0.5">{{ shownCardNote ? 'Card note' : 'Custom meaning' }}</span>
             <button
               v-if="editable"
               class="ml-auto inline-flex items-center justify-center text-surface-400 hover:text-primary-500 transition-colors shrink-0 cursor-pointer"
-              title="Edit your notes"
+              :title="withCardNote ? 'Edit card note and custom meaning' : 'Edit custom meaning'"
               @click.stop="startEditing"
               @pointerdown.stop
             >
               <i class="pi pi-pencil text-sm" />
             </button>
           </div>
-          <div class="break-words text-sm md:text-base" v-html="parseCustomMeaningHtml(meaning)" />
+          <p v-if="shownCardNote" class="m-0 whitespace-pre-line break-words text-sm md:text-base">{{ shownCardNote }}</p>
+          <template v-if="meaning != null">
+            <p v-if="shownCardNote" class="m-0 mt-2 text-xs tracking-wide text-primary-600 dark:text-primary-400 font-semibold">Custom meaning</p>
+            <div class="break-words text-sm md:text-base" v-html="parseCustomMeaningHtml(meaning)" />
+          </template>
         </div>
         <button
           v-else-if="editable"
@@ -185,7 +236,7 @@
           @pointerdown.stop
         >
           <i class="pi pi-plus text-xs" />
-          Add your own notes
+          {{ withCardNote ? 'Add a card note or custom meaning' : 'Add custom meaning' }}
         </button>
       </template>
     </div>

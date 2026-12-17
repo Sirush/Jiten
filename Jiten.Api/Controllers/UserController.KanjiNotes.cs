@@ -23,14 +23,8 @@ public partial class UserController
         return cleaned.Length == 0 ? null : cleaned;
     }
 
-    private static string? CleanKanjiNoteText(string? text)
-    {
-        var cleaned = text?.Trim() ?? "";
-        return cleaned.Length == 0 ? null : cleaned;
-    }
-
     private static UserKanjiNoteDto ToDto(UserKanjiNote note) =>
-        new() { Character = note.KanjiCharacter, Keyword = note.Keyword, Text = note.Text };
+        new() { Character = note.KanjiCharacter, Keyword = note.Keyword, Text = note.Text, CardNote = note.CardNote };
 
     [HttpGet("kanji-keywords")]
     public async Task<IResult> GetKanjiKeywords()
@@ -55,13 +49,13 @@ public partial class UserController
         var note = await userContext.UserKanjiNotes
                                     .AsNoTracking()
                                     .Where(n => n.UserId == userId && n.KanjiCharacter == character)
-                                    .Select(n => new UserKanjiNoteDto { Character = n.KanjiCharacter, Keyword = n.Keyword, Text = n.Text })
+                                    .Select(n => new UserKanjiNoteDto { Character = n.KanjiCharacter, Keyword = n.Keyword, Text = n.Text, CardNote = n.CardNote })
                                     .FirstOrDefaultAsync();
 
         return Results.Ok(note);
     }
 
-    /// <summary>Saves the keyword and the note together; a request that leaves both empty removes the row.</summary>
+    /// <summary>Saves the keyword and the notes together; a request that leaves them all empty removes the row.</summary>
     [HttpPut("kanji-notes/{character}")]
     public async Task<IResult> UpsertKanjiNote(string character, [FromBody] UpsertUserKanjiNoteRequest request)
     {
@@ -70,15 +64,23 @@ public partial class UserController
         if (!IsSingleCharacter(character)) return Results.BadRequest("Not a single kanji.");
 
         var keyword = CleanKanjiKeyword(request.Keyword);
-        var text = CleanKanjiNoteText(request.Text);
+        var text = NullIfBlank(request.Text);
         if (keyword?.Length > UserKanjiNote.KeywordMaxLength)
             return Results.BadRequest($"Keyword must be {UserKanjiNote.KeywordMaxLength} characters or fewer.");
+        var cardNote = NullIfBlank(request.CardNote);
+        if (cardNote?.Length > UserKanjiNote.CardNoteMaxLength)
+            return Results.BadRequest($"Card note must be {UserKanjiNote.CardNoteMaxLength} characters or fewer.");
         if (text?.Length > UserKanjiNote.TextMaxLength)
             return Results.BadRequest($"Notes must be {UserKanjiNote.TextMaxLength} characters or fewer.");
 
         var note = await userContext.UserKanjiNotes.FirstOrDefaultAsync(n => n.UserId == userId && n.KanjiCharacter == character);
 
-        if (keyword == null && text == null)
+        if (request.CardNote == null)
+            cardNote = note?.CardNote;
+        else if (request.Keyword == null && request.Text == null)
+            (keyword, text) = (note?.Keyword, note?.Text);
+
+        if (keyword == null && text == null && cardNote == null)
         {
             if (note != null)
             {
@@ -93,13 +95,14 @@ public partial class UserController
         {
             if (!await jitenContext.Kanjis.AnyAsync(k => k.Character == character)) return Results.NotFound();
 
-            note = new UserKanjiNote { UserId = userId, KanjiCharacter = character, Keyword = keyword, Text = text };
+            note = new UserKanjiNote { UserId = userId, KanjiCharacter = character, Keyword = keyword, Text = text, CardNote = cardNote };
             userContext.UserKanjiNotes.Add(note);
         }
         else
         {
             note.Keyword = keyword;
             note.Text = text;
+            note.CardNote = cardNote;
             note.UpdatedAt = DateTime.UtcNow;
         }
 
@@ -109,7 +112,7 @@ public partial class UserController
     }
 
     /// <summary>
-    /// Restores the kanji keywords and notes of a backup. An existing row is only replaced when the import overwrites.
+    /// Restores the kanji keywords and notes of a backup. An existing field is only replaced when the import overwrites, and one the backup lacks is kept.
     /// </summary>
     private async Task<(int Imported, int Skipped)> ImportKanjiNotesSection(string userId, List<UserKanjiNoteExportDto>? section, bool overwrite)
     {
@@ -134,9 +137,10 @@ public partial class UserController
         foreach (var dto in section)
         {
             var keyword = CleanKanjiKeyword(dto.Keyword);
-            var text = CleanKanjiNoteText(dto.Text);
+            var text = NullIfBlank(dto.Text);
+            var cardNote = NullIfBlank(dto.CardNote);
 
-            if ((keyword == null && text == null) || keyword?.Length > UserKanjiNote.KeywordMaxLength
+            if ((keyword == null && text == null && cardNote == null) || cardNote?.Length > UserKanjiNote.CardNoteMaxLength || keyword?.Length > UserKanjiNote.KeywordMaxLength
                                                   || text?.Length > UserKanjiNote.TextMaxLength || !known.Contains(dto.Character))
             {
                 skipped++;
@@ -145,14 +149,18 @@ public partial class UserController
 
             if (existing.TryGetValue(dto.Character, out var row))
             {
-                if (!overwrite || (row.Keyword == keyword && row.Text == text))
+                var mergedKeyword = overwrite ? keyword ?? row.Keyword : row.Keyword ?? keyword;
+                var mergedText = overwrite ? text ?? row.Text : row.Text ?? text;
+                var mergedCardNote = overwrite ? cardNote ?? row.CardNote : row.CardNote ?? cardNote;
+                if (row.Keyword == mergedKeyword && row.Text == mergedText && row.CardNote == mergedCardNote)
                 {
                     skipped++;
                     continue;
                 }
 
-                row.Keyword = keyword;
-                row.Text = text;
+                row.Keyword = mergedKeyword;
+                row.Text = mergedText;
+                row.CardNote = mergedCardNote;
                 row.UpdatedAt = DateTime.UtcNow;
             }
             else
@@ -163,6 +171,7 @@ public partial class UserController
                           KanjiCharacter = dto.Character,
                           Keyword = keyword,
                           Text = text,
+                          CardNote = cardNote,
                           CreatedAt = dto.CreatedAt > 0 ? DateTimeOffset.FromUnixTimeSeconds(dto.CreatedAt).UtcDateTime : DateTime.UtcNow,
                           UpdatedAt = dto.UpdatedAt > 0 ? DateTimeOffset.FromUnixTimeSeconds(dto.UpdatedAt).UtcDateTime : DateTime.UtcNow
                       };

@@ -823,7 +823,8 @@ export interface UserExampleSentenceDto {
 
 export interface UserCustomMeaningDto {
   wordId: number;
-  text: string;
+  text: string | null;
+  cardNote: string | null;
 }
 
 export interface UserHiddenDefinitionsDto {
@@ -916,11 +917,13 @@ export interface UserKanjiNoteDto {
   character: string;
   keyword: string | null;
   text: string | null;
+  cardNote: string | null;
 }
 
 export interface UserCustomMeaningExportDto {
   w: number;
-  m: string;
+  m?: string;
+  n?: string;
   ca: number;
   ua: number;
 }
@@ -933,7 +936,7 @@ export interface FsrsExportDto {
   cards: FsrsCardExportDto[];
   customSentences?: UserExampleSentenceExportDto[];
   customMeanings?: UserCustomMeaningExportDto[];
-  kanjiNotes?: { c: string; k?: string; m?: string; ca: number; ua: number }[];
+  kanjiNotes?: { c: string; k?: string; m?: string; n?: string; ca: number; ua: number }[];
 }
 
 export interface FsrsCardWithWordDto {
@@ -1932,6 +1935,7 @@ export interface StudyCardDto {
   neededFor?: string | null;
   smartReason?: SmartDeckReasonDto;
   confusableReadings?: string[];
+  cardNote?: string | null;
   dueAt?: number;
 }
 
@@ -2159,6 +2163,7 @@ export interface StudySettingsDto {
   customAudioReplacesSentence: boolean;
   /** Below the server's current version the custom-audio fields are overwritten with the current defaults. */
   audioDefaultsVersion: number;
+  cardLayoutVersion: number;
   showReviewActivity: boolean;
   showReviewForecast: boolean;
   timezone: string | null;
@@ -2572,6 +2577,7 @@ export interface StudyKanjiCardDto {
   componentOf?: string | null;
   /** A new word the kanji gate locks until this kanji is learned. */
   neededFor?: string | null;
+  cardNote?: string | null;
   dueAt?: number;
 }
 
@@ -3067,6 +3073,7 @@ export interface CardMediaDeleteBatchResponse {
 export type CardBlockType =
   | 'cardStatus'
   | 'headword'
+  | 'cardNote'
   | 'cardImage'
   | 'exampleSentence'
   | 'confusableReadings'
@@ -3114,6 +3121,11 @@ export interface DefinitionsBlockOptions {
 }
 
 export interface CustomMeaningBlockOptions {
+  size: CardTextSize;
+  spoiler: boolean;
+}
+
+export interface CardNoteBlockOptions {
   size: CardTextSize;
   spoiler: boolean;
 }
@@ -3167,6 +3179,7 @@ export type CardBlockOptions = Partial<
     FrequencyRankBlockOptions &
     DefinitionsBlockOptions &
     CustomMeaningBlockOptions &
+    CardNoteBlockOptions &
     EtymologyBlockOptions &
     ConfusableReadingsBlockOptions &
     PitchAccentBlockOptions &

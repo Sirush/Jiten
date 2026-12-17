@@ -83,6 +83,7 @@ export const DEFAULT_STUDY_SETTINGS: Omit<StudySettingsDto, 'keybinds'> = {
   customAudioReplacesHeadword: true,
   customAudioReplacesSentence: true,
   audioDefaultsVersion: 1,
+  cardLayoutVersion: 1,
   showReviewActivity: true,
   showReviewForecast: true,
   timezone: 'Europe/London',

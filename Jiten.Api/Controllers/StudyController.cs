@@ -2242,6 +2242,13 @@ public partial class StudyController(
 
         var neededForTexts = await LoadWordTexts(wordItems.Where(o => o.IsNew && neededForKeys.ContainsKey(o.WordKey))
                                                           .Select(o => neededForKeys[o.WordKey]));
+        var cardNotes = hasWords
+            ? await userContext.UserCustomMeanings
+                .AsNoTracking()
+                .Where(m => m.UserId == userId && m.CardNote != null && wordIds.Contains(m.WordId))
+                .Select(m => new { m.WordId, m.CardNote })
+                .ToDictionaryAsync(m => m.WordId, m => m.CardNote)
+            : new();
         var wordCards = new List<StudyCardDto>(wordItems.Count);
         foreach (var item in wordItems)
         {
@@ -2314,7 +2321,8 @@ public partial class StudyController(
                 SourceDeckName = item.IsNew && sourceDeckNames.TryGetValue(exKey, out var srcName) ? srcName : null,
                 NeededFor = item.IsNew && neededForKeys.TryGetValue(exKey, out var heldWordKey) ? neededForTexts.GetValueOrDefault(heldWordKey) : null,
                 SmartReason = item.IsNew && smartDeckKeys.Contains(exKey) ? smartReasons.GetValueOrDefault(exKey) : null,
-                ConfusableReadings = confusables.GetValueOrDefault((wordId, readingIndex))
+                ConfusableReadings = confusables.GetValueOrDefault((wordId, readingIndex)),
+                CardNote = cardNotes.GetValueOrDefault(wordId)
             });
         }
 
@@ -2528,7 +2536,6 @@ public partial class StudyController(
         return value;
     }
 
-    private const int MaxCardLayoutBlocksPerSide = 30;
     private const int MaxCardBlockTypeLength = 40;
     private const int MaxCardBlockIdLength = 32;
     private const int MaxCardBlockOptionKeys = 20;
@@ -2536,10 +2543,11 @@ public partial class StudyController(
     private const int MaxCardLayoutPresets = 10;
     private const int MaxCardLayoutPresetNameLength = 40;
 
+    /// <summary>Migrated on read: fields kept from here are saved under the request's current versions.</summary>
     private static StudySettingsDto? DeserializeStoredSettings(string? json)
     {
         if (string.IsNullOrEmpty(json) || json == "{}") return null;
-        try { return JsonSerializer.Deserialize<StudySettingsDto>(json); }
+        try { return JsonSerializer.Deserialize<StudySettingsDto>(json) is { } stored ? StudySettingsMigrator.Apply(stored) : null; }
         catch (JsonException) { return null; }
     }
 
@@ -2552,8 +2560,8 @@ public partial class StudyController(
     private static List<CardLayoutBlockDto> SanitizeCardLayoutBlocks(List<CardLayoutBlockDto>? blocks)
     {
         if (blocks == null) return new List<CardLayoutBlockDto>();
-        if (blocks.Count > MaxCardLayoutBlocksPerSide)
-            blocks = blocks.Take(MaxCardLayoutBlocksPerSide).ToList();
+        if (blocks.Count > StudySettingsMigrator.MaxCardLayoutBlocksPerSide)
+            blocks = blocks.Take(StudySettingsMigrator.MaxCardLayoutBlocksPerSide).ToList();
 
         foreach (var block in blocks)
         {

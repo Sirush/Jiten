@@ -484,7 +484,7 @@
                 </template>
               </ClientOnly>
               <HiddenDefinitionsToggle :word-id="props.wordId" class="mt-2" />
-              <CustomMeaning :word-id="props.wordId" editable class="mt-2" />
+              <CustomMeaning :word-id="props.wordId" editable with-card-note class="mt-2" />
             </div>
           </div>
 

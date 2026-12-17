@@ -3,6 +3,7 @@ import { ALL_CARD_BLOCK_TYPES, buildLayoutFromLegacySettings, newBlockId } from 
 import { DEFAULT_CARD_DISPLAY_SETTINGS } from './defaultStudySettings';
 import {
   cardImageDefaults,
+  cardNoteDefaults,
   confusableReadingsDefaults,
   customMeaningDefaults,
   deckOccurrencesDefaults,
@@ -36,6 +37,7 @@ const OPTION_KEYS: Partial<Record<CardBlockType, ReadonlySet<string>>> = {
   frequencyRank: new Set(Object.keys(frequencyRankDefaults)),
   definitions: new Set(Object.keys(definitionsDefaults)),
   customMeaning: new Set(Object.keys(customMeaningDefaults)),
+  cardNote: new Set(Object.keys(cardNoteDefaults)),
   etymology: new Set(Object.keys(etymologyDefaults)),
   confusableReadings: new Set(Object.keys(confusableReadingsDefaults)),
   pitchAccent: new Set(Object.keys(pitchAccentDefaults)),
@@ -57,7 +59,7 @@ export const BUILT_IN_PRESETS: BuiltInPreset[] = [
     name: 'Minimal',
     layout: {
       version: 1,
-      front: [block('headword')],
+      front: [block('headword'), block('cardNote')],
       back: [block('definitions'), block('exampleSentence')],
     },
   },
@@ -65,7 +67,7 @@ export const BUILT_IN_PRESETS: BuiltInPreset[] = [
     name: 'Sentence-first',
     layout: {
       version: 1,
-      front: [block('exampleSentence', { blur: true }), block('headword')],
+      front: [block('exampleSentence', { blur: true }), block('headword'), block('cardNote')],
       back: [block('exampleSentence'), block('definitions')],
     },
   },
@@ -73,7 +75,7 @@ export const BUILT_IN_PRESETS: BuiltInPreset[] = [
     name: 'Listening',
     layout: {
       version: 1,
-      front: [block('headword', { furigana: 'hidden' }), block('exampleSentence')],
+      front: [block('headword', { furigana: 'hidden' }), block('cardNote'), block('exampleSentence')],
       back: [block('definitions'), block('pitchAccent'), block('deckOccurrences')],
     },
   },

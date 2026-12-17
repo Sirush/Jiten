@@ -408,6 +408,10 @@ public class StudySettingsDto
     [JsonPropertyName("cardLayout")]
     public CardLayoutDto? CardLayout { get; set; }
 
+    /// <summary>Below <see cref="StudySettingsMigrator.CurrentCardLayoutVersion"/> the layout and presets predate a block that is added to them once.</summary>
+    [JsonPropertyName("cardLayoutVersion")]
+    public int CardLayoutVersion { get; set; }
+
     [JsonPropertyName("cardLayoutPresets")]
     public List<CardLayoutPresetDto>? CardLayoutPresets { get; set; }
 }

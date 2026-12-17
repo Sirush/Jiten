@@ -110,6 +110,71 @@ public class KanjiNoteTests(JitenWebApplicationFactory factory)
         row.Text.Should().BeNull();
     }
 
+    private Task<HttpResponseMessage> SaveBody(object body)
+        => _client.SendAsync(new HttpRequestMessage(HttpMethod.Put, $"/api/user/kanji-notes/{Uri.EscapeDataString(Kanji)}")
+                             .WithUser(TestUsers.UserA).WithJsonContent(body));
+
+    [Fact]
+    public async Task CardNote_IsSavedApartFromTheKeywordAndNotes()
+    {
+        await Save(TestUsers.UserA, Kanji, "herb wine", "a jar");
+        await SaveBody(new { cardNote = " not the deer one " });
+        var row = (await Rows()).Single();
+        (row.Keyword, row.Text, row.CardNote).Should().Be(("herb wine", "a jar", "not the deer one"));
+
+        await Save(TestUsers.UserA, Kanji, null, null);
+        row = (await Rows()).Single();
+        (row.Keyword, row.Text, row.CardNote).Should().Be(((string?)null, (string?)null, "not the deer one"));
+
+        await SaveBody(new { cardNote = "" });
+        (await Rows()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CardNote_RejectsTooLong()
+    {
+        (await SaveBody(new { cardNote = new string('a', UserKanjiNote.CardNoteMaxLength + 1) })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task CardNote_SurvivesABackupRestore()
+    {
+        await SaveBody(new { cardNote = "hint" });
+        var export = (await (await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/user/vocabulary/export").WithUser(TestUsers.UserA)))
+                            .Content.ReadFromJsonAsync<FsrsExportDto>())!;
+        await SaveBody(new { cardNote = "" });
+
+        await _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/user/vocabulary/import").WithUser(TestUsers.UserA).WithJsonContent(export));
+
+        (await Rows()).Single().CardNote.Should().Be("hint");
+    }
+
+    [Theory]
+    [InlineData(false, "mine")]
+    [InlineData(true, "hint")]
+    public async Task Import_MergesEachField(bool overwrite, string expectedExistingNote)
+    {
+        await SaveBody(new { keyword = "herb wine", text = "a jar" });
+        var export = new FsrsExportDto
+                     {
+                         ExportDate = DateTime.UtcNow, UserId = TestUsers.UserA, TotalCards = 0, TotalReviews = 0,
+                         KanjiNotes = [new UserKanjiNoteExportDto { Character = Kanji, CardNote = "hint" }]
+                     };
+
+        Task<HttpResponseMessage> Import() =>
+            _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, $"/api/user/vocabulary/import?overwrite={overwrite}")
+                              .WithUser(TestUsers.UserA).WithJsonContent(export));
+
+        await Import();
+        var row = (await Rows()).Single();
+        (row.Keyword, row.Text, row.CardNote).Should().Be(("herb wine", "a jar", "hint"));
+
+        await SaveBody(new { cardNote = "mine" });
+        await Import();
+        row = (await Rows()).Single();
+        (row.Keyword, row.Text, row.CardNote).Should().Be(("herb wine", "a jar", expectedExistingNote));
+    }
+
     [Fact]
     public async Task Save_BothEmpty_RemovesTheRow()
     {
