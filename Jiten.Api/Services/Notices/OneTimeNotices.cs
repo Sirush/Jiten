@@ -1,12 +1,14 @@
 using System.Text.Json;
 using Jiten.Api.Dtos;
 using Jiten.Api.Helpers;
+using Jiten.Api.Services.Stripe;
 using Jiten.Core;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Jiten.Api.Services.Notices;
 
-public record NoticeContext(string UserId, UserDbContext UserContext, IFrequencySourceResolver FrequencySource);
+public record NoticeContext(string UserId, UserDbContext UserContext, IFrequencySourceResolver FrequencySource, DateTime LifetimeWindowEnd);
 
 public record OneTimeNotice(
     string Key,
@@ -22,12 +24,29 @@ public class OneTimeNoticeRegistry(IReadOnlyList<OneTimeNotice> notices)
 {
     public IReadOnlyList<OneTimeNotice> Notices { get; } = notices;
 
+    private static readonly DateTime LifetimeOfferEnd = new(2026, 12, 31, 22, 59, 59, DateTimeKind.Utc);
+
     public static OneTimeNoticeRegistry Default { get; } = new(
     [
         // Granted by migration AddOneTimeNotices to users whose decks reorder on deploy.
         new OneTimeNotice("study-order-follows-rank-source", "decks", new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc),
                           StudyOrderFollowsRankSource, Granted: true),
+        new OneTimeNotice("lifetime-offer-2026", "home", LifetimeOfferEnd, LifetimeOffer),
     ]);
+
+    /// <summary>The copy states the end date, so nothing is shown when the configured sale closes before it.</summary>
+    private static async Task<IReadOnlyDictionary<string, string>?> LifetimeOffer(NoticeContext ctx)
+    {
+        if (ctx.LifetimeWindowEnd < LifetimeOfferEnd) return null;
+
+        var user = await ctx.UserContext.Users.AsNoTracking()
+                            .Where(u => u.Id == ctx.UserId)
+                            .Select(u => new { u.IsLifetime, u.StripeSubscriptionActive })
+                            .FirstOrDefaultAsync();
+        if (user == null || user.IsLifetime) return null;
+
+        return new Dictionary<string, string> { ["subscriber"] = user.StripeSubscriptionActive ? "true" : "false" };
+    }
 
     /// <summary>Still affected: a default rank source that resolves to non-global and an active deck whose frequency order follows it.</summary>
     private static async Task<IReadOnlyDictionary<string, string>?> StudyOrderFollowsRankSource(NoticeContext ctx)
@@ -65,7 +84,8 @@ public interface IOneTimeNoticeService
 public class OneTimeNoticeService(
     UserDbContext userContext,
     IFrequencySourceResolver frequencySource,
-    OneTimeNoticeRegistry registry) : IOneTimeNoticeService
+    OneTimeNoticeRegistry registry,
+    IOptions<StripeOptions> stripeOptions) : IOneTimeNoticeService
 {
     public async Task<List<ActiveNoticeDto>> GetActive(string userId, string surface, DateTime utcNow)
     {
@@ -79,7 +99,8 @@ public class OneTimeNoticeService(
         var dismissed = ParseKeys(stored?.DismissedNoticesJson);
         var granted = ParseKeys(stored?.GrantedNoticesJson);
 
-        var ctx = new NoticeContext(userId, userContext, frequencySource);
+        var ctx = new NoticeContext(userId, userContext, frequencySource,
+                                    stripeOptions.Value.LifetimeWindowEnd.ToUniversalTime());
         var active = new List<ActiveNoticeDto>();
         foreach (var notice in candidates.Where(n => !dismissed.Contains(n.Key) && (!n.Granted || granted.Contains(n.Key))))
         {

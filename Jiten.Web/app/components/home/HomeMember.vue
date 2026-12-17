@@ -31,6 +31,7 @@
           <LegalUpdateBanner />
           <HomeStaleOngoing />
         </ClientOnly>
+        <HomeLifetimeNotice />
 
         <div
           class="rounded-xl border border-surface-200 dark:border-surface-700 bg-surface-0 dark:bg-surface-900 shadow-sm overflow-hidden divide-y divide-surface-200 dark:divide-surface-700"

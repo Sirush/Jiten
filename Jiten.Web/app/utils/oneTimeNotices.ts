@@ -14,4 +14,18 @@ export const ONE_TIME_NOTICE_COPY: Record<string, (values: Record<string, string
       link: { label: 'Change rank source', to: '/settings/vocabulary' },
     };
   },
+  'lifetime-offer-2026': (values) => {
+    const title = 'Lifetime access to Jiten+ is available until December 31';
+    return values.subscriber === 'true'
+      ? {
+          title,
+          body: 'Remaining subscription time will be credited toward it.',
+          link: { label: 'View lifetime offer', to: '/jiten-plus?src=lifetime_notice#pricing' },
+        }
+      : {
+          title,
+          body: 'Pay once and keep Jiten+ forever.',
+          link: { label: "See what's included", to: '/jiten-plus?src=lifetime_notice' },
+        };
+  },
 };

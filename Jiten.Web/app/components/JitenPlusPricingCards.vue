@@ -52,7 +52,7 @@
   onMounted(async () => {
     const src = Array.isArray(route.query.src) ? route.query.src[0] : route.query.src;
     recordPlusEntry(src ?? undefined);
-    if (src) await router.replace({ query: { ...route.query, src: undefined } });
+    if (src) await router.replace({ query: { ...route.query, src: undefined }, hash: route.hash });
 
     const raw = Array.isArray(route.query.plan) ? route.query.plan[0] : route.query.plan;
     if (!raw || !auth.isAuthenticated || isFull.value) return;
