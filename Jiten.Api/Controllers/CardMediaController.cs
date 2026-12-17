@@ -554,6 +554,7 @@ public class CardMediaController(
     // ---- Batch fetch --------------------------------------------------------
 
     [HttpPost("batch")]
+    [EnableRateLimiting("srs")]
     public async Task<IResult> Batch([FromBody] BatchRequest request)
     {
         var userId = currentUserService.UserId;

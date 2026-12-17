@@ -2,6 +2,7 @@ using Jiten.Api.Authorization;
 using Jiten.Api.Helpers;
 using Jiten.Api.Services;
 using Jiten.Api.Services.Transcription;
+using Jiten.Api.Telemetry;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -131,6 +132,11 @@ public class TranscriptionController(
     private IActionResult Refuse(TranscriptionRefusal refusal)
     {
         if (refusal.RetryAfterSeconds is { } seconds) Response.Headers.RetryAfter = seconds.ToString();
+        if (refusal.Error == TranscriptionError.LimitReached)
+        {
+            RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", $"transcription-{refusal.Code}"),
+                                            new KeyValuePair<string, object?>("partition", "user"));
+        }
         var body = new { error = refusal.Code, message = refusal.Message, retryAfterSeconds = refusal.RetryAfterSeconds };
         return refusal.Error switch
         {

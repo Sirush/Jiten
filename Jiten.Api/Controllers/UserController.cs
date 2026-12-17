@@ -329,6 +329,7 @@ public partial class UserController(
     }
 
     [HttpPost("vocabulary/import-jpdb-reviews")]
+    [EnableRateLimiting("import-export")]
     public async Task<IResult> ImportJpdbReviews([FromBody] ImportJpdbReviewsRequest request)
     {
         var userId = userService.UserId;
@@ -1588,6 +1589,7 @@ public partial class UserController(
     /// </summary>
     [HttpPost("vocabulary/import-from-anki-txt")]
     [Consumes("multipart/form-data")]
+    [EnableRateLimiting("import-export")]
     [RequestSizeLimit(MaxAnkiTxtBytes)]
     public async Task<IResult> AddKnownFromAnkiTxt(IFormFile? file, [FromQuery] bool parseWords = false,
                                                    [FromQuery] bool overwriteExisting = false)
@@ -1736,6 +1738,7 @@ public partial class UserController(
     /// </summary>
     [HttpPost("vocabulary/import-from-anki")]
     [Consumes("text/json", "application/json")]
+    [EnableRateLimiting("anki-import")]
     [AcceptsCompressedBody]
     [RequestSizeLimit(MaxAnkiImportBodyBytes)]
     public async Task<IResult> ImportFromAnki([FromBody] AnkiImportRequest request)
@@ -2696,6 +2699,7 @@ public partial class UserController(
     /// </summary>
     /// <param name="includeWordText">Adds the surface and kana reading of every form, so a backup stays readable without JMdict ids.</param>
     [HttpGet("vocabulary/export")]
+    [EnableRateLimiting("import-export")]
     public async Task<IResult> ExportVocabulary([FromQuery] bool includeWordText = false)
     {
         var userId = userService.UserId;
@@ -2861,6 +2865,7 @@ public partial class UserController(
     /// Export user's vocabulary as a TXT organised by learning state.
     /// </summary>
     [HttpGet("vocabulary/export-words")]
+    [EnableRateLimiting("import-export")]
     [Produces("text/plain")]
     public async Task<IResult> ExportWords(
         [FromQuery] bool exportKanaOnly = false,
@@ -3014,6 +3019,7 @@ public partial class UserController(
     /// Import FSRS cards and review logs from JSON export.
     /// </summary>
     [HttpPost("vocabulary/import")]
+    [EnableRateLimiting("import-export")]
     public async Task<IResult> ImportVocabulary([FromBody] FsrsExportDto exportDto, [FromQuery] bool overwrite = false)
     {
         var userId = userService.UserId;
@@ -3988,6 +3994,7 @@ public partial class UserController(
     private static readonly System.Text.RegularExpressions.Regex MarkerRegex = SentenceMarkers.Marked();
 
     [HttpGet("example-sentences/{wordId}/{readingIndex}")]
+    [EnableRateLimiting("srs")]
     public async Task<IResult> GetCustomExampleSentences(int wordId, byte readingIndex)
     {
         var userId = userService.UserId;
@@ -4121,6 +4128,7 @@ public partial class UserController(
     }
 
     [HttpPost("example-sentences/batch")]
+    [EnableRateLimiting("srs")]
     public async Task<IResult> GetCustomExampleSentencesBatch([FromBody] List<CardExamplesRequest.WordPair> pairs)
     {
         var userId = userService.UserId;
@@ -4293,6 +4301,7 @@ public partial class UserController(
     private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     [HttpGet("custom-meanings/{wordId}")]
+    [EnableRateLimiting("srs")]
     public async Task<IResult> GetCustomMeaning(int wordId)
     {
         var userId = userService.UserId;
@@ -4375,6 +4384,7 @@ public partial class UserController(
     }
 
     [HttpPost("custom-meanings/batch")]
+    [EnableRateLimiting("srs")]
     public async Task<IResult> GetCustomMeaningsBatch([FromBody] List<int> wordIds)
     {
         var userId = userService.UserId;
@@ -4395,6 +4405,7 @@ public partial class UserController(
     #region Hidden Definitions
 
     [HttpGet("hidden-definitions/{wordId}")]
+    [EnableRateLimiting("srs")]
     public async Task<IResult> GetHiddenDefinitions(int wordId)
     {
         var userId = userService.UserId;
@@ -4450,6 +4461,7 @@ public partial class UserController(
     }
 
     [HttpPost("hidden-definitions/batch")]
+    [EnableRateLimiting("srs")]
     public async Task<IResult> GetHiddenDefinitionsBatch([FromBody] List<int> wordIds)
     {
         var userId = userService.UserId;

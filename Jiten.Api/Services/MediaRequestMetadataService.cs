@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Hangfire;
 using Jiten.Api.Jobs;
 using Jiten.Core;
@@ -20,7 +19,7 @@ public class MediaRequestMetadataService(JitenDbContext context, IBackgroundJobC
     private const int MaxTitleLength = 500;
     private const int MaxStoredTitles = 30;
 
-    private static readonly ConcurrentDictionary<string, object> BudgetLocks = new();
+    private static readonly object[] BudgetLocks = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
     private record FetchWindow(int Count, long WindowEndTicks);
 
     /// <summary>True when the link points at a different catalogue entry and a provider can read it, so setting it queues a lookup.</summary>
@@ -29,7 +28,7 @@ public class MediaRequestMetadataService(JitenDbContext context, IBackgroundJobC
 
     public bool TryConsumeRequesterBudget(string userId)
     {
-        var budgetLock = BudgetLocks.GetOrAdd(userId, _ => new object());
+        var budgetLock = BudgetLocks[(uint)StringComparer.Ordinal.GetHashCode(userId) % BudgetLocks.Length];
         lock (budgetLock)
         {
             var now = DateTime.UtcNow;

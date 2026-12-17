@@ -3,6 +3,7 @@ using Jiten.Api.Dtos;
 using Jiten.Api.Dtos.Requests;
 using Jiten.Api.Helpers;
 using Jiten.Api.Services;
+using Jiten.Api.Telemetry;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Core.Data.JMDict;
@@ -67,7 +68,9 @@ public class ReaderController(
         var userId = currentUserService.UserId;
         if (userId != null && !parseThrottle.TryConsume(userId, parsedLength, out var retryAfter))
         {
-            Response.Headers.RetryAfter = Math.Ceiling(retryAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+            Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+            RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", "reader-parse"),
+                                            new KeyValuePair<string, object?>("partition", "user"));
             return Results.StatusCode(StatusCodes.Status429TooManyRequests);
         }
 

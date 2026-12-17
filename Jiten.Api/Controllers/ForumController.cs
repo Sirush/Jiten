@@ -52,6 +52,7 @@ public class ForumController(
     /// <summary>Forum webhook for post and topic events; only stored topics are re-read, so unrelated forum activity costs no forum request.</summary>
     [HttpPost("webhook")]
     [AllowAnonymous]
+    [DisableRateLimiting]
     public async Task<IActionResult> Webhook(CancellationToken ct)
     {
         if (string.IsNullOrEmpty(options.Value.WebhookSecret)) return NotFound();

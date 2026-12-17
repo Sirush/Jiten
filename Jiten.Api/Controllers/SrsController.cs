@@ -6,6 +6,7 @@ using Jiten.Api.Dtos.Requests;
 using Jiten.Api.Helpers;
 using Jiten.Api.Jobs;
 using Jiten.Api.Services;
+using Jiten.Api.Telemetry;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Core.Data.FSRS;
@@ -38,6 +39,7 @@ public partial class SrsController(
     ILogger<SrsController> logger) : ControllerBase
 {
     [HttpPost("undo-review")]
+    [EnableRateLimiting("srs")]
     [SwaggerOperation(Summary = "Undo the last review for a card",
                       Description = "Removes the most recent review log and reconstructs the card state by replaying remaining reviews.")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -50,7 +52,7 @@ public partial class SrsController(
 
         var key = CardKey.ForWord(request.WordId, request.ReadingIndex);
         if (!debounceService.TryAcquire("undo", userId, key))
-            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+            return DebouncedResponse("srs-debounce-undo");
 
         var (response, cardDeleted) = await UndoLastReview(userId, key);
         if (cardDeleted != null)
@@ -133,6 +135,7 @@ public partial class SrsController(
     /// <param name="request">A request containing the word to review and a rating</param>
     /// <returns>Status.</returns>
     [HttpPost("review")]
+    [EnableRateLimiting("srs")]
     [SwaggerOperation(Summary = "Review a FSRS card",
                       Description = "Rate (review) a word using the FSRS scheduler.")]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -409,6 +412,7 @@ public partial class SrsController(
     /// <param name="request">A request containing the words to review and their ratings.</param>
     /// <returns>Per-card new states and the list of words suspended as leeches.</returns>
     [HttpPost("batch-review")]
+    [EnableRateLimiting("srs")]
     [SwaggerOperation(Summary = "Batch review FSRS cards",
                       Description = "Rate (review) multiple words at once using the FSRS scheduler, in a single transaction.")]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -1054,6 +1058,7 @@ public partial class SrsController(
     }
 
     [HttpPost("settings/model")]
+    [EnableRateLimiting("compute")]
     [SwaggerOperation(Summary = "Switch FSRS model version",
                       Description = "Switches between FSRS-6 and FSRS-7, restoring the parameters used before the previous switch when they match the target version, and rebuilds memory states without rescheduling.")]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -1413,6 +1418,7 @@ public partial class SrsController(
     }
 
     [HttpPost("set-vocabulary-state")]
+    [EnableRateLimiting("srs")]
     [SwaggerOperation(Summary = "Set vocabulary state",
                       Description = "Set vocabulary state to neverForget or blacklist.")]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -1426,7 +1432,7 @@ public partial class SrsController(
 
         if (!debounceService.TryAcquire("state", userId, CardKey.ForWord(request.WordId, request.ReadingIndex)))
         {
-            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+            return DebouncedResponse("srs-debounce-state");
         }
 
         var card = await userContext.WordCards.FirstOrDefaultAsync(c =>
@@ -1820,6 +1826,14 @@ public partial class SrsController(
         return Results.Json(new { success = true, affectedCount = affected, autoRestored });
     }
 
+    private IResult DebouncedResponse(string policy)
+    {
+        Response.Headers.RetryAfter = "1";
+        RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", policy),
+                                        new KeyValuePair<string, object?>("partition", "user"));
+        return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+    }
+
     [HttpPost("mass-action/preview")]
     [SwaggerOperation(Summary = "Preview mass action",
                       Description = "Returns count and paginated list of cards matching the filters.")]
@@ -1878,6 +1892,7 @@ public partial class SrsController(
     }
 
     [HttpPost("mass-action/execute")]
+    [EnableRateLimiting("heavy")]
     [SwaggerOperation(Summary = "Execute mass action",
                       Description = "Applies the configured action to all matching cards.")]
     public async Task<IResult> MassActionExecute(MassActionRequest request)
@@ -1932,6 +1947,7 @@ public partial class SrsController(
     }
 
     [HttpPost("composition-inference/execute")]
+    [EnableRateLimiting("heavy")]
     [SwaggerOperation(Summary = "Execute composition inference",
                       Description = "Marks all (or a specified subset of) inferred words as Mastered or Blacklisted.")]
     public async Task<IResult> CompositionInferenceExecute(CompositionInferenceExecuteRequest request)

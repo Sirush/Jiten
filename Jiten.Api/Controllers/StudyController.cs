@@ -1786,6 +1786,7 @@ public partial class StudyController(
     }
 
     [HttpPost("study-decks/import/preview")]
+    [EnableRateLimiting("import-export")]
     [SwaggerOperation(Summary = "Parse file and preview import matches")]
     [RequestSizeLimit(50 * 1024 * 1024)]
     public async Task<IResult> ImportPreview(IFormFile file, [FromForm] bool parseFullText = false)
@@ -1821,6 +1822,7 @@ public partial class StudyController(
     }
 
     [HttpPost("study-decks/import/preview-text")]
+    [EnableRateLimiting("import-export")]
     [SwaggerOperation(Summary = "Parse text lines and preview import matches")]
     public async Task<IResult> ImportPreviewText([FromBody] ImportPreviewTextRequest request)
     {
@@ -1837,6 +1839,7 @@ public partial class StudyController(
     }
 
     [HttpPost("study-decks/import/jpdb")]
+    [EnableRateLimiting("import-export")]
     [SwaggerOperation(Summary = "Import JPDB decks as word lists, replacing lists with the same name")]
     [RequestSizeLimit(50 * 1024 * 1024)]
     public async Task<IResult> ImportJpdbDecks([FromBody] JpdbDeckImportRequest request)
@@ -2011,6 +2014,7 @@ public partial class StudyController(
     }
 
     [HttpGet("study-batch")]
+    [EnableRateLimiting("srs")]
     [SwaggerOperation(Summary = "Get a batch of cards for study",
                       Description = "extraNewCards and extraReviews apply to each card type in the session; extraNewKanji and extraKanjiReviews replace them for kanji.")]
     public async Task<IResult> GetStudyBatch(
@@ -2688,6 +2692,7 @@ public partial class StudyController(
     }
 
     [HttpGet("due-summary")]
+    [EnableRateLimiting("srs")]
     [SwaggerOperation(Summary = "Get due card counts for decks overview")]
     public async Task<IResult> GetDueSummary([FromQuery] StudySessionMode? mode = null)
     {
@@ -3065,6 +3070,7 @@ public partial class StudyController(
     }
 
     [HttpGet("review-forecast-30d")]
+    [EnableRateLimiting("heavy")]
     [SwaggerOperation(Summary = "Get review forecast bucketed by user-local day (default 30 days, optional days param clamped to [7, 365])",
                       Description = "With mode, each day counts the card types that study mode reviews, and kanjiCount the kanji among them; without it, one card type.")]
     public async Task<IResult> GetReviewForecast30d([FromQuery] int days = 30, [FromQuery] CardType cardType = CardType.Word,
@@ -3161,6 +3167,7 @@ public partial class StudyController(
     private const int WorkloadMinSamplesForSeconds = 30;
 
     [HttpGet("workload-curve")]
+    [EnableRateLimiting("heavy")]
     [SwaggerOperation(Summary = "Simulate review workload (avg reviews generated per day) across a grid of desired-retention values",
                       Description = "Forward-simulates the user's current card population (optionally plus future new-card inflow) under several desired-retention settings, so the UI can show the what-if cost of changing the desired retention.")]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -3445,6 +3452,7 @@ public partial class StudyController(
     }
 
     [HttpGet("retention")]
+    [EnableRateLimiting("heavy")]
     [SwaggerOperation(Summary = "Get measured true retention (overall / young / mature) over 30d, 90d, all-time and a monthly series")]
     public async Task<IResult> GetRetention([FromQuery] CardType cardType = CardType.Word)
     {
@@ -3556,6 +3564,7 @@ public partial class StudyController(
     private static readonly double[] StabilityEdgesDays = [1, 3, 7, 14, 30, 60, 90, 180, 365];
 
     [HttpGet("card-stats")]
+    [EnableRateLimiting("heavy")]
     [SwaggerOperation(Summary = "Get card state counts plus difficulty / stability / retrievability histograms for the SRS stats page",
                       Description = "dueCount counts learning, review and relearning cards due before the end of the user's local day.")]
     public async Task<IResult> GetCardStats([FromQuery] CardType cardType = CardType.Word)
@@ -3843,6 +3852,7 @@ public partial class StudyController(
     }
 
     [HttpPost("card-examples")]
+    [EnableRateLimiting("srs")]
     [SwaggerOperation(Summary = "Get example sentences for specific word pairs")]
     public async Task<IResult> GetCardExamples([FromBody] CardExamplesRequest request,
                                                [FromServices] ISentenceTokenService sentenceTokens)

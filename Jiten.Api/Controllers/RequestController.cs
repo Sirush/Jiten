@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Globalization;
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -7,6 +7,7 @@ using Jiten.Api.Dtos;
 using Jiten.Api.Helpers;
 using Jiten.Api.Dtos.Requests;
 using Jiten.Api.Services;
+using Jiten.Api.Telemetry;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Core.Data.Providers;
@@ -51,9 +52,11 @@ public partial class RequestController(
     private const int CommentRateLimitPerFiveMin = 5;
     private const int CommentRateLimitPerHour = 25;
 
-    private static readonly ConcurrentDictionary<string, object> UploadRateLimitLocks = new();
-    private static readonly ConcurrentDictionary<string, object> CommentRateLimitLocks = new();
+    private static readonly object[] UploadRateLimitLocks = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
+    private static readonly object[] CommentRateLimitLocks = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
+    private static object LockFor(object[] stripes, string userId) => stripes[(uint)StringComparer.Ordinal.GetHashCode(userId) % stripes.Length];
     private record CommentRateWindow(int Count, long WindowEndTicks);
+    private record UploadRateWindow(long Bytes, long WindowEndTicks);
     [HttpGet]
     public async Task<IResult> GetRequests(
         [FromQuery] MediaType? mediaType = null,
@@ -1064,24 +1067,16 @@ public partial class RequestController(
         if (hasText && text!.Trim().Length > MaxCommentLength)
             return Results.BadRequest($"Comment text must not exceed {MaxCommentLength} characters");
 
-        var commentLock = CommentRateLimitLocks.GetOrAdd(userId, _ => new object());
-        lock (commentLock)
-        {
-            var now = DateTime.UtcNow;
-            if (!memoryCache.TryGetValue($"c5m:{userId}", out CommentRateWindow? w5) || w5 == null || now.Ticks >= w5.WindowEndTicks)
-                w5 = new CommentRateWindow(0, now.AddMinutes(5).Ticks);
-            if (!memoryCache.TryGetValue($"c1h:{userId}", out CommentRateWindow? w1h) || w1h == null || now.Ticks >= w1h.WindowEndTicks)
-                w1h = new CommentRateWindow(0, now.AddHours(1).Ticks);
+        var request = await context.MediaRequests.AsNoTracking()
+            .FirstOrDefaultAsync(r => r.Id == id);
 
-            if (w5.Count >= CommentRateLimitPerFiveMin)
-                return Results.Problem("You are posting too frequently. Please wait before commenting again.", statusCode: 429);
-            if (w1h.Count >= CommentRateLimitPerHour)
-                return Results.Problem("You have reached the hourly comment limit. Please try again later.", statusCode: 429);
+        if (request == null)
+            return Results.NotFound("Request not found");
 
-            memoryCache.Set($"c5m:{userId}", w5 with { Count = w5.Count + 1 }, TimeSpan.FromTicks(w5.WindowEndTicks - now.Ticks));
-            memoryCache.Set($"c1h:{userId}", w1h with { Count = w1h.Count + 1 }, TimeSpan.FromTicks(w1h.WindowEndTicks - now.Ticks));
-        }
+        if (request.Status != MediaRequestStatus.Open && request.Status != MediaRequestStatus.InProgress)
+            return Results.BadRequest("Comments are only allowed on open or in-progress requests");
 
+        long totalSize = 0;
         if (hasFiles)
         {
             foreach (var file in files!)
@@ -1091,40 +1086,66 @@ public partial class RequestController(
                     return Results.BadRequest($"File type '{ext}' is not allowed. Accepted: {string.Join(", ", AllowedExtensions)}");
             }
 
-            var totalSize = files.Sum(f => f.Length);
+            totalSize = files.Sum(f => f.Length);
             if (totalSize > MaxUploadSize)
                 return Results.BadRequest("Total file size exceeds 100MB");
+        }
 
+        var commentLock = LockFor(CommentRateLimitLocks, userId);
+        lock (commentLock)
+        {
+            var now = DateTime.UtcNow;
+            if (!memoryCache.TryGetValue($"c5m:{userId}", out CommentRateWindow? w5) || w5 == null || now.Ticks >= w5.WindowEndTicks)
+                w5 = new CommentRateWindow(0, now.AddMinutes(5).Ticks);
+            if (!memoryCache.TryGetValue($"c1h:{userId}", out CommentRateWindow? w1h) || w1h == null || now.Ticks >= w1h.WindowEndTicks)
+                w1h = new CommentRateWindow(0, now.AddHours(1).Ticks);
+
+            if (w5.Count >= CommentRateLimitPerFiveMin)
+            {
+                var retryAfter = Math.Max(1, (int)Math.Ceiling(TimeSpan.FromTicks(w5.WindowEndTicks - now.Ticks).TotalSeconds));
+                Response.Headers.RetryAfter = retryAfter.ToString(CultureInfo.InvariantCulture);
+                RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", "request-comment"),
+                                                new KeyValuePair<string, object?>("partition", "user"));
+                return Results.Problem("You are posting too frequently. Please wait before commenting again.", statusCode: 429);
+            }
+            if (w1h.Count >= CommentRateLimitPerHour)
+            {
+                var retryAfter = Math.Max(1, (int)Math.Ceiling(TimeSpan.FromTicks(w1h.WindowEndTicks - now.Ticks).TotalSeconds));
+                Response.Headers.RetryAfter = retryAfter.ToString(CultureInfo.InvariantCulture);
+                RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", "request-comment"),
+                                                new KeyValuePair<string, object?>("partition", "user"));
+                return Results.Problem("You have reached the hourly comment limit. Please try again later.", statusCode: 429);
+            }
+
+            memoryCache.Set($"c5m:{userId}", w5 with { Count = w5.Count + 1 }, TimeSpan.FromTicks(w5.WindowEndTicks - now.Ticks));
+            memoryCache.Set($"c1h:{userId}", w1h with { Count = w1h.Count + 1 }, TimeSpan.FromTicks(w1h.WindowEndTicks - now.Ticks));
+        }
+
+        if (hasFiles)
+        {
             var cacheKey = $"upload_bytes:{userId}";
-            var uploadLock = UploadRateLimitLocks.GetOrAdd(userId, _ => new object());
+            var uploadLock = LockFor(UploadRateLimitLocks, userId);
             lock (uploadLock)
             {
-                var usedBytes = memoryCache.GetOrCreate(cacheKey, entry =>
-                {
-                    entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(24);
-                    return 0L;
-                });
+                var now = DateTime.UtcNow;
+                if (!memoryCache.TryGetValue(cacheKey, out UploadRateWindow? window) || window == null || now.Ticks >= window.WindowEndTicks)
+                    window = new UploadRateWindow(0L, now.AddHours(24).Ticks);
 
-                if (usedBytes + totalSize > MaxUploadBytesPerDay)
+                if (window.Bytes + totalSize > MaxUploadBytesPerDay)
                 {
-                    var remainingMb = Math.Max(0, (MaxUploadBytesPerDay - usedBytes) / (1024 * 1024));
+                    var remainingMb = Math.Max(0, (MaxUploadBytesPerDay - window.Bytes) / (1024 * 1024));
+                    var retryAfter = Math.Max(1, (int)Math.Ceiling(TimeSpan.FromTicks(window.WindowEndTicks - now.Ticks).TotalSeconds));
+                    Response.Headers.RetryAfter = retryAfter.ToString(CultureInfo.InvariantCulture);
+                    RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", "request-upload-bytes"),
+                                                    new KeyValuePair<string, object?>("partition", "user"));
                     return Results.Problem(
                         $"Upload limit of {MaxUploadBytesPerDay / (1024 * 1024)}MB per 24 hours exceeded. Remaining: {remainingMb}MB",
                         statusCode: 429);
                 }
 
-                memoryCache.Set(cacheKey, usedBytes + totalSize, TimeSpan.FromHours(24));
+                memoryCache.Set(cacheKey, window with { Bytes = window.Bytes + totalSize }, TimeSpan.FromTicks(window.WindowEndTicks - now.Ticks));
             }
         }
-
-        var request = await context.MediaRequests.AsNoTracking()
-            .FirstOrDefaultAsync(r => r.Id == id);
-
-        if (request == null)
-            return Results.NotFound("Request not found");
-
-        if (request.Status != MediaRequestStatus.Open && request.Status != MediaRequestStatus.InProgress)
-            return Results.BadRequest("Comments are only allowed on open or in-progress requests");
 
         var comment = new MediaRequestComment
         {
@@ -2112,11 +2133,16 @@ public partial class RequestController(
         return Results.Ok(new { queued = queuedIds.Count, unsupported = unsupportedIds.Count });
     }
 
-    private static IResult LinkBudgetExceeded() =>
-        Results.Problem(
+    private IResult LinkBudgetExceeded()
+    {
+        Response.Headers.RetryAfter = "3600";
+        RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", "request-link-budget"),
+                                        new KeyValuePair<string, object?>("partition", "user"));
+        return Results.Problem(
             title: "Too many link changes",
             detail: "You've added or changed too many links in the last hour. Please try again later.",
             statusCode: StatusCodes.Status429TooManyRequests);
+    }
 
     private static IQueryable<MediaRequest> ApplyTitleSearch(IQueryable<MediaRequest> query, string search)
     {

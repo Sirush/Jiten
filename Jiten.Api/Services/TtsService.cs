@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
+using System.Threading.RateLimiting;
 using Concentus;
 using Concentus.Enums;
 using Concentus.Oggfile;
@@ -16,7 +17,10 @@ namespace Jiten.Api.Services;
 
 public enum TtsType { Word, Sentence }
 
-public class TtsGenerationLimitException : Exception;
+public class TtsGenerationLimitException(TimeSpan? retryAfter = null) : Exception
+{
+    public TimeSpan RetryAfter { get; } = retryAfter ?? TimeSpan.FromSeconds(60);
+}
 public class TtsTextNotFoundException : Exception;
 
 /// <summary>The legacy resolution rides along so a fallback to a legacy voice does not load the word again; it is not part of the clip hash.</summary>
@@ -63,9 +67,18 @@ public class TtsService(
     };
 
     private static readonly ConcurrentDictionary<string, int> SpeakerIds = new();
-    private static readonly ConcurrentDictionary<string, GenerationCounter> GenCounters = new();
 
     private const int GenLimitPerMinute = 15;
+
+    private static readonly PartitionedRateLimiter<string> GenLimiter =
+        PartitionedRateLimiter.Create<string, string>(key =>
+            RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = GenLimitPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
 
     private readonly ConcurrentDictionary<string, Task<byte[]>> _inflight = new();
 
@@ -510,11 +523,12 @@ public class TtsService(
     {
         if (!bypassGenerationLimit)
         {
-            var counter = GenCounters.GetOrAdd(rateLimitKey, _ => new GenerationCounter());
-            if (!counter.TryConsume())
+            using var lease = GenLimiter.AttemptAcquire(rateLimitKey);
+            if (!lease.IsAcquired)
             {
                 logger.LogWarning("TTS generation rate limited: {RateLimitKey}", rateLimitKey);
-                throw new TtsGenerationLimitException();
+                var retryAfter = lease.TryGetMetadata(MetadataName.RetryAfter, out var wait) ? wait : (TimeSpan?)null;
+                throw new TtsGenerationLimitException(retryAfter);
             }
         }
 
@@ -749,21 +763,4 @@ public class TtsService(
             : text;
 
     private record VoiceConfig(string Speaker, string? Style, double SpeedScale = 1.0);
-
-    private class GenerationCounter
-    {
-        private int _count;
-        private long _windowStart = Environment.TickCount64;
-
-        public bool TryConsume()
-        {
-            var now = Environment.TickCount64;
-            if (now - Interlocked.Read(ref _windowStart) > 60_000)
-            {
-                Interlocked.Exchange(ref _count, 0);
-                Interlocked.Exchange(ref _windowStart, now);
-            }
-            return Interlocked.Increment(ref _count) <= GenLimitPerMinute;
-        }
-    }
 }

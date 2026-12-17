@@ -380,8 +380,8 @@ public sealed partial class MetadataEditService(
             return ServiceResult<SubmitMetadataEditResult>.Fail(400, "Details are edited on the main deck.", new { parentDeckId = deckInfo.ParentDeckId });
 
         var record = (await trust.GetAsync(userId, ct))!;
-        if (await RateLimitMessageAsync(userId, record, ct) is { } limit)
-            return ServiceResult<SubmitMetadataEditResult>.Fail(429, limit);
+        if (await RateLimitAsync(userId, record, ct) is { } limit)
+            return ServiceResult<SubmitMetadataEditResult>.Fail(429, limit.Message, new { retryAfterSeconds = limit.RetryAfterSeconds });
 
         var before = (await deckMetadata.LoadSnapshotAsync(deckId, ct))!;
         var built = await BuildAfterAsync(deckId, before, request, ct);
@@ -476,7 +476,7 @@ public sealed partial class MetadataEditService(
             submissionId, live.Select(c => (int)c.Field).ToList(), pending.Select(c => (int)c.Field).ToList(), rows.Select(r => r.Id).ToList()));
     }
 
-    private async Task<string?> RateLimitMessageAsync(string userId, MetadataContributorRecord record, CancellationToken ct)
+    private async Task<(string Message, int RetryAfterSeconds)?> RateLimitAsync(string userId, MetadataContributorRecord record, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
         var hourAgo = now.AddHours(-1);
@@ -495,9 +495,15 @@ public sealed partial class MetadataEditService(
             _ => EstablishedHourlyLimit
         };
         if (hourly.Count >= hourLimit)
-            return WaitMessage(hourly[hourly.Count - hourLimit].AddHours(1) - now);
+        {
+            var wait = hourly[hourly.Count - hourLimit].AddHours(1) - now;
+            return (WaitMessage(wait), Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)));
+        }
         if (record.Level == MetadataTrustLevel.New && recent.Count >= NewDailyLimit)
-            return WaitMessage(recent.Order().ElementAt(recent.Count - NewDailyLimit).AddDays(1) - now);
+        {
+            var wait = recent.Order().ElementAt(recent.Count - NewDailyLimit).AddDays(1) - now;
+            return (WaitMessage(wait), Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)));
+        }
         return null;
     }
 

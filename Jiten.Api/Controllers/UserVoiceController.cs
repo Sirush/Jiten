@@ -31,7 +31,7 @@ public class UserVoiceController(
     /// <summary>Recordings arrive already converted by the browser to 16-bit mono WAV at 48 kHz.</summary>
     [HttpPost]
     [JitenPlus(Feature = Feature)]
-    [EnableRateLimiting("card-media-upload")]
+    [EnableRateLimiting("user-voice-create")]
     [RequestSizeLimit(UserVoiceService.MaxUploadBytes)]
     [RequestFormLimits(MultipartBodyLengthLimit = UserVoiceService.MaxUploadBytes)]
     [SwaggerOperation(Summary = "Upload recordings as a draft voice")]

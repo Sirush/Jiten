@@ -74,6 +74,7 @@ public class StripeController(
 
     [HttpPost("webhook")]
     [AllowAnonymous]
+    [DisableRateLimiting]
     public async Task<IResult> Webhook()
     {
         using var reader = new StreamReader(Request.Body);

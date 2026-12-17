@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Globalization;
 using System.Text.Json;
 using Jiten.Api.Dtos;
 using Jiten.Api.Helpers;
@@ -189,8 +190,11 @@ public class TtsController(
         {
             return Results.NotFound(new { error = source.NotFoundError });
         }
-        catch (TtsGenerationLimitException)
+        catch (TtsGenerationLimitException ex)
         {
+            Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(ex.RetryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+            RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", "tts-generation"),
+                                            new KeyValuePair<string, object?>("partition", UserId != null ? "user" : "ip"));
             return Results.StatusCode(429);
         }
         catch (HttpRequestException)
@@ -315,6 +319,9 @@ public class TtsController(
             switch (outcome.Status)
             {
                 case SpeechClipReportStatus.OverDailyLimit:
+                    Response.Headers.RetryAfter = "3600";
+                    RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", "speech-clip-report"),
+                                                    new KeyValuePair<string, object?>("partition", "user"));
                     return Results.StatusCode(StatusCodes.Status429TooManyRequests);
                 case SpeechClipReportStatus.NoStoredClip:
                     return Results.Conflict(new { error = "No audio is stored for this voice yet" });

@@ -883,6 +883,7 @@ public partial class UserController
     /// Exports the caller's tracked media list. CSV ships UTF-8 with BOM so Japanese titles open cleanly in Excel.
     /// </summary>
     [HttpGet("media-list/export")]
+    [EnableRateLimiting("import-export")]
     [SwaggerOperation(Summary = "Export the tracked media list as CSV or JSON")]
     public async Task<IResult> ExportMediaList([FromQuery] string format = "csv")
     {

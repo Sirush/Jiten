@@ -3,6 +3,7 @@ using Jiten.Api.Services;
 using Jiten.Core;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 [ApiController]
@@ -46,6 +47,7 @@ public class ApiKeyController(
 
     [HttpPost("create")]
     [Authorize]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> CreateApiKey()
     {
         var userId = currentUserService.UserId!;

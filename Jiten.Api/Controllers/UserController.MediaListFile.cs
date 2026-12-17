@@ -3,6 +3,7 @@ using Jiten.Api.Helpers;
 using Jiten.Api.Services.ExternalMediaList;
 using Jiten.Core.Data;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Swashbuckle.AspNetCore.Annotations;
 
@@ -17,6 +18,7 @@ public partial class UserController
     /// </summary>
     [HttpPost("media-list/import/file-preview")]
     [Consumes("multipart/form-data")]
+    [EnableRateLimiting("import-export")]
     [RequestSizeLimit(MaxImportFileBytes + 4096)]
     [SwaggerOperation(Summary = "Preview a media list import from an exported Jiten file")]
     public async Task<IResult> PreviewMediaListFileImport(IFormFile? file)

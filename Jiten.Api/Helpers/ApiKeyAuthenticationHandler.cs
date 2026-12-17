@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Jiten.Api.Services;
+using Jiten.Api.Telemetry;
 using Jiten.Core;
 using Jiten.Core.Data.Authentication;
 using Microsoft.AspNetCore.Authentication;
@@ -65,7 +66,7 @@ public class ApiKeyAuthenticationHandler(
 
         try
         {
-            var ip = Context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var ip = ClientIp.Resolve(Context);
 
             // Reject already-throttled IPs before doing any hashing or database work.
             if (FailedAttemptLimiters.TryGetValue(ip, out var tracker))
@@ -149,6 +150,8 @@ public class ApiKeyAuthenticationHandler(
 
     private AuthenticateResult RejectTooManyAttempts()
     {
+        RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", "api-key-auth"),
+                                        new KeyValuePair<string, object?>("partition", "ip"));
         Context.Items[TooManyAttemptsItemKey] = true;
         ApplyTooManyAttempts();
         return AuthenticateResult.Fail("Too many invalid authentication attempts");
