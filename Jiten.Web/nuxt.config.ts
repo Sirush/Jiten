@@ -168,6 +168,12 @@ export default defineNuxtConfig({
     '/cgv': { robots: 'noindex, follow' },
     '/cgv-fr': { robots: 'noindex, follow' },
   },
+  $production: {
+    routeRules: {
+      /** Without includeSubDomains: browsers would force https on every jiten.moe subdomain for a year. */
+      '/**': { headers: { 'Strict-Transport-Security': 'max-age=31536000' } },
+    },
+  },
   app: {
     head: {
       title: 'Jiten',
