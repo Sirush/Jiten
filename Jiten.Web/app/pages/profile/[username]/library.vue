@@ -23,7 +23,7 @@
   const displayStore = useDisplayStyleStore();
   const { displayStyle } = storeToRefs(displayStore);
 
-  const { handle: targetUsername, isOwner: isOwnProfile, viewAsQuery, apiPath } = useProfileContext();
+  const { handle: targetUsername, header, isOwner: isOwnProfile, viewAsQuery, apiPath } = useProfileContext();
 
   const {
     data: decks,
@@ -142,8 +142,9 @@
     return groups;
   });
 
-  /** First runs before the query-sync watchers exist, so a stale key falls back without a redirect on load. */
+  /** Waits for the list, which decides the sorts on offer; with the list already there, a stale key falls back before the query-sync watcher exists and causes no redirect. */
   function resetUnavailableSort() {
+    if (!decks.value) return;
     if (sortGroups.value.some((g) => g.items.some((i) => i.value === sortBy.value))) return;
     sortBy.value = 'title';
     sortOrder.value = deckSortMeta.title!.default;
@@ -156,9 +157,67 @@
     return sortOrder.value === SortOrder.Ascending ? meta.asc : meta.desc;
   });
 
-  watch(sortBy, (value) => {
-    sortOrder.value = deckSortMeta[value]?.default ?? SortOrder.Ascending;
+  const LIBRARY_FILTERS_KEY = 'jiten-library-filters';
+
+  function readSavedFilters(): { sortBy?: unknown; sortOrder?: unknown; type?: unknown } | null {
+    try {
+      return JSON.parse(localStorage.getItem(LIBRARY_FILTERS_KEY) ?? 'null');
+    } catch {
+      return null;
+    }
+  }
+
+  /** The sort is shared by every library; the type belongs to the viewer's own, where it can't make someone else's list look incomplete. */
+  function saveFilters() {
+    const type = isOwnProfile.value ? mediaTypeFilter.value : (readSavedFilters()?.type ?? null);
+    try {
+      localStorage.setItem(LIBRARY_FILTERS_KEY, JSON.stringify({ sortBy: sortBy.value, sortOrder: sortOrder.value, type }));
+    } catch {}
+  }
+
+  function restoreFilters() {
+    const saved = readSavedFilters();
+    if (!saved) return;
+
+    sortBy.value = parseSortByQuery(saved.sortBy);
+    sortOrder.value = parseSortOrderQuery(saved.sortOrder) ?? deckSortMeta[sortBy.value]!.default;
+    resetUnavailableSort();
+
+    if (!isOwnProfile.value) return;
+    const type = parseTypeQuery(saved.type);
+    mediaTypeFilter.value = type !== null && presentTypes.value.has(type) ? type : null;
+  }
+
+  /** A link that carries its own sort or type wins over the saved one. */
+  onMounted(() => {
+    if (['sortBy', 'sortOrder', 'type'].some((key) => route.query[key] !== undefined)) return;
+    let restored = false;
+    watch(
+      () => !!header.value && !!decks.value,
+      (ready) => {
+        if (!ready || restored) return;
+        restored = true;
+        restoreFilters();
+      },
+      { immediate: true }
+    );
   });
+
+  function pickSort(key: string) {
+    sortBy.value = key;
+    sortOrder.value = deckSortMeta[key]?.default ?? SortOrder.Ascending;
+    saveFilters();
+  }
+
+  function toggleSortOrder() {
+    sortOrder.value = sortOrder.value === SortOrder.Ascending ? SortOrder.Descending : SortOrder.Ascending;
+    saveFilters();
+  }
+
+  function pickType(type: MediaType | null) {
+    mediaTypeFilter.value = type;
+    saveFilters();
+  }
 
   watch([sortBy, sortOrder, mediaTypeFilter, titleSearch], () => {
     router.replace({
@@ -666,7 +725,7 @@
               </div>
               <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_auto]">
                 <Select
-                  v-model="sortBy"
+                  :model-value="sortBy"
                   :options="sortGroups"
                   option-label="label"
                   option-value="value"
@@ -676,6 +735,7 @@
                   aria-label="Sort by"
                   size="small"
                   scroll-height="50vh"
+                  @update:model-value="pickSort"
                 >
                   <template #optiongroup="{ option }">
                     <div class="text-xs font-semibold text-surface-500 dark:text-surface-400 py-0.5 px-1">{{ option.label }}</div>
@@ -687,12 +747,12 @@
                     :aria-label="`Sort order: ${sortOrderLabel}`"
                     size="small"
                     severity="secondary"
-                    @click="sortOrder = sortOrder === SortOrder.Ascending ? SortOrder.Descending : SortOrder.Ascending"
+                    @click="toggleSortOrder"
                   />
                 </Tooltip>
                 <Select
                   v-if="mediaTypeOptions.length > 2"
-                  v-model="mediaTypeFilter"
+                  :model-value="mediaTypeFilter"
                   :options="mediaTypeOptions"
                   option-label="label"
                   option-value="value"
@@ -701,6 +761,7 @@
                   size="small"
                   scroll-height="50vh"
                   class="col-span-2 sm:col-span-1 lg:col-span-2"
+                  @update:model-value="pickType"
                 >
                   <template #option="{ option }">
                     <div class="flex w-full items-center justify-between gap-3" :class="{ 'text-muted-color': option.count === 0 }">
