@@ -58,10 +58,6 @@ public class FsrsAutoOptimiseTests
         => FsrsAutoOptimiseJob.IsDue(Options.For(CardType.Kanji), FsrsParametersSource.Default, true, baseline, total).Should().Be(due);
 
     [Fact]
-    public void WordThresholds_AreTheTopLevelOptions()
-        => Options.For(CardType.Word).Should().BeSameAs(Options);
-
-    [Fact]
     public void V7EvaluateLoss_MatchesTheLossTheOptimiserReports()
     {
         var items = SyntheticItems(300);

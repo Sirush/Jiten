@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -5,6 +6,7 @@ using Jiten.Api.Dtos;
 using Jiten.Api.Dtos.Requests;
 using Jiten.Api.Helpers;
 using Jiten.Api.Services;
+using Jiten.Api.Telemetry;
 using Jiten.Core;
 using Jiten.Core.Data.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -14,6 +16,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace Jiten.Api.Controllers;
 
@@ -28,9 +31,11 @@ public class AccountController : ControllerBase
     private readonly UserDbContext _context;
     private readonly IConfiguration _configuration;
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly IMemoryCache _memoryCache;
     private readonly ILogger<AccountController> _logger;
 
     private static readonly TimeSpan EmailChangeCooldown = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan ConfirmationResendCooldown = TimeSpan.FromMinutes(15);
 
     public static readonly TimeSpan DisplayNameChangeCooldown = TimeSpan.FromDays(30);
 
@@ -41,6 +46,7 @@ public class AccountController : ControllerBase
         UserDbContext context,
         IConfiguration configuration,
         IHttpClientFactory httpClientFactory,
+        IMemoryCache memoryCache,
         ILogger<AccountController> logger)
     {
         _userManager = userManager;
@@ -49,12 +55,13 @@ public class AccountController : ControllerBase
         _context = context;
         _configuration = configuration;
         _httpClientFactory = httpClientFactory;
+        _memoryCache = memoryCache;
         _logger = logger;
     }
 
     [HttpGet]
     [Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme)]
-    [EnableRateLimiting("auth")]
+    [EnableRateLimiting("fixed")]
     public async Task<IActionResult> GetAccount()
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -166,8 +173,14 @@ public class AccountController : ControllerBase
             return BadRequest(new { message = "Email is already in use." });
 
         if (user.LastEmailChangeRequestedAt is { } lastChange && DateTime.UtcNow - lastChange < EmailChangeCooldown)
+        {
+            var remaining = EmailChangeCooldown - (DateTime.UtcNow - lastChange);
+            Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(remaining.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+            RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", "email-change-cooldown"),
+                                            new KeyValuePair<string, object?>("partition", "user"));
             return StatusCode(StatusCodes.Status429TooManyRequests,
                               new { message = "Please wait a moment before requesting another email change." });
+        }
 
         user.LastEmailChangeRequestedAt = DateTime.UtcNow;
         await _userManager.UpdateAsync(user);
@@ -242,6 +255,14 @@ public class AccountController : ControllerBase
             return Ok(new { message = "If your email address is registered and not yet confirmed, a new confirmation link has been sent." });
         }
 
+        // Throttle confirmation emails per account; silently skip within the cooldown to avoid leaking account state.
+        var resendCacheKey = $"resend-confirmation:{user.Id}";
+        if (_memoryCache.TryGetValue(resendCacheKey, out _))
+        {
+            return Ok(new { message = "If your email address is registered and not yet confirmed, a new confirmation link has been sent." });
+        }
+        _memoryCache.Set(resendCacheKey, true, ConfirmationResendCooldown);
+
         var code = await _userManager.GenerateEmailConfirmationTokenAsync(user);
         code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code));
 
@@ -252,7 +273,7 @@ public class AccountController : ControllerBase
 
     [HttpPatch("preferences")]
     [Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme)]
-    [EnableRateLimiting("auth")]
+    [EnableRateLimiting("fixed")]
     public async Task<IActionResult> UpdatePreferences([FromBody] UpdateAccountPreferencesRequest model)
     {
         if (!ModelState.IsValid) return BadRequest(ModelState);
@@ -271,7 +292,7 @@ public class AccountController : ControllerBase
 
     [HttpPut("display-name")]
     [Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme)]
-    [EnableRateLimiting("auth")]
+    [EnableRateLimiting("fixed")]
     public async Task<IActionResult> UpdateDisplayName([FromBody] UpdateDisplayNameRequest model)
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);

@@ -57,10 +57,21 @@ describe('sanitiseDisplayValues', () => {
 });
 
 describe('displayValuesEqual', () => {
-  it('ignores key order, including inside the colour set', () => {
-    const reordered = { ...DEFAULT_DISPLAY_VALUES, stateColours: { ...DEFAULT_DISPLAY_VALUES.stateColours } };
+  it('ignores key order, including inside nested objects like stateColours', () => {
+    const reorderedColours = Object.fromEntries(
+      Object.entries(DEFAULT_DISPLAY_VALUES.stateColours).reverse(),
+    ) as typeof DEFAULT_DISPLAY_VALUES.stateColours;
+    const reordered = Object.fromEntries(
+      Object.entries({ ...DEFAULT_DISPLAY_VALUES, stateColours: reorderedColours }).reverse(),
+    ) as typeof DEFAULT_DISPLAY_VALUES;
     expect(displayValuesEqual(DEFAULT_DISPLAY_VALUES, reordered)).toBe(true);
     expect(displayValuesEqual(DEFAULT_DISPLAY_VALUES, { ...DEFAULT_DISPLAY_VALUES, headwordSize: 'xl' })).toBe(false);
+    expect(
+      displayValuesEqual(DEFAULT_DISPLAY_VALUES, {
+        ...DEFAULT_DISPLAY_VALUES,
+        stateColours: { ...reorderedColours, mature: '#000000' },
+      }),
+    ).toBe(false);
   });
 });
 

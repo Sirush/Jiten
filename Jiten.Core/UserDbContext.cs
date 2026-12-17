@@ -690,7 +690,8 @@ public class UserDbContext : IdentityDbContext<User>
             entity.HasKey(e => e.UserCustomMeaningId);
             if (isNpgsql)
                 entity.Property(e => e.UserId).HasConversion(guidToString).HasColumnType("uuid").IsRequired();
-            entity.Property(e => e.Text).HasMaxLength(500).IsRequired();
+            entity.Property(e => e.Text).HasMaxLength(UserCustomMeaning.TextMaxLength);
+            entity.Property(e => e.CardNote).HasMaxLength(UserCustomMeaning.CardNoteMaxLength);
             entity.Property(e => e.CreatedAt).HasDefaultValueSql(isNpgsql ? "now() at time zone 'utc'" : "datetime('now')");
             entity.Property(e => e.UpdatedAt).HasDefaultValueSql(isNpgsql ? "now() at time zone 'utc'" : "datetime('now')");
 
@@ -712,6 +713,7 @@ public class UserDbContext : IdentityDbContext<User>
             entity.Property(e => e.KanjiCharacter).HasMaxLength(2).IsRequired();
             entity.Property(e => e.Keyword).HasMaxLength(UserKanjiNote.KeywordMaxLength);
             entity.Property(e => e.Text).HasMaxLength(UserKanjiNote.TextMaxLength);
+            entity.Property(e => e.CardNote).HasMaxLength(UserKanjiNote.CardNoteMaxLength);
             entity.Property(e => e.CreatedAt).HasDefaultValueSql(isNpgsql ? "now() at time zone 'utc'" : "datetime('now')");
             entity.Property(e => e.UpdatedAt).HasDefaultValueSql(isNpgsql ? "now() at time zone 'utc'" : "datetime('now')");
 

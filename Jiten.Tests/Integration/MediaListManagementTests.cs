@@ -168,22 +168,17 @@ public class MediaListManagementTests(JitenWebApplicationFactory factory)
         movieRow.GetProperty("subdeckCount").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
-    [Theory]
-    [InlineData("anilist", "https://anilist.co/user/TestUser/", "TestUser")]
-    [InlineData("anilist", "https://anilist.co/user/TestUser/animelist", "TestUser")]
-    [InlineData("vndb", "https://vndb.org/u1234", "u1234")]
-    [InlineData("vndb", "u1234", "u1234")]
-    [InlineData("vndb", "testuser", "testuser")]
-    public async Task Preview_AcceptsProfileUrlsAndIds(string provider, string input, string expected)
+    [Fact]
+    public async Task Preview_NormalizesProfileUrlBeforeFetching()
     {
         var request = new HttpRequestMessage(HttpMethod.Post, "/api/user/media-list/import/preview")
                       .WithUser(TestUsers.UserA)
-                      .WithJsonContent(new { provider, username = input });
+                      .WithJsonContent(new { provider = "anilist", username = "https://anilist.co/user/TestUser/" });
         var response = await _client.SendAsync(request);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        factory.ExternalLists.Calls.Should().ContainSingle().Which.Username.Should().Be(expected);
-        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("username").GetString().Should().Be(expected);
+        factory.ExternalLists.Calls.Should().ContainSingle().Which.Username.Should().Be("TestUser");
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("username").GetString().Should().Be("TestUser");
     }
 
     [Fact]

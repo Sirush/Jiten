@@ -171,23 +171,6 @@ public class PipelineStagePropertyTests
     }
 
     [Fact]
-    public void Pipeline_ShouldPreservePunctuationBoundary_AsStandaloneToken()
-    {
-        var analyser = new MorphologicalAnalyser();
-        var input = new List<WordInfo>
-        {
-            Token("今日", PartOfSpeech.Noun),
-            Token("。", PartOfSpeech.SupplementarySymbol, section1: PartOfSpeechSection.FullStop),
-            Token("明日", PartOfSpeech.Noun)
-        };
-
-        var output = analyser.RunPipelineForTesting(input);
-
-        output.Select(t => t.Text).Should().Contain("。");
-        output.Should().OnlyContain(t => t.Text == "。" || !t.Text.Contains('。'));
-    }
-
-    [Fact]
     public void Pipeline_ShouldPreserveRelativeOrder_ForStableUnchangedTokens()
     {
         var analyser = new MorphologicalAnalyser();

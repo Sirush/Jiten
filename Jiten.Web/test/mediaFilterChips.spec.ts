@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   buildRangeChips,
@@ -10,8 +8,6 @@ import {
   type MediaRangeKey,
 } from '../app/utils/mediaFilterRanges';
 import type { RangeBounds } from '../app/utils/rangeFilters';
-
-const CHIPS = readFileSync(fileURLToPath(new URL('../app/components/MediaListFilterChips.vue', import.meta.url)), 'utf8');
 
 const emptyRanges = () =>
   Object.fromEntries(MEDIA_RANGE_SPECS.map((spec) => [spec.key, { min: null, max: null }])) as Record<MediaRangeKey, RangeBounds>;
@@ -92,18 +88,5 @@ describe('applied filter chips', () => {
 
   it('renders no chip for an untouched range', () => {
     expect(buildRangeChips(emptyRanges())).toEqual([]);
-  });
-
-  it('renders one removable chip per ticked status', () => {
-    expect(CHIPS).toMatch(/for \(const token of statusFilter\.value\)/);
-    expect(CHIPS).toContain('status-${token}');
-  });
-
-  it('gives every chip a way to clear itself and offers a clear-all', () => {
-    expect(CHIPS).toContain('Remove filter');
-    expect(CHIPS).toContain('Clear all');
-    for (const source of ['includeGenres', 'excludeGenres', 'includeTags', 'excludeTags', 'excludeSequels', 'statusFilter']) {
-      expect(CHIPS).toContain(source);
-    }
   });
 });

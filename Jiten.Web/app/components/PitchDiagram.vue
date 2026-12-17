@@ -1,6 +1,7 @@
 <script setup lang="ts">
   import { Line } from 'vue-chartjs';
   import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Tooltip, type ChartOptions, type ChartData } from 'chart.js';
+  import '~/utils/chartFont';
   import type { Context } from 'chartjs-plugin-datalabels';
   import ChartDataLabels from 'chartjs-plugin-datalabels'; // Import datalabels plugin and Context type
   import { hatsuon, getPitchPatternName } from 'hatsuon/dist/index.es';
@@ -174,7 +175,6 @@
             return {
               size: size,
               weight: 'bold',
-              family: "'Noto Sans JP', sans-serif",
             };
           },
           padding: 0,

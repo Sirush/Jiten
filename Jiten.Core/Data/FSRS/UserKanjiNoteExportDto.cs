@@ -15,6 +15,11 @@ public class UserKanjiNoteExportDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Text { get; set; }
 
+    /// <summary>The short note shown on the study card.</summary>
+    [JsonPropertyName("n")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CardNote { get; set; }
+
     [JsonPropertyName("ca")]
     public long CreatedAt { get; set; }
 

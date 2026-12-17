@@ -12,6 +12,7 @@
     type ChartOptions,
     type ChartData,
   } from 'chart.js';
+  import '~/utils/chartFont';
   import ChartDataLabels from 'chartjs-plugin-datalabels';
   import { FsrsState } from '~/types';
   import type { CardStatsResponseDto, KanjiCardStatsResponseDto, RetentionResponseDto, ReviewForecast30dDto, AnswerButtonsDto, HourlyReviewDto } from '~/types';

@@ -53,6 +53,10 @@
   onBeforeUnmount(() => clearTimeout(calibrationTimer));
 
   const currentPair = computed(() => (comparisonIndex.value < suggestions.value.length ? suggestions.value[comparisonIndex.value] : null));
+
+  function onBlocked(blockedDeckId: number) {
+    comparisonIndex.value = blockedDeckId === deckId.value ? suggestions.value.length : comparisonIndex.value + 1;
+  }
 </script>
 
 <template>
@@ -77,6 +81,7 @@
             :vote-timestamps="voteTimestamps"
             @voted="comparisonIndex++"
             @skipped="comparisonIndex++"
+            @blocked="onBlocked"
           />
         </div>
         <div v-else class="flex flex-col items-center gap-3 py-6">

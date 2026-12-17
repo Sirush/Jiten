@@ -335,6 +335,24 @@ public class KanjiGateTests(JitenWebApplicationFactory factory)
         (await Get("/api/srs/study-more-count?mode=extraNew&extraNewCards=50&cardType=1")).GetProperty("count").GetInt32().Should().Be(3);
     }
 
+    [Theory]
+    [InlineData("extraNewCards=2", 2, 2)]
+    [InlineData("extraNewCards=1&extraNewKanji=2", 1, 2)]
+    [InlineData("extraNewCards=2&extraNewKanji=0", 2, 0)]
+    [InlineData("extraNewCards=0&extraNewKanji=1", 0, 1)]
+    public async Task StudyMore_LimitsNewWordsAndNewKanjiSeparately(string extras, int words, int kanji)
+    {
+        await SetSettings(KanjiGate.Off);
+        await AddWordDeck("Words", DeckWords);
+        await AddKanjiListDeck(Kou, Otsu, Hei);
+
+        var batch = await Get($"/api/srs/study-batch?mode=Interleaved&limit=100&{extras}");
+
+        var served = batch.GetProperty("cards").EnumerateArray().Select(c => c.TryGetProperty("cardType", out _)).ToList();
+        served.Count(isKanji => !isKanji).Should().Be(words);
+        served.Count(isKanji => isKanji).Should().Be(kanji);
+    }
+
     [Fact]
     public async Task KanjiGateList_ShowsEachKanjiWithTheWordsWaitingForIt()
     {

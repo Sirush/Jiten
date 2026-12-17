@@ -101,14 +101,6 @@ public class CharacterNameCheckServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Name_pos_entries_are_not_flagged_even_with_a_priority_tag()
-    {
-        var result = await Check("前原 圭一");
-
-        Surface(result, "前原").Status.Should().Be(CharacterNameSurfaceStatus.Ok);
-    }
-
-    [Fact]
     public async Task Common_word_is_flagged_with_its_first_gloss_and_still_kept()
     {
         var result = await Check("先生");

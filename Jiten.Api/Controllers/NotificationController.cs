@@ -82,18 +82,11 @@ public class NotificationController(
         if (string.IsNullOrEmpty(userId))
             return Results.Unauthorized();
 
-        var notification = await context.Notifications
-            .FirstOrDefaultAsync(n => n.Id == id && n.UserId == userId);
-
-        if (notification == null)
-            return Results.Ok(new { success = true });
-
-        if (!notification.IsRead)
-        {
-            notification.IsRead = true;
-            notification.ReadAt = DateTime.UtcNow;
-            await context.SaveChangesAsync();
-        }
+        await context.Notifications
+            .Where(n => n.Id == id && n.UserId == userId && !n.IsRead)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(n => n.IsRead, true)
+                .SetProperty(n => n.ReadAt, DateTime.UtcNow));
 
         return Results.Ok(new { success = true });
     }
@@ -121,14 +114,9 @@ public class NotificationController(
         if (string.IsNullOrEmpty(userId))
             return Results.Unauthorized();
 
-        var notification = await context.Notifications
-            .FirstOrDefaultAsync(n => n.Id == id && n.UserId == userId);
-
-        if (notification == null)
-            return Results.Ok(new { success = true });
-
-        context.Notifications.Remove(notification);
-        await context.SaveChangesAsync();
+        await context.Notifications
+            .Where(n => n.Id == id && n.UserId == userId)
+            .ExecuteDeleteAsync();
 
         return Results.Ok(new { success = true });
     }

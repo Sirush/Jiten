@@ -252,6 +252,11 @@
     void fetchCards({ quiet: true });
   }
 
+  function openHistory(card: T) {
+    props.adapter.openHistory(card);
+    closeActions();
+  }
+
   function runMenuAction(card: T, action: CardMenuAction) {
     const label = props.adapter.label(card);
     if (action === 'add-to-list') {
@@ -353,6 +358,7 @@
           @toggle-select="toggleSelect(card)"
           @toggle-menu="toggleActions(keyOf(card))"
           @action="runMenuAction(card, $event)"
+          @history="openHistory(card)"
         >
           <div class="flex-1 min-w-0 grid grid-cols-[auto_1fr_auto] gap-y-0.5 items-center sm:flex sm:items-center sm:gap-3" :class="view.row.grid">
             <slot name="identity" :card="card" />

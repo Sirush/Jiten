@@ -325,6 +325,15 @@ public class ForumDiscussionTests
     }
 
     [Fact]
+    public void TopicId_ReadsPostAndTopicPayloads()
+    {
+        DiscourseWebhook.TopicId("""{"post":{"id":1,"topic_id":42}}"""u8.ToArray()).Should().Be(42);
+        DiscourseWebhook.TopicId("""{"topic":{"id":43}}"""u8.ToArray()).Should().Be(43);
+        DiscourseWebhook.TopicId("""{"ping":"OK"}"""u8.ToArray()).Should().BeNull();
+        DiscourseWebhook.TopicId("not json"u8.ToArray()).Should().BeNull();
+    }
+
+    [Fact]
     public async Task Get_ForumErrorIsUnavailable()
     {
         var forum = new FakeForum { InfoStatus = HttpStatusCode.TooManyRequests };

@@ -1,6 +1,7 @@
 <script setup lang="ts">
   import { Bar } from 'vue-chartjs';
   import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Tooltip, type ChartOptions, type ChartData } from 'chart.js';
+  import '~/utils/chartFont';
 
   ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip);
 

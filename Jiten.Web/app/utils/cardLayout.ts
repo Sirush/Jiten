@@ -8,6 +8,7 @@ export type LayoutSide = 'front' | 'back';
 export const ALL_CARD_BLOCK_TYPES: readonly CardBlockType[] = [
   'cardStatus',
   'headword',
+  'cardNote',
   'cardImage',
   'exampleSentence',
   'confusableReadings',
@@ -50,7 +51,7 @@ function cardImageOptionsFromLegacy(s: StudySettingsDto): CardBlockOptions | und
  * preset is this function applied to the default toggle values.
  *
  * Blocks that self-hide when their data is absent (etymology, definitions, customMeaning,
- * deckOccurrences) are always included; the toggle-gated blocks are only emitted when enabled.
+ * deckOccurrences, cardNote) are always included; the toggle-gated blocks are only emitted when enabled.
  */
 export function buildLayoutFromLegacySettings(s: StudySettingsDto): CardLayout {
   const front: CardLayoutBlock[] = [];
@@ -60,6 +61,7 @@ export function buildLayoutFromLegacySettings(s: StudySettingsDto): CardLayout {
 
   const furigana: HeadwordFurigana = !s.showFuriganaOnFront ? 'afterFlip' : s.furiganaOnFrontNewOnly ? 'newOnly' : 'shown';
   front.push(block('headword', furigana === 'afterFlip' ? undefined : { furigana }));
+  front.push(block('cardNote'));
 
   // The image block is always emitted (it self-hides when the card has no uploaded media); its list
   // decides the side and its options decide beside/below and blur.
@@ -122,7 +124,7 @@ export function moveBlock(
 
 // The canonical block order per side, mirroring what buildLayoutFromLegacySettings emits. It drives
 // where a simple toggle re-inserts a block and how hasCustomArrangement judges "still canonical".
-const CANONICAL_FRONT: CardBlockType[] = ['cardStatus', 'headword', 'cardImage', 'exampleSentence', 'confusableReadings'];
+const CANONICAL_FRONT: CardBlockType[] = ['cardStatus', 'headword', 'cardNote', 'cardImage', 'exampleSentence', 'confusableReadings'];
 const CANONICAL_BACK: CardBlockType[] = [
   'frequencyRank',
   'cardImage',
@@ -141,6 +143,7 @@ const CANONICAL_BACK: CardBlockType[] = [
 const CANONICAL_SIDE: Partial<Record<CardBlockType, LayoutSide>> = {
   cardStatus: 'front',
   headword: 'front',
+  cardNote: 'front',
   confusableReadings: 'front',
   frequencyRank: 'back',
   etymology: 'back',

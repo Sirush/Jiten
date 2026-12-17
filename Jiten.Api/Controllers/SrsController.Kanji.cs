@@ -5,6 +5,7 @@ using Jiten.Api.Services;
 using Jiten.Core.Data;
 using Jiten.Core.Data.FSRS;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Swashbuckle.AspNetCore.Annotations;
 
@@ -13,6 +14,7 @@ namespace Jiten.Api.Controllers;
 public partial class SrsController
 {
     [HttpPost("kanji/review")]
+    [EnableRateLimiting("srs")]
     [SwaggerOperation(Summary = "Review a kanji card",
                       Description = "Rates a kanji with the kanji FSRS parameters. The first review of a kanji without a card creates the card, as a word review does.")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -30,6 +32,7 @@ public partial class SrsController
     }
 
     [HttpPost("kanji/undo-review")]
+    [EnableRateLimiting("srs")]
     [SwaggerOperation(Summary = "Undo the last review of a kanji card",
                       Description = "Removes the most recent review and replays the rest. A card left without reviews is deleted.")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -43,7 +46,7 @@ public partial class SrsController
 
         var key = CardKey.ForKanji(request.Character);
         if (!debounceService.TryAcquire("undo", userId, key))
-            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+            return DebouncedResponse("srs-debounce-undo");
 
         var (response, _) = await UndoLastReview(userId, key);
         logger.LogInformation("User undid kanji review: Kanji={Kanji}", request.Character);
@@ -51,6 +54,7 @@ public partial class SrsController
     }
 
     [HttpPost("kanji/set-state")]
+    [EnableRateLimiting("srs")]
     [SwaggerOperation(Summary = "Set the state of a kanji card",
                       Description = "Applies a quick action to a kanji card: neverForget, blacklist or suspend (-add or -remove), forget-add, bury-add, bury-remove, reset-schedule or clear-lapses. Forgetting archives the card with its review history and removes it; the history comes back only through the kanji archive restore. Releasing a card that has no reviews deletes it.")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -64,7 +68,7 @@ public partial class SrsController
         if (!KanjiCharacters.IsSingle(request.Character)) return InvalidKanji();
 
         if (!debounceService.TryAcquire("state", userId, CardKey.ForKanji(request.Character)))
-            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+            return DebouncedResponse("srs-debounce-state");
 
         var card = await userContext.KanjiCards.FirstOrDefaultAsync(c => c.UserId == userId && c.KanjiCharacter == request.Character);
         if (card == null && IsHoldAdd(request.State) && !(await kanjiDeckResolver.Describe([request.Character])).ContainsKey(request.Character))

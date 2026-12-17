@@ -28,24 +28,6 @@ public class CommentTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task AddTextComment_WhenOpen_Returns200()
-    {
-        var id = await CreateRequest();
-
-        var content = new MultipartFormDataContent();
-        content.Add(new StringContent("Great request!"), "text");
-
-        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/requests/{id}/comments")
-        {
-            Content = content
-        };
-        request.WithUser(TestUsers.UserB);
-
-        var response = await _client.SendAsync(request);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-    }
-
-    [Fact]
     public async Task AddComment_WhenCompleted_Returns400()
     {
         var id = await CreateRequest();

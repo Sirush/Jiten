@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Threading.RateLimiting;
 using Hangfire;
 using Jiten.Api.Authorization;
 using Jiten.Api.Jobs;
 using Jiten.Api.Services;
+using Jiten.Api.Telemetry;
 using Jiten.Core;
 using Jiten.Core.Data.Billing;
 using Jiten.Core.Services;
@@ -57,10 +59,15 @@ public class RoadmapController(
             return null;
 
         using var lease = PreviewLimiter.AttemptAcquire(userId);
-        return lease.IsAcquired
-            ? null
-            : Results.Json(new { error = "Too many previews. Give it a moment." },
-                           statusCode: StatusCodes.Status429TooManyRequests);
+        if (lease.IsAcquired)
+            return null;
+
+        if (lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+            Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+        RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", "roadmap-preview"),
+                                        new KeyValuePair<string, object?>("partition", "user"));
+        return Results.Json(new { error = "Too many previews. Give it a moment." },
+                            statusCode: StatusCodes.Status429TooManyRequests);
     }
 
     private IResult? CheckGenerationBudget(string userId)
@@ -72,6 +79,10 @@ public class RoadmapController(
         if (lease.IsAcquired)
             return null;
 
+        if (lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+            Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+        RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", "roadmap-generate"),
+                                        new KeyValuePair<string, object?>("partition", "user"));
         return Results.Json(
             new { error = "You're building plans faster than we can generate them. Give it a moment, then try again." },
             statusCode: StatusCodes.Status429TooManyRequests);

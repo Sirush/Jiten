@@ -91,28 +91,34 @@ public class AudioSettingsTests(JitenWebApplicationFactory factory)
         settings.TtsWordVoices.Should().BeNull();
     }
 
-    [Theory]
-    [InlineData("""["f08"]""", true)]
-    [InlineData("""["f08","m06","female2","a_b-c9"]""", true)]
-    [InlineData("""["F08"]""", false)]
-    [InlineData("""["system"]""", true)]
-    [InlineData("""["system","f08"]""", false)]
-    [InlineData("""["f08","system"]""", false)]
-    [InlineData("""[]""", false)]
-    [InlineData("""["f08","f08"]""", false)]
-    [InlineData("""["f08",3]""", false)]
-    [InlineData("""["f.08"]""", false)]
-    [InlineData("""[""]""", false)]
-    [InlineData("""["abcdefghijklmnopqrstuvwxyz0123456"]""", false)]
-    [InlineData("""["abcdefghijklmnopqrstuvwxyz012345"]""", true)]
-    [InlineData("""["f08",null]""", false)]
-    [InlineData("\"f08\"", false)]
-    public async Task Put_AcceptsOnlyWellFormedVoiceSets(string json, bool accepted)
+    [Fact]
+    public async Task Put_AcceptsOnlyWellFormedVoiceSets()
     {
-        var expected = accepted ? HttpStatusCode.OK : HttpStatusCode.BadRequest;
+        var cases = new (string Json, bool Accepted)[]
+        {
+            ("""["f08"]""", true),
+            ("""["f08","m06","female2","a_b-c9"]""", true),
+            ("""["F08"]""", false),
+            ("""["system"]""", true),
+            ("""["system","f08"]""", false),
+            ("""["f08","system"]""", false),
+            ("""[]""", false),
+            ("""["f08","f08"]""", false),
+            ("""["f08",3]""", false),
+            ("""["f.08"]""", false),
+            ("""[""]""", false),
+            ("""["abcdefghijklmnopqrstuvwxyz0123456"]""", false),
+            ("""["abcdefghijklmnopqrstuvwxyz012345"]""", true),
+            ("""["f08",null]""", false),
+            ("\"f08\"", false),
+        };
 
-        (await PutJson(TestUsers.UserA, $$"""{"ttsWordVoices":{{json}}}""")).StatusCode.Should().Be(expected);
-        (await PutJson(TestUsers.UserA, $$"""{"ttsSentenceVoices":{{json}}}""")).StatusCode.Should().Be(expected);
+        foreach (var (json, accepted) in cases)
+        {
+            var expected = accepted ? HttpStatusCode.OK : HttpStatusCode.BadRequest;
+            (await PutJson(TestUsers.UserA, $$"""{"ttsWordVoices":{{json}}}""")).StatusCode.Should().Be(expected, json);
+            (await PutJson(TestUsers.UserA, $$"""{"ttsSentenceVoices":{{json}}}""")).StatusCode.Should().Be(expected, json);
+        }
     }
 
     [Fact]

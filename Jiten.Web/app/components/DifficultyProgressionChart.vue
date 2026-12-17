@@ -13,6 +13,7 @@
     type ChartOptions,
     type ChartData,
   } from 'chart.js';
+  import '~/utils/chartFont';
   import type { ProgressionSegmentDto } from '~/types';
   import { MediaType } from '~/types';
 

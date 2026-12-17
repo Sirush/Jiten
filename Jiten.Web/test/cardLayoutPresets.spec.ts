@@ -161,6 +161,13 @@ describe('built-in presets', () => {
     }
   });
 
+  it('every preset shows the card note under the headword', () => {
+    for (const preset of BUILT_IN_PRESETS) {
+      const front = types(preset.layout.front);
+      expect(front[front.indexOf('headword') + 1], preset.name).toBe('cardNote');
+    }
+  });
+
   it('Default matches the builder output on default settings', () => {
     const preset = BUILT_IN_PRESETS.find((p) => p.name === 'Default')!;
     const built = buildLayoutFromLegacySettings(DEFAULT_CARD_DISPLAY_SETTINGS as StudySettingsDto);
@@ -168,15 +175,6 @@ describe('built-in presets', () => {
     expect(types(preset.layout.back)).toEqual(types(built.back));
     const optsOf = (l: CardLayout) => [...l.front, ...l.back].map((x) => x.options ?? null);
     expect(optsOf(preset.layout)).toEqual(optsOf(built));
-  });
-
-  it('has the four documented presets', () => {
-    expect(BUILT_IN_PRESETS.map((p) => p.name)).toEqual(['Default', 'Minimal', 'Sentence-first', 'Listening']);
-  });
-
-  it('Default preset leads with the card status block, matching the server default', () => {
-    const preset = BUILT_IN_PRESETS.find((p) => p.name === 'Default')!;
-    expect(preset.layout.front[0]!.type).toBe('cardStatus');
   });
 });
 

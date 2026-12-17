@@ -71,7 +71,7 @@ public class PromoRedemptionTests(JitenWebApplicationFactory factory)
     {
         await SeedCode("TRIALSEVEN", days: 7, grantsFull: false);
 
-        var response = await Redeem(TestUsers.UserA, "TRIALSEVEN");
+        var response = await Redeem(TestUsers.UserA, "trialseven");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         body.GetProperty("tier").GetString().Should().Be("trial");
@@ -100,34 +100,13 @@ public class PromoRedemptionTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Redeem_LowercaseInput_Matches()
-    {
-        await SeedCode("MIXEDCASE", days: 5);
-        var response = await Redeem(TestUsers.UserA, "mixedcase");
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-    }
-
-    [Fact]
-    public async Task Redeem_ExpiredCode_Fails()
+    public async Task Redeem_InvalidCodes_Fail()
     {
         await SeedCode("EXPIREDONE", expiresAt: DateTime.UtcNow.AddDays(-1));
-        var response = await Redeem(TestUsers.UserA, "EXPIREDONE");
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
-    public async Task Redeem_InactiveCode_Fails()
-    {
         await SeedCode("INACTIVEONE", isActive: false);
-        var response = await Redeem(TestUsers.UserA, "INACTIVEONE");
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
 
-    [Fact]
-    public async Task Redeem_UnknownCode_Fails()
-    {
-        var response = await Redeem(TestUsers.UserA, "NOSUCHCODE");
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        foreach (var code in new[] { "EXPIREDONE", "INACTIVEONE", "NOSUCHCODE" })
+            (await Redeem(TestUsers.UserA, code)).StatusCode.Should().Be(HttpStatusCode.BadRequest, code);
     }
 
     [Fact]

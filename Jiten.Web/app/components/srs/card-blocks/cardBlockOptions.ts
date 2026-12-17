@@ -1,5 +1,6 @@
 import type {
   CardImageBlockOptions,
+  CardNoteBlockOptions,
   ConfusableReadingsBlockOptions,
   CustomMeaningBlockOptions,
   DeckOccurrencesBlockOptions,
@@ -27,6 +28,7 @@ export const exampleSentenceDefaults: ExampleSentenceBlockOptions = {
 export const frequencyRankDefaults: FrequencyRankBlockOptions = { onlyAfterFlip: true };
 export const definitionsDefaults: DefinitionsBlockOptions = { maxDefinitions: null, size: 'medium', spoiler: false, hideCrossReferences: false };
 export const customMeaningDefaults: CustomMeaningBlockOptions = { size: 'medium', spoiler: false };
+export const cardNoteDefaults: CardNoteBlockOptions = { size: 'medium', spoiler: false };
 export const etymologyDefaults: EtymologyBlockOptions = { spoiler: false };
 export const confusableReadingsDefaults: ConfusableReadingsBlockOptions = { spoiler: false };
 export const pitchAccentDefaults: PitchAccentBlockOptions = { hideHeading: false, spoiler: false };

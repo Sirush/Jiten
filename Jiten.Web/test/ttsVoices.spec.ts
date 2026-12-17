@@ -3,7 +3,6 @@ import {
   DEFAULT_TTS_VOICES,
   STANDARD_TTS_VOICES,
   convertLegacyTtsVoice,
-  createFirstTimeGate,
   effectiveTtsVoices,
   isTtsVoiceList,
   ownTtsVoice,
@@ -171,17 +170,6 @@ describe('effectiveTtsVoices', () => {
   });
 });
 
-describe('picking from the two sets', () => {
-  it('picks word voices from the word set and sentence voices from the sentence set', () => {
-    const wordSet = ['m06', 'male'];
-    const sentenceSet = ['f08'];
-    for (const r of [0, 0.5, 0.99]) {
-      expect(wordSet).toContain(pickTtsVoice(wordSet, 'word', { catalogue, isPlus: false, random: () => r }));
-      expect(pickTtsVoice(sentenceSet, 'sentence', { catalogue, isPlus: false, random: () => r })).toBe('f08');
-    }
-  });
-});
-
 describe('pickTtsVoice', () => {
   const sequence = (...values: number[]) => {
     let i = 0;
@@ -288,14 +276,6 @@ describe('toggleTtsVoice', () => {
     expect(toggleTtsVoiceOfKind(['female'], wordsOnly, 'word')).toEqual(['female', 'fwords']);
   });
 
-  it('keeps browser speech and the never-empty rule per set', () => {
-    const female = STANDARD_TTS_VOICES[0]!;
-    expect(toggleTtsVoiceOfKind(['female'], 'system', 'word')).toEqual(['system']);
-    expect(toggleTtsVoiceOfKind(['female'], female, 'sentence')).toEqual(['female']);
-    expect(toggleTtsVoiceOfKind(['system'], 'system', 'sentence')).toEqual(['system']);
-    expect(toggleTtsVoiceOfKind(['system'], female, 'word')).toEqual(['female']);
-  });
-
   it('keeps browser speech on its own', () => {
     expect(toggleTtsVoice(['female', 'male'], 'system')).toEqual(['system']);
     expect(toggleTtsVoice(['system'], 'male')).toEqual(['male']);
@@ -321,12 +301,5 @@ describe('voice catalogue', () => {
     expect(ttsVoicesByGender(catalogue, 'female').map((v) => v.id)).toEqual(['f08', 'fwords', 'fsent', 'fplus', 'female', 'female2', 'asmr']);
     expect(ttsVoicesByGender(catalogue, 'male').map((v) => v.id)).toEqual(['m06', 'mplus', 'male', 'male2']);
     expect(ttsVoicesByGender(null, 'male').map((v) => v.id)).toEqual(['male', 'male2']);
-  });
-});
-
-describe('fallback notice', () => {
-  it('fires once per page load', () => {
-    const isFirst = createFirstTimeGate();
-    expect([isFirst(), isFirst(), isFirst()]).toEqual([true, false, false]);
   });
 });

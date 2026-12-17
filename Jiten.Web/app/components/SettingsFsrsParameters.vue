@@ -4,6 +4,7 @@
   import { useConfirm } from 'primevue/useconfirm';
   import { Line } from 'vue-chartjs';
   import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Tooltip as ChartTooltip, type ChartOptions, type ChartData } from 'chart.js';
+  import '~/utils/chartFont';
   import { extractApiError } from '~/utils/toast';
   import { formatDateLong, formatDateOmitCurrentYear } from '~/utils/dateFormat';
   import { fsrsHistoryDetails, fsrsLastCheckLine, fsrsProvenanceLine, fsrsSourceLabel } from '~/utils/fsrsProvenance';

@@ -34,19 +34,14 @@ public class StripeUpgradeCreditTests
         credit.Should().NotBe(5000);   // must NOT be the €50 plan price
     }
 
-    // The plan's published example: 6 months into a genuinely-paid €50 year → €25 credit.
-    [Fact]
-    public void UpgradeCredit_LegitYearlyHalfElapsed_Credits25Euro()
+    // Mid-cycle proration: half-elapsed yearly (€50 -> €25) and monthly (€5 -> €2.50).
+    [Theory]
+    [InlineData(5000, 182.5, 2500)]
+    [InlineData(500, 15.0, 250)]
+    public void UpgradeCredit_MidCycle_CreditsHalfNetPaid(long paidCents, double halfCycleDays, long expectedCreditCents)
     {
-        var invoices = new[] { Inv(5000, Now.AddDays(-182.5)) };
-        Credit(invoices, Now.AddDays(-182.5), Now.AddDays(182.5)).Should().Be(2500);
-    }
-
-    [Fact]
-    public void UpgradeCredit_MonthlyMidCycle_Credits2Point50()
-    {
-        var invoices = new[] { Inv(500, Now.AddDays(-15)) };
-        Credit(invoices, Now.AddDays(-15), Now.AddDays(15)).Should().Be(250);
+        var invoices = new[] { Inv(paidCents, Now.AddDays(-halfCycleDays)) };
+        Credit(invoices, Now.AddDays(-halfCycleDays), Now.AddDays(halfCycleDays)).Should().Be(expectedCreditCents);
     }
 
     // Older (prior-period) payments only raise the cap; only current-period payments drive the remaining value.

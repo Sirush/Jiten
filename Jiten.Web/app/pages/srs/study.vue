@@ -1,7 +1,7 @@
 <script setup lang="ts">
   import { useSrsStore } from '~/stores/srsStore';
   import { CardType, FsrsRating } from '~/types';
-  import type { StudyMoreParams } from '~/types';
+  import type { StudyMoreParams, StudySessionMode } from '~/types';
   import { useStudyKeyboard } from '~/composables/useStudyKeyboard';
   import { useStudyTimer } from '~/composables/useStudyTimer';
   import { useSwipeGesture } from '~/composables/useSwipeGesture';
@@ -11,9 +11,9 @@
   import type { WritingKanji } from '~/utils/kanjiWriting/reference';
   import { CARD_TYPES } from '~/utils/cardTypes';
   import { formatNextReview } from '~/utils/nextReview';
-  import { parseSessionMode, summaryForMode } from '~/utils/srsSessionMode';
+  import { canResumeSession, parseSessionMode, summaryForMode } from '~/utils/srsSessionMode';
   import { isKanjiStudyCard, isWordStudyCard, studyCardKey, studyCardType, type StudyCardHandle } from '~/utils/studyCard';
-  import { studyEmptyReason, studyEmptyText, studyMoreReviewBudgetHit } from '~/utils/srsStudyEmpty';
+  import { studyEmptyReason, studyEmptyText, studyMoreLockedNotes, studyMoreReviewBudgetHit } from '~/utils/srsStudyEmpty';
   import SrsStudyCardPlaceholder from '~/components/SrsStudyCardPlaceholder.vue';
 
   /** Word-only sessions never load the kanji card; until it lands a placeholder of the card holds its place. */
@@ -109,7 +109,7 @@
   const kanjiHistoryOpen = ref(false);
   const practiceKanji = shallowRef<WritingKanji | null>(null);
   const timerSuspended = computed(
-    () => showSettingsDialog.value || kanjiHistoryOpen.value || learnKanji.value !== null || practiceKanji.value !== null
+    () => showSettingsDialog.value || srsStore.isNoteEditorOpen || kanjiHistoryOpen.value || learnKanji.value !== null || practiceKanji.value !== null
   );
 
   watch(cardKey, () => {
@@ -584,14 +584,23 @@
   }
 
   const showStudyMoreDialog = ref(false);
+  const studyMoreSessionMode = ref<StudySessionMode>('Words');
 
   function studyMore() {
+    studyMoreSessionMode.value = currentMode.value;
     showStudyMoreDialog.value = true;
+  }
+
+  /** A reload resumes only a session of the mode in the URL, so a changed mode has to be written there. */
+  async function keepModeInUrl(mode?: StudySessionMode) {
+    if (!mode || canResumeSession(mode, parseSessionMode(route.query.mode), !!srsStore.studySettings.kanjiStudyEnabled)) return;
+    await router.replace({ query: { ...route.query, mode: mode.toLowerCase() } });
   }
 
   async function handleStudyMoreSelect(params: StudyMoreParams) {
     showStudyMoreDialog.value = false;
     srsStore.startStudyMore(params);
+    await keepModeInUrl(params.sessionMode);
     await srsStore.fetchBatch();
     if (!srsStore.isSessionComplete) startElapsedTimer();
   }
@@ -606,7 +615,13 @@
   const emptyReason = computed(() => studyEmptyReason(modeSummary.value, srsStore.newCardsRemaining));
   const emptyWaiting = computed(() => emptyReason.value === 'reviewCap' || emptyReason.value === 'locked');
   const emptyText = computed(() => studyEmptyText(currentMode.value, emptyReason.value, modeSummary.value, srsStore.studySettings, nextReviewText.value));
-  const studyMoreBudgetHit = computed(() => studyMoreReviewBudgetHit(currentMode.value, srsStore.reviewsToday, modeSummary.value, srsStore.studySettings));
+  const studyMoreBudgetHit = computed(() => {
+    const mode = studyMoreSessionMode.value;
+    const summary = summaryForMode(srsStore.dueSummary, mode);
+    const reviewsToday = mode === currentMode.value ? srsStore.reviewsToday : (summary?.reviewsToday ?? 0);
+    return studyMoreReviewBudgetHit(mode, reviewsToday, summary, srsStore.studySettings);
+  });
+  const studyMoreNotes = computed(() => studyMoreLockedNotes(studyMoreSessionMode.value, srsStore.dueSummary));
 </script>
 
 <template>
@@ -1086,8 +1101,10 @@
 
     <SrsStudyMoreDialog
       v-model:visible="showStudyMoreDialog"
+      v-model:session-mode="studyMoreSessionMode"
       :review-budget-hit="studyMoreBudgetHit"
-      :session-mode="currentMode"
+      :kanji-enabled="!!srsStore.studySettings.kanjiStudyEnabled"
+      :locked-notes="studyMoreNotes"
       @select="handleStudyMoreSelect"
     />
   </div>

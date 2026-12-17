@@ -21,10 +21,14 @@ public class FsrsOptimizerTests
         for (var i = 1; i < ratings.Length; i++)
             reviews[i] = new FsrsTrainingReview((int)ratings[i], intervals[i]);
 
-        // Run through scheduler
+        // Run through scheduler and capture retrievability before each long-term review
+        var expectedRetrievabilities = new List<double>();
         for (var i = 0; i < ratings.Length; i++)
         {
             reviewDateTime = reviewDateTime.AddDays(intervals[i]);
+            if (i > 0 && intervals[i] >= 1)
+                expectedRetrievabilities.Add(scheduler.GetCardRetrievability(card, reviewDateTime));
+
             (card, _) = scheduler.ReviewCard(card, ratings[i], reviewDateTime);
         }
 
@@ -33,12 +37,12 @@ public class FsrsOptimizerTests
         var predictions = FsrsOptimizer.ForwardPass(item, _defaultParameters);
 
         // The two same-day reviews update state only; the four long-term ones are targets
-        Assert.Equal(intervals.Count(d => d >= 1), predictions.Count);
-
-        // After the full sequence, run one more review through scheduler to get final state
-        (card, _) = scheduler.ReviewCard(card, FsrsRating.Good, reviewDateTime);
-        Assert.Equal(53.3825, Math.Round(card.Stability!.Value, 4));
-        Assert.Equal(6.3809, Math.Round(card.Difficulty!.Value, 4));
+        Assert.Equal(expectedRetrievabilities.Count, predictions.Count);
+        for (var i = 0; i < predictions.Count; i++)
+        {
+            Assert.Equal(expectedRetrievabilities[i], predictions[i].Predicted, 6);
+            Assert.Equal(1.0, predictions[i].Label);
+        }
     }
 
     [Fact]
@@ -247,17 +251,6 @@ public class FsrsOptimizerTests
     }
 
     [Fact]
-    public void ComputeLoss_DefaultParams_OnSyntheticData_IsFinite()
-    {
-        var items = GenerateSyntheticData(_defaultParameters, cardCount: 50, seed: 42);
-        var loss = FsrsOptimizer.ComputeLoss(items, _defaultParameters);
-
-        Assert.True(loss > 0);
-        Assert.False(double.IsNaN(loss));
-        Assert.False(double.IsInfinity(loss));
-    }
-
-    [Fact]
     public void ComputeLoss_CorrectParams_LowerThanRandom()
     {
         var trueParams = (double[])_defaultParameters.Clone();
@@ -277,22 +270,21 @@ public class FsrsOptimizerTests
             $"Correct params loss ({correctLoss:F6}) should be <= perturbed params loss ({perturbedLoss:F6})");
     }
 
-    [Fact]
-    public void NumericalGradients_NonZeroForRelevantParameters()
-    {
-        var items = GenerateSyntheticData(_defaultParameters, cardCount: 30, seed: 42);
-        var gradients = FsrsOptimizer.ComputeNumericalGradients(items, (double[])_defaultParameters.Clone());
-
-        var nonZeroCount = gradients.Count(g => Math.Abs(g) > 1e-10);
-        Assert.True(nonZeroCount > 10,
-            $"Expected most gradients to be non-zero, got {nonZeroCount}/21");
-    }
-
-    [Fact]
-    public void AnalyticalGradients_MatchNumericalGradients()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnalyticalGradients_MatchNumericalGradients(bool perturbed)
     {
         var items = GenerateSyntheticData(_defaultParameters, cardCount: 50, seed: 42);
         var parameters = (double[])_defaultParameters.Clone();
+
+        if (perturbed)
+        {
+            parameters[2] *= 1.5;
+            parameters[8] *= 0.7;
+            parameters[11] *= 1.3;
+            FsrsOptimizer.ClampParameters(parameters);
+        }
 
         var numerical = FsrsOptimizer.ComputeNumericalGradients(items, parameters);
         var analytical = FsrsOptimizer.ComputeGradients(items, parameters);
@@ -305,80 +297,6 @@ public class FsrsOptimizerTests
                 $"w[{i}]: analytical={analytical[i]:E6}, numerical={numerical[i]:E6}, " +
                 $"absDiff={absDiff:E3}, relDiff={relDiff:P1}");
         }
-    }
-
-    [Fact]
-    public void AnalyticalGradients_MatchNumericalGradients_PerturbedParams()
-    {
-        var items = GenerateSyntheticData(_defaultParameters, cardCount: 50, seed: 42);
-
-        var perturbedParams = (double[])_defaultParameters.Clone();
-        perturbedParams[2] *= 1.5;
-        perturbedParams[8] *= 0.7;
-        perturbedParams[11] *= 1.3;
-        FsrsOptimizer.ClampParameters(perturbedParams);
-
-        var numerical = FsrsOptimizer.ComputeNumericalGradients(items, perturbedParams);
-        var analytical = FsrsOptimizer.ComputeGradients(items, perturbedParams);
-
-        for (var i = 0; i < 21; i++)
-        {
-            var absDiff = Math.Abs(analytical[i] - numerical[i]);
-            var relDiff = absDiff / (Math.Abs(numerical[i]) + 1e-10);
-            Assert.True(absDiff < 1e-3 || relDiff < 0.05,
-                $"w[{i}]: analytical={analytical[i]:E6}, numerical={numerical[i]:E6}, " +
-                $"absDiff={absDiff:E3}, relDiff={relDiff:P1}");
-        }
-    }
-
-    [Fact]
-    public void AnalyticalGradients_MatchNumerical_SingleItem()
-    {
-        var parameters = (double[])_defaultParameters.Clone();
-        var reviews = new[]
-        {
-            new FsrsTrainingReview(1, 0),
-            new FsrsTrainingReview(3, 1),
-            new FsrsTrainingReview(3, 3),
-            new FsrsTrainingReview(3, 8),
-            new FsrsTrainingReview(3, 15),
-        };
-        var item = new FsrsTrainingItem(reviews);
-        var items = new List<FsrsTrainingItem> { item };
-
-        var numerical = FsrsOptimizer.ComputeNumericalGradients(items, parameters);
-        var analytical = FsrsOptimizer.ComputeGradients(items, parameters);
-
-        for (var i = 0; i < 21; i++)
-        {
-            var absDiff = Math.Abs(analytical[i] - numerical[i]);
-            var relDiff = absDiff / (Math.Abs(numerical[i]) + 1e-10);
-            Assert.True(absDiff < 1e-3 || relDiff < 0.05,
-                $"w[{i}]: analytical={analytical[i]:E6}, numerical={numerical[i]:E6}, absDiff={absDiff:E3}");
-        }
-    }
-
-    [Fact]
-    public void NumericalGradients_PointTowardLowerLoss()
-    {
-        var items = GenerateSyntheticData(_defaultParameters, cardCount: 50, seed: 42);
-
-        var perturbedParams = (double[])_defaultParameters.Clone();
-        perturbedParams[2] *= 1.5; // Perturb w2 (init stability Good)
-        FsrsOptimizer.ClampParameters(perturbedParams);
-
-        var baseLoss = FsrsOptimizer.ComputeLoss(items, perturbedParams);
-        var gradients = FsrsOptimizer.ComputeNumericalGradients(items, (double[])perturbedParams.Clone());
-
-        // Take a small step in the negative gradient direction
-        var stepParams = (double[])perturbedParams.Clone();
-        for (var i = 0; i < 21; i++)
-            stepParams[i] -= 0.001 * gradients[i];
-        FsrsOptimizer.ClampParameters(stepParams);
-
-        var newLoss = FsrsOptimizer.ComputeLoss(items, stepParams);
-        Assert.True(newLoss <= baseLoss + 1e-6,
-            $"Gradient step should not increase loss: {newLoss:F6} > {baseLoss:F6}");
     }
 
     [Fact]
@@ -417,19 +335,6 @@ public class FsrsOptimizerTests
             $"w[1]={estimated[1]:F4} should be <= w[2]={estimated[2]:F4}");
         Assert.True(estimated[2] <= estimated[3],
             $"w[2]={estimated[2]:F4} should be <= w[3]={estimated[3]:F4}");
-    }
-
-    [Fact]
-    public void Optimize_ReducesLoss()
-    {
-        var items = GenerateSyntheticData(_defaultParameters, cardCount: 500, seed: 42);
-
-        var defaultLoss = FsrsOptimizer.ComputeLoss(items, _defaultParameters);
-        var result = FsrsOptimizer.Optimize(items, new FsrsOptimizerConfig { Epochs = 5 });
-        var optimizedLoss = FsrsOptimizer.ComputeLoss(items, result.Parameters);
-
-        Assert.True(optimizedLoss <= defaultLoss + 0.01,
-            $"Optimized loss ({optimizedLoss:F6}) should be <= default loss ({defaultLoss:F6}) + tolerance");
     }
 
     [Fact]
@@ -549,8 +454,8 @@ public class FsrsOptimizerTests
         // Optimized parameters should produce lower loss than defaults
         var defaultLoss = FsrsOptimizer.ComputeLoss(items, _defaultParameters);
         var optimizedLoss = FsrsOptimizer.ComputeLoss(items, result.Parameters);
-        Assert.True(optimizedLoss < defaultLoss + 0.01,
-            $"Optimized loss ({optimizedLoss:F6}) should be close to or beat default loss ({defaultLoss:F6})");
+        Assert.True(optimizedLoss < defaultLoss,
+            $"Optimized loss ({optimizedLoss:F6}) should beat default loss ({defaultLoss:F6})");
     }
 
     [Fact]

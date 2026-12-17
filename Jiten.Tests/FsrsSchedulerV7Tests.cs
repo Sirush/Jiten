@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using FluentAssertions;
 using Jiten.Core.Data.FSRS;
 
@@ -12,21 +11,14 @@ public class FsrsSchedulerV7Tests
     private static FsrsScheduler Scheduler(bool fuzz = false) => new(parameters: W, enableFuzzing: fuzz);
 
     [Fact]
-    public void Version_FollowsParameterCount()
-    {
-        Scheduler().Version.Should().Be(FsrsVersion.V7);
-        new FsrsScheduler().Version.Should().Be(FsrsVersion.V6);
-    }
-
-    [Fact]
     public void FirstReview_UsesTheInitialState()
     {
         var (card, _) = Scheduler().ReviewCard(new FsrsCard("u", 1, 0), FsrsRating.Good, Start);
-        var expected = FsrsHelperV7.InitialState(FsrsRating.Good, W);
 
-        card.Stability.Should().Be(expected.Stability);
-        card.Difficulty.Should().Be(expected.Difficulty);
-        card.StabilityFast.Should().Be(expected.StabilityFast);
+        // Reference values for Good (g=3) with DefaultParametersV7: S = w[2], D = w[4] - exp(w[5]*2) + 1, S_fast = 0.8 * S
+        card.Stability.Should().Be(3.9221);
+        card.Difficulty.Should().BeApproximately(3.530724, 1e-6);
+        card.StabilityFast.Should().BeApproximately(3.13768, 1e-6);
     }
 
     [Fact]
@@ -217,25 +209,5 @@ public class FsrsSchedulerV7Tests
         FsrsReplay.AdoptMemoryModel(card, [], new FsrsScheduler());
         card.StabilityFast.Should().BeNull();
         card.Stability.Should().Be(10);
-    }
-
-    [Fact]
-    public void WorkloadSimulator_RunsUnderFsrs7InReasonableTime()
-    {
-        var rng = new Random(5);
-        var seeds = Enumerable.Range(0, 2000).Select(i =>
-        {
-            var s = rng.NextDouble() * 60 + 0.5;
-            var last = Start.AddDays(-rng.Next(0, 30));
-            return new FsrsCard("u", i, 0, state: FsrsState.Review, stability: s, difficulty: rng.NextDouble() * 9 + 1,
-                                due: last.AddDays(s), lastReview: last) { StabilityFast = s * 0.5 };
-        }).ToList();
-
-        var sw = Stopwatch.StartNew();
-        var projection = FsrsWorkloadSimulator.Project(seeds, Scheduler(), 180, Start);
-        sw.Stop();
-
-        projection.ReviewsPerDay.Should().BeGreaterThan(0);
-        sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
     }
 }

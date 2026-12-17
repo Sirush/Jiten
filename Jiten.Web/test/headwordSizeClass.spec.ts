@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { headwordSizeClass, sentenceSizeClass } from '../app/utils/headwordSizeClass';
+import { headwordSizeClass } from '../app/utils/headwordSizeClass';
 
 describe('headwordSizeClass', () => {
   it('keeps short words at the default size everywhere', () => {
@@ -34,12 +34,5 @@ describe('headwordSizeClass size setting', () => {
     const proverb = '人の恋路を邪魔する奴は馬に蹴られて死んじまえ';
     expect(headwordSizeClass(proverb, false, 'xl')).toBe('text-3xl md:text-4xl');
     expect(headwordSizeClass(proverb, true, 'sm')).toBe('text-base md:text-lg');
-  });
-});
-
-describe('sentenceSizeClass', () => {
-  it('matches the old fixed size by default', () => {
-    expect(sentenceSizeClass()).toBe('text-sm md:text-lg');
-    expect(sentenceSizeClass('xl')).toBe('text-lg md:text-2xl');
   });
 });

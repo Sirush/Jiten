@@ -10,9 +10,6 @@ export const posCategories: PosCategory[] = [
     label: 'Nouns',
     tags: [
       { value: 'n', label: 'Noun' },
-      { value: 'n-adv', label: 'Adverbial noun' },
-      { value: 'n-t', label: 'Temporal noun' },
-      { value: 'n-pr', label: 'Proper noun' },
       { value: 'n-pref', label: 'Noun prefix' },
       { value: 'n-suf', label: 'Noun suffix' },
     ],
@@ -36,7 +33,6 @@ export const posCategories: PosCategory[] = [
       { value: 'v5t', label: 'Godan -tsu' },
       { value: 'v5aru', label: 'Godan -aru' },
       { value: 'v5u-s', label: 'Godan -u (special)' },
-      { value: 'v5uru', label: 'Godan -uru (old Eru)' },
       { value: 'vs', label: 'Suru verb' },
       { value: 'vs-i', label: 'Suru (included)' },
       { value: 'vs-s', label: 'Suru (special)' },
@@ -62,7 +58,6 @@ export const posCategories: PosCategory[] = [
       { value: 'adj-f', label: 'Prenominal' },
       { value: 'adj-t', label: 'taru-adjective' },
       { value: 'adj-nari', label: 'nari-adjective (archaic)' },
-      { value: 'adj-kari', label: 'kari-adjective (archaic)' },
       { value: 'adj-ku', label: 'ku-adjective (archaic)' },
       { value: 'adj-shiku', label: 'shiku-adjective (archaic)' },
     ],
@@ -114,8 +109,6 @@ export const posCategories: PosCategory[] = [
     tags: [
       { value: 'v2a-s', label: 'Nidan -u' },
       { value: 'v2b-k', label: 'Nidan -bu (upper)' },
-      { value: 'v2b-s', label: 'Nidan -bu (lower)' },
-      { value: 'v2d-k', label: 'Nidan -dzu (upper)' },
       { value: 'v2d-s', label: 'Nidan -dzu (lower)' },
       { value: 'v2g-k', label: 'Nidan -gu (upper)' },
       { value: 'v2g-s', label: 'Nidan -gu (lower)' },
@@ -123,7 +116,6 @@ export const posCategories: PosCategory[] = [
       { value: 'v2h-s', label: 'Nidan -fu (lower)' },
       { value: 'v2k-k', label: 'Nidan -ku (upper)' },
       { value: 'v2k-s', label: 'Nidan -ku (lower)' },
-      { value: 'v2m-k', label: 'Nidan -mu (upper)' },
       { value: 'v2m-s', label: 'Nidan -mu (lower)' },
       { value: 'v2n-s', label: 'Nidan -nu (lower)' },
       { value: 'v2r-k', label: 'Nidan -ru (upper)' },
@@ -140,7 +132,6 @@ export const posCategories: PosCategory[] = [
       { value: 'v4h', label: 'Yodan -fu' },
       { value: 'v4k', label: 'Yodan -ku' },
       { value: 'v4m', label: 'Yodan -mu' },
-      { value: 'v4n', label: 'Yodan -nu' },
       { value: 'v4r', label: 'Yodan -ru' },
       { value: 'v4s', label: 'Yodan -su' },
       { value: 'v4t', label: 'Yodan -tsu' },
@@ -180,7 +171,6 @@ export const posCategories: PosCategory[] = [
       { value: 'leg', label: 'Legend' },
       { value: 'fict', label: 'Fiction' },
       { value: 'relig', label: 'Religion' },
-      { value: 'oth', label: 'Other name' },
       { value: 'unclass', label: 'Unclassified name' },
     ],
   },
@@ -234,3 +224,12 @@ export const posCategories: PosCategory[] = [
 ];
 
 export const allPosTags: { value: string; label: string }[] = posCategories.flatMap((c) => c.tags);
+
+const knownPosTags = new Set(allPosTags.map((t) => t.value));
+
+/** Drops saved tags the list no longer offers, since nothing could untick them; a filter made only of those stays as saved, or it would start matching every word. */
+export function parseSavedPosFilter(saved: string | null | undefined): string[] {
+  const tags: string[] = saved ? JSON.parse(saved) : [];
+  const known = tags.filter((t) => knownPosTags.has(t));
+  return known.length > 0 ? known : tags;
+}

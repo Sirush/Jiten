@@ -128,15 +128,7 @@ public class WordExampleSentencesTests(JitenWebApplicationFactory factory)
         result.Sentences.Take(2).Should().OnlyContain(s => s.FromStudyDeck);
         result.Sentences.Take(2).Select(s => s.SentenceId).Should().BeEquivalentTo(_studySentenceIds);
         result.Sentences[2].FromStudyDeck.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task Random_TopsUpFromGeneralPool()
-    {
-        var result = await Query(new { wordId = WordId, readingIndex = 0, sorting = "Random", take = 3 });
-
         result.Sentences.Select(s => s.SourceDeck!.DeckId).Should().OnlyHaveUniqueItems();
-        result.Sentences.Count(s => s.FromStudyDeck).Should().Be(2);
     }
 
     [Fact]
@@ -306,6 +298,50 @@ public class WordExampleSentencesTests(JitenWebApplicationFactory factory)
         var ok = new HttpRequestMessage(HttpMethod.Post, $"/api/vocabulary/{WordId}/0/random-example-sentences")
             .WithJsonContent(Array.Empty<int>());
         (await _client.SendAsync(ok)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("random-example-sentences", false, 4)]
+    [InlineData("random-example-sentences", true, 10)]
+    [InlineData("example-sentences-by-difficulty", false, 4)]
+    [InlineData("example-sentences-by-difficulty", true, 10)]
+    public async Task Vocabulary_CapsTakeByCaller(string endpoint, bool authenticated, int expected)
+    {
+        await AddGeneralSentences(10);
+
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/vocabulary/{WordId}/0/{endpoint}?take=20")
+            .WithJsonContent(Array.Empty<int>());
+        if (authenticated) request.WithUser(TestUsers.UserA);
+        var response = await _client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var sentences = endpoint == "random-example-sentences"
+            ? await response.Content.ReadFromJsonAsync<List<SentenceDto>>()
+            : (await response.Content.ReadFromJsonAsync<SentencesResponse>())!.Sentences;
+        sentences.Should().HaveCount(expected);
+    }
+
+    [Theory]
+    [InlineData("Random")]
+    [InlineData("EasiestFirst")]
+    public async Task Srs_CapsTake(string sorting)
+    {
+        await AddGeneralSentences(10);
+
+        var result = await Query(new { wordId = WordId, readingIndex = 0, sorting, take = 20 });
+
+        result.Sentences.Should().HaveCount(10);
+    }
+
+    private async Task AddGeneralSentences(int count)
+    {
+        using var scope = factory.Services.CreateScope();
+        var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+        var decks = Enumerable.Range(0, count).Select(i => NewDeck($"Extra {i}")).ToList();
+        jitenDb.Decks.AddRange(decks);
+        await jitenDb.SaveChangesAsync();
+        foreach (var deck in decks)
+            await AddSentence(jitenDb, deck.DeckId, $"extra sentence {deck.DeckId}", 0.2f);
     }
 
     private async Task SetExampleSentenceSource(string source)

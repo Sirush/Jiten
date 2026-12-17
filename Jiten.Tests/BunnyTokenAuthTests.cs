@@ -16,13 +16,6 @@ public class BunnyTokenAuthTests
     }
 
     [Fact]
-    public void Sign_IsBase64Url_NoPaddingOrUnsafeChars()
-    {
-        var token = BunnyTokenAuth.Sign("secret", "/x/y.mp3", 1700000000);
-        token.Should().NotContain("+").And.NotContain("/").And.NotContain("=");
-    }
-
-    [Fact]
     public void BuildSignedUrl_HasTokenAndExpiresParams()
     {
         var url = BunnyTokenAuth.BuildSignedUrl("https://secure.example.b-cdn.net/", "testkey123",

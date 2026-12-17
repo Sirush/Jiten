@@ -4,8 +4,16 @@
   const props = defineProps<{
     visible: boolean;
     reviewBudgetHit: boolean;
-    sessionMode?: StudySessionMode;
+    kanjiEnabled: boolean;
+    lockedNotes: string[];
   }>();
+
+  const sessionMode = defineModel<StudySessionMode>('sessionMode', { required: true });
+  const sessionModeOptions: { label: string; value: StudySessionMode }[] = [
+    { label: 'Words', value: 'Words' },
+    { label: 'Kanji', value: 'Kanji' },
+    { label: 'Both', value: 'Interleaved' },
+  ];
 
   const emit = defineEmits<{
     'update:visible': [value: boolean];
@@ -91,6 +99,9 @@
   ]);
 
   const visibleModes = computed(() => modes.value.filter((m) => !m.hidden));
+  watch(visibleModes, (visible) => {
+    if (!visible.some((m) => m.id === selectedMode.value)) selectedMode.value = null;
+  });
 
   function selectMode(mode: StudyMoreMode) {
     selectedMode.value = selectedMode.value === mode ? null : mode;
@@ -148,7 +159,7 @@
     isLoadingCount.value = true;
     try {
       const signal = countAbortController.signal;
-      params.set('sessionMode', props.sessionMode ?? 'Words');
+      params.set('sessionMode', sessionMode.value);
       const { count } = await $api<{ count: number }>(`srs/study-more-count?${params}`, { signal });
       previewCount.value = count;
     } catch (e) {
@@ -162,6 +173,7 @@
     previewCount.value = null;
     fetchCount();
   });
+  watch(sessionMode, fetchCount);
   watch(extraNewAmount, fetchCount);
   watch(extraNewCustom, fetchCount);
   watch(extraReviewAmount, fetchCount);
@@ -173,7 +185,7 @@
   function handleStart() {
     if (!selectedMode.value) return;
 
-    const params: StudyMoreParams = { mode: selectedMode.value };
+    const params: StudyMoreParams = { mode: selectedMode.value, sessionMode: sessionMode.value };
     switch (selectedMode.value) {
       case 'extraNew':
         params.extraNewCards = getNewCardValue();
@@ -195,6 +207,16 @@
 <template>
   <Dialog v-model:visible="localVisible" header="Study More" :modal="true" class="w-full md:w-[28rem]">
     <div class="flex flex-col gap-3">
+      <SelectButton
+        v-if="kanjiEnabled"
+        v-model="sessionMode"
+        :options="sessionModeOptions"
+        option-label="label"
+        option-value="value"
+        :allow-empty="false"
+        aria-label="Cards to study"
+        fluid
+      />
       <div
         v-for="mode in visibleModes"
         :key="mode.id"
@@ -330,6 +352,13 @@
             <span v-else-if="previewCount !== null">{{ previewCount }} {{ previewCount === 1 ? 'card' : 'cards' }} available</span>
             <span v-else>&nbsp;</span>
           </div>
+
+          <template v-if="mode.id === 'extraNew'">
+            <div v-for="note in lockedNotes" :key="note" class="mt-2 flex items-start gap-1.5 text-xs text-surface-600 dark:text-surface-300">
+              <Icon name="material-symbols:lock-outline" size="1rem" class="shrink-0 text-amber-500 dark:text-amber-400" />
+              {{ note }}
+            </div>
+          </template>
         </div>
       </div>
     </div>

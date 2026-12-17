@@ -1,3 +1,4 @@
+using System.Globalization;
 using Jiten.Core.Data.Billing;
 
 namespace Jiten.Api.Services.Stripe;
@@ -23,6 +24,15 @@ public class StripeOptions
 
     public long PriceCentsForPlan(SubscriptionPlan? plan) =>
         plan == SubscriptionPlan.Yearly ? YearlyPriceCents : MonthlyPriceCents;
+
+    public string RenewalTermsFor(SubscriptionPlan plan)
+    {
+        var cents = PriceCentsForPlan(plan);
+        var price = cents % 100 == 0 ? $"€{cents / 100}" : string.Create(CultureInfo.InvariantCulture, $"€{cents / 100m:0.00}");
+        var period = plan == SubscriptionPlan.Yearly ? "year" : "month";
+        return $"{price} today, then {price} every {period}. Renews automatically until cancelled. " +
+               "Cancel anytime in Settings > Subscription.";
+    }
 
     /// <summary>Maps a Stripe price id to the local plan, or null if it matches neither subscription price.</summary>
     public SubscriptionPlan? PlanForPriceId(string? priceId)

@@ -50,8 +50,16 @@ export function offeredCards(summary: DueSummaryDto): number {
   return offeredReviews(summary) + summary.newCardsAvailable;
 }
 
-export function newCardTarget(mode: StudySessionMode, settings: Pick<StudySettingsDto, 'newCardsPerDay' | 'kanjiNewCardsPerDay'>): number {
-  return sessionModeCardTypes(mode).reduce((sum, type) => sum + (settings[CARD_TYPES[type].limits.newCards] ?? 0), 0);
+/** New cards to learn today; a type whose new cards are paused asks for no more than were already learned. */
+export function newCardTarget(
+  mode: StudySessionMode,
+  settings: Pick<StudySettingsDto, 'newCardsPerDay' | 'kanjiNewCardsPerDay'>,
+  summary?: DueSummaryDto | null
+): number {
+  return sessionModeCardTypes(mode).reduce((sum, type) => {
+    const part = summaryForMode(summary, CARD_TYPES[type].sessionMode);
+    return sum + (part?.newCardsPaused ? part.newCardsToday : (settings[CARD_TYPES[type].limits.newCards] ?? 0));
+  }, 0);
 }
 
 export function resolveSrsCardType(preference: CardType, hasKanji: boolean): CardType {

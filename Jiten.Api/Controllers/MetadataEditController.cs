@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Security.Claims;
 using Jiten.Api.Services.MetadataEdits;
+using Jiten.Api.Telemetry;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -14,14 +16,22 @@ namespace Jiten.Api.Controllers;
 public class MetadataEditController(MetadataEditService edits) : ControllerBase
 {
     private string? UserId => User.FindFirstValue(ClaimTypes.NameIdentifier);
-    private string? Ip => HttpContext.Connection.RemoteIpAddress?.ToString();
+    private string? Ip => ClientIp.Resolve(HttpContext);
 
-    private IActionResult Respond<T>(ServiceResult<T> result) =>
-        result.IsOk
-            ? Ok(result.Value)
-            : StatusCode(result.Status, result.Extra == null
-                                            ? new { message = result.Error }
-                                            : MergeExtra(result.Error!, result.Extra));
+    private IActionResult Respond<T>(ServiceResult<T> result)
+    {
+        if (result.IsOk) return Ok(result.Value);
+        if (result.Status == StatusCodes.Status429TooManyRequests)
+        {
+            if (result.Extra?.GetType().GetProperty("retryAfterSeconds")?.GetValue(result.Extra) is int seconds && seconds > 0)
+                Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
+            RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", "metadata-edit-quota"),
+                                            new KeyValuePair<string, object?>("partition", "user"));
+        }
+        return StatusCode(result.Status, result.Extra == null
+                                             ? new { message = result.Error }
+                                             : MergeExtra(result.Error!, result.Extra));
+    }
 
     private static Dictionary<string, object?> MergeExtra(string message, object extra)
     {

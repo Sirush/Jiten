@@ -14,6 +14,16 @@
   unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
 }
 
+/** Kanji components Noto Sans JP lacks, built by scripts/kanji_parts_font/build.py. */
+@font-face {
+  font-family: 'Jiten Kanji Parts';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('../fonts/jiten-kanji-parts.woff2') format('woff2');
+  unicode-range: U+3404,U+342B,U+342D,U+3452,U+34B8,U+355A,U+3561,U+386D,U+3C8B,U+3CDF,U+43CD,U+4673,U+4A57,U+4A7B,U+4E1A,U+4E61,U+4E9A,U+4EA9,U+5020,U+5405,U+5807,U+5903,U+5904,U+5917,U+5DC2,U+620B,U+663E,U+6B68,U+708F,U+7535,U+9040,U+99E6,U+9FB0,U+9FB6,U+9FB7,U+9FB9,U+20087,U+2053C,U+20A7A,U+20AEF,U+21570,U+21C2A,U+22189,U+221B6,U+23B09,U+23D92,U+2418D,U+2437E,U+2457B,U+24D21,U+25762,U+26352,U+2652E,U+27607,U+29F8F,U+2AAB7,U+2C037;
+}
+
 @custom-variant dark (&:where(.dark-mode, .dark-mode *));
 
 @utility no-scrollbar {
@@ -42,7 +52,7 @@
   /* @fontsource-variable registers "Noto Sans JP Variable"; the unsuffixed name covers a switch back to
        Google Fonts or a system install. Japanese system fonts precede sans-serif because bare sans-serif
        under <html lang="en"> resolves to Simplified Chinese glyph shapes on Android. */
-  --font-noto-sans: 'Noto Sans JP Variable', 'Noto Sans JP', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', Meiryo, sans-serif;
+  --font-noto-sans: 'Noto Sans JP Variable', 'Noto Sans JP', 'Jiten Kanji Parts', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', Meiryo, sans-serif;
 }
 
 /* Halved Tailwind scale; must stay in sync with the JitenPreset primitive.borderRadius in
@@ -105,7 +115,7 @@
   --jiten-font-ja: var(--font-noto-sans);
   /* Screen fonts draw several kanji differently from the handwritten school forms. */
   --jiten-font-kyokasho: 'UD Digi Kyokasho N-R', 'UD Digi Kyokasho NK-R', 'UD デジタル 教科書体 N-R', 'YuKyokasho Yoko', 'YuKyokasho', 'Klee One', var(--font-noto-sans);
-  --jiten-font-serif: 'Hiragino Mincho ProN', 'Yu Mincho', 'YuMincho', 'Noto Serif JP', 'Noto Serif CJK JP', 'Source Han Serif JP', serif;
+  --jiten-font-serif: 'Hiragino Mincho ProN', 'Yu Mincho', 'YuMincho', 'Noto Serif JP', 'Noto Serif CJK JP', 'Source Han Serif JP', 'Jiten Kanji Parts', serif;
   --jiten-font-rounded: 'Hiragino Maru Gothic ProN', 'Zen Maru Gothic', var(--font-noto-sans);
   --jiten-font-ud: 'BIZ UDPGothic', var(--font-noto-sans);
   /* --jiten-font-custom is the quoted family name of an installed font, set on <html> by app.vue. */

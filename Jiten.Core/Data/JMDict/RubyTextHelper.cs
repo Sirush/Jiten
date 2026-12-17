@@ -1,9 +1,44 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Jiten.Core.Data.JMDict;
 
 public static class RubyTextHelper
 {
+    private const string BaseCharPattern = @"(?:[㐀-䶿一-鿿豈-﫿０-ｚ々〆〇〻ヵヶ]|[\uD840-\uD8BF][\uDC00-\uDFFF])";
+
+    /// <summary>The text a reading covers: kanji plus any kana written before the bracket (候ふ[そうろう]), or one counter kana or symbol (カ[か]月). Must match RUBY_BASE in rubyMarkup.ts.</summary>
+    public const string BasePattern = $@"(?:{BaseCharPattern}+[぀-ヿ]*|[カケ\u0370-\u03FF\u2E80-\u2EFF\u337B-\u337E㋿○◎△〃〒〼＆ℓ⌀])";
+
+    private static readonly Dictionary<char, char> HistoricalKana = new()
+    {
+        ['は'] = 'わ', ['ひ'] = 'い', ['ふ'] = 'う', ['へ'] = 'え', ['ほ'] = 'お', ['ゐ'] = 'い', ['ゑ'] = 'え'
+    };
+
+    private static bool IsBaseChar(char ch) => ch is not ('[' or ']') && (!IsKana(ch) || ch is 'ヵ' or 'ヶ');
+
+    /// <summary>Index of the bracket closing off the ruby base that starts at <paramref name="start"/>, or -1 when none starts there.</summary>
+    public static int FindBaseEnd(string rubyText, int start)
+    {
+        var end = start;
+        while (end < rubyText.Length && IsBaseChar(rubyText[end])) end++;
+
+        if (end > start)
+            while (end < rubyText.Length && IsKana(rubyText[end])) end++;
+        else if (end < rubyText.Length && rubyText[end] is 'カ' or 'ケ')
+            end++;
+
+        return end > start && end < rubyText.Length && rubyText[end] == '[' ? end : -1;
+    }
+
+    /// <summary>Where the kana that belong to the ruby base begin in the text before a bracket (1 for 候ふ); the text's length when the base has none.</summary>
+    public static int BaseKanaStart(ReadOnlySpan<char> textBeforeBracket)
+    {
+        var start = textBeforeBracket.Length;
+        while (start > 0 && !IsBaseChar(textBeforeBracket[start - 1])) start--;
+        return start == 0 ? textBeforeBracket.Length : start;
+    }
+
     private static bool IsKana(char ch)
         => ch is >= '぀' and <= 'ゟ' || ch is >= '゠' and <= 'ヿ';
 
@@ -115,6 +150,54 @@ public static class RubyTextHelper
         return sb.ToString();
     }
 
+    /// <summary>Ruby for a pre-reform spelling whose okurigana is not read as written: 候ふ with そうろう gives 候ふ[そうろう].</summary>
+    public static string? GuessHistoricalRubyText(string kanjiText, string kanaText)
+    {
+        if (!kanjiText.Skip(1).Any(HistoricalKana.ContainsKey) || !kanaText.All(IsKana)) return null;
+
+        var runs = new List<(int Start, int End)>();
+        var pattern = new StringBuilder("^");
+        for (var i = 0; i < kanjiText.Length;)
+        {
+            var start = i;
+            while (i < kanjiText.Length && !IsKana(kanjiText[i])) i++;
+            if (i > start)
+            {
+                runs.Add((start, i));
+                pattern.Append("(.+?)");
+                continue;
+            }
+
+            var kana = ToHiragana(kanjiText[i++]);
+            pattern.Append('[').Append(kana);
+            if (runs.Count > 0 && HistoricalKana.TryGetValue(kana, out var modern)) pattern.Append(modern);
+            pattern.Append(']');
+        }
+
+        var reading = new string(kanaText.Select(ToHiragana).ToArray());
+        var match = Regex.Match(reading, pattern.Append('$').ToString());
+        if (runs.Count == 0 || !match.Success) return null;
+
+        var sb = new StringBuilder(kanjiText[..runs[0].Start]);
+        for (var r = 0; r < runs.Count; r++)
+        {
+            var (start, end) = runs[r];
+            var group = match.Groups[r + 1];
+            var readingEnd = group.Index + group.Length;
+            var kanaEnd = r + 1 < runs.Count ? runs[r + 1].Start : kanjiText.Length;
+
+            var covered = 0;
+            for (var k = 0; k < kanaEnd - end; k++)
+                if (ToHiragana(kanjiText[end + k]) != reading[readingEnd + k]) covered = k + 1;
+
+            sb.Append(kanjiText, start, end - start + covered)
+              .Append('[').Append(reading, group.Index, group.Length + covered).Append(']')
+              .Append(kanjiText, end + covered, kanaEnd - end - covered);
+        }
+
+        return sb.ToString();
+    }
+
     /// <summary>Reading of a ruby-annotated surface: 食[た]べる gives たべる. Null when any base character lacks ruby.</summary>
     public static string? KanaFromRubyText(string? rubyText)
     {
@@ -124,20 +207,18 @@ public static class RubyTextHelper
         var i = 0;
         while (i < rubyText.Length)
         {
-            if (IsKana(rubyText[i]))
+            var baseEnd = FindBaseEnd(rubyText, i);
+            if (baseEnd < 0)
             {
+                if (!IsKana(rubyText[i])) return null;
                 sb.Append(rubyText[i++]);
                 continue;
             }
 
-            var runEnd = i;
-            while (runEnd < rubyText.Length && !IsKana(rubyText[runEnd]) && rubyText[runEnd] != '[') runEnd++;
-            if (runEnd == i || runEnd >= rubyText.Length || rubyText[runEnd] != '[') return null;
-
-            var close = rubyText.IndexOf(']', runEnd + 1);
+            var close = rubyText.IndexOf(']', baseEnd + 1);
             if (close < 0) return null;
 
-            sb.Append(rubyText, runEnd + 1, close - runEnd - 1);
+            sb.Append(rubyText, baseEnd + 1, close - baseEnd - 1);
             i = close + 1;
         }
 
@@ -174,7 +255,8 @@ public static class RubyTextHelper
             var guess = GuessRubyText(kanjiForm.Text, kf.Text);
             if (guess != null) return guess;
         }
-        return null;
+
+        return kanaForms.Select(kf => GuessHistoricalRubyText(kanjiForm.Text, kf.Text)).FirstOrDefault(guess => guess != null);
     }
 
     private static bool NeedsRubyInference(JmDictWordForm form)

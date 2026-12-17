@@ -24,6 +24,7 @@
   import { formatDateLong } from '~/utils/dateFormat';
   import { formatRelativeTime } from '~/utils/relativeTime';
   import { profilePath } from '~/utils/profileAppearance';
+  import { deckLinksToTitles } from '~/utils/splitDeckLinks';
 
   definePageMeta({
     validate: (route) => /^\d+$/.test(String(route.params.id)),
@@ -288,10 +289,15 @@
     if (list.value && !list.value.isOwner) viewTimer = setTimeout(() => $api(`lists/${listId}/view`, { method: 'POST' }).catch(() => {}), VIEW_DWELL_MS);
   });
 
+  const plainDescription = computed(() => {
+    const l = list.value;
+    return l?.description ? deckLinksToTitles(l.description, l.descriptionDecks, localiseTitle).trim() : '';
+  });
+
   const metaDescription = computed(() => {
     const l = list.value;
     if (!l) return '';
-    const base = l.description?.trim() || `${l.itemCount} Japanese titles picked by ${l.ownerDisplayName ?? 'a Jiten user'}.`;
+    const base = plainDescription.value || `${l.itemCount} Japanese titles picked by ${l.ownerDisplayName ?? 'a Jiten user'}.`;
     return base.length <= 160 ? base : base.slice(0, 157).replace(/\s+\S*$/, '') + '…';
   });
 
@@ -306,7 +312,7 @@
   if (import.meta.server && list.value && isPublic.value) {
     defineOgImage('CommunityListOgImage', {
       name: list.value.name,
-      description: list.value.description,
+      description: plainDescription.value,
       ownerDisplayName: list.value.ownerDisplayName,
       itemCount: list.value.itemCount,
       coverNames: list.value.previewCoverNames,
@@ -323,7 +329,7 @@
               '@context': 'https://schema.org',
               '@type': 'ItemList',
               name: list.value.name,
-              description: list.value.description ?? undefined,
+              description: plainDescription.value || undefined,
               numberOfItems: list.value.itemCount,
               itemListElement: items.value.map((item) => ({
                 '@type': 'ListItem',
@@ -383,8 +389,8 @@
         </div>
       </div>
 
-      <p v-if="list.description" class="m-0 max-w-[68ch] whitespace-pre-line leading-relaxed" v-bind="japaneseTextAttrs(list.description)">
-        {{ list.description }}
+      <p v-if="list.description" class="m-0 max-w-[68ch] whitespace-pre-line leading-relaxed" v-bind="japaneseTextAttrs(plainDescription)">
+        <CommunityListText :text="list.description" :decks="list.descriptionDecks" />
       </p>
 
       <div v-if="list.genres.length || list.tags.length" class="flex flex-col gap-2">

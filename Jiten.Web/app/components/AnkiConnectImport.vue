@@ -938,6 +938,22 @@
           skippedCountNoReviews += result.skippedCountNoReviews || 0;
         };
 
+        const postAnkiChunk = async (body: BodyInit, headers: Record<string, string>) => {
+          for (let attempt = 0; attempt < 5; attempt++) {
+            try {
+              return await $api<any>('user/vocabulary/import-from-anki', { method: 'POST', body, headers });
+            } catch (error) {
+              const err = error as { status?: number; statusCode?: number; response?: { status?: number; headers?: Headers } };
+              const status = err.status ?? err.statusCode ?? err.response?.status;
+              // ofetch does not retry POSTs, so honour transient 429s before failing the import.
+              if (status !== 429 || attempt === 4) throw error;
+              const retryAfter = Number(err.response?.headers?.get?.('Retry-After'));
+              const delay = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 2000 * (attempt + 1);
+              await new Promise((resolve) => setTimeout(resolve, delay));
+            }
+          }
+        };
+
         if (supportsFieldsFilter) {
           // Optimized path: fetch cards + reviews per chunk with bounded concurrency and build the
           // chunk's payloads immediately, so each chunk's raw reviews are released before the next.
@@ -975,7 +991,7 @@
               batchId: importBatchId,
               deckName: selectedDeckName.value || undefined,
             });
-            const result = await $api<any>('user/vocabulary/import-from-anki', { method: 'POST', body, headers });
+            const result = await postAnkiChunk(body, headers);
             completedUploads++;
             uploadProgress.value = Math.round((completedUploads / apiChunks.length) * 100);
             return result;
@@ -1004,7 +1020,7 @@
               batchId: importBatchId,
               deckName: selectedDeckName.value || undefined,
             });
-            const result = await $api<any>('user/vocabulary/import-from-anki', { method: 'POST', body, headers });
+            const result = await postAnkiChunk(body, headers);
             uploadProgress.value = Math.round(((i + 1) / chunks.length) * 100);
             aggregateResult(result);
             importPhase.value = 'fetch';

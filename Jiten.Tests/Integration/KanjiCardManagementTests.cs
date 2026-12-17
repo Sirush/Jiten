@@ -225,16 +225,14 @@ public class KanjiCardManagementTests(JitenWebApplicationFactory factory)
         fresh.GetProperty("lastReview").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
-    [Theory]
-    [InlineData("?sortBy=bogus")]
-    [InlineData("?stateFilter=99")]
-    [InlineData("?dateType=bogus")]
-    [InlineData("?minLapses=-1")]
-    [InlineData("?minLapses=3&maxLapses=1")]
-    public async Task List_RejectsInvalidFilters(string query)
+    [Fact]
+    public async Task List_RejectsInvalidFilters()
     {
-        var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, $"/api/srs/kanji/cards{query}").WithUser(TestUsers.UserA));
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        foreach (var query in new[] { "?sortBy=bogus", "?stateFilter=99", "?dateType=bogus", "?minLapses=-1", "?minLapses=3&maxLapses=1" })
+        {
+            var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, $"/api/srs/kanji/cards{query}").WithUser(TestUsers.UserA));
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, query);
+        }
     }
 
     private async Task SeedMixed()
@@ -402,18 +400,19 @@ public class KanjiCardManagementTests(JitenWebApplicationFactory factory)
         (await KanjiCard(Characters[2])).State.Should().Be(FsrsState.Suspended);
     }
 
-    [Theory]
-    [InlineData("delete-cards")]
-    [InlineData("forget")]
-    [InlineData("nonsense")]
-    public async Task ArchiveAndDeleteActions_AreRejected_AndNothingChanges(string action)
+    [Fact]
+    public async Task ArchiveAndDeleteActions_AreRejected_AndNothingChanges()
     {
         await SeedMixed();
         var cardsBefore = await KanjiCardCount();
 
-        var body = new { action, stateFilter = new[] { (int)FsrsState.Review } };
-        (await Post("/api/srs/kanji/mass-action/preview", body)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await Post("/api/srs/kanji/mass-action/execute", body)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        foreach (var action in new[] { "delete-cards", "forget", "nonsense" })
+        {
+            var body = new { action, stateFilter = new[] { (int)FsrsState.Review } };
+            (await Post("/api/srs/kanji/mass-action/preview", body)).StatusCode.Should().Be(HttpStatusCode.BadRequest, action);
+            (await Post("/api/srs/kanji/mass-action/execute", body)).StatusCode.Should().Be(HttpStatusCode.BadRequest, action);
+        }
+
         (await KanjiCardCount()).Should().Be(cardsBefore);
     }
 

@@ -9,6 +9,7 @@ public class CompleteGoogleRegistrationRequest
 
     public required string TempToken { get; set; }
     public bool TosAccepted { get; set; }
+    public bool AgeConfirmed { get; set; }
     public bool ReceiveNewsletter { get; set; }
     public SignupSourceDto? SignupSource { get; set; }
 }

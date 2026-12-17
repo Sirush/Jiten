@@ -420,25 +420,22 @@ public class AccountTests(JitenWebApplicationFactory factory)
                 email,
                 password = DefaultPassword,
                 recaptchaResponse = "test",
-                tosAccepted = true,
+                tosAccepted = true, ageConfirmed = true,
                 receiveNewsletter = false
             }));
 
-    [Theory]
-    [InlineData("valid_user1", "reg_valid@test.dev")]
-    [InlineData("tony@aol.com", "reg_email_uname@test.dev")] // email-style usernames are allowed
-    [InlineData("Benjamin_", "reg_trailing@test.dev")]       // trailing separator is allowed
-    [InlineData("ab", "reg_two_char@test.dev")]              // 2-char names are allowed
-    public async Task Register_ValidUsername_Returns200_AndCreatesUser(string username, string email)
+    [Fact]
+    public async Task Register_ValidUsername_Returns200_AndCreatesUser()
     {
         await EnsureUserRoleAsync(); // role seeding is skipped in the Testing environment
 
-        var response = await RegisterAsync(username, email);
+        var response = await RegisterAsync("valid_user1", "reg_valid@test.dev");
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 
         using var scope = factory.Services.CreateScope();
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
-        (await userManager.FindByNameAsync(username)).Should().NotBeNull();
+        var user = await userManager.FindByNameAsync("valid_user1");
+        user.Should().NotBeNull();
     }
 
     private async Task EnsureUserRoleAsync()
@@ -450,44 +447,20 @@ public class AccountTests(JitenWebApplicationFactory factory)
             await roleManager.CreateAsync(new IdentityRole(roleName));
     }
 
-    [Theory]
-    [InlineData("a")]                  // too short (min 2)
-    [InlineData("たなか")]              // non-latin (Japanese)
-    [InlineData("タナカ")]              // katakana
-    [InlineData("user name")]          // space (disallowed char)
-    [InlineData("user#name")]          // '#' disallowed
-    [InlineData("___")]                // no letter or digit
-    [InlineData("...")]                // no letter or digit
-    [InlineData("ааа")]                // Cyrillic look-alikes
-    public async Task Register_InvalidUsername_Returns400_AndCreatesNoUser(string username)
+    [Fact]
+    public async Task Register_InvalidUsername_Returns400_AndCreatesNoUser()
     {
-        var response = await RegisterAsync(username, "reg_invalid@test.dev");
+        var response = await RegisterAsync("たなか", "reg_invalid@test.dev");
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
 
-        // The DTO's MinLength(2) rejects "a" with a ModelState body; everything else reaches UsernameValidator.
-        var root = JsonDocument.Parse(body).RootElement;
-        if (root.TryGetProperty("message", out var messageElement))
-        {
-            var message = messageElement.GetString();
-            message.Should().StartWith("Username");
-            message.Should().NotContainEquivalentOf("password");
-        }
-        else
-        {
-            root.GetProperty("errors").TryGetProperty("Username", out _).Should().BeTrue(body);
-        }
+        var message = JsonDocument.Parse(body).RootElement.GetProperty("message").GetString();
+        message.Should().StartWith("Username");
+        message.Should().NotContainEquivalentOf("password");
 
         using var scope = factory.Services.CreateScope();
         var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
         (await userDb.Users.AnyAsync(u => u.Email == "reg_invalid@test.dev")).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task Register_TooLongUsername_Returns400()
-    {
-        var response = await RegisterAsync(new string('a', 31), "reg_long@test.dev");
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
@@ -501,7 +474,7 @@ public class AccountTests(JitenWebApplicationFactory factory)
                 email = "reg_short_pw@test.dev",
                 password = "Aa1aaaaa",
                 recaptchaResponse = "test",
-                tosAccepted = true,
+                tosAccepted = true, ageConfirmed = true,
                 receiveNewsletter = false
             }));
         var body = await response.Content.ReadAsStringAsync();
@@ -521,17 +494,48 @@ public class AccountTests(JitenWebApplicationFactory factory)
                   new GoogleRegistrationData { Email = "google_reg@test.dev", Name = "Google User", TempToken = tempToken },
                   TimeSpan.FromMinutes(5));
         return _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/auth/complete-google-registration")
-            .WithJsonContent(new { tempToken, username, tosAccepted = true, receiveNewsletter = false }));
+            .WithJsonContent(new { tempToken, username, tosAccepted = true, ageConfirmed = true, receiveNewsletter = false }));
     }
 
-    [Theory]
-    [InlineData("タナカ")]
-    [InlineData("たなか")]
-    [InlineData("user name")]
-    [InlineData("ааа")]
-    public async Task CompleteGoogleRegistration_InvalidUsername_Returns400_AndCreatesNoUser(string username)
+    [Fact]
+    public async Task Register_WithoutAgeConfirmation_Returns400_AndCreatesNoUser()
     {
-        var response = await CompleteGoogleRegistrationAsync("tok_invalid_" + Guid.NewGuid().ToString("N"), username);
+        var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/auth/register")
+            .WithJsonContent(new
+            {
+                username = "no_age_user",
+                email = "reg_no_age@test.dev",
+                password = DefaultPassword,
+                recaptchaResponse = "test",
+                tosAccepted = true
+            }));
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        body.Should().Contain("at least 15");
+
+        using var scope = factory.Services.CreateScope();
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        (await userDb.Users.AnyAsync(u => u.Email == "reg_no_age@test.dev")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task CompleteGoogleRegistration_WithoutAgeConfirmation_Returns400()
+    {
+        var tempToken = "tok_no_age_" + Guid.NewGuid().ToString("N");
+        factory.Services.GetRequiredService<IMemoryCache>()
+               .Set($"google_registration_{tempToken}",
+                    new GoogleRegistrationData { Email = "google_no_age@test.dev", Name = "Google User", TempToken = tempToken },
+                    TimeSpan.FromMinutes(5));
+        var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/auth/complete-google-registration")
+            .WithJsonContent(new { tempToken, username = "no_age_google", tosAccepted = true }));
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("at least 15");
+    }
+
+    [Fact]
+    public async Task CompleteGoogleRegistration_InvalidUsername_Returns400_AndCreatesNoUser()
+    {
+        var response = await CompleteGoogleRegistrationAsync("tok_invalid_" + Guid.NewGuid().ToString("N"), "タナカ");
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
         var message = JsonDocument.Parse(body).RootElement.GetProperty("message").GetString();

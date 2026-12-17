@@ -43,6 +43,7 @@ export interface CardSampleData {
   deckOccurrences: StudyDeckOccurrenceDto[];
   image: string;
   customMeaning: string;
+  cardNote: string;
 }
 
 export type WriteInFurigana = 'default' | 'hide' | 'show';
@@ -78,6 +79,7 @@ export interface CardContext {
   hasCardMedia: ComputedRef<boolean>;
   canEditCardMedia: ComputedRef<boolean>;
   openMediaEditor: () => void;
+  openCardNoteEditor: () => void;
   headWordTtsText: ComputedRef<string>;
   playCustomAudio: () => void;
   onImageError: () => void;

@@ -237,12 +237,14 @@ public class DifficultyAdjustmentTests : IDisposable
         var targetDecks = new[] { (1, 3.0m), (2, 3.0m), (3, 3.0m) };
         SeedHighWeightScenario(users, targetDecks);
 
-        // Extreme votes: all say deck 1 is much easier than both 2 and 3
+        // Extreme votes: all say deck 1 is much easier than 2 and 3, and deck 3 is much easier than 2
+        // (so both deck 1 and deck 2 face 2 distinct opponents and pass opponent gating)
         var votes = new List<(string, int, int, ComparisonOutcome)>();
         foreach (var u in users)
         {
             votes.Add((u, 1, 2, ComparisonOutcome.MuchEasier));
             votes.Add((u, 1, 3, ComparisonOutcome.MuchEasier));
+            votes.Add((u, 3, 2, ComparisonOutcome.MuchEasier));
         }
         SeedVotes(votes.ToArray());
 
@@ -251,9 +253,9 @@ public class DifficultyAdjustmentTests : IDisposable
 
         var adj = GetAdjustments(1, 2, 3);
 
-        // Dynamic cap is at most 2.0 even at very high N_eff
-        adj[1].Should().BeInRange(-2.0m, 2.0m, "adjustment should stay within maximum cap");
-        adj[2].Should().BeInRange(-2.0m, 2.0m, "adjustment should stay within maximum cap");
+        // Dynamic cap is at most 2.0 even at very high N_eff, and the adjustment itself must be non-zero
+        adj[1].Should().BeNegative().And.BeInRange(-2.0m, 2.0m, "adjustment should stay within maximum cap");
+        adj[2].Should().BePositive().And.BeInRange(-2.0m, 2.0m, "adjustment should stay within maximum cap");
     }
 
     [Fact]
@@ -288,26 +290,33 @@ public class DifficultyAdjustmentTests : IDisposable
     public async Task MultipleUsersProduceLargerAdjustmentThanSingleUser()
     {
         var multiUsers = Enumerable.Range(1, 10).Select(i => $"mu{i}").ToArray();
-        SeedUsers(multiUsers);
+        var allUsers = multiUsers.Append("single").ToArray();
+        SeedUsers(allUsers);
 
-        var targetDecks = Enumerable.Range(1, 12)
-            .Select(i => (i, 3.0m))
-            .ToArray();
-        SeedHighWeightScenario(multiUsers, targetDecks, paddingStartId: 200);
+        // Two disjoint 11-deck groups (decks 1..11 for 10 users, decks 50..60 for 1 user)
+        var multiDecks = Enumerable.Range(1, 11).Select(i => (i, 3.0m));
+        var singleDecks = Enumerable.Range(50, 11).Select(i => (i, 3.0m));
+        SeedHighWeightScenario(allUsers, multiDecks.Concat(singleDecks).ToArray(), paddingStartId: 200);
 
-        // Each user votes deck 1 as much easier than a different opponent
-        var votes = multiUsers.Select((u, i) =>
-            (u, 1, i + 2, ComparisonOutcome.MuchEasier)).ToArray();
-        SeedVotes(votes);
+        // 10 distinct users each vote deck 1 as much easier than a different opponent
+        var multiVotes = multiUsers.Select((u, i) =>
+            (u, 1, i + 2, ComparisonOutcome.MuchEasier));
+        // 1 user votes deck 50 as much easier than 10 opponents
+        var singleVotes = Enumerable.Range(1, 10).Select(i =>
+            ("single", 50, 50 + i, ComparisonOutcome.MuchEasier));
+        SeedVotes(multiVotes.Concat(singleVotes).ToArray());
 
         var job = CreateJob();
         await job.ComputeAllAdjustments();
 
-        var adjMulti = GetAdjustments(1)[1];
+        var adj = GetAdjustments(1, 50);
+        var adjMulti = adj[1];
+        var adjSingle = adj[50];
 
-        // 10 users, 10 opponents: passes full gating
-        adjMulti.Should().BeNegative(
-            "10 users voting easier should produce a negative adjustment");
+        adjSingle.Should().BeNegative("single user voting easier should produce a negative adjustment");
+        adjMulti.Should().BeNegative("10 users voting easier should produce a negative adjustment");
+        Math.Abs(adjMulti).Should().BeGreaterThan(Math.Abs(adjSingle),
+            "10 distinct users passing full gating should produce a larger adjustment than a single user");
     }
 
     [Fact]

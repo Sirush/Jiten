@@ -322,7 +322,7 @@
       actions.push(stateAction('Master', 'pi pi-check', masterWord));
       actions.push(stateAction('Suspend', 'pi pi-pause', suspendWord));
       actions.push(stateAction('Blacklist', 'pi pi-ban', blacklistWord));
-      actions.push(stateAction('Reset schedule', 'pi pi-history', confirmReset));
+      actions.push(stateAction('Reset schedule', 'pi pi-refresh', confirmReset));
     } else {
       return restoreAction.value ? [restoreAction.value] : [];
     }

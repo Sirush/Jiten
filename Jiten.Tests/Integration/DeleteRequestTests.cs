@@ -2,8 +2,11 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Parser.Tests.Integration.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Jiten.Parser.Tests.Integration;
 
@@ -66,12 +69,18 @@ public class DeleteRequestTests(JitenWebApplicationFactory factory)
             Content = commentContent
         };
         commentRequest.WithUser(TestUsers.UserB);
-        await _client.SendAsync(commentRequest);
+        var commentResponse = await _client.SendAsync(commentRequest);
+        commentResponse.StatusCode.Should().Be(HttpStatusCode.OK);
 
         // Delete the request
         var deleteRequest = new HttpRequestMessage(HttpMethod.Delete, $"/api/requests/{id}")
             .WithUser(TestUsers.UserA);
         var response = await _client.SendAsync(deleteRequest);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+        (await db.MediaRequests.AnyAsync(r => r.Id == id)).Should().BeFalse();
+        (await db.MediaRequestComments.AnyAsync(c => c.MediaRequestId == id)).Should().BeFalse();
     }
 }

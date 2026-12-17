@@ -2,6 +2,7 @@
   import { formatNumber } from '~/utils/formatNumber';
   import { Bar } from 'vue-chartjs';
   import { Chart as ChartJS, BarElement, CategoryScale, LinearScale, Tooltip, Legend, type ChartOptions, type ChartData } from 'chart.js';
+  import '~/utils/chartFont';
   import type { SentenceSegmentBar } from '~/types';
 
   ChartJS.register(BarElement, CategoryScale, LinearScale, Tooltip, Legend);

@@ -169,19 +169,6 @@ public class StripeWebhookHandlingTests : IDisposable
         _emails.Sent.Single(e => e.Method == nameof(IEmailService.SendLifetimeConfirmedAsync)).AmountCents;
 
     [Fact]
-    public async Task LifetimeCheckout_WithActiveSubscription_CancelsImmediately()
-    {
-        var user = _context.Users.First(u => u.Id == UserId);
-        user.StripeSubscriptionActive = true;
-        user.StripeSubscriptionId = "sub_1";
-        await _context.SaveChangesAsync();
-
-        await _service.HandleWebhookAsync(CheckoutLifetime());
-
-        _gateway.ImmediatelyCanceledSubscriptions.Should().ContainSingle().Which.Should().Be("sub_1");
-    }
-
-    [Fact]
     public async Task LifetimeCheckout_ReplayWithNewEventId_IsIdempotent_NoSecondCancel()
     {
         var user = _context.Users.First(u => u.Id == UserId);
@@ -193,7 +180,7 @@ public class StripeWebhookHandlingTests : IDisposable
         await _service.HandleWebhookAsync(CheckoutLifetime("evt_l2"));
 
         EmailCount(nameof(IEmailService.SendLifetimeConfirmedAsync)).Should().Be(1);
-        _gateway.ImmediatelyCanceledSubscriptions.Should().ContainSingle(); // only the first call cancels
+        _gateway.ImmediatelyCanceledSubscriptions.Should().ContainSingle().Which.Should().Be("sub_1"); // only the first call cancels
     }
 
     // ---- customer.subscription.updated --------------------------------------------------------
@@ -376,11 +363,16 @@ public class StripeWebhookHandlingTests : IDisposable
     [Fact]
     public async Task SameEventId_ProcessedOnce()
     {
-        _gateway.Subscriptions["sub_1"] = Snapshot("active", "price_yearly", DateTime.UtcNow.AddDays(365));
+        var evt = new StripeWebhookEvent(StripeWebhookKind.PaymentFailed, "invoice.payment_failed",
+            "evt_same", CustomerId, null, null, UserId, null);
 
-        await _service.HandleWebhookAsync(CheckoutSubscription("evt_same"));
-        await _service.HandleWebhookAsync(CheckoutSubscription("evt_same"));
+        await _service.HandleWebhookAsync(evt);
+        await _service.HandleWebhookAsync(evt);
 
-        EmailCount(nameof(IEmailService.SendSubscriptionConfirmedAsync)).Should().Be(1);
+        EmailCount(nameof(IEmailService.SendSubscriptionPaymentFailedAsync)).Should().Be(1);
+
+        // Confirm a distinct event ID is not suppressed by state (dedupe is genuinely by event ID)
+        await _service.HandleWebhookAsync(evt with { EventId = "evt_other" });
+        EmailCount(nameof(IEmailService.SendSubscriptionPaymentFailedAsync)).Should().Be(2);
     }
 }

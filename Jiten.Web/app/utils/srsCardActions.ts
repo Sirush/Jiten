@@ -16,7 +16,7 @@ export const CARD_MENU_ACTIONS: Record<CardMenuAction, { label: string; icon: st
   'blacklist-remove': { label: 'Unblacklist', icon: 'pi pi-undo' },
   'add-to-list': { label: 'Add to list', icon: 'pi pi-list' },
   'clear-lapses': { label: 'Clear lapses', icon: 'pi pi-eraser' },
-  'reset-schedule': { label: 'Reset schedule', icon: 'pi pi-history' },
+  'reset-schedule': { label: 'Reset schedule', icon: 'pi pi-refresh' },
   forget: { label: 'Forget', icon: 'pi pi-trash', danger: true },
 };
 
@@ -61,7 +61,7 @@ export function resetScheduleConfirm(label: string, accept: () => void): Confirm
   return {
     message: `Reset "${label}"? This clears its scheduling (stability, difficulty, lapses) and puts it back into Learning. Review history is kept.`,
     header: 'Reset Schedule',
-    icon: 'pi pi-history',
+    icon: 'pi pi-refresh',
     acceptLabel: 'Reset',
     rejectLabel: 'Cancel',
     accept,

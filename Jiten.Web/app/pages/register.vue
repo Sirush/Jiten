@@ -41,6 +41,7 @@
     email: '',
     password: '',
     tosAccepted: false,
+    ageConfirmed: false,
     receiveNewsletter: false,
   });
 
@@ -61,6 +62,7 @@
   const passwordError = ref<string | null>(null);
   const emailError = ref<string | null>(null);
   const tosError = ref<string | null>(null);
+  const ageError = ref<string | null>(null);
 
   function validateTos() {
     if (!form.tosAccepted) {
@@ -69,6 +71,11 @@
     }
     tosError.value = null;
     return true;
+  }
+
+  function validateAge() {
+    ageError.value = form.ageConfirmed ? null : 'Confirm your age or permission to create an account';
+    return form.ageConfirmed;
   }
 
   function validateUsername() {
@@ -138,8 +145,9 @@
     const isPasswordValid = validatePassword();
     const isEmailValid = validateEmail();
     const isTosValid = validateTos();
+    const isAgeValid = validateAge();
 
-    if (!isUsernameValid || !isPasswordValid || !isEmailValid || !isTosValid) {
+    if (!isUsernameValid || !isPasswordValid || !isEmailValid || !isTosValid || !isAgeValid) {
       error.value = 'Please fix the validation errors before submitting';
       return;
     }
@@ -255,6 +263,25 @@
                 </label>
               </div>
               <small v-if="tosError" id="terms-error" class="text-red-500">{{ tosError }}</small>
+            </div>
+
+            <div class="flex flex-col gap-1">
+              <div class="flex items-start gap-3">
+                <Checkbox
+                  v-model="form.ageConfirmed"
+                  inputId="age"
+                  name="age"
+                  binary
+                  class="mt-1"
+                  :invalid="!!ageError"
+                  :aria-describedby="ageError ? 'age-error' : undefined"
+                  @update:model-value="ageError = null"
+                />
+                <label for="age" class="text-sm text-gray-700 dark:text-gray-300 leading-relaxed cursor-pointer">
+                  I am at least 15, or I have permission from a parent or guardian
+                </label>
+              </div>
+              <small v-if="ageError" id="age-error" class="text-red-500">{{ ageError }}</small>
             </div>
 
             <div class="flex items-start gap-3">

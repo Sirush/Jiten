@@ -26,6 +26,19 @@ export function studyEmptyReason(summary: DueSummaryDto | null | undefined, newC
   return 'caughtUp';
 }
 
+/** Null while new cards are offered as usual. */
+export function newCardsPausedText(summary: DueSummaryDto | null | undefined): string | null {
+  if (!summary) return null;
+  const parts = summaryParts(summary);
+  if (!parts) return summary.newCardsPaused ? 'New cards are paused until due reviews fit within the daily limit.' : null;
+  const paused = parts.filter(({ part }) => part.newCardsPaused).map(({ type }) => type);
+  if (paused.length === 0) return null;
+  if (paused.length > 1) return 'New words and kanji are paused until due reviews fit within their daily limits.';
+  return paused[0] === CardType.Kanji
+    ? 'New kanji are paused until due kanji reviews fit within their daily limit.'
+    : 'New words are paused until due word reviews fit within their daily limit.';
+}
+
 /** Null when the kanji gate locks nothing; a summary for kanji alone carries no locked words. */
 export function lockedWordsText(summary: DueSummaryDto | null | undefined): string | null {
   const words = summary?.words ?? summary;
@@ -44,6 +57,17 @@ export function componentLockedText(summary: DueSummaryDto | null | undefined): 
   return `${locked} new ${pluralise(locked, 'word is', 'words are')} locked behind ${components} component ${pluralise(components, 'word', 'words')}.`;
 }
 
+/** Why Study More may offer fewer new words than asked for, and what unlocks the rest; empty for a kanji session. */
+export function studyMoreLockedNotes(mode: StudySessionMode, summary: DueSummaryDto | null | undefined): string[] {
+  if (mode === 'Kanji') return [];
+  const kanji = lockedWordsText(summary);
+  const components = componentLockedText(summary);
+  const notes: string[] = [];
+  if (kanji) notes.push(`${kanji} ${mode === 'Words' ? 'Choose Kanji above to learn them first.' : 'Each one unlocks once its kanji are learned.'}`);
+  if (components) notes.push(`${components} Each one unlocks once its component words are learned.`);
+  return notes;
+}
+
 function lockedText(summary: DueSummaryDto | null | undefined): { title: string; body: string } {
   const kanji = lockedWordsText(summary);
   const components = componentLockedText(summary);
@@ -56,7 +80,8 @@ const reviewsWaiting = (n: number, type: CardType | null) =>
   `${n} ${type === CardType.Kanji ? 'kanji ' : type === CardType.Word ? 'word ' : ''}${pluralise(n, 'review', 'reviews')}`;
 
 function reviewCapBody(mode: StudySessionMode, summary: DueSummaryDto, settings: LimitSettings): string {
-  const tail = "They'll be ready tomorrow or you can use Study More to push ahead.";
+  const paused = newCardsPausedText(summary);
+  const tail = `They'll be ready tomorrow or you can use Study More to push ahead.${paused ? ` ${paused}` : ''}`;
   const types = sessionModeCardTypes(mode);
   const parts = modeParts(mode, summary);
   const capped = parts ? parts.filter(({ part }) => capHit(part)) : [{ type: types.length > 1 ? null : types[0]!, part: summary }];

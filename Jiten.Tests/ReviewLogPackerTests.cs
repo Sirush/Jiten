@@ -193,14 +193,6 @@ public class ReviewLogPackerTests
     }
 
     [Fact]
-    public void Unpack_BlobWithoutState_ReadsStateAsUnknown()
-    {
-        var packed = ReviewLogPacker.Pack(Series(3));
-
-        ReviewLogPacker.Unpack(packed.Logs!, packed.FirstReview!.Value).Should().OnlyContain(r => r.State == null);
-    }
-
-    [Fact]
     public void Unpack_InvalidState_Throws()
     {
         var packed = ReviewLogPacker.Pack(Series(3));

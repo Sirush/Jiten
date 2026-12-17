@@ -138,7 +138,7 @@
     excludeKana.value = s.excludeKana;
     minRank.value = s.minGlobalFrequency ?? null;
     maxRank.value = s.maxGlobalFrequency ?? null;
-    posFilter.value = s.posFilter ? JSON.parse(s.posFilter) : [];
+    posFilter.value = parseSavedPosFilter(s.posFilter);
     pinned.value = [...s.settings.pinnedDeckIds];
     included.value = [...s.settings.includedDeckIds];
     excluded.value = [...s.settings.excludedDeckIds];

@@ -61,13 +61,21 @@ That call also works without the key, and returns the same title with the covera
 
 ## Rate limits
 
-**120 requests per minute** while anonymous or **300 requests per minute** with an API key for ordinary endpoints, and **10 per minute** or less for the heavy ones: deck downloads, frequency lists, the custom deck parser, and some others.
+- **Standard endpoints:** **120 requests per minute** while anonymous or **300 requests per minute** with an API key.
+- **Heavy query endpoints** (example sentence lookups, description search, bulk stats): **20 requests per minute** while anonymous or **45 requests per minute** with an API key.
+- **Downloads** (deck downloads, frequency lists): **10 requests per minute**.
+- **Account imports and exports**: **30 requests per minute** (**300 requests per minute**, 3 concurrent, for chunked Anki imports).
+- **Custom deck parser** (`/api/media-deck/parse-custom-deck`): **3 requests per minute** (1 concurrent).
+- **Reader parser** (`/api/reader/parse`): **200,000 characters per minute** per account (minimum charge 1,000 characters per call, maximum 81,000 characters per request).
+- **Daily deck quota:** **50 distinct decks per UTC day** while anonymous or **100 per UTC day** when signed in across vocabulary, kanji, and deck downloads. Paging through or re-downloading an already counted deck does not consume additional quota.
 
-Going over returns a **429** with a `Retry-After` header and this body in plain text:
+Going over returns a **429** with a `Retry-After` header. Standard policy rejections return this body in plain text:
 
 ```
 Too many requests. Please try again later.
 ```
+
+Specialized quotas (such as the daily deck quota) return a more specific message in the response body.
 
 ## What to expect from it
 

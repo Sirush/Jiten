@@ -65,10 +65,8 @@ public static class SentenceFurigana
         int i = 0;
         while (i < rubyText.Length && s <= surface.Length)
         {
-            int baseEnd = i;
-            while (baseEnd < rubyText.Length && IsBaseChar(rubyText[baseEnd])) baseEnd++;
-
-            if (baseEnd > i && baseEnd < rubyText.Length && rubyText[baseEnd] == '[')
+            int baseEnd = RubyTextHelper.FindBaseEnd(rubyText, i);
+            if (baseEnd > i)
             {
                 int close = rubyText.IndexOf(']', baseEnd + 1);
                 if (close < 0) break;
@@ -142,11 +140,6 @@ public static class SentenceFurigana
             if (next.StartsWith(prefix, StringComparison.Ordinal)) return reading;
         return null;
     }
-
-    private static bool IsKana(char c) => c is >= '぀' and <= 'ゟ' or >= '゠' and <= 'ヿ';
-
-    // ヵ and ヶ sit in the katakana block but act as counters inside kanji runs (一ヶ月), matching convertToRuby.ts.
-    private static bool IsBaseChar(char c) => c != '[' && c != ']' && (!IsKana(c) || c is 'ヵ' or 'ヶ');
 
     private static bool ContainsKanji(ReadOnlySpan<char> surface)
     {

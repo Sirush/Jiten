@@ -123,6 +123,14 @@ public partial class StudyController
                                                        KanjiCardContentService.SectionsFor(settings.KanjiCardLayout));
         KanjiCardContentDto ContentOf(string character) => content.GetValueOrDefault(character) ?? new KanjiCardContentDto { Character = character };
 
+        var cardNotes = served.Count == 0
+            ? new Dictionary<string, string?>()
+            : await userContext.UserKanjiNotes
+                               .AsNoTracking()
+                               .Where(n => n.UserId == userId && n.CardNote != null && served.Contains(n.KanjiCharacter))
+                               .Select(n => new { n.KanjiCharacter, n.CardNote })
+                               .ToDictionaryAsync(n => n.KanjiCharacter, n => n.CardNote);
+
         var cards = new Dictionary<string, StudyKanjiCardDto>(StringComparer.Ordinal);
         foreach (var c in due)
         {
@@ -136,6 +144,7 @@ public partial class StudyController
                                            Lapses = c.Lapses,
                                            IsLeech = LeechHelper.IsLeech(c.Lapses, kanji.Scheduler.GetStabilityDays(c), settings.LeechThreshold),
                                            Kanji = ContentOf(c.KanjiCharacter!),
+                                           CardNote = cardNotes.GetValueOrDefault(c.KanjiCharacter!),
                                            IntervalPreview = IntervalPreviewDto.From(kanji.Scheduler.PreviewOutcomes(c, now))
                                        };
         }
@@ -148,6 +157,7 @@ public partial class StudyController
                                      State = (int)FsrsState.New,
                                      IsNewCard = true,
                                      Kanji = ContentOf(c.Character),
+                                     CardNote = cardNotes.GetValueOrDefault(c.Character),
                                      SourceDeckName = c.DeckName,
                                      ComponentOf = c.ComponentOf,
                                      NeededFor = c.NeededFor,

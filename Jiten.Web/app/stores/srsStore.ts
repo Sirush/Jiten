@@ -18,6 +18,7 @@ import type {
   ReviewForecastDto,
   StudyBatchCard,
   StudySessionMode,
+  UserCustomMeaningDto,
   KanjiCardLayoutSettings,
   BatchAddDeckKanjiResult,
 } from '~/types';
@@ -88,6 +89,8 @@ interface PersistedSession {
   sessionStats: {
     cardsReviewed: number;
     newCardsLearned: number;
+    kanjiReviewed?: number;
+    newKanjiLearned?: number;
     correctCount: number;
     startTime: number | null;
     activeMs?: number;
@@ -152,6 +155,8 @@ interface UndoSnapshot {
   stats: {
     cardsReviewed: number;
     newCardsLearned: number;
+    kanjiReviewed: number;
+    newKanjiLearned: number;
     correctCount: number;
     startTime: Date | null;
     activeMs: number;
@@ -174,7 +179,15 @@ export const useSrsStore = defineStore('srs', () => {
   const requestedSessionMode = ref<StudySessionMode | null>(null);
   const currentCardIndex = ref(0);
   const isFlipped = ref(false);
-  const isNoteEditorOpen = ref(false);
+  const openNoteEditors = ref(new Set<string>());
+  const isNoteEditorOpen = computed(() => openNoteEditors.value.size > 0);
+
+  /** Register editors through useNoteEditorOpen(), which also releases them on unmount. */
+  function setNoteEditorOpen(editorId: string, open: boolean) {
+    if (open) openNoteEditors.value.add(editorId);
+    else openNoteEditors.value.delete(editorId);
+  }
+
   const isLoading = ref(false);
   const isSessionComplete = ref(false);
   watch(isSessionComplete, (complete) => {
@@ -203,6 +216,9 @@ export const useSrsStore = defineStore('srs', () => {
   const sessionStats = ref({
     cardsReviewed: 0,
     newCardsLearned: 0,
+    /** The kanji among cardsReviewed and newCardsLearned. */
+    kanjiReviewed: 0,
+    newKanjiLearned: 0,
     correctCount: 0,
     startTime: null as Date | null,
     activeMs: 0,
@@ -865,6 +881,15 @@ export const useSrsStore = defineStore('srs', () => {
     }
   }
 
+  /** Study More grants the extra amount to each card type, so a mixed session has to spend it per type; one type used up is sent as 0. */
+  function appendExtra(params: URLSearchParams, mixed: boolean, [name, kanjiName]: [string, string], extra: number, done: number, kanjiDone: number) {
+    const remaining = Math.max(0, extra - (mixed ? done - kanjiDone : done));
+    const kanjiRemaining = mixed ? Math.max(0, extra - kanjiDone) : 0;
+    if (remaining + kanjiRemaining === 0) return;
+    params.append(name, String(remaining));
+    if (mixed) params.append(kanjiName, String(kanjiRemaining));
+  }
+
   // Build and send the study-batch request from current session state, without mutating anything.
   // Shared by fetchBatch and the checkpoint background prefetch.
   function requestBatch(effectiveLimit: number): Promise<StudyBatchResponse> {
@@ -874,14 +899,10 @@ export const useSrsStore = defineStore('srs', () => {
     if (mode) params.append('mode', mode);
     const sm = studyMoreParams.value;
     if (sm) {
-      if (sm.extraNewCards) {
-        const remaining = Math.max(0, sm.extraNewCards - sessionStats.value.newCardsLearned);
-        if (remaining > 0) params.append('extraNewCards', String(remaining));
-      }
-      if (sm.extraReviews) {
-        const remaining = Math.max(0, sm.extraReviews - sessionStats.value.cardsReviewed);
-        if (remaining > 0) params.append('extraReviews', String(remaining));
-      }
+      const { newCardsLearned, newKanjiLearned, cardsReviewed, kanjiReviewed } = sessionStats.value;
+      const mixed = mode === 'Interleaved';
+      if (sm.extraNewCards) appendExtra(params, mixed, ['extraNewCards', 'extraNewKanji'], sm.extraNewCards, newCardsLearned, newKanjiLearned);
+      if (sm.extraReviews) appendExtra(params, mixed, ['extraReviews', 'extraKanjiReviews'], sm.extraReviews, cardsReviewed, kanjiReviewed);
       if (sm.aheadMinutes) params.append('aheadMinutes', String(sm.aheadMinutes));
       if (sm.mistakeDays) params.append('mistakeDays', String(sm.mistakeDays));
       if (sm.reviewedBefore) params.append('reviewedBefore', sm.reviewedBefore);
@@ -1233,8 +1254,11 @@ export const useSrsStore = defineStore('srs', () => {
       (card.state === FsrsState.Review || (isStep && Date.now() - new Date(card.lastReview).getTime() >= DAY_MS));
     const gradeKey: 'again' | 'hard' | 'good' | 'easy' =
       rating === FsrsRating.Again ? 'again' : rating === FsrsRating.Hard ? 'hard' : rating === FsrsRating.Easy ? 'easy' : 'good';
+    const isKanji = isKanjiStudyCard(card);
     if (counted) sessionStats.value.cardsReviewed++;
+    if (counted && isKanji) sessionStats.value.kanjiReviewed++;
     if (wasNew) sessionStats.value.newCardsLearned++;
+    if (wasNew && isKanji) sessionStats.value.newKanjiLearned++;
     if (correct) sessionStats.value.correctCount++;
     sessionStats.value.gradeCounts[gradeKey]++;
     if (retentionTest) {
@@ -1452,8 +1476,11 @@ export const useSrsStore = defineStore('srs', () => {
 
   function revertOptimisticGrade(ctx: PendingReview): void {
     const s = sessionStats.value;
+    const isKanji = isKanjiStudyCard(ctx.card);
     if (ctx.deltas.counted) s.cardsReviewed = Math.max(0, s.cardsReviewed - 1);
+    if (ctx.deltas.counted && isKanji) s.kanjiReviewed = Math.max(0, s.kanjiReviewed - 1);
     if (ctx.deltas.wasNew) s.newCardsLearned = Math.max(0, s.newCardsLearned - 1);
+    if (ctx.deltas.wasNew && isKanji) s.newKanjiLearned = Math.max(0, s.newKanjiLearned - 1);
     if (ctx.deltas.correct) s.correctCount = Math.max(0, s.correctCount - 1);
     s.gradeCounts[ctx.deltas.gradeKey] = Math.max(0, s.gradeCounts[ctx.deltas.gradeKey] - 1);
     if (ctx.deltas.retentionTest) {
@@ -1539,6 +1566,7 @@ export const useSrsStore = defineStore('srs', () => {
 
       accrueCardTime();
       sessionStats.value.cardsReviewed++;
+      if (isKanjiStudyCard(card)) sessionStats.value.kanjiReviewed++;
       clearedGrades.value = [...clearedGrades.value, 'action'];
       currentCardIndex.value++;
       settleCurrentCard();
@@ -1700,6 +1728,30 @@ export const useSrsStore = defineStore('srs', () => {
     refreshOverview();
   }
 
+  function applyCardNote(matches: (card: StudyBatchCard) => boolean, cardNote: string | null) {
+    const apply = (cards: StudyBatchCard[]) => {
+      for (const c of cards) if (matches(c)) c.cardNote = cardNote;
+    };
+    apply(currentBatch.value);
+    apply(preWrapUpBatch.value);
+    for (const snapshot of undoStack.value) apply(snapshot.batch);
+    void prefetchedBatch?.promise.then((prefetched) => apply(prefetched?.response.cards ?? []));
+    persistSession();
+  }
+
+  /** Saves the word's notes; an omitted one is left unchanged, an empty one is deleted. Queued cards of the word follow. */
+  async function saveWordNotes(wordId: number, notes: { text?: string; cardNote?: string }): Promise<UserCustomMeaningDto> {
+    const saved = await $api<UserCustomMeaningDto>(`user/custom-meanings/${wordId}`, { method: 'PUT', body: notes });
+    if (notes.cardNote !== undefined) applyCardNote((c) => isWordStudyCard(c) && c.wordId === wordId, saved.cardNote);
+    return saved;
+  }
+
+  /** Brings queued cards of the kanji in line with its saved note, so a resumed session shows the same one. */
+  function syncKanjiCardNote(character: string, cardNote: string | null) {
+    const matches = (c: StudyBatchCard) => isKanjiStudyCard(c) && c.character === character;
+    if (currentBatch.value.some((c) => matches(c) && (c.cardNote ?? null) !== cardNote)) applyCardNote(matches, cardNote);
+  }
+
   /** import.meta.client is fixed at build time; a window check is the same in the app and lets unit tests stub the storage. */
   function hasBrowserStorage(): boolean {
     return typeof window !== 'undefined';
@@ -1713,6 +1765,24 @@ export const useSrsStore = defineStore('srs', () => {
     } catch {
       return null;
     }
+  }
+
+  function isResumable(blob: PersistedSession): boolean {
+    return (
+      blob.version === SESSION_CACHE_VERSION &&
+      typeof blob.savedAt === 'number' &&
+      Date.now() - blob.savedAt <= SESSION_CACHE_TTL_MS &&
+      Array.isArray(blob.currentBatch) &&
+      blob.currentBatch.length > 0 &&
+      // `<=` (not `<`) so a session parked at the batch checkpoint — cursor exactly past the end —
+      // still restores; onBatchExhausted() re-derives the checkpoint instead of losing progress.
+      blob.currentCardIndex <= blob.currentBatch.length
+    );
+  }
+
+  function peekResumableSession(): { mode: StudySessionMode; savedAt: number } | null {
+    const blob = readPersistedSession();
+    return blob && isResumable(blob) ? { mode: sessionModeOf(blob), savedAt: blob.savedAt } : null;
   }
 
   function sessionCacheKey(): string {
@@ -1788,18 +1858,7 @@ export const useSrsStore = defineStore('srs', () => {
     const blob = readPersistedSession();
     if (!blob) return false;
 
-    const valid =
-      blob &&
-      blob.version === SESSION_CACHE_VERSION &&
-      typeof blob.savedAt === 'number' &&
-      Date.now() - blob.savedAt <= SESSION_CACHE_TTL_MS &&
-      Array.isArray(blob.currentBatch) &&
-      blob.currentBatch.length > 0 &&
-      // `<=` (not `<`) so a session parked at the batch checkpoint — cursor exactly past the end —
-      // still restores; onBatchExhausted() below re-derives the checkpoint instead of losing progress.
-      blob.currentCardIndex <= blob.currentBatch.length;
-
-    if (!valid || !canResume(sessionModeOf(blob))) {
+    if (!isResumable(blob) || !canResume(sessionModeOf(blob))) {
       clearPersistedSession();
       return false;
     }
@@ -1817,6 +1876,8 @@ export const useSrsStore = defineStore('srs', () => {
     sessionStats.value = {
       cardsReviewed: blob.sessionStats?.cardsReviewed ?? 0,
       newCardsLearned: blob.sessionStats?.newCardsLearned ?? 0,
+      kanjiReviewed: blob.sessionStats?.kanjiReviewed ?? 0,
+      newKanjiLearned: blob.sessionStats?.newKanjiLearned ?? 0,
       correctCount: blob.sessionStats?.correctCount ?? 0,
       startTime: blob.sessionStats?.startTime ? new Date(blob.sessionStats.startTime) : new Date(),
       activeMs: blob.sessionStats?.activeMs ?? 0,
@@ -1872,7 +1933,7 @@ export const useSrsStore = defineStore('srs', () => {
     sessionLeeches.value = [];
     sessionBuried.value = [];
     lastAutoBuryEvent.value = null;
-    sessionStats.value = { cardsReviewed: 0, newCardsLearned: 0, correctCount: 0, startTime: null, activeMs: 0, gradeCounts: { again: 0, hard: 0, good: 0, easy: 0 }, retention: { total: 0, passed: 0 } };
+    sessionStats.value = { cardsReviewed: 0, newCardsLearned: 0, kanjiReviewed: 0, newKanjiLearned: 0, correctCount: 0, startTime: null, activeMs: 0, gradeCounts: { again: 0, hard: 0, good: 0, easy: 0 }, retention: { total: 0, passed: 0 } };
     undoStack.value = [];
     isBusy.value = false;
     fetchError.value = null;
@@ -1889,7 +1950,7 @@ export const useSrsStore = defineStore('srs', () => {
 
   function startStudyMore(params: StudyMoreParams) {
     studyMoreParams.value = params;
-    requestedSessionMode.value = activeSessionMode.value ?? requestedSessionMode.value;
+    requestedSessionMode.value = params.sessionMode ?? activeSessionMode.value ?? requestedSessionMode.value;
     clearSessionState();
   }
 
@@ -1908,6 +1969,7 @@ export const useSrsStore = defineStore('srs', () => {
     currentCardIndex,
     isFlipped,
     isNoteEditorOpen,
+    setNoteEditorOpen,
     cardShownAt,
     isLoading,
     isSessionComplete,
@@ -1986,10 +2048,13 @@ export const useSrsStore = defineStore('srs', () => {
     cancelWrapUp,
     fetchSettings,
     updateSettings,
+    saveWordNotes,
+    syncKanjiCardNote,
     resetSession,
     loadSessionStreak,
     loadSessionForecast,
     persistSession,
+    peekResumableSession,
     tryRestoreSession,
     invalidateSession,
     sessionDirty,

@@ -27,6 +27,7 @@
 
   const toast = useToast();
   const confirm = useConfirm();
+  const blockConfirmGroup = `blockDeck-${useId()}`;
   const { submitVote, skipPair, blockDeck, error: voteError } = useDifficultyVotes();
 
   function toastFailure(summary: string, fallback: string) {
@@ -99,7 +100,7 @@
   function confirmBlock(event: Event, deck: DeckSummaryDto) {
     confirm.require({
       target: event.currentTarget as HTMLElement,
-      group: 'blockDeck',
+      group: blockConfirmGroup,
       message: `Stop showing "${deckTitle(deck)}" in comparisons?`,
       acceptProps: { label: 'Block', severity: 'danger', size: 'small' },
       rejectProps: { label: 'Cancel', severity: 'secondary', outlined: true, size: 'small' },
@@ -136,6 +137,8 @@
 <template>
   <Card class="relative overflow-hidden">
     <template #content>
+      <ConfirmPopup :group="blockConfirmGroup" />
+
       <div v-if="rateLimited" class="absolute inset-0 z-10 flex flex-col items-center justify-center bg-surface-0/80 dark:bg-surface-900/80 backdrop-blur-sm">
         <i class="pi pi-exclamation-triangle text-red-500 text-4xl mb-3" />
         <p class="text-red-500 font-semibold text-lg">Slow down!</p>

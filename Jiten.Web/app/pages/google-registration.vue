@@ -16,6 +16,7 @@
 
   const username = ref('');
   const acceptedTerms = ref(false);
+  const ageConfirmed = ref(false);
   const acceptedEmailConsent = ref(false);
 
   const usernameError = ref('');
@@ -38,7 +39,7 @@
   const canProceedToStep2 = computed(() => validateUsername(username.value.trim()) === null);
 
   const canComplete = computed(() => {
-    return canProceedToStep2.value && acceptedTerms.value;
+    return canProceedToStep2.value && acceptedTerms.value && ageConfirmed.value;
   });
 
   function nextStep() {
@@ -59,6 +60,7 @@
       tempToken: tempToken.value,
       username: username.value.trim(),
       tosAccepted: acceptedTerms.value,
+      ageConfirmed: ageConfirmed.value,
       receiveNewsletter: acceptedEmailConsent.value,
       signupSource,
     };
@@ -118,7 +120,7 @@
 
         <div class="mb-6">
           <div class="flex items-start mb-4 gap-2">
-            <Checkbox id="terms" v-model="acceptedTerms" :binary="true" />
+            <Checkbox input-id="terms" v-model="acceptedTerms" :binary="true" />
             <label for="terms" class="leading-snug cursor-pointer">
               I have read and agree to the
               <NuxtLink to="/terms" target="_blank" class="text-blue-600 underline">Terms of Service</NuxtLink>
@@ -129,7 +131,15 @@
           </div>
 
           <div class="flex items-start mb-4 gap-2">
-            <Checkbox id="email-consent" v-model="acceptedEmailConsent" :binary="true" />
+            <Checkbox v-model="ageConfirmed" input-id="age" :binary="true" />
+            <label for="age" class="leading-snug cursor-pointer">
+              I am at least 15, or I have permission from a parent or guardian
+              <span class="text-red-600 ml-0.5">*</span>
+            </label>
+          </div>
+
+          <div class="flex items-start mb-4 gap-2">
+            <Checkbox input-id="email-consent" v-model="acceptedEmailConsent" :binary="true" />
             <label for="email-consent" class="leading-snug cursor-pointer">I would like to receive occasional updates and newsletters via email</label>
           </div>
         </div>

@@ -4,6 +4,7 @@
   import { useJitenStore } from '~/stores/jitenStore';
   import { useSrsStore } from '~/stores/srsStore';
   import { useKanjiNoteStore } from '~/stores/kanjiNoteStore';
+  import { KANJI_CARD_NOTE_PLACEHOLDER } from '~/utils/cardNote';
   import { kanjiCardKey, kanjiPageLink, type StudyCardHandle } from '~/utils/studyCard';
   import type { KanjiScale } from '~/data/kanjiGroupings';
   import { type KanjiScaleBadge, kanjiScaleBadge } from '~/utils/kanjiScaleBadge';
@@ -113,11 +114,25 @@
   const meanings = computed(() => meaningsOf(props.card.character, kanji.value.meanings));
 
   onMounted(() => watch(() => props.card.character, (character) => void kanjiNotes.loadNote(character), { immediate: true }));
-  onBeforeUnmount(() => {
-    srsStore.isNoteEditorOpen = false;
-  });
+  const noteEditing = ref(false);
+  useNoteEditorOpen(noteEditing);
 
   const cardKey = computed(() => kanjiCardKey(props.card.character));
+
+  const showCardNoteEditor = ref(false);
+  /** The batch carries the note so the front never shifts; the store wins once loaded, as it has this session's edits. */
+  const cardNote = computed(() => {
+    const character = props.card.character;
+    return character in kanjiNotes.notes ? (kanjiNotes.notes[character]?.cardNote ?? null) : (props.card.cardNote ?? null);
+  });
+  watch(cardKey, () => {
+    showCardNoteEditor.value = false;
+  });
+  watch(
+    () => [props.card.character, cardNote.value] as const,
+    ([character, note]) => srsStore.syncKanjiCardNote(character, note),
+    { immediate: true }
+  );
 
   function openHistory(closeMenu: () => void) {
     closeMenu();
@@ -281,6 +296,8 @@
         />
         <div v-else class="mb-2 text-center font-noto-sans text-8xl md:text-9xl leading-tight" lang="ja">{{ card.character }}</div>
 
+        <SrsCardNote :note="cardNote" :editable="!drawPhase" @edit="showCardNoteEditor = true" />
+
         <p v-if="askedFor && !isFlipped" class="m-0 mt-1 text-base font-medium text-surface-600 dark:text-surface-300">{{ askedFor }}</p>
 
         <div v-if="inputPhase && (drawPhase || $slots.input)" class="w-full" :class="drawPhase ? 'mt-3' : 'mt-5'">
@@ -336,7 +353,8 @@
             :dictionary-meaning="kanji.meanings[0]"
             editable
             hide-keyword
-            @editing-change="srsStore.isNoteEditorOpen = $event"
+            hide-card-note
+            @editing-change="noteEditing = $event"
           />
 
           <div v-if="answerSentence" class="mt-5 flex flex-col items-center gap-1 text-center">
@@ -507,6 +525,13 @@
       </Transition>
     </div>
 
+    <SrsCardNoteDialog
+      v-model:visible="showCardNoteEditor"
+      :subject="card.character"
+      :note="cardNote"
+      :placeholder="KANJI_CARD_NOTE_PLACEHOLDER"
+      :save-note="(text) => kanjiNotes.saveCardNote(card.character, text)"
+    />
     <KanjiSrsHistoryDialog v-model:visible="historyVisible" :character="card.character" />
     <KanjiStrokeOrderDialog
       v-if="strokes"

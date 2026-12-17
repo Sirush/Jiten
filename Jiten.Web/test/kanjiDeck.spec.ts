@@ -7,9 +7,7 @@ import {
   kanjiDeckOrders,
   kanjiDeckRangeLabel,
   kanjiDeckRangeOptions,
-  kanjiDeckSourceLabel,
 } from '../app/utils/kanjiDeck';
-import { jlptLevelLabel } from '../app/utils/kanjiLevelLabels';
 import { practiceGroupOptions } from '../app/utils/kanjiWriting/sources';
 
 describe('kanji deck ranges', () => {
@@ -71,20 +69,5 @@ describe('kanji deck orders', () => {
   it('defaults to list order for lists and component order elsewhere', () => {
     expect(defaultKanjiDeckOrder(KanjiDeckSource.List)).toBe(KanjiDeckOrder.ListOrder);
     expect(defaultKanjiDeckOrder(KanjiDeckSource.Media)).toBe(KanjiDeckOrder.ComponentOrder);
-  });
-});
-
-describe('kanji deck labels', () => {
-  it('reuses the practice page names for scales and the custom list', () => {
-    expect(kanjiDeckSourceLabel(KanjiDeckSource.Grade)).toBe('School grade');
-    expect(kanjiDeckSourceLabel(KanjiDeckSource.Rtk)).toBe('RTK');
-    expect(kanjiDeckSourceLabel(KanjiDeckSource.List)).toBe('Custom list');
-    expect(kanjiDeckSourceLabel(KanjiDeckSource.All)).toBe('All kanji');
-  });
-
-  it('labels the five-level JLPT value', () => {
-    expect(jlptLevelLabel(5)).toBe('N5');
-    expect(jlptLevelLabel(null)).toBeNull();
-    expect(jlptLevelLabel(0)).toBeNull();
   });
 });

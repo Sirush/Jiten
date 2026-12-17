@@ -40,6 +40,12 @@ public class CreateRequestTests(JitenWebApplicationFactory factory)
         dto.GetProperty("hasUserUpvoted").GetBoolean().Should().BeTrue();
         dto.GetProperty("isSubscribed").GetBoolean().Should().BeTrue();
         dto.GetProperty("isOwnRequest").GetBoolean().Should().BeTrue();
+
+        // Other user sees isOwnRequest=false
+        var getB = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, $"/api/requests/{id}").WithUser(TestUsers.UserB));
+        getB.StatusCode.Should().Be(HttpStatusCode.OK);
+        var dtoB = await getB.Content.ReadFromJsonAsync<JsonElement>();
+        dtoB.GetProperty("isOwnRequest").GetBoolean().Should().BeFalse();
     }
 
     [Fact]
@@ -51,31 +57,5 @@ public class CreateRequestTests(JitenWebApplicationFactory factory)
         var response = await _client.SendAsync(request);
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
-
-    [Fact]
-    public async Task Create_IsOwnRequest_TrueForCreator_FalseForOthers()
-    {
-        var createRequest = new HttpRequestMessage(HttpMethod.Post, "/api/requests")
-            .WithUser(TestUsers.UserA)
-            .WithJsonContent(new { title = "My Request", mediaType = (int)MediaType.VisualNovel });
-
-        var createResponse = await _client.SendAsync(createRequest);
-        var createBody = await createResponse.Content.ReadFromJsonAsync<JsonElement>();
-        var id = createBody.GetProperty("id").GetInt32();
-
-        // Creator sees isOwnRequest=true
-        var getA = new HttpRequestMessage(HttpMethod.Get, $"/api/requests/{id}")
-            .WithUser(TestUsers.UserA);
-        var responseA = await _client.SendAsync(getA);
-        var dtoA = await responseA.Content.ReadFromJsonAsync<JsonElement>();
-        dtoA.GetProperty("isOwnRequest").GetBoolean().Should().BeTrue();
-
-        // Other user sees isOwnRequest=false
-        var getB = new HttpRequestMessage(HttpMethod.Get, $"/api/requests/{id}")
-            .WithUser(TestUsers.UserB);
-        var responseB = await _client.SendAsync(getB);
-        var dtoB = await responseB.Content.ReadFromJsonAsync<JsonElement>();
-        dtoB.GetProperty("isOwnRequest").GetBoolean().Should().BeFalse();
     }
 }

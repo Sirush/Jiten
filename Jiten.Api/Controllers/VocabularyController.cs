@@ -500,7 +500,8 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
     [EnableRateLimiting("heavy")]
     [SwaggerOperation(Summary = "Get random example sentences",
                       Description =
-                          "Returns up to `take` (default 3) random example sentences for the given word and reading index, excluding already loaded ones.")]
+                          "Returns up to `take` (default 3) random example sentences for the given word and reading index, excluding already loaded ones. " +
+                          "`take` is capped at 4 for anonymous callers and 10 for authenticated ones.")]
     [ProducesResponseType(typeof(List<ExampleSentenceDto>), StatusCodes.Status200OK)]
     public async Task<IResult> GetRandomExampleSentences([FromRoute] int wordId, [FromRoute] int readingIndex,
                                                          [FromBody] List<int> alreadyLoaded, [FromRoute] MediaType? mediaType = null,
@@ -508,7 +509,7 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
     {
         if (alreadyLoaded.Count > MaxExcludedDeckIds) return Results.BadRequest();
         return Results.Ok(await exampleSentences.GetRandomAsync(wordId, readingIndex, alreadyLoaded, MediaTypeFilter(mediaType, mediaTypes),
-                                                                Math.Clamp(take, 1, 20)));
+                                                                ExampleSentenceQueryService.ClampTake(take, currentUserService.IsAuthenticated)));
     }
 
     [HttpPost("{wordId}/{readingIndex}/example-sentences-by-difficulty/{mediaType?}")]
@@ -516,7 +517,8 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
     [SwaggerOperation(Summary = "Get example sentences ordered by difficulty",
                       Description =
                           "Returns example sentences for the given word and reading index, ordered by difficulty score. " +
-                          "Automatically expands the band (ascending or descending) until `take` sentences are found or the range is exhausted.")]
+                          "Automatically expands the band (ascending or descending) until `take` sentences are found or the range is exhausted. " +
+                          "`take` is capped at 4 for anonymous callers and 10 for authenticated ones.")]
     [ProducesResponseType(typeof(ExampleSentencesByDifficultyResponse), StatusCodes.Status200OK)]
     public async Task<IResult> GetExampleSentencesByDifficulty(
         [FromRoute] int wordId, [FromRoute] int readingIndex,
@@ -526,7 +528,8 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
     {
         if (alreadyLoaded.Count > MaxExcludedDeckIds) return Results.BadRequest();
         return Results.Ok(await exampleSentences.GetByDifficultyAsync(wordId, readingIndex, alreadyLoaded, MediaTypeFilter(mediaType, mediaTypes),
-                                                                      minDifficulty, maxDifficulty, descending, take));
+                                                                      minDifficulty, maxDifficulty, descending,
+                                                                      ExampleSentenceQueryService.ClampTake(take, currentUserService.IsAuthenticated)));
     }
 
     [HttpPost("{wordId}/{readingIndex}/readable-sentences")]

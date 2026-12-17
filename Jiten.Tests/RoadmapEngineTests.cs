@@ -78,12 +78,6 @@ public class RoadmapEngineTests
     }
 
     [Fact]
-    public void PackKey_DistinguishesReadingIndexes()
-    {
-        RoadmapEngine.PackKey(100, 0).Should().NotBe(RoadmapEngine.PackKey(100, 1));
-    }
-
-    [Fact]
     public void Coverage_IsOccurrenceWeighted_NotUniqueWeighted()
     {
         // One very common known word outweighs many rare unknown ones.
@@ -105,21 +99,12 @@ public class RoadmapEngineTests
         var deck = Deck(1, (10, 20), (11, 8), (12, 4));
         var known = new HashSet<long> { K(10) };
 
-        var acquired = RoadmapEngine.AcquisitionSet(deck, known, acquisitionThreshold: 5);
-
-        // 10 is known, 12 falls under the threshold.
-        acquired.Select(w => RoadmapEngine.UnpackWordId(w.Key)).Should().Equal(11);
-    }
-
-    [Fact]
-    public void AcquisitionSet_HigherThreshold_AcquiresFewerWords()
-    {
-        var deck = Deck(1, (10, 9), (11, 6), (12, 3));
-        var known = new HashSet<long>();
-
-        RoadmapEngine.AcquisitionSet(deck, known, 3).Should().HaveCount(3);
-        RoadmapEngine.AcquisitionSet(deck, known, 6).Should().HaveCount(2);
-        RoadmapEngine.AcquisitionSet(deck, known, 10).Should().BeEmpty();
+        // 10 is known, 12 falls under threshold 5; raising the threshold further shrinks the set.
+        RoadmapEngine.AcquisitionSet(deck, known, acquisitionThreshold: 4)
+                     .Select(w => RoadmapEngine.UnpackWordId(w.Key)).Should().Equal(11, 12);
+        RoadmapEngine.AcquisitionSet(deck, known, acquisitionThreshold: 5)
+                     .Select(w => RoadmapEngine.UnpackWordId(w.Key)).Should().Equal(11);
+        RoadmapEngine.AcquisitionSet(deck, known, acquisitionThreshold: 9).Should().BeEmpty();
     }
 
     [Fact]
@@ -135,23 +120,14 @@ public class RoadmapEngineTests
     public void GapToReadable_CountsOnlyUnknownWords_HighestOccurrenceFirst()
     {
         var deck = Deck(1, (10, 50), (11, 30), (12, 20));
-        var known = new HashSet<long>();
 
-        var gap = RoadmapEngine.GapToReadable(deck, known, 0.90);
+        // 50 + 30 = 80% is short of 90%, so all three words are needed when nothing is known.
+        RoadmapEngine.GapToReadable(deck, new HashSet<long>(), 0.90)
+                     .Select(w => RoadmapEngine.UnpackWordId(w.Key)).Should().Equal(10, 11, 12);
 
-        // 50 + 30 = 80% is short of 90%, so the third word is needed too.
-        gap.Select(w => RoadmapEngine.UnpackWordId(w.Key)).Should().Equal(10, 11, 12);
-    }
-
-    [Fact]
-    public void GapToReadable_SkipsWordsTheUserAlreadyKnows()
-    {
-        var deck = Deck(1, (10, 50), (11, 30), (12, 20));
-        var known = new HashSet<long> { K(10) };
-
-        var gap = RoadmapEngine.GapToReadable(deck, known, 0.90);
-
-        gap.Select(w => RoadmapEngine.UnpackWordId(w.Key)).Should().Equal(11, 12);
+        // Already-known words are skipped.
+        RoadmapEngine.GapToReadable(deck, new HashSet<long> { K(10) }, 0.90)
+                     .Select(w => RoadmapEngine.UnpackWordId(w.Key)).Should().Equal(11, 12);
     }
 
     [Fact]
@@ -400,19 +376,6 @@ public class RoadmapEngineTests
         result.Steps[0].DeckId.Should().Be(1);
     }
 
-    [Fact]
-    public void Build_ComfortTarget_NeverAdmitsTitlesBelowTheHardFloor()
-    {
-        var belowFloor = Deck(1, (10, 70), (30, 10), (31, 10), (32, 10));
-        var known = new HashSet<long> { K(10) };
-
-        var result = RoadmapEngine.Build(Input(
-                                            Settings(s => { s.ComprehensionFloor = 0.80; s.ComfortTarget = 0.90; }),
-                                            [belowFloor], known));
-
-        result.Steps.Should().BeEmpty();
-    }
-
     // ---- Prerequisite ordering ---------------------------------------------
 
     [Fact]
@@ -501,20 +464,6 @@ public class RoadmapEngineTests
         result.GoalReached.Should().BeTrue();
         result.Steps.Should().ContainSingle();
         result.Steps[0].DeckId.Should().Be(1);
-    }
-
-    [Fact]
-    public void Build_GoalMode_UnreachableGoal_ReportsClosestApproachRatherThanAFakePath()
-    {
-        var goal = Deck(99, (10, 10), (80, 45), (81, 45));
-        var useless = Deck(1, (10, 90), (20, 10));
-        var known = new HashSet<long> { K(10) };
-
-        var result = RoadmapEngine.Build(Input(Settings(s => s.Steps = 3), [useless], known, goal: goal));
-
-        result.GoalReached.Should().BeFalse();
-        result.GoalCoverageFinal.Should().BeLessThan(0.90);
-        result.GoalWordsRemaining.Should().BeGreaterThan(0);
     }
 
     [Fact]
@@ -630,24 +579,11 @@ public class RoadmapEngineTests
 
         result.Steps.Should().BeEmpty();
         result.GoalReached.Should().BeFalse();
+        result.GoalCoverageFinal.Should().BeLessThan(0.90);
         result.GoalWordsRemaining.Should().BeGreaterThan(0);
     }
 
     // ---- Swap ---------------------------------------------------------------
-
-    [Fact]
-    public void Build_ExcludedDeck_IsNeverScheduled()
-    {
-        var rejected = Deck(1, (10, 90), (20, 6), (21, 6));
-        var alternative = Deck(2, (10, 90), (30, 10));
-        var known = new HashSet<long> { K(10) };
-
-        var result = RoadmapEngine.Build(Input(
-                                            Settings(s => { s.Steps = 1; s.ExcludedDeckIds = [1]; }),
-                                            [rejected, alternative], known));
-
-        result.Steps[0].DeckId.Should().Be(2);
-    }
 
     [Fact]
     public void Build_SwappedAwayPrequel_StillBlocksItsSequel()

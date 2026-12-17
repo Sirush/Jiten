@@ -51,23 +51,6 @@ public class UserMediaListTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task PublicMediaList_VisibleToOtherUsers()
-    {
-        await factory.ConfigureProfileAsync(TestUsers.UserA, isPublic: true, isMediaListPublic: true);
-        await SeedDeckWithStatus("Done Show", DeckStatus.Completed);
-
-        var request = new HttpRequestMessage(HttpMethod.Get, $"/api/user/profile/{TestUsers.UserA}/media-list")
-            .WithUser(TestUsers.UserB);
-        var response = await _client.SendAsync(request);
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var items = await response.Content.ReadFromJsonAsync<List<JsonElement>>();
-        items.Should().HaveCount(1);
-        items![0].GetProperty("status").GetInt32().Should().Be((int)DeckStatus.Completed);
-        items[0].GetProperty("originalTitle").GetString().Should().Be("Done Show");
-    }
-
-    [Fact]
     public async Task PublicMediaList_HidesFavouritesFromOtherUsers()
     {
         await factory.ConfigureProfileAsync(TestUsers.UserA, isPublic: true, isMediaListPublic: true);

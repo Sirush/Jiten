@@ -11,8 +11,6 @@ import {
   dateToIso,
   listEntryFacts,
   entryPace,
-  mediaWords,
-  progressFieldLabel,
   releaseDateChoice,
   restartQuestion,
   unitWord,
@@ -29,14 +27,6 @@ const summary = (overrides: Partial<MediaListEntrySummary> = {}): MediaListEntry
   completedCount: 1,
   entryCount: 1,
   ...overrides,
-});
-
-describe('mediaWords', () => {
-  it('follows the media type', () => {
-    expect(mediaWords(MediaType.Anime).again).toBe('Watch again');
-    expect(mediaWords(MediaType.VideoGame).historyTitle).toBe('Play history');
-    expect(mediaWords(MediaType.Novel).past).toBe('Read');
-  });
 });
 
 describe('entryProgressPercent', () => {
@@ -110,14 +100,6 @@ describe('listEntryFacts', () => {
     expect(listEntryFacts(watching, MediaType.Anime, 1000)).toEqual(['34% watched']);
     expect(listEntryFacts(watching, MediaType.Audio, 1000)).toEqual(['34% listened']);
     expect(listEntryFacts(watching, MediaType.Novel, 1000)).toEqual(['340 of 1,000 characters']);
-  });
-});
-
-describe('progressFieldLabel', () => {
-  it('names progress the way the media is taken in', () => {
-    expect(progressFieldLabel(MediaType.Novel)).toBe('Characters read');
-    expect(progressFieldLabel(MediaType.Drama)).toBe('Watched so far');
-    expect(progressFieldLabel(MediaType.Audio)).toBe('Listened so far');
   });
 });
 

@@ -1,15 +1,16 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Jiten.Api.Services;
 using Jiten.Api.Services.Notices;
+using Jiten.Api.Services.Stripe;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Parser.Tests.Integration.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Jiten.Parser.Tests.Integration;
 
@@ -18,6 +19,9 @@ public class OneTimeNoticeTests(JitenWebApplicationFactory factory)
 {
     private const string StudyOrderKey = "study-order-follows-rank-source";
     private const int MediaDeckId = 7402;
+
+    private static readonly DateTime StudyOrderExpiry =
+        OneTimeNoticeRegistry.Default.Notices.Single(n => n.Key == StudyOrderKey).ExpiresAtUtc;
 
     private readonly HttpClient _client = factory.CreateClient();
 
@@ -80,11 +84,14 @@ public class OneTimeNoticeTests(JitenWebApplicationFactory factory)
         await userDb.SaveChangesAsync();
     }
 
-    private async Task<List<JsonElement>> DecksNotices(string userId)
+    private async Task<List<ActiveNoticeDto>> DecksNotices(string userId)
     {
         var res = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/user/notices?surface=decks").WithUser(userId));
         res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync());
-        return (await res.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray().ToList();
+
+        using var scope = factory.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<IOneTimeNoticeService>()
+                          .GetActive(userId, "decks", StudyOrderExpiry.AddDays(-1));
     }
 
     private async Task<HttpResponseMessage> Dismiss(string userId, string key) =>
@@ -100,8 +107,8 @@ public class OneTimeNoticeTests(JitenWebApplicationFactory factory)
         var notices = await DecksNotices(TestUsers.UserA);
 
         notices.Should().ContainSingle();
-        notices[0].GetProperty("key").GetString().Should().Be(StudyOrderKey);
-        notices[0].GetProperty("values").GetProperty("mediaType").GetString().Should().Be(((int)MediaType.Novel).ToString());
+        notices[0].Key.Should().Be(StudyOrderKey);
+        notices[0].Values["mediaType"].Should().Be(((int)MediaType.Novel).ToString());
     }
 
     [Fact]
@@ -183,10 +190,62 @@ public class OneTimeNoticeTests(JitenWebApplicationFactory factory)
 
         using var scope = factory.Services.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<IOneTimeNoticeService>();
-        var expiry = OneTimeNoticeRegistry.Default.Notices.Single(n => n.Key == StudyOrderKey).ExpiresAtUtc;
 
-        (await service.GetActive(TestUsers.UserA, "decks", expiry.AddSeconds(-1))).Should().ContainSingle();
-        (await service.GetActive(TestUsers.UserA, "decks", expiry)).Should().BeEmpty();
+        (await service.GetActive(TestUsers.UserA, "decks", StudyOrderExpiry.AddSeconds(-1))).Should().ContainSingle();
+        (await service.GetActive(TestUsers.UserA, "decks", StudyOrderExpiry)).Should().BeEmpty();
+    }
+
+    private static readonly DateTime DuringLifetimeOffer = new(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc);
+
+    private async Task<List<ActiveNoticeDto>> LifetimeNotices(bool isLifetime = false, bool subscribed = false,
+                                                              DateTime? now = null, DateTime? windowEnd = null)
+    {
+        using var scope = factory.Services.CreateScope();
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        await userDb.Users.Where(u => u.Id == TestUsers.UserA)
+                    .ExecuteUpdateAsync(s => s.SetProperty(u => u.IsLifetime, isLifetime)
+                                              .SetProperty(u => u.StripeSubscriptionActive, subscribed));
+        try
+        {
+            var service = new OneTimeNoticeService(
+                userDb, scope.ServiceProvider.GetRequiredService<IFrequencySourceResolver>(), OneTimeNoticeRegistry.Default,
+                Options.Create(new StripeOptions { LifetimeWindowEnd = windowEnd ?? new DateTime(2026, 12, 31, 22, 59, 59, DateTimeKind.Utc) }));
+            return await service.GetActive(TestUsers.UserA, "home", now ?? DuringLifetimeOffer);
+        }
+        finally
+        {
+            await userDb.Users.Where(u => u.Id == TestUsers.UserA)
+                        .ExecuteUpdateAsync(s => s.SetProperty(u => u.IsLifetime, false)
+                                                  .SetProperty(u => u.StripeSubscriptionActive, false));
+        }
+    }
+
+    [Theory]
+    [InlineData(false, "false")]
+    [InlineData(true, "true")]
+    public async Task LifetimeOffer_IsShownWithoutLifetime_AndMarksSubscribers(bool subscribed, string expected)
+    {
+        var notices = await LifetimeNotices(subscribed: subscribed);
+
+        notices.Should().ContainSingle().Which.Values["subscriber"].Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task LifetimeOffer_IsHiddenFromLifetimeOwners()
+    {
+        (await LifetimeNotices(isLifetime: true)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task LifetimeOffer_IsHiddenOnceTheSaleEnds()
+    {
+        (await LifetimeNotices(now: new DateTime(2026, 12, 31, 23, 0, 0, DateTimeKind.Utc))).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task LifetimeOffer_IsHiddenWhenTheConfiguredSaleClosesEarlier()
+    {
+        (await LifetimeNotices(windowEnd: new DateTime(2026, 12, 25, 0, 0, 0, DateTimeKind.Utc))).Should().BeEmpty();
     }
 
     [Fact]
@@ -200,7 +259,8 @@ public class OneTimeNoticeTests(JitenWebApplicationFactory factory)
 
         using var scope = factory.Services.CreateScope();
         var service = new OneTimeNoticeService(scope.ServiceProvider.GetRequiredService<UserDbContext>(),
-                                               scope.ServiceProvider.GetRequiredService<IFrequencySourceResolver>(), registry);
+                                               scope.ServiceProvider.GetRequiredService<IFrequencySourceResolver>(), registry,
+                                               scope.ServiceProvider.GetRequiredService<IOptions<StripeOptions>>());
 
         (await service.GetActive(TestUsers.UserA, "study", DateTime.UtcNow)).Select(n => n.Key).Should().Equal("test-notice");
         (await service.GetActive(TestUsers.UserA, "reader", DateTime.UtcNow)).Should().BeEmpty();

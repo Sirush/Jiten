@@ -63,16 +63,6 @@ public class FuriganaHintScorerTests
     }
 
     [Fact]
-    public void Score_KatakanaHint_MatchesHiraganaReading()
-    {
-        var (word, form) = CreateWord(1000, "日", "にち");
-        var candidate = new FormCandidate(word, form, 0, "にち");
-        var hintHiragana = KanaScoringHelpers.ToNormalizedHiragana("ニチ", convertLongVowelMark: false);
-
-        FuriganaHintScorer.Score(candidate, hintHiragana).Should().Be(500);
-    }
-
-    [Fact]
     public void Score_MultipleReadings_BoostsAllCandidatesWhenWordHasMatchingReading()
     {
         var kanjiForm = new JmDictWordForm

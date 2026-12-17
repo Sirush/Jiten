@@ -6,6 +6,11 @@ namespace Jiten.Api.Helpers;
 public static class StudySettingsMigrator
 {
     public const int CurrentAudioDefaultsVersion = 1;
+    public const int CurrentCardLayoutVersion = 1;
+    public const int MaxCardLayoutBlocksPerSide = 30;
+
+    private const string CardNoteBlock = "cardNote";
+    private const string HeadwordBlock = "headword";
 
     /// <summary>
     /// Idempotent, and applied to incoming requests as well as stored blobs: a client running cached JS PUTs
@@ -22,6 +27,25 @@ public static class StudySettingsMigrator
             settings.AudioDefaultsVersion = CurrentAudioDefaultsVersion;
         }
 
+        if (settings.CardLayoutVersion < CurrentCardLayoutVersion)
+        {
+            AddCardNoteBlock(settings.CardLayout);
+            foreach (var preset in settings.CardLayoutPresets ?? [])
+                AddCardNoteBlock(preset.Layout);
+            settings.CardLayoutVersion = CurrentCardLayoutVersion;
+        }
+
         return settings;
+    }
+
+    /// <summary>Skips an empty layout, which is how a client clears one, and a full front, whose last block would be cut.</summary>
+    private static void AddCardNoteBlock(CardLayoutDto? layout)
+    {
+        if (layout?.Front is not { } front || layout.Back is not { } back) return;
+        if (front.Count + back.Count == 0 || front.Count >= MaxCardLayoutBlocksPerSide) return;
+        if (front.Concat(back).Any(b => b.Type == CardNoteBlock)) return;
+
+        var headword = front.FindLastIndex(b => b.Type == HeadwordBlock);
+        front.Insert(headword >= 0 ? headword + 1 : front.Count, new CardLayoutBlockDto { Id = "card-note", Type = CardNoteBlock });
     }
 }

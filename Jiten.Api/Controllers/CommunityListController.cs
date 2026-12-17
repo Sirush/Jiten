@@ -155,6 +155,7 @@ public class CommunityListController(
         var viewerId = currentUserService.UserId;
         var dto = (await BuildSummariesAsync<CommunityListDetailDto>([list], viewerId))[0];
         dto.CanEdit = CanManage(list.OwnerId);
+        dto.DescriptionDecks = (await LoadLinkedDecksAsync(DeckLinkParser.ExtractDeckIds(list.Description))).Values.ToList();
 
         var items = await LoadCuratorOrderAsync(id);
         var itemDeckIds = items.Select(i => i.DeckId).ToList();
@@ -1071,11 +1072,20 @@ public class CommunityListController(
                                  .Where(d => deckIds.Contains(d.DeckId))
                                  .ToDictionaryAsync(d => d.DeckId);
 
+        var noteDeckIds = page.ToDictionary(r => r.DeckId, r => DeckLinkParser.ExtractDeckIds(r.Note));
+        var linkedDecks = await LoadLinkedDecksAsync(noteDeckIds.Values.SelectMany(ids => ids).Distinct().ToList());
+
         var items = new List<CommunityListItemDto>(page.Count);
         foreach (var item in page)
         {
             if (!decks.TryGetValue(item.DeckId, out var deck)) continue;
-            items.Add(new CommunityListItemDto { Position = item.Rank, Note = item.Note, Deck = new DeckDto(deck) });
+            items.Add(new CommunityListItemDto
+            {
+                Position = item.Rank,
+                Note = item.Note,
+                NoteDecks = noteDeckIds[item.DeckId].Where(linkedDecks.ContainsKey).Select(id => linkedDecks[id]).ToList(),
+                Deck = new DeckDto(deck)
+            });
         }
 
         var deckDtos = items.Select(i => i.Deck).ToList();
@@ -1097,6 +1107,22 @@ public class CommunityListController(
         }
 
         return new PaginatedResponse<List<CommunityListItemDto>>(items, arranged.Count, limit, offset);
+    }
+
+    private async Task<Dictionary<int, LinkedDeckDto>> LoadLinkedDecksAsync(List<int> deckIds)
+    {
+        if (deckIds.Count == 0) return [];
+
+        return await context.Decks.AsNoTracking()
+                            .Where(d => deckIds.Contains(d.DeckId))
+                            .Select(d => new LinkedDeckDto
+                            {
+                                DeckId = d.DeckId,
+                                OriginalTitle = d.OriginalTitle,
+                                RomajiTitle = d.RomajiTitle,
+                                EnglishTitle = d.EnglishTitle
+                            })
+                            .ToDictionaryAsync(d => d.DeckId);
     }
 
     /// <summary>Same rules as the media browser.</summary>

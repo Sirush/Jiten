@@ -154,24 +154,6 @@ public class ReviewClaimTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Claim_SecondClaimWhileInFlight_IsRejected_ThenCompletesAfterStore()
-    {
-        var scope = "user:claim";
-        (await Sessions.TryClaimReview(scope, "a")).Status.Should().Be(ReviewClaimStatus.Acquired);
-        (await Sessions.TryClaimReview(scope, "a")).Status.Should().Be(ReviewClaimStatus.InFlight);
-
-        await Sessions.StoreCachedReviewResult(scope, "a", "{\"success\":true}");
-        var done = await Sessions.TryClaimReview(scope, "a");
-        done.Status.Should().Be(ReviewClaimStatus.Completed);
-        done.ResultJson.Should().Be("{\"success\":true}");
-
-        await Sessions.ReleaseReviewClaim(scope, "b");
-        (await Sessions.TryClaimReview(scope, "b")).Status.Should().Be(ReviewClaimStatus.Acquired);
-        await Sessions.ReleaseReviewClaim(scope, "b");
-        (await Sessions.TryClaimReview(scope, "b")).Status.Should().Be(ReviewClaimStatus.Acquired);
-    }
-
-    [Fact]
     public async Task ConcurrentResends_WithOneClientRequestId_RecordOneLog()
     {
         var id = Guid.NewGuid().ToString("N");

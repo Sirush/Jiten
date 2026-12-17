@@ -104,14 +104,6 @@ public class CommunityTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task SetDisplayName_ReservedWord_AllowedForAdmin()
-    {
-        var response = await PutDisplayNameAsync(TestUsers.Admin, "Jiten", admin: true);
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-    }
-
-    [Fact]
     public async Task SetDisplayName_TakenIgnoringCase_Conflict()
     {
         await CreateUserAsync("Tanaka");

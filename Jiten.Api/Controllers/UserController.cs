@@ -329,6 +329,7 @@ public partial class UserController(
     }
 
     [HttpPost("vocabulary/import-jpdb-reviews")]
+    [EnableRateLimiting("import-export")]
     public async Task<IResult> ImportJpdbReviews([FromBody] ImportJpdbReviewsRequest request)
     {
         var userId = userService.UserId;
@@ -1157,7 +1158,7 @@ public partial class UserController(
     }
 
     /// <summary>
-    /// Restores the per-word notes of a backup. An existing note is only replaced when the import overwrites.
+    /// Restores the per-word notes of a backup. An existing note is only replaced when the import overwrites, and one the backup lacks is kept.
     /// </summary>
     private async Task<(int Imported, int Skipped)> ImportCustomMeaningsSection(string userId, List<UserCustomMeaningExportDto>? section, bool overwrite)
     {
@@ -1175,9 +1176,11 @@ public partial class UserController(
 
         foreach (var dto in section)
         {
-            var text = dto.Text?.Trim() ?? "";
+            var text = NullIfBlank(dto.Text);
+            var cardNote = NullIfBlank(dto.CardNote);
 
-            if (text.Length is 0 or > CustomMeaningMaxLength)
+            if ((text == null && cardNote == null) || text?.Length > UserCustomMeaning.TextMaxLength
+                                                   || cardNote?.Length > UserCustomMeaning.CardNoteMaxLength)
             {
                 skipped++;
                 continue;
@@ -1185,13 +1188,16 @@ public partial class UserController(
 
             if (existing.TryGetValue(dto.WordId, out var row))
             {
-                if (!overwrite || row.Text == text)
+                var mergedText = overwrite ? text ?? row.Text : row.Text ?? text;
+                var mergedCardNote = overwrite ? cardNote ?? row.CardNote : row.CardNote ?? cardNote;
+                if (row.Text == mergedText && row.CardNote == mergedCardNote)
                 {
                     skipped++;
                     continue;
                 }
 
-                row.Text = text;
+                row.Text = mergedText;
+                row.CardNote = mergedCardNote;
                 row.UpdatedAt = DateTime.UtcNow;
             }
             else
@@ -1201,6 +1207,7 @@ public partial class UserController(
                           UserId = userId,
                           WordId = dto.WordId,
                           Text = text,
+                          CardNote = cardNote,
                           CreatedAt = dto.CreatedAt > 0 ? DateTimeOffset.FromUnixTimeSeconds(dto.CreatedAt).UtcDateTime : DateTime.UtcNow,
                           UpdatedAt = dto.UpdatedAt > 0 ? DateTimeOffset.FromUnixTimeSeconds(dto.UpdatedAt).UtcDateTime : DateTime.UtcNow
                       };
@@ -1582,6 +1589,7 @@ public partial class UserController(
     /// </summary>
     [HttpPost("vocabulary/import-from-anki-txt")]
     [Consumes("multipart/form-data")]
+    [EnableRateLimiting("import-export")]
     [RequestSizeLimit(MaxAnkiTxtBytes)]
     public async Task<IResult> AddKnownFromAnkiTxt(IFormFile? file, [FromQuery] bool parseWords = false,
                                                    [FromQuery] bool overwriteExisting = false)
@@ -1730,6 +1738,7 @@ public partial class UserController(
     /// </summary>
     [HttpPost("vocabulary/import-from-anki")]
     [Consumes("text/json", "application/json")]
+    [EnableRateLimiting("anki-import")]
     [AcceptsCompressedBody]
     [RequestSizeLimit(MaxAnkiImportBodyBytes)]
     public async Task<IResult> ImportFromAnki([FromBody] AnkiImportRequest request)
@@ -2690,6 +2699,7 @@ public partial class UserController(
     /// </summary>
     /// <param name="includeWordText">Adds the surface and kana reading of every form, so a backup stays readable without JMdict ids.</param>
     [HttpGet("vocabulary/export")]
+    [EnableRateLimiting("import-export")]
     public async Task<IResult> ExportVocabulary([FromQuery] bool includeWordText = false)
     {
         var userId = userService.UserId;
@@ -2810,7 +2820,7 @@ public partial class UserController(
                                                                        }).ToList(),
                             CustomMeanings = meaningRows.Select(m => new UserCustomMeaningExportDto
                                                                      {
-                                                                         WordId = m.WordId, Text = m.Text,
+                                                                         WordId = m.WordId, Text = m.Text, CardNote = m.CardNote,
                                                                          CreatedAt = new DateTimeOffset(m.CreatedAt).ToUnixTimeSeconds(),
                                                                          UpdatedAt = new DateTimeOffset(m.UpdatedAt).ToUnixTimeSeconds(),
                                                                          WordText = FormText(m.WordId, 0),
@@ -2820,7 +2830,7 @@ public partial class UserController(
                                 ? null
                                 : kanjiNoteRows.Select(n => new UserKanjiNoteExportDto
                                                             {
-                                                                Character = n.KanjiCharacter, Keyword = n.Keyword, Text = n.Text,
+                                                                Character = n.KanjiCharacter, Keyword = n.Keyword, Text = n.Text, CardNote = n.CardNote,
                                                                 CreatedAt = new DateTimeOffset(n.CreatedAt).ToUnixTimeSeconds(),
                                                                 UpdatedAt = new DateTimeOffset(n.UpdatedAt).ToUnixTimeSeconds()
                                                             }).ToList(),
@@ -2855,6 +2865,7 @@ public partial class UserController(
     /// Export user's vocabulary as a TXT organised by learning state.
     /// </summary>
     [HttpGet("vocabulary/export-words")]
+    [EnableRateLimiting("import-export")]
     [Produces("text/plain")]
     public async Task<IResult> ExportWords(
         [FromQuery] bool exportKanaOnly = false,
@@ -3008,6 +3019,7 @@ public partial class UserController(
     /// Import FSRS cards and review logs from JSON export.
     /// </summary>
     [HttpPost("vocabulary/import")]
+    [EnableRateLimiting("import-export")]
     public async Task<IResult> ImportVocabulary([FromBody] FsrsExportDto exportDto, [FromQuery] bool overwrite = false)
     {
         var userId = userService.UserId;
@@ -3982,6 +3994,7 @@ public partial class UserController(
     private static readonly System.Text.RegularExpressions.Regex MarkerRegex = SentenceMarkers.Marked();
 
     [HttpGet("example-sentences/{wordId}/{readingIndex}")]
+    [EnableRateLimiting("srs")]
     public async Task<IResult> GetCustomExampleSentences(int wordId, byte readingIndex)
     {
         var userId = userService.UserId;
@@ -4115,6 +4128,7 @@ public partial class UserController(
     }
 
     [HttpPost("example-sentences/batch")]
+    [EnableRateLimiting("srs")]
     public async Task<IResult> GetCustomExampleSentencesBatch([FromBody] List<CardExamplesRequest.WordPair> pairs)
     {
         var userId = userService.UserId;
@@ -4284,9 +4298,10 @@ public partial class UserController(
 
     #region Custom Meanings
 
-    private const int CustomMeaningMaxLength = 500;
+    private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     [HttpGet("custom-meanings/{wordId}")]
+    [EnableRateLimiting("srs")]
     public async Task<IResult> GetCustomMeaning(int wordId)
     {
         var userId = userService.UserId;
@@ -4295,41 +4310,54 @@ public partial class UserController(
         var meaning = await userContext.UserCustomMeanings
             .AsNoTracking()
             .Where(e => e.UserId == userId && e.WordId == wordId)
-            .Select(e => new UserCustomMeaningDto { WordId = e.WordId, Text = e.Text })
+            .Select(e => new UserCustomMeaningDto { WordId = e.WordId, Text = e.Text, CardNote = e.CardNote })
             .FirstOrDefaultAsync();
 
         return Results.Ok(meaning);
     }
 
+    /// <summary>Saves the notes the request carries and leaves the others alone; the row goes away once none is left.</summary>
     [HttpPut("custom-meanings/{wordId}")]
     public async Task<IResult> UpsertCustomMeaning(int wordId, [FromBody] UpsertUserCustomMeaningRequest request)
     {
         var userId = userService.UserId;
         if (userId == null) return Results.Unauthorized();
 
-        var text = request.Text?.Trim() ?? "";
-        if (text.Length == 0) return Results.BadRequest("Meaning must not be empty.");
-        if (text.Length > CustomMeaningMaxLength) return Results.BadRequest($"Meaning must be {CustomMeaningMaxLength} characters or fewer.");
+        var text = NullIfBlank(request.Text);
+        var cardNote = NullIfBlank(request.CardNote);
+        if (text == null && request.CardNote == null) return Results.BadRequest("Meaning must not be empty.");
+        if (text?.Length > UserCustomMeaning.TextMaxLength)
+            return Results.BadRequest($"Meaning must be {UserCustomMeaning.TextMaxLength} characters or fewer.");
+        if (cardNote?.Length > UserCustomMeaning.CardNoteMaxLength)
+            return Results.BadRequest($"Card note must be {UserCustomMeaning.CardNoteMaxLength} characters or fewer.");
 
         var meaning = await userContext.UserCustomMeanings
             .FirstOrDefaultAsync(e => e.UserId == userId && e.WordId == wordId);
 
-        if (meaning == null)
+        if (request.Text == null) text = meaning?.Text;
+        if (request.CardNote == null) cardNote = meaning?.CardNote;
+
+        if (text == null && cardNote == null)
         {
-            meaning = new UserCustomMeaning { UserId = userId, WordId = wordId, Text = text };
-            userContext.UserCustomMeanings.Add(meaning);
+            if (meaning != null) userContext.UserCustomMeanings.Remove(meaning);
+        }
+        else if (meaning == null)
+        {
+            userContext.UserCustomMeanings.Add(new UserCustomMeaning { UserId = userId, WordId = wordId, Text = text, CardNote = cardNote });
         }
         else
         {
             meaning.Text = text;
+            meaning.CardNote = cardNote;
             meaning.UpdatedAt = DateTime.UtcNow;
         }
 
         await userContext.SaveChangesAsync();
 
-        return Results.Ok(new UserCustomMeaningDto { WordId = meaning.WordId, Text = meaning.Text });
+        return Results.Ok(new UserCustomMeaningDto { WordId = wordId, Text = text, CardNote = cardNote });
     }
 
+    /// <summary>Deletes the word's custom meaning; a card note on the same word is kept.</summary>
     [HttpDelete("custom-meanings/{wordId}")]
     public async Task<IResult> DeleteCustomMeaning(int wordId)
     {
@@ -4338,15 +4366,25 @@ public partial class UserController(
 
         var meaning = await userContext.UserCustomMeanings
             .FirstOrDefaultAsync(e => e.UserId == userId && e.WordId == wordId);
-        if (meaning == null) return Results.NotFound();
+        if (meaning?.Text == null) return Results.NotFound();
 
-        userContext.UserCustomMeanings.Remove(meaning);
+        if (meaning.CardNote == null)
+        {
+            userContext.UserCustomMeanings.Remove(meaning);
+        }
+        else
+        {
+            meaning.Text = null;
+            meaning.UpdatedAt = DateTime.UtcNow;
+        }
+
         await userContext.SaveChangesAsync();
 
         return Results.Ok(new { deleted = true });
     }
 
     [HttpPost("custom-meanings/batch")]
+    [EnableRateLimiting("srs")]
     public async Task<IResult> GetCustomMeaningsBatch([FromBody] List<int> wordIds)
     {
         var userId = userService.UserId;
@@ -4356,8 +4394,8 @@ public partial class UserController(
         var distinct = wordIds.Distinct().ToList();
         var meanings = await userContext.UserCustomMeanings
             .AsNoTracking()
-            .Where(e => e.UserId == userId && distinct.Contains(e.WordId))
-            .ToDictionaryAsync(e => e.WordId, e => e.Text);
+            .Where(e => e.UserId == userId && e.Text != null && distinct.Contains(e.WordId))
+            .ToDictionaryAsync(e => e.WordId, e => e.Text!);
 
         return Results.Ok(meanings);
     }
@@ -4367,6 +4405,7 @@ public partial class UserController(
     #region Hidden Definitions
 
     [HttpGet("hidden-definitions/{wordId}")]
+    [EnableRateLimiting("srs")]
     public async Task<IResult> GetHiddenDefinitions(int wordId)
     {
         var userId = userService.UserId;
@@ -4422,6 +4461,7 @@ public partial class UserController(
     }
 
     [HttpPost("hidden-definitions/batch")]
+    [EnableRateLimiting("srs")]
     public async Task<IResult> GetHiddenDefinitionsBatch([FromBody] List<int> wordIds)
     {
         var userId = userService.UserId;

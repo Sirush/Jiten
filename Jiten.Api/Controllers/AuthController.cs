@@ -30,6 +30,8 @@ public class AuthController : ControllerBase
     private readonly SignInManager<User> _signInManager;
     private readonly RoleManager<IdentityRole> _roleManager;
     private readonly TokenService _tokenService;
+    private const string AgeConfirmationRequired = "Confirm that you are at least 15, or have permission from a parent or guardian.";
+
     private readonly IEmailSender _emailSender;
     private readonly UserDbContext _context;
     private readonly IConfiguration _configuration;
@@ -86,6 +88,9 @@ public class AuthController : ControllerBase
 
         if (!model.TosAccepted)
             return BadRequest(new { message = "You must accept the terms of service to register." });
+
+        if (!model.AgeConfirmed)
+            return BadRequest(new { message = AgeConfirmationRequired });
 
         var userName = model.Username.Trim();
         var email = model.Email.Trim();
@@ -527,6 +532,9 @@ public class AuthController : ControllerBase
         {
             return BadRequest(new { message = "Terms of service must be accepted" });
         }
+
+        if (!request.AgeConfirmed)
+            return BadRequest(new { message = AgeConfirmationRequired });
 
         var username = request.Username.Trim();
 

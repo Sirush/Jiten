@@ -27,7 +27,7 @@ export function useStudySummary() {
     return ds.reviewsToday + offeredReviews(ds);
   });
   const goalNewDone = computed(() => srsStore.dueSummary?.newCardsToday ?? 0);
-  const goalNewTarget = computed(() => newCardTarget(srsStore.sessionMode, srsStore.studySettings));
+  const goalNewTarget = computed(() => newCardTarget(srsStore.sessionMode, srsStore.studySettings, srsStore.dueSummary));
 
   const nextReviewText = computed(() => formatNextReview(srsStore.dueSummary?.nextReviewAt));
 

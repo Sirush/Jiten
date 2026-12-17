@@ -104,6 +104,14 @@
     };
   }
 
+  const historyVisible = ref(false);
+  const historyCard = shallowRef<FsrsCardWithWordDto | null>(null);
+
+  function openHistory(card: FsrsCardWithWordDto) {
+    historyCard.value = card;
+    historyVisible.value = true;
+  }
+
   const adapter: CardListAdapter<FsrsCardWithWordDto> = {
     cardType: CardType.Word,
     sortOptions: SORT_OPTIONS,
@@ -137,6 +145,7 @@
     },
     describe: (card) => ({ wordId: card.wordId, readingIndex: card.readingIndex, status: bulkStatusFromFsrsState(card.state), lapses: card.lapses }),
     addToListTarget: (cards) => wordList(cards.map((card) => ({ wordId: card.wordId, readingIndex: card.readingIndex }))),
+    openHistory,
     local: {
       all: () => allCards.value,
       matching: () => (lastQuery.value ? matching(lastQuery.value) : []),
@@ -146,59 +155,68 @@
 </script>
 
 <template>
-  <SrsCardsList :adapter="adapter">
-    <template #notice="{ loading }">
-      <Message v-if="hasWordSetSubscriptions && !loading" severity="info" :closable="true" class="mb-4">
-        Word set subscriptions (~{{ wordSetTotalWords }} words) are managed separately.
-        <NuxtLink to="/settings/word-sets" class="font-semibold underline ml-1">Manage Word Sets</NuxtLink>
-      </Message>
-    </template>
+  <div>
+    <SrsCardsList :adapter="adapter">
+      <template #notice="{ loading }">
+        <Message v-if="hasWordSetSubscriptions && !loading" severity="info" :closable="true" class="mb-4">
+          Word set subscriptions (~{{ wordSetTotalWords }} words) are managed separately.
+          <NuxtLink to="/settings/word-sets" class="font-semibold underline ml-1">Manage Word Sets</NuxtLink>
+        </Message>
+      </template>
 
-    <template #no-cards>
-      <template v-if="hasWordSetSubscriptions">
-        <p class="text-surface-500 dark:text-surface-400 mb-2">No individual cards.</p>
-        <p class="text-surface-400 text-sm mb-4">
-          Your vocabulary includes ~{{ wordSetTotalWords }} words from {{ subscriptions.length }} word set{{ subscriptions.length === 1 ? '' : 's' }}.
-        </p>
-        <NuxtLink to="/settings/word-sets">
-          <Button icon="pi pi-cog" label="Manage Word Sets" severity="secondary" size="small" />
+      <template #no-cards>
+        <template v-if="hasWordSetSubscriptions">
+          <p class="text-surface-500 dark:text-surface-400 mb-2">No individual cards.</p>
+          <p class="text-surface-400 text-sm mb-4">
+            Your vocabulary includes ~{{ wordSetTotalWords }} words from {{ subscriptions.length }} word set{{ subscriptions.length === 1 ? '' : 's' }}.
+          </p>
+          <NuxtLink to="/settings/word-sets">
+            <Button icon="pi pi-cog" label="Manage Word Sets" severity="secondary" size="small" />
+          </NuxtLink>
+        </template>
+        <template v-else>
+          <p class="text-surface-400 mb-2">No cards yet</p>
+          <p class="text-surface-400 text-sm">Import vocabulary or add study decks to get started.</p>
+        </template>
+      </template>
+
+      <template #identity="{ card }">
+        <span
+          class="font-medium text-primary-600 dark:text-primary-400 truncate min-w-0 col-start-1 col-span-2 row-start-2 sm:hidden"
+          v-html="sanitiseHtml(card.wordText)"
+        />
+        <NuxtLink
+          :to="`/vocabulary/${card.wordId}/${card.readingIndex}`"
+          target="_blank"
+          class="font-medium text-primary-600 dark:text-primary-400 hover:underline truncate min-w-0 hidden sm:inline sm:order-1 sm:shrink"
+          @click.stop
+          v-html="sanitiseHtml(card.wordText)"
+        />
+
+        <span v-if="wordRankLabel(card.frequencyRank)" class="text-xs text-surface-400 tabular-nums row-start-1 col-start-1 sm:order-2 sm:shrink-0">
+          {{ wordRankLabel(card.frequencyRank) }}
+        </span>
+
+        <div class="hidden sm:block sm:flex-1 sm:order-3" />
+      </template>
+
+      <template #details="{ card }">
+        <NuxtLink
+          :to="`/vocabulary/${card.wordId}/${card.readingIndex}`"
+          target="_blank"
+          class="inline-flex items-center gap-1 text-sm text-primary-600 dark:text-primary-400 hover:underline pl-9 mb-1.5 sm:hidden"
+        >
+          View word
+          <i class="pi pi-external-link text-xs" />
         </NuxtLink>
       </template>
-      <template v-else>
-        <p class="text-surface-400 mb-2">No cards yet</p>
-        <p class="text-surface-400 text-sm">Import vocabulary or add study decks to get started.</p>
-      </template>
-    </template>
+    </SrsCardsList>
 
-    <template #identity="{ card }">
-      <span
-        class="font-medium text-primary-600 dark:text-primary-400 truncate min-w-0 col-start-1 col-span-2 row-start-2 sm:hidden"
-        v-html="sanitiseHtml(card.wordText)"
-      />
-      <NuxtLink
-        :to="`/vocabulary/${card.wordId}/${card.readingIndex}`"
-        target="_blank"
-        class="font-medium text-primary-600 dark:text-primary-400 hover:underline truncate min-w-0 hidden sm:inline sm:order-1 sm:shrink"
-        @click.stop
-        v-html="sanitiseHtml(card.wordText)"
-      />
-
-      <span v-if="wordRankLabel(card.frequencyRank)" class="text-xs text-surface-400 tabular-nums row-start-1 col-start-1 sm:order-2 sm:shrink-0">
-        {{ wordRankLabel(card.frequencyRank) }}
-      </span>
-
-      <div class="hidden sm:block sm:flex-1 sm:order-3" />
-    </template>
-
-    <template #details="{ card }">
-      <NuxtLink
-        :to="`/vocabulary/${card.wordId}/${card.readingIndex}`"
-        target="_blank"
-        class="inline-flex items-center gap-1 text-sm text-primary-600 dark:text-primary-400 hover:underline pl-9 mb-1.5 sm:hidden"
-      >
-        View word
-        <i class="pi pi-external-link text-xs" />
-      </NuxtLink>
-    </template>
-  </SrsCardsList>
+    <SrsWordHistoryDialog
+      v-model:visible="historyVisible"
+      :word-id="historyCard?.wordId ?? 0"
+      :reading-index="historyCard?.readingIndex ?? 0"
+      :word="stripRuby(historyCard?.wordText ?? '')"
+    />
+  </div>
 </template>

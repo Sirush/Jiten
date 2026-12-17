@@ -213,9 +213,22 @@ export function sanitiseDisplayValues(raw: unknown): Partial<DisplayValues> {
   return result;
 }
 
+function valuesEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => valuesEqual(v, b[i]));
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA).filter((k) => objA[k] !== undefined);
+  const keysB = Object.keys(objB).filter((k) => objB[k] !== undefined);
+  return keysA.length === keysB.length && keysA.every((k) => Object.hasOwn(objB, k) && valuesEqual(objA[k], objB[k]));
+}
+
 /** Order-insensitive comparison, so a profile saved by another client with a different key order still matches. */
 export function displayValuesEqual(a: Partial<DisplayValues>, b: Partial<DisplayValues>): boolean {
-  return DISPLAY_VALUE_KEYS.every((key) => JSON.stringify(a[key] ?? null) === JSON.stringify(b[key] ?? null));
+  return DISPLAY_VALUE_KEYS.every((key) => valuesEqual(a[key] ?? null, b[key] ?? null));
 }
 
 export function statColumnsEqual(a: MediaCardStatColumns | null, b: MediaCardStatColumns | null): boolean {

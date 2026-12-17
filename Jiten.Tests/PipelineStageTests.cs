@@ -61,51 +61,19 @@ public class PipelineStageTests
         output[0].PartOfSpeech.Should().Be(PartOfSpeech.Verb);
     }
 
-    [Fact]
-    public void RepairStage_FusedInterjectionYone_PreservesMultiCharParticle()
+    [Theory]
+    [InlineData("ごめんなさいよね", "ごめんなさい", "よね")]
+    [InlineData("ごめんなさいのよ", "ごめんなさい", "のよ")]
+    [InlineData("ごめんなさいねえ", "ごめんなさい", "ねえ")]
+    public void RepairStage_FusedInterjection_PreservesMultiCharParticle(
+        string surface, string expectedBase, string expectedParticle)
     {
-        // Without length-first ordering よね would split as ごめんなさいよ + ね (wrong base)
         var analyser = new MorphologicalAnalyser();
-        var input = new List<WordInfo>
-        {
-            Token("ごめんなさいよね", PartOfSpeech.Interjection)
-        };
+        var input = new List<WordInfo> { Token(surface, PartOfSpeech.Interjection) };
 
         var output = analyser.ApplyStageForTesting("RepairFusedInterjectionParticle", input);
 
-        output.Select(t => t.Text).Should().Equal("ごめんなさい", "よね");
-        output[1].PartOfSpeech.Should().Be(PartOfSpeech.Particle);
-    }
-
-    [Fact]
-    public void RepairStage_FusedInterjectionNoYo_PreservesMultiCharParticle()
-    {
-        // のよ must be split as a unit — not split at の (leaving よ stranded)
-        var analyser = new MorphologicalAnalyser();
-        var input = new List<WordInfo>
-        {
-            Token("ごめんなさいのよ", PartOfSpeech.Interjection)
-        };
-
-        var output = analyser.ApplyStageForTesting("RepairFusedInterjectionParticle", input);
-
-        output.Select(t => t.Text).Should().Equal("ごめんなさい", "のよ");
-        output[1].PartOfSpeech.Should().Be(PartOfSpeech.Particle);
-    }
-
-    [Fact]
-    public void RepairStage_FusedInterjectionNee_PreservesMultiCharParticle()
-    {
-        // ねえ (elongated ね) must be kept as a unit, not split at ね alone
-        var analyser = new MorphologicalAnalyser();
-        var input = new List<WordInfo>
-        {
-            Token("ごめんなさいねえ", PartOfSpeech.Interjection)
-        };
-
-        var output = analyser.ApplyStageForTesting("RepairFusedInterjectionParticle", input);
-
-        output.Select(t => t.Text).Should().Equal("ごめんなさい", "ねえ");
+        output.Select(t => t.Text).Should().Equal(expectedBase, expectedParticle);
         output[1].PartOfSpeech.Should().Be(PartOfSpeech.Particle);
     }
 
@@ -292,113 +260,49 @@ public class PipelineStageTests
         output[0].Text.Should().Be("ない");
     }
 
-    [Fact]
-    public void SplitStage_SplitsTawake_AfterVerbStem()
+    [Theory]
+    [InlineData("し", PartOfSpeech.Verb, "する", "て", PartOfSpeech.Particle, PartOfSpeech.Noun, "たわけ")]
+    [InlineData("ある", PartOfSpeech.Verb, "ある", "っ", PartOfSpeech.SupplementarySymbol, PartOfSpeech.Noun, "たわけ")]
+    [InlineData(null, null, null, "どうして", PartOfSpeech.Adverb, PartOfSpeech.Noun, "たわけ")]
+    [InlineData(null, null, null, "チクッ", PartOfSpeech.Adverb, PartOfSpeech.Verb, "たわける")]
+    public void SplitStage_SplitsTawake_AfterPredicateOrAdverb(
+        string? priorText, PartOfSpeech? priorPos, string? priorDict,
+        string prevText, PartOfSpeech prevPos,
+        PartOfSpeech tawakePos, string tawakeDict)
     {
         var analyser = new MorphologicalAnalyser();
-        var input = new List<WordInfo>
-        {
-            Token("し", PartOfSpeech.Verb, dictionaryForm: "する"),
-            Token("て", PartOfSpeech.Particle),
-            Token("たわけ", PartOfSpeech.Noun, dictionaryForm: "たわけ")
-        };
+        var input = new List<WordInfo>();
+        if (priorText is not null)
+            input.Add(Token(priorText, priorPos!.Value, dictionaryForm: priorDict));
+        input.Add(Token(prevText, prevPos));
+        input.Add(Token("たわけ", tawakePos, dictionaryForm: tawakeDict));
 
         var output = analyser.ApplyStageForTesting("SplitTawakeNoun", input);
 
-        output.Select(t => t.Text).Should().Equal("し", "て", "た", "わけ");
-        output[2].PartOfSpeech.Should().Be(PartOfSpeech.Auxiliary);
-        output[3].PartOfSpeech.Should().Be(PartOfSpeech.Noun);
+        var expected = priorText is not null
+            ? new[] { priorText, prevText, "た", "わけ" }
+            : new[] { prevText, "た", "わけ" };
+        output.Select(t => t.Text).Should().Equal(expected);
+        output[^2].PartOfSpeech.Should().Be(PartOfSpeech.Auxiliary);
+        output[^1].PartOfSpeech.Should().Be(PartOfSpeech.Noun);
     }
 
-    [Fact]
-    public void SplitStage_SplitsTawake_AfterSupplementaryTsu()
+    [Theory]
+    [InlineData("大", PartOfSpeech.Prefix)]
+    [InlineData("この", PartOfSpeech.Adnominal)]
+    [InlineData(null, null)]
+    public void SplitStage_PreservesTawake_WhenNotPrecededByPredicateOrAdverb(
+        string? prevText, PartOfSpeech? prevPos)
     {
         var analyser = new MorphologicalAnalyser();
-        var input = new List<WordInfo>
-        {
-            Token("ある", PartOfSpeech.Verb, dictionaryForm: "ある"),
-            Token("っ", PartOfSpeech.SupplementarySymbol),
-            Token("たわけ", PartOfSpeech.Noun, dictionaryForm: "たわけ")
-        };
+        var input = new List<WordInfo>();
+        if (prevText is not null)
+            input.Add(Token(prevText, prevPos!.Value));
+        input.Add(Token("たわけ", PartOfSpeech.Noun, dictionaryForm: "たわけ"));
 
         var output = analyser.ApplyStageForTesting("SplitTawakeNoun", input);
 
-        output.Select(t => t.Text).Should().Equal("ある", "っ", "た", "わけ");
-        output[2].PartOfSpeech.Should().Be(PartOfSpeech.Auxiliary);
-        output[3].PartOfSpeech.Should().Be(PartOfSpeech.Noun);
-    }
-
-    [Fact]
-    public void SplitStage_SplitsTawake_AfterAdverb()
-    {
-        var analyser = new MorphologicalAnalyser();
-        var input = new List<WordInfo>
-        {
-            Token("どうして", PartOfSpeech.Adverb),
-            Token("たわけ", PartOfSpeech.Noun, dictionaryForm: "たわけ")
-        };
-
-        var output = analyser.ApplyStageForTesting("SplitTawakeNoun", input);
-
-        output.Select(t => t.Text).Should().Equal("どうして", "た", "わけ");
-    }
-
-    [Fact]
-    public void SplitStage_SplitsTawakeru_AfterAdverb()
-    {
-        var analyser = new MorphologicalAnalyser();
-        var input = new List<WordInfo>
-        {
-            Token("チクッ", PartOfSpeech.Adverb),
-            Token("たわけ", PartOfSpeech.Verb, dictionaryForm: "たわける")
-        };
-
-        var output = analyser.ApplyStageForTesting("SplitTawakeNoun", input);
-
-        output.Select(t => t.Text).Should().Equal("チクッ", "た", "わけ");
-    }
-
-    [Fact]
-    public void SplitStage_PreservesTawake_AfterPrefix()
-    {
-        var analyser = new MorphologicalAnalyser();
-        var input = new List<WordInfo>
-        {
-            Token("大", PartOfSpeech.Prefix),
-            Token("たわけ", PartOfSpeech.Noun, dictionaryForm: "たわけ")
-        };
-
-        var output = analyser.ApplyStageForTesting("SplitTawakeNoun", input);
-
-        output.Select(t => t.Text).Should().Equal("大", "たわけ");
-    }
-
-    [Fact]
-    public void SplitStage_PreservesTawake_AfterAdnominal()
-    {
-        var analyser = new MorphologicalAnalyser();
-        var input = new List<WordInfo>
-        {
-            Token("この", PartOfSpeech.Adnominal),
-            Token("たわけ", PartOfSpeech.Noun, dictionaryForm: "たわけ")
-        };
-
-        var output = analyser.ApplyStageForTesting("SplitTawakeNoun", input);
-
-        output.Select(t => t.Text).Should().Equal("この", "たわけ");
-    }
-
-    [Fact]
-    public void SplitStage_PreservesTawake_AtStartOfSentence()
-    {
-        var analyser = new MorphologicalAnalyser();
-        var input = new List<WordInfo>
-        {
-            Token("たわけ", PartOfSpeech.Noun, dictionaryForm: "たわけ")
-        };
-
-        var output = analyser.ApplyStageForTesting("SplitTawakeNoun", input);
-
-        output.Select(t => t.Text).Should().Equal("たわけ");
+        var expected = prevText is not null ? new[] { prevText, "たわけ" } : new[] { "たわけ" };
+        output.Select(t => t.Text).Should().Equal(expected);
     }
 }

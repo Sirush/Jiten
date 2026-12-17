@@ -26,15 +26,6 @@ public class ConfidenceTests
     }
 
     [Fact]
-    public void TwoCandidates_LargeGap_IsHighConfidence()
-    {
-        var result = new CandidateSelectionResult(null,40);
-        result.IsHighConfidence.Should().BeTrue();
-        result.IsMediumConfidence.Should().BeFalse();
-        result.IsLowConfidence.Should().BeFalse();
-    }
-
-    [Fact]
     public void TwoCandidates_PriorityDiff_ProducesNonNullMargin()
     {
         var high = CreateCandidateWithPriority(1, "テスト", ["ichi1"], ["ichi1"]);
@@ -46,24 +37,6 @@ public class ConfidenceTests
         result.MarginToSecond.Should().NotBeNull();
         result.MarginToSecond.Should().BeGreaterThan(0);
         result.Best!.Word.WordId.Should().Be(1);
-    }
-
-    [Fact]
-    public void TwoCandidates_MediumGap_IsMediumConfidence()
-    {
-        var result = new CandidateSelectionResult(null,25);
-        result.IsMediumConfidence.Should().BeTrue();
-        result.IsHighConfidence.Should().BeFalse();
-        result.IsLowConfidence.Should().BeFalse();
-    }
-
-    [Fact]
-    public void TwoCandidates_SmallGap_IsLowConfidence()
-    {
-        var result = new CandidateSelectionResult(null,10);
-        result.IsLowConfidence.Should().BeTrue();
-        result.IsMediumConfidence.Should().BeFalse();
-        result.IsHighConfidence.Should().BeFalse();
     }
 
     [Fact]

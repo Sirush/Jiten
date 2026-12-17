@@ -162,6 +162,10 @@ public class StudySettingsDto
     [JsonPropertyName("kanjiMaxReviewsPerDay")]
     public int KanjiMaxReviewsPerDay { get; set; } = 100;
 
+    /// <summary>Holds back new cards while more reviews wait than today's limit still allows, words and kanji each against their own limit. Null on a PUT means unchanged; readers see false when unset.</summary>
+    [JsonPropertyName("pauseNewCardsOverReviewLimit")]
+    public bool? PauseNewCardsOverReviewLimit { get; set; }
+
     /// <summary>Off hides kanji decks and keeps kanji cards out of sessions and counts; adding a kanji deck turns it on. Null on a PUT means unchanged; readers see false when unset.</summary>
     [JsonPropertyName("kanjiStudyEnabled")]
     public bool? KanjiStudyEnabled { get; set; }
@@ -403,6 +407,10 @@ public class StudySettingsDto
     /// </summary>
     [JsonPropertyName("cardLayout")]
     public CardLayoutDto? CardLayout { get; set; }
+
+    /// <summary>Below <see cref="StudySettingsMigrator.CurrentCardLayoutVersion"/> the layout and presets predate a block that is added to them once.</summary>
+    [JsonPropertyName("cardLayoutVersion")]
+    public int CardLayoutVersion { get; set; }
 
     [JsonPropertyName("cardLayoutPresets")]
     public List<CardLayoutPresetDto>? CardLayoutPresets { get; set; }

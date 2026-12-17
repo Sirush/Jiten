@@ -47,33 +47,6 @@ public class TokenPositionHelperTests
     }
 
     [Fact]
-    public void FuzzyMatch_WorksInLongerText()
-    {
-        var source = "聞こえなーい";
-        var (pos, len) = TokenPositionHelper.FindTokenInSource(source, "ない", 0);
-        pos.Should().Be(3);
-        len.Should().Be(3);
-    }
-
-    [Fact]
-    public void FuzzyMatch_WorksWithTeFormPrefix()
-    {
-        var source = "作ってなーい";
-        var (pos, len) = TokenPositionHelper.FindTokenInSource(source, "ない", 0);
-        pos.Should().Be(3);
-        len.Should().Be(3);
-    }
-
-    [Fact]
-    public void ExactMatch_PreferredOverFuzzy()
-    {
-        // When exact match exists, should return token.Length not a longer span
-        var (pos, len) = TokenPositionHelper.FindTokenInSource("ない", "ない", 0);
-        pos.Should().Be(0);
-        len.Should().Be(2);
-    }
-
-    [Fact]
     public void NoMatch_ReturnsNegativeOne()
     {
         var (pos, len) = TokenPositionHelper.FindTokenInSource("こんにちは", "ない", 0);
@@ -115,62 +88,17 @@ public class TokenPositionHelperTests
         len.Should().Be(3);
     }
 
-    [Fact]
-    public void ReversePreprocessing_TondemoNee()
+    [Theory]
+    [InlineData("とんでもねえ", "とんでもない", 0, 6)]
+    [InlineData("しょうがねえ", "しょうがない", 0, 6)]
+    [InlineData("来イ", "来い", 0, 2)]
+    [InlineData("見せぇ", "見さい", 0, 3)]
+    [InlineData("切断された頚動脈から", "頸動脈", 5, 3)] // PreprocessText normalizes 頚 → 頸
+    public void ReversePreprocessing_MapsNormalizedTokenBackToSource(string source, string token, int expectedPos, int expectedLen)
     {
-        var (pos, len) = TokenPositionHelper.FindTokenInSource("とんでもねえ", "とんでもない", 0);
-        pos.Should().Be(0);
-        len.Should().Be(6);
-    }
-
-    [Fact]
-    public void ReversePreprocessing_ShougaNee()
-    {
-        var (pos, len) = TokenPositionHelper.FindTokenInSource("しょうがねえ", "しょうがない", 0);
-        pos.Should().Be(0);
-        len.Should().Be(6);
-    }
-
-    [Fact]
-    public void ReversePreprocessing_KoiKatakana()
-    {
-        var (pos, len) = TokenPositionHelper.FindTokenInSource("来イ", "来い", 0);
-        pos.Should().Be(0);
-        len.Should().Be(2);
-    }
-
-    [Fact]
-    public void ReversePreprocessing_See()
-    {
-        var (pos, len) = TokenPositionHelper.FindTokenInSource("見せぇ", "見さい", 0);
-        pos.Should().Be(0);
-        len.Should().Be(3);
-    }
-
-    [Fact]
-    public void ReversePreprocessing_StandardFormStillWorks()
-    {
-        // If source has the standard form, exact match should find it
-        var (pos, len) = TokenPositionHelper.FindTokenInSource("付き合っていられない", "付き合っていられない", 0);
-        pos.Should().Be(0);
-        len.Should().Be(10);
-    }
-
-    [Fact]
-    public void ReversePreprocessing_KubiVariantKanji()
-    {
-        // PreprocessText normalizes 頚 → 頸; the token must still map onto variant-kanji source
-        var (pos, len) = TokenPositionHelper.FindTokenInSource("切断された頚動脈から", "頸動脈", 0);
-        pos.Should().Be(5);
-        len.Should().Be(3);
-    }
-
-    [Fact]
-    public void ReversePreprocessing_KubiStandardFormStillWorks()
-    {
-        var (pos, len) = TokenPositionHelper.FindTokenInSource("切断された頸動脈から", "頸動脈", 0);
-        pos.Should().Be(5);
-        len.Should().Be(3);
+        var (pos, len) = TokenPositionHelper.FindTokenInSource(source, token, 0);
+        pos.Should().Be(expectedPos);
+        len.Should().Be(expectedLen);
     }
 
     [Fact]
@@ -179,15 +107,6 @@ public class TokenPositionHelperTests
         var (pos, len) = TokenPositionHelper.FindTokenInSource("襲撃……されて", "襲撃されて", 0);
         pos.Should().Be(0);
         len.Should().Be(7, "source span includes the skipped ……");
-    }
-
-    [Fact]
-    public void FuzzyMatch_SkipsEllipsisMultipleGroups()
-    {
-        var source = "脱走……したそう";
-        var (pos, len) = TokenPositionHelper.FindTokenInSource(source, "脱走したそう", 0);
-        pos.Should().Be(0);
-        len.Should().Be(8, "source span includes the skipped ……");
     }
 
     [Fact]

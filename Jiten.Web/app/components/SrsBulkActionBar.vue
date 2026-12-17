@@ -102,7 +102,7 @@
     heldStateAction('blacklist-add', 'secondary');
     heldStateAction('blacklist-remove', 'secondary');
     stateAction('Clear lapses', 'pi pi-eraser', 'info', 'clear-lapses');
-    stateAction('Reset', 'pi pi-history', 'info', 'reset-schedule');
+    stateAction('Reset', 'pi pi-refresh', 'info', 'reset-schedule');
     defs.push(...props.extraActions);
     if (canForget.value && eligibleByAction.value['forget-add'].length > 0)
       defs.push({ label: 'Forget', icon: 'pi pi-trash', severity: 'danger', run: openForget });

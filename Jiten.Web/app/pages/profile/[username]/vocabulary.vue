@@ -114,6 +114,15 @@
     return params;
   });
 
+  const hasActiveFilters = computed(
+    () =>
+      !!debouncedSearch.value ||
+      debouncedIncludePos.value.length > 0 ||
+      debouncedExcludePos.value.length > 0 ||
+      debouncedHideKanaOnly.value ||
+      mediaTypeFilter.value !== ALL_MEDIA_TYPES
+  );
+
   const {
     data: response,
     status,
@@ -211,7 +220,7 @@
           :status="status"
           :error="error"
           :list-context="listContext"
-          empty-message="Complete some media to see your vocabulary!"
+          :empty-message="hasActiveFilters ? 'Try adjusting your search or filters' : 'Complete some media to see your vocabulary!'"
         />
 
         <PaginationControls

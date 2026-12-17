@@ -314,6 +314,7 @@
           :error="vocabError"
           :list-context="listContext"
           :rank-source-label="rankSourceLabel"
+          empty-message="Try adjusting your search or filters"
         />
 
         <PaginationControls

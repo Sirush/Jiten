@@ -7,10 +7,12 @@
   import { studyDeckPresentation } from '~/utils/studyDeckPresentation';
   import { Bar } from 'vue-chartjs';
   import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Tooltip as ChartTooltip } from 'chart.js';
+  import '~/utils/chartFont';
   import ChartDataLabels from 'chartjs-plugin-datalabels';
   import { formatDayMonth, formatWeekdayDayMonth } from '~/utils/dateFormat';
   import { deckFeedsMode } from '~/utils/kanjiDeck';
   import { singleTypeModes, summaryForMode } from '~/utils/srsSessionMode';
+  import { newCardsPausedText } from '~/utils/srsStudyEmpty';
 
   ChartJS.register(CategoryScale, LinearScale, BarElement, ChartTooltip);
 
@@ -127,6 +129,8 @@
       },
     });
   }
+
+  const pausedText = computed(() => newCardsPausedText(srsStore.dueSummary));
 
   const newCardDeckIds = computed(() => {
     const ids = new Set<number>();
@@ -519,6 +523,7 @@
               <span class="text-xs text-gray-500 dark:text-gray-400">Next review</span>
             </div>
           </div>
+          <SrsNewCardsPausedNote v-if="pausedText" :text="pausedText" />
         </div>
       </div>
     </div>

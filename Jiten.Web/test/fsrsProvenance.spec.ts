@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fsrsHistoryDetails, fsrsLastCheckLine, fsrsLossChangeText, fsrsProvenanceLine, fsrsSourceLabel } from '~/utils/fsrsProvenance';
+import { fsrsHistoryDetails, fsrsLastCheckLine, fsrsLossChangeText, fsrsProvenanceLine } from '~/utils/fsrsProvenance';
 
 const now = new Date(2026, 10, 6, 12);
 
@@ -52,12 +52,7 @@ describe('fsrsLossChangeText', () => {
   });
 });
 
-describe('labels', () => {
-  it('labels each source', () => {
-    expect(fsrsSourceLabel('auto')).toBe('Automatic update');
-    expect(fsrsSourceLabel('default')).toBe('Default');
-  });
-
+describe('fsrsHistoryDetails', () => {
   it('hides an unknown review count', () => {
     expect(fsrsHistoryDetails({ reviewCount: 0, loss: null, previousLoss: null })).toEqual([]);
     expect(fsrsHistoryDetails({ reviewCount: 12000, loss: 0.4, previousLoss: 0.4 })).toEqual(['12,000 reviews', 'Fits your reviews as well']);

@@ -105,8 +105,10 @@
       class="m-0 rounded-b-lg border-t border-purple-100 bg-purple-50 px-3 py-2 text-sm leading-relaxed text-surface-700 sm:pr-4 sm:pl-16 dark:border-purple-900/60 dark:bg-purple-950/40 dark:text-surface-200"
     >
       <span class="block max-w-[68ch]"
-        ><i class="pi pi-comment mr-1.5 text-xs text-purple-600 dark:text-purple-300" aria-hidden="true" />{{ item.note }}</span
-      >
+        ><i class="pi pi-comment mr-1.5 text-xs text-purple-600 dark:text-purple-300" aria-hidden="true" /><CommunityListText
+          :text="item.note"
+          :decks="item.noteDecks"
+      /></span>
     </p>
   </li>
 
@@ -124,7 +126,8 @@
         </NuxtLink>
         <span class="shrink-0 text-xs text-muted-color">{{ getMediaTypeText(deck.mediaType) }}</span>
       </div>
-      <span class="truncate text-sm text-muted-color">{{ item.note ?? subtitle }}</span>
+      <CommunityListText v-if="item.note" :text="item.note" :decks="item.noteDecks" class="truncate text-sm text-muted-color" />
+      <span v-else class="truncate text-sm text-muted-color">{{ subtitle }}</span>
     </div>
     <template v-if="showViewerData">
       <div class="hidden w-28 shrink-0 items-center gap-2 sm:flex">

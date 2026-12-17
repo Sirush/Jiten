@@ -98,9 +98,11 @@ public class KanjiReadingDecomposer
                 // The reading annotates the trailing kanji run of the pending base text;
                 // any leading kana in the buffer are literal okurigana.
                 var baseStr = pendingBase.ToString();
-                int k = baseStr.Length;
+                int runEnd = RubyTextHelper.BaseKanaStart(baseStr);
+                int k = runEnd;
                 while (k > 0 && IsKanjiChar(baseStr[k - 1])) k--;
-                var kanjiRun = baseStr[k..];
+                var kanjiRun = baseStr[k..runEnd];
+                reading = reading[..Math.Max(0, reading.Length - (baseStr.Length - runEnd))];
 
                 ResolveRubyGroup(kanjiRun, reading, pairs);
 

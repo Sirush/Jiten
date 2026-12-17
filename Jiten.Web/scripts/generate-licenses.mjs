@@ -99,6 +99,14 @@ sections.push(
   )
 );
 
+sections.push(
+  section(
+    'Jiten Kanji Parts (font for rare kanji components)',
+    ['https://github.com/notofonts/noto-cjk', 'https://github.com/Fitzgerald-Porthmouth-Koenigsegg/Plangothic_Project', 'Licence: OFL-1.1'],
+    readText(path.join(extra, 'jiten-kanji-parts.txt'))
+  )
+);
+
 const heif = packages.get('libheif-js');
 sections.push(
   section(

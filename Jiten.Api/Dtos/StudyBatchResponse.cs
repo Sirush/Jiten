@@ -59,6 +59,9 @@ public class StudyCardDto
 
     public SmartDeckReasonDto? SmartReason { get; set; }
     public List<string>? ConfusableReadings { get; set; }
+
+    /// <summary>The user's own short note for the word, shown before the flip by default.</summary>
+    public string? CardNote { get; set; }
 }
 
 public class StudyDeckOccurrenceDto

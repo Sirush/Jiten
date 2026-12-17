@@ -21,8 +21,8 @@ public class DifficultyVoteController(
     ICurrentUserService currentUserService,
     ILogger<DifficultyVoteController> logger) : ControllerBase
 {
-    private const int VotesPerMinuteLimit = 35;
     [HttpPost]
+    [EnableRateLimiting("difficulty-vote")]
     public async Task<IResult> SubmitVote([FromBody] SubmitVoteRequest request)
     {
         var userId = currentUserService.UserId;
@@ -31,16 +31,6 @@ public class DifficultyVoteController(
 
         if (!Enum.IsDefined(typeof(ComparisonOutcome), request.Outcome))
             return Results.BadRequest("Invalid outcome. Must be -2, -1, 0, 1, or 2.");
-
-        var oneMinuteAgo = DateTimeOffset.UtcNow.AddMinutes(-1);
-        var recentTimestamps = await context.DifficultyVotes
-            .Where(v => v.UserId == userId && v.Source == DifficultyVoteSource.Manual)
-            .OrderByDescending(v => v.Id)
-            .Take(VotesPerMinuteLimit)
-            .Select(v => v.CreatedAt)
-            .ToListAsync();
-        if (recentTimestamps.Count(t => t > oneMinuteAgo) >= VotesPerMinuteLimit)
-            return Results.Problem("Rate limit exceeded. Maximum 35 votes per minute.", statusCode: 429);
 
         if (request.DeckAId == request.DeckBId)
             return Results.BadRequest("Cannot compare a deck with itself.");

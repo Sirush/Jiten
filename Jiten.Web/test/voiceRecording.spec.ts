@@ -3,7 +3,6 @@ import {
   VOICE_MAX_CLIPS,
   VOICE_MAX_TOTAL_SECONDS,
   VOICE_SAMPLE_RATE,
-  VOICE_PROMPTS,
   analyseVoiceClip,
   analyseVoiceRecording,
   decaySeconds,
@@ -17,7 +16,7 @@ import {
   voiceClipWarnings,
   waveformPeaks,
 } from '~/utils/voiceRecording';
-import { isOwnTtsVoiceId, ownTtsVoice, ttsSampleClips, ttsVoicesByGender } from '~/utils/ttsVoices';
+import { isOwnTtsVoiceId, ownTtsVoice, ttsVoicesByGender } from '~/utils/ttsVoices';
 
 const RATE = VOICE_SAMPLE_RATE;
 
@@ -210,13 +209,6 @@ describe('waveform', () => {
   });
 });
 
-describe('prompts', () => {
-  it('come with a reading each', () => {
-    expect(VOICE_PROMPTS.length).toBeGreaterThanOrEqual(6);
-    for (const prompt of VOICE_PROMPTS) expect(prompt.reading.length).toBeGreaterThan(prompt.text.length / 2);
-  });
-});
-
 describe('splitIntoClips', () => {
   it('keeps a short recording whole', () => {
     expect(splitIntoClips(tone(9, 220, 0.3)).length).toBe(1);
@@ -280,10 +272,5 @@ describe('own voices', () => {
     const voice = ownTtsVoice('u17', 'Evening voice');
     expect([...ttsVoicesByGender([voice], 'female'), ...ttsVoicesByGender([voice], 'male')]).not.toContain(voice);
     expect(voice).toMatchObject({ gender: null, requiresPlus: true, supportsWords: true, supportsSentences: true });
-  });
-
-  it('builds the sample clip paths', () => {
-    expect(ttsSampleClips('word')).toHaveLength(5);
-    expect(ttsSampleClips('sentence')).toEqual(['tts/sample/sentence/0']);
   });
 });

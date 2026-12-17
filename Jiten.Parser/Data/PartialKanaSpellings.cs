@@ -1,4 +1,5 @@
 using Jiten.Core;
+using Jiten.Core.Data.JMDict;
 using System.Text;
 
 namespace Jiten.Parser.Data;
@@ -99,7 +100,7 @@ internal static class PartialKanaSpellings
             int close = rubyText.IndexOf(']', i + 1);
             if (close < 0) return null;
 
-            int baseStart = pending.Length;
+            int baseStart = RubyTextHelper.BaseKanaStart(pending.ToString());
             while (baseStart > 0 && !JapaneseTextHelper.IsKana(pending[baseStart - 1]))
                 baseStart--;
             if (baseStart == pending.Length) return null;

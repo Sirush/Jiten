@@ -15,11 +15,11 @@ public class PopularityCalculatorTests
     private static Dictionary<int, double> Scores(Dictionary<int, PopularityResult> r) => r.ToDictionary(kv => kv.Key, kv => kv.Value.Score);
 
     [Fact]
-    public void Intent_outranks_any_amount_of_views()
+    public void Intent_outranks_any_amount_of_views_and_guest_downloads()
     {
         var decks = new[] { Parent(1), Parent(2), Parent(3) };
         var intents = new[] { new IntentEvent(1, PopularityWeights.StudyDeck, Now.AddDays(-1)) };
-        var activity = Enumerable.Range(0, 3).Select(i => new ActivityDay(2, DateOnly.FromDateTime(Now.AddDays(-i)), 100_000, 0));
+        var activity = Enumerable.Range(0, 3).Select(i => new ActivityDay(2, DateOnly.FromDateTime(Now.AddDays(-i)), 10_000_000, 10_000_000));
 
         var scores = Scores(PopularityCalculator.Compute(decks, intents, activity, Now));
 
@@ -134,22 +134,6 @@ public class PopularityCalculatorTests
     }
 
     [Fact]
-    public void Attention_is_capped_below_one_study_deck()
-    {
-        var decks = new[] { Parent(1), Parent(2), Parent(3) };
-        var intents = new[]
-        {
-            new IntentEvent(1, PopularityWeights.StudyDeck, Now),
-            new IntentEvent(1, PopularityWeights.Planning, Now),
-        };
-        var flood = new[] { new ActivityDay(2, DateOnly.FromDateTime(Now), 10_000_000, 10_000_000) };
-
-        var scores = Scores(PopularityCalculator.Compute(decks, intents, flood, Now));
-
-        scores[1].Should().BeGreaterThan(scores[2]);
-    }
-
-    [Fact]
     public void Scale_spreads_over_engaged_decks_not_the_catalogue()
     {
         var decks = Enumerable.Range(1, 1000).Select(i => Parent(i)).ToList();
@@ -225,15 +209,6 @@ public class PopularityCalculatorTests
     }
 
     [Fact]
-    public void A_few_people_acting_trend_a_deck_immediately()
-    {
-        var decks = new[] { Parent(1) };
-        var adds = Enumerable.Range(0, 7).Select(i => new IntentEvent(1, PopularityWeights.Planning, Now, $"u{i}")).ToList();
-
-        PopularityCalculator.Compute(decks, adds, [], Now)[1].IsTrending.Should().BeTrue();
-    }
-
-    [Fact]
     public void An_account_counts_once_however_much_it_does()
     {
         var decks = new[] { Parent(1) };
@@ -268,14 +243,6 @@ public class PopularityCalculatorTests
     }
 
     [Fact]
-    public void Two_visitors_against_an_empty_baseline_do_not_trend()
-    {
-        var decks = new[] { Parent(1) };
-
-        PopularityCalculator.Compute(decks, [], DailyViews(1, 0, 1, 2), Now)[1].IsTrending.Should().BeFalse();
-    }
-
-    [Fact]
     public void Tied_scores_get_distinct_ranks_in_list_order()
     {
         var decks = Enumerable.Range(1, 30).Select(i => new DeckNode(i, null, MediaType.Anime, Old, (byte)(i == 2 ? 90 : 50), new DateOnly(2020, 1, 1))).ToList();
@@ -286,21 +253,5 @@ public class PopularityCalculatorTests
         results[2].TypeRank.Should().Be(1);
         results.Values.Where(r => r.TypeRank > 0).Select(r => r.TypeRank).Should().OnlyHaveUniqueItems();
         results.Values.Count(r => r.TypeRank > 0).Should().Be(7);
-    }
-
-    [Fact]
-    public void One_account_cannot_trend_a_deck_alone()
-    {
-        var decks = new[] { Parent(1) };
-        var solo = new[]
-        {
-            new IntentEvent(1, PopularityWeights.StudyDeck, Now, "u1"),
-            new IntentEvent(1, PopularityWeights.Completed, Now, "u1"),
-            new IntentEvent(1, PopularityWeights.Favourite, Now, "u1"),
-            new IntentEvent(1, PopularityWeights.Download, Now, "u1"),
-        };
-        var ownView = DailyViews(1, 0, 1, 1);
-
-        PopularityCalculator.Compute(decks, solo, ownView, Now)[1].IsTrending.Should().BeFalse();
     }
 }

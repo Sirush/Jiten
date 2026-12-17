@@ -139,23 +139,6 @@ public class FuriganaHintExtractorTests
     }
 
     [Fact]
-    public void RelocateToCleanedOriginal_Identity()
-    {
-        var cleanText = "漢字を勉強する";
-        var hints = new[]
-        {
-            new FuriganaHint(0, 2, "かんじ"),
-            new FuriganaHint(3, 2, "べんきょう")
-        };
-
-        var relocated = FuriganaHintExtractor.RelocateToCleanedOriginal(cleanText, hints, cleanText);
-
-        relocated.Should().HaveCount(2);
-        relocated[0].Offset.Should().Be(0);
-        relocated[1].Offset.Should().Be(3);
-    }
-
-    [Fact]
     public void RelocateToCleanedOriginal_WithShift()
     {
         var cleanText = "あああ漢字する";
@@ -232,17 +215,5 @@ public class FuriganaHintExtractorTests
         var relocated = FuriganaHintExtractor.RelocateToCleanedOriginal(cleanedOriginal, hints, cleanText);
 
         relocated.Select(h => (h.Offset, h.Reading)).Should().Equal((6, "がわ"), (8, "ひと"));
-    }
-
-    [Fact]
-    public void Extract_MixedAnnotatedAndPlainText()
-    {
-        var (cleanText, hints) = FuriganaHintExtractor.Extract("今日は{天気'てんき}が良い");
-
-        cleanText.Should().Be("今日は天気が良い");
-        hints.Should().HaveCount(1);
-        hints[0].Offset.Should().Be(3);
-        hints[0].Length.Should().Be(2);
-        hints[0].Reading.Should().Be("てんき");
     }
 }

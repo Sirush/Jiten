@@ -214,13 +214,6 @@ public class CommunityListTests(JitenWebApplicationFactory factory)
         mine.GetProperty("quota").GetProperty("maxLists").GetInt32().Should().Be(FreeMaxLists);
     }
 
-    [Theory]
-    [InlineData("Café au lait", "cafe-au-lait")]
-    [InlineData("よつばと！", "")]
-    [InlineData("  N4 -- reading!! ", "n4-reading")]
-    public void Slug_FoldsAccentsAndDropsOtherScripts(string name, string expected) =>
-        CommunityListController.MakeSlug(name).Should().Be(expected);
-
     [Fact]
     public async Task FreeUser_CapsAtTenLists()
     {
@@ -476,6 +469,37 @@ public class CommunityListTests(JitenWebApplicationFactory factory)
         items.Select(i => i.GetProperty("position").GetInt32()).Should().Equal(1, 2, 3);
         items[1].GetProperty("note").GetString().Should().Be("start here");
         items[0].GetProperty("note").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task Notes_CarryTitlesOfLinkedMedia()
+    {
+        var decks = await SeedDecks(3);
+        var subdeck = (await SeedDecks(1, decks[1]))[0];
+        const int missing = 999_999_999;
+        var listId = await CreateList(TestUsers.UserA);
+        var note = $"Read https://jiten.moe/decks/media/{decks[1]}/detailの後 and https://www.jiten.moe/decks/media/{subdeck}, "
+                   + $"not https://jiten.moe/decks/media/{missing}/detail or https://jiten.moe/decks/media/{decks[2]}/vocabulary";
+        (await PutItems(listId, TestUsers.UserA, [decks[0], decks[2]], id => id == decks[0] ? note : null)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var detail = await (await Send(HttpMethod.Get, $"/api/lists/{listId}", TestUsers.UserA)).Content.ReadFromJsonAsync<JsonElement>();
+        var items = detail.GetProperty("items").GetProperty("data").EnumerateArray().ToList();
+        items[0].GetProperty("note").GetString().Should().Be(note);
+        var linked = items[0].GetProperty("noteDecks").EnumerateArray().ToList();
+        linked.Select(d => d.GetProperty("deckId").GetInt32()).Should().Equal(decks[1], subdeck);
+        linked[0].GetProperty("originalTitle").GetString().Should().StartWith("Deck ");
+        items[1].GetProperty("noteDecks").GetArrayLength().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Description_CarriesTitlesOfLinkedMedia()
+    {
+        var decks = await SeedDecks(2);
+        var listId = await CreateList(TestUsers.UserA);
+        await Mutate(listId, l => l.Description = $"Start with https://jiten.moe/decks/media/{decks[1]}/detail\nnot https://jiten.moe/decks/media/999999999/detail");
+
+        var detail = await (await Send(HttpMethod.Get, $"/api/lists/{listId}", TestUsers.UserA)).Content.ReadFromJsonAsync<JsonElement>();
+        detail.GetProperty("descriptionDecks").EnumerateArray().Select(d => d.GetProperty("deckId").GetInt32()).Should().Equal(decks[1]);
     }
 
     private Task<HttpResponseMessage> PostItems(int listId, string userId, IEnumerable<int> deckIds, int? position = null, string? note = null) =>

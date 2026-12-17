@@ -110,29 +110,26 @@ public class AdminCommentTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task AdminComment_AllowedOnCompletedRequest()
+    public async Task AdminComment_AllowedAndEditableOnCompletedRequest()
     {
         var id = await CreateRequest(TestUsers.UserA);
         var commentId = await AddComment(id, TestUsers.UserB, "Here is my upload");
         await CompleteRequest(id);
 
-        // Admin can still annotate even though normal comments are blocked on completed requests
-        await AddAdminComment(id, commentId, "Rejected: wrong volume.");
-    }
-
-    [Fact]
-    public async Task AdminComment_EditableOnCompletedRequest()
-    {
-        var id = await CreateRequest(TestUsers.UserA);
-        var commentId = await AddComment(id, TestUsers.UserB, "Here is my upload");
-        var adminCommentId = await AddAdminComment(id, commentId, "Initial note");
-        await CompleteRequest(id);
+        // Admin can still annotate and edit even though normal comments are blocked on completed requests
+        var adminCommentId = await AddAdminComment(id, commentId, "Rejected: wrong volume.");
 
         var editRequest = new HttpRequestMessage(HttpMethod.Put, $"/api/requests/{id}/comments/{adminCommentId}")
             .WithAdmin()
             .WithJsonContent(new { text = "Updated note" });
         var response = await _client.SendAsync(editRequest);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var getResponse = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, $"/api/requests/{id}/comments").WithUser(TestUsers.UserB));
+        var comments = (await getResponse.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray().ToList();
+        comments.Should().ContainSingle();
+        comments[0].GetProperty("adminComments").EnumerateArray().Should().ContainSingle()
+            .Which.GetProperty("text").GetString().Should().Be("Updated note");
     }
 
     [Fact]

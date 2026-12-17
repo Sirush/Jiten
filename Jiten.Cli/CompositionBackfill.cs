@@ -350,7 +350,7 @@ Name-only component landings: {stats["nameLanding"]:N0}/{compTotal:N0} ({100.0 *
             if (ruby[i] != '[') { i++; continue; }
 
             // The kanji run is the maximal run of kanji ending just before '['.
-            int runStart = i;
+            int runStart = pendingStart + RubyTextHelper.BaseKanaStart(ruby.AsSpan(pendingStart, i - pendingStart));
             while (runStart > pendingStart && JapaneseTextHelper.IsKanji(ruby[runStart - 1])) runStart--;
             // Flush any bare kana (okurigana) before the kanji run as their own spans.
             for (int j = pendingStart; j < runStart; j++) spans.Add((ruby[j].ToString(), Hira(ruby[j].ToString())));

@@ -14,14 +14,15 @@ namespace Jiten.Api.Services;
 
 public class DeckDownloadService(JitenDbContext context) : IDeckDownloadService
 {
-    private const string AnkiKanji = @"(?:[㐀-䶿一-鿿豈-﫿]|[\uD840-\uD8BF][\uDC00-\uDFFF])";
-    private const string AnkiRubyLookahead = $@"(?=(?:{AnkiKanji})*\[.*?\])";
+    private static readonly Regex AnkiRubyBase = new(RubyTextHelper.BasePattern + @"(?=\[)", RegexOptions.Compiled);
 
-    /// <summary>Anki binds a reading to the text after the last space, so each ruby kanji run needs a leading space.</summary>
-    private static readonly Regex AnkiRubyRunStart =
-        new($@"(?<!\])(?<!{AnkiKanji}{AnkiRubyLookahead})({AnkiKanji}){AnkiRubyLookahead}", RegexOptions.Compiled);
+    /// <summary>Anki binds a reading to the text after the last space or bracket, so each ruby base needs a leading space.</summary>
+    internal static string ToAnkiFurigana(string rubyText) =>
+        AnkiRubyBase.Replace(rubyText, m => m.Index > 0 && rubyText[m.Index - 1] == ']' ? m.Value : " " + m.Value);
 
-    internal static string ToAnkiFurigana(string rubyText) => AnkiRubyRunStart.Replace(rubyText, " $1");
+    /// <summary>Forms whose ruby is missing or incomplete keep only the kana written in them.</summary>
+    internal static string KanaReading(string rubyText) =>
+        string.Concat((RubyTextHelper.KanaFromRubyText(rubyText) ?? rubyText).Where(c => WanaKana.IsKana(c.ToString())));
 
     public async Task<byte[]?> GenerateDownload(DeckDownloadRequest request, List<long> wordIds,
         string deckTitle, List<(int WordId, byte ReadingIndex, int Occurrences)> deckWords,
@@ -88,9 +89,7 @@ public class DeckDownloadService(JitenDbContext context) : IDeckDownloadService
                         continue;
 
                     string expressionFurigana = ToAnkiFurigana(ankiForm.RubyText);
-                    string expressionReading = string.Join("", ankiForm.RubyText
-                                                                       .Where(c => WanaKana.IsKana(c.ToString()))
-                                                                       .Select(c => c.ToString()));
+                    string expressionReading = KanaReading(ankiForm.RubyText);
                     string expressionAudio = "";
                     string selectionText = "";
 
@@ -218,9 +217,7 @@ public class DeckDownloadService(JitenDbContext context) : IDeckDownloadService
                     if (PitchAccentResolver.For(jmdictWords[word.WordId], csvForm) is { } csvAccents)
                         pitchPositions = string.Join(",", csvAccents);
 
-                    string readingKana = string.Join("", csvForm.RubyText
-                                                                .Where(c => WanaKana.IsKana(c.ToString()))
-                                                                .Select(c => c.ToString()));
+                    string readingKana = KanaReading(csvForm.RubyText);
                     string csvDefinitions = string.Join(",", jmdictWords[word.WordId].Definitions
                                                                                   .SelectMany(d => d.EnglishMeanings)
                                                                                   .Select(m => m.Replace("\"", "\"\"")));

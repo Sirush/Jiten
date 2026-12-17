@@ -2189,7 +2189,7 @@ public class MediaDeckController(
     /// <param name="request">Text to parse.</param>
     /// <returns>JSON containing deck metadata and a base64-encoded file.</returns>
     [HttpPost("parse-custom-deck")]
-    [EnableRateLimiting("download")]
+    [EnableRateLimiting("custom-deck-parse")]
     [RequestSizeLimit(5_000_000)]
     [SwaggerOperation(Summary = "Parse custom deck text")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -2424,7 +2424,7 @@ public class MediaDeckController(
     /// <param name="request">Issue type and comment.</param>
     /// <returns>Did the report get sent successfully.</returns>
     [HttpPost("report")]
-    [EnableRateLimiting("download")]
+    [EnableRateLimiting("report")]
     [SwaggerOperation(Summary = "Report an issue with a deck")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

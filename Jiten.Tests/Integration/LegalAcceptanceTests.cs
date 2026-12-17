@@ -153,7 +153,7 @@ public class LegalAcceptanceTests(JitenWebApplicationFactory factory)
                 email = "legal_fresh@test.dev",
                 password = "Str0ngPassw0rd!",
                 recaptchaResponse = "test",
-                tosAccepted = true,
+                tosAccepted = true, ageConfirmed = true,
                 receiveNewsletter = false
             }));
         response.StatusCode.Should().Be(HttpStatusCode.OK);

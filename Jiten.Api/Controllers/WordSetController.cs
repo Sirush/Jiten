@@ -456,7 +456,7 @@ public class WordSetController(
         string posClause = "";
         if (posTags is { Length: > 0 })
         {
-            posClause = $@" AND m.""WordId"" IN (SELECT jw.""WordId"" FROM jmdict.""JMDictWords"" jw WHERE jw.""PartsOfSpeech"" && {{{paramIdx}}})";
+            posClause = $@" AND m.""WordId"" IN (SELECT jw.""WordId"" FROM jmdict.""Words"" jw WHERE jw.""PartsOfSpeech"" && {{{paramIdx}}})";
             paramList.Add(posTags);
             paramIdx++;
         }
@@ -464,7 +464,7 @@ public class WordSetController(
         string excludePosClause = "";
         if (excludePosTags is { Length: > 0 })
         {
-            excludePosClause = $@" AND m.""WordId"" NOT IN (SELECT jw.""WordId"" FROM jmdict.""JMDictWords"" jw WHERE jw.""PartsOfSpeech"" && {{{paramIdx}}})";
+            excludePosClause = $@" AND m.""WordId"" NOT IN (SELECT jw.""WordId"" FROM jmdict.""Words"" jw WHERE jw.""PartsOfSpeech"" && {{{paramIdx}}})";
             paramList.Add(excludePosTags);
             paramIdx++;
         }

@@ -475,8 +475,6 @@
     <div class="flex justify-center mt-6">
       <NuxtLink to="/ratings/history" class="text-sm text-muted-color hover:text-primary-500">View your vote history</NuxtLink>
     </div>
-
-    <ConfirmPopup group="blockDeck" />
   </div>
 </template>
 

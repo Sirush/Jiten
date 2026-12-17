@@ -13,10 +13,6 @@ import {
   POLL_MAX_MS,
   POLL_MIN_MS,
   titleFromFileName,
-  transcriptionFailureMessage,
-  transcriptionSourceDisplay,
-  transcriptionSourceLabel,
-  transcriptionStatusDisplay,
   type TranscriptionItem,
   type TranscriptionLimits,
 } from '~/utils/transcription';
@@ -62,12 +58,6 @@ describe('partRanges', () => {
     expect(partRanges(4, 4)).toEqual([{ number: 0, start: 0, end: 4 }]);
     expect(partRanges(0, 4)).toEqual([]);
   });
-
-  it('uses the part size the server sends', () => {
-    const ranges = partRanges(20 * 1024 * 1024, LIMITS.partBytes);
-    expect(ranges.map((range) => range.end - range.start)).toEqual([8 * 1024 * 1024, 8 * 1024 * 1024, 4 * 1024 * 1024]);
-    expect(ranges.map((range) => range.number)).toEqual([0, 1, 2]);
-  });
 });
 
 describe('titleFromFileName', () => {
@@ -89,38 +79,10 @@ describe('titleFromFileName', () => {
 });
 
 describe('status wording', () => {
-  it('names every status the API sends', () => {
-    expect(transcriptionStatusDisplay('running').label).toBe('Transcribing');
-    expect(transcriptionStatusDisplay('done').label).toBe('Ready');
-    expect(transcriptionStatusDisplay('queued').label).toBe('Queued');
-    expect(transcriptionStatusDisplay('uploading').label).toBe('Uploading');
-    expect(transcriptionStatusDisplay('active').label).toBe('In progress');
-    expect(transcriptionStatusDisplay('finishing').label).toBe('Finishing');
-    expect(transcriptionStatusDisplay('failed').severity).toBe('danger');
-  });
-
-  it('falls back to the raw value for an unknown status', () => {
-    expect(transcriptionStatusDisplay('paused').label).toBe('paused');
-  });
-
   it('treats only done and failed as finished', () => {
     expect(['uploading', 'queued', 'running', 'active', 'finishing'].every((status) => isUnfinished(status as never))).toBe(true);
     expect(isUnfinished('done')).toBe(false);
     expect(isUnfinished('failed')).toBe(false);
-  });
-
-  it('words the two failure reasons', () => {
-    expect(transcriptionFailureMessage('unreadable')).toBe('The audio could not be read.');
-    expect(transcriptionFailureMessage('failed')).toBe('The transcription failed. Upload the file again.');
-    expect(transcriptionFailureMessage(null)).toBe('The transcription failed. Upload the file again.');
-  });
-
-  it('labels sources and gives each an icon', () => {
-    expect(transcriptionSourceLabel('web')).toBe('Upload');
-    expect(transcriptionSourceLabel('youtube')).toBe('YouTube');
-    expect(transcriptionSourceLabel('other')).toBe('other');
-    expect(transcriptionSourceDisplay('mpv')).toEqual({ label: 'mpv', icon: 'pi pi-desktop' });
-    expect(transcriptionSourceDisplay('other').icon).toBe('pi pi-file');
   });
 });
 

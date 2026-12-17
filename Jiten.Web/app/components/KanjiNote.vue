@@ -1,12 +1,14 @@
 <script setup lang="ts">
   import { useToast } from 'primevue/usetoast';
   import { KANJI_KEYWORD_MAX_LENGTH, KANJI_NOTE_MAX_LENGTH, useKanjiNoteStore } from '~/stores/kanjiNoteStore';
+  import { CARD_NOTE_MAX_LENGTH, KANJI_CARD_NOTE_PLACEHOLDER } from '~/utils/cardNote';
   import { extractApiError } from '~/utils/toast';
 
   const props = defineProps<{
     character: string;
     editable?: boolean;
     hideKeyword?: boolean;
+    hideCardNote?: boolean;
     dictionaryMeaning?: string | null;
   }>();
 
@@ -19,26 +21,32 @@
   const keywordId = useId();
   const keywordHelpId = useId();
   const notesId = useId();
+  const cardNoteId = useId();
+  const cardNoteHelpId = useId();
 
   const editing = ref(false);
   const keywordDraft = ref('');
   const textDraft = ref('');
+  const cardNoteDraft = ref('');
   const saving = ref(false);
   const deleting = ref(false);
   const confirmingDelete = ref(false);
 
   watch(editing, (value) => emit('editingChange', value));
+  onBeforeUnmount(() => emit('editingChange', false));
 
   const loaded = computed(() => props.character in store.notes);
   const note = computed(() => store.notes[props.character] ?? null);
   const shownKeyword = computed(() => (props.hideKeyword ? null : (note.value?.keyword ?? null)));
+  const shownCardNote = computed(() => (props.hideCardNote ? null : (note.value?.cardNote ?? null)));
   const shownText = computed(() => note.value?.text ?? null);
 
   const canSave = computed(() => {
     const keyword = keywordDraft.value.trim();
     const text = textDraft.value.trim();
-    if (saving.value || (!keyword && !text)) return false;
-    return keyword !== (note.value?.keyword ?? '') || text !== (note.value?.text ?? '');
+    const cardNote = cardNoteDraft.value.trim();
+    if (saving.value || (!keyword && !text && !cardNote)) return false;
+    return keyword !== (note.value?.keyword ?? '') || text !== (note.value?.text ?? '') || cardNote !== (note.value?.cardNote ?? '');
   });
 
   const textPreview = computed(() => parseCustomMeaningHtml(textDraft.value));
@@ -62,6 +70,7 @@
   function startEditing() {
     keywordDraft.value = note.value?.keyword ?? '';
     textDraft.value = note.value?.text ?? '';
+    cardNoteDraft.value = note.value?.cardNote ?? '';
     confirmingDelete.value = false;
     editing.value = true;
   }
@@ -70,13 +79,13 @@
     if (!canSave.value) return;
     saving.value = true;
     try {
-      await store.save(props.character, keywordDraft.value.trim(), textDraft.value.trim());
+      await store.save(props.character, keywordDraft.value.trim(), textDraft.value.trim(), cardNoteDraft.value.trim());
       editing.value = false;
     } catch (e) {
       toast.add({
         severity: 'error',
         summary: 'Could not save',
-        detail: extractApiError(e, 'The keyword and notes were not saved. Try again.'),
+        detail: extractApiError(e, 'The changes were not saved. Try again.'),
         life: 6000,
       });
     } finally {
@@ -87,13 +96,13 @@
   async function remove() {
     deleting.value = true;
     try {
-      await store.save(props.character, '', '');
+      await store.save(props.character, '', '', '');
       editing.value = false;
     } catch (e) {
       toast.add({
         severity: 'error',
         summary: 'Could not delete',
-        detail: extractApiError(e, 'The keyword and notes were not deleted. Try again.'),
+        detail: extractApiError(e, 'Nothing was deleted. Try again.'),
         life: 6000,
       });
     } finally {
@@ -129,7 +138,24 @@
         </div>
 
         <div>
-          <label :for="notesId" class="mb-1 block text-xs text-surface-600 dark:text-surface-300">Notes</label>
+          <label :for="cardNoteId" class="mb-1 block text-xs text-surface-600 dark:text-surface-300">Card note (front)</label>
+          <Textarea
+            :id="cardNoteId"
+            v-model="cardNoteDraft"
+            rows="2"
+            class="w-full"
+            :maxlength="CARD_NOTE_MAX_LENGTH"
+            :placeholder="KANJI_CARD_NOTE_PLACEHOLDER"
+            :aria-describedby="cardNoteHelpId"
+          />
+          <div class="flex justify-between gap-3 text-xs text-surface-600 dark:text-surface-300">
+            <p :id="cardNoteHelpId" class="m-0">A short reminder shown on the front of the study card.</p>
+            <span class="tabular-nums">{{ cardNoteDraft.length }}/{{ CARD_NOTE_MAX_LENGTH }}</span>
+          </div>
+        </div>
+
+        <div>
+          <label :for="notesId" class="mb-1 block text-xs text-surface-600 dark:text-surface-300">Mnemonic (back)</label>
           <Textarea
             :id="notesId"
             v-model="textDraft"
@@ -160,7 +186,7 @@
         <div class="flex flex-wrap items-center justify-end gap-2">
           <template v-if="note">
             <template v-if="confirmingDelete">
-              <span class="mr-auto text-xs text-surface-600 dark:text-surface-300">Delete keyword and notes?</span>
+              <span class="mr-auto text-xs text-surface-600 dark:text-surface-300">Delete keyword, card note, and mnemonic?</span>
               <Button class="max-sm:min-h-11" type="button" severity="danger" size="small" icon="pi pi-trash" label="Delete" :loading="deleting" @click="remove" />
               <Button class="max-sm:min-h-11" type="button" text size="small" label="Keep" :disabled="deleting" @click="confirmingDelete = false" />
             </template>
@@ -175,7 +201,7 @@
 
       <template v-else>
         <div
-          v-if="shownKeyword || shownText"
+          v-if="shownKeyword || shownCardNote || shownText"
           class="flex items-start gap-2 rounded-r border-l-4 border-primary-500 bg-primary-50 py-2 pl-3 pr-2 text-left dark:bg-primary-950/40"
         >
           <div class="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -183,16 +209,20 @@
               <span class="text-xs font-semibold text-primary-700 dark:text-primary-300">Your keyword</span>
               <span class="min-w-0 font-medium">{{ shownKeyword }}</span>
             </p>
+            <div v-if="shownCardNote">
+              <p class="m-0 text-xs font-semibold text-primary-700 dark:text-primary-300">Card note</p>
+              <p class="m-0 whitespace-pre-line break-words text-sm md:text-base">{{ shownCardNote }}</p>
+            </div>
             <div v-if="shownText">
-              <p class="m-0 text-xs font-semibold text-primary-700 dark:text-primary-300">Notes</p>
+              <p class="m-0 text-xs font-semibold text-primary-700 dark:text-primary-300">Mnemonic</p>
               <div class="break-words text-sm md:text-base" v-html="parseCustomMeaningHtml(shownText)" />
             </div>
           </div>
-          <Tooltip v-if="editable" content="Edit keyword and notes">
+          <Tooltip v-if="editable" content="Edit keyword, card note, and mnemonic">
             <button
               type="button"
               class="-m-2 inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-surface-600 transition-colors hover:text-primary-600 focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-surface-300 dark:hover:text-primary-400"
-              aria-label="Edit keyword and notes"
+              aria-label="Edit keyword, card note, and mnemonic"
               @click.stop="startEditing"
               @pointerdown.stop
             >
@@ -208,7 +238,7 @@
           @pointerdown.stop
         >
           <i :class="note ? 'pi pi-pencil' : 'pi pi-plus'" class="text-xs" aria-hidden="true" />
-          {{ note ? 'Edit keyword and notes' : 'Add a keyword or notes' }}
+          {{ note ? 'Edit keyword, card note, and mnemonic' : 'Add a keyword, card note, or mnemonic' }}
         </button>
       </template>
     </div>

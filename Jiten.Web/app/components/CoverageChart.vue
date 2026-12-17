@@ -3,6 +3,7 @@
   import { ref, computed } from 'vue';
   import { Line } from 'vue-chartjs';
   import { Chart as ChartJS, LogarithmicScale, LinearScale, PointElement, LineElement, Tooltip, Legend, type ChartOptions, type ChartData } from 'chart.js';
+  import '~/utils/chartFont';
   import type { CurveDatum } from '~/types';
 
   ChartJS.register(LogarithmicScale, LinearScale, PointElement, LineElement, Tooltip, Legend);

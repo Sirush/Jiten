@@ -823,7 +823,8 @@ export interface UserExampleSentenceDto {
 
 export interface UserCustomMeaningDto {
   wordId: number;
-  text: string;
+  text: string | null;
+  cardNote: string | null;
 }
 
 export interface UserHiddenDefinitionsDto {
@@ -861,6 +862,7 @@ export interface CompleteGoogleRegistrationRequest {
   tempToken: string;
   username: string;
   tosAccepted: boolean;
+  ageConfirmed: boolean;
   receiveNewsletter: boolean;
   signupSource?: import('~/utils/firstTouch').SignupSource;
 }
@@ -915,11 +917,13 @@ export interface UserKanjiNoteDto {
   character: string;
   keyword: string | null;
   text: string | null;
+  cardNote: string | null;
 }
 
 export interface UserCustomMeaningExportDto {
   w: number;
-  m: string;
+  m?: string;
+  n?: string;
   ca: number;
   ua: number;
 }
@@ -932,7 +936,7 @@ export interface FsrsExportDto {
   cards: FsrsCardExportDto[];
   customSentences?: UserExampleSentenceExportDto[];
   customMeanings?: UserCustomMeaningExportDto[];
-  kanjiNotes?: { c: string; k?: string; m?: string; ca: number; ua: number }[];
+  kanjiNotes?: { c: string; k?: string; m?: string; n?: string; ca: number; ua: number }[];
 }
 
 export interface FsrsCardWithWordDto {
@@ -1881,6 +1885,7 @@ export type StudyMoreMode = 'extraNew' | 'extraReview' | 'ahead' | 'mistakes';
 
 export interface StudyMoreParams {
   mode: StudyMoreMode;
+  sessionMode?: StudySessionMode;
   extraNewCards?: number;
   extraReviews?: number;
   aheadMinutes?: number;
@@ -1930,6 +1935,7 @@ export interface StudyCardDto {
   neededFor?: string | null;
   smartReason?: SmartDeckReasonDto;
   confusableReadings?: string[];
+  cardNote?: string | null;
   dueAt?: number;
 }
 
@@ -2110,6 +2116,7 @@ export interface StudySettingsDto {
   maxReviewsPerDay: number;
   kanjiNewCardsPerDay: number;
   kanjiMaxReviewsPerDay: number;
+  pauseNewCardsOverReviewLimit?: boolean;
   kanjiStudyEnabled?: boolean;
   kanjiGate?: KanjiGate;
   componentGate?: ComponentGate;
@@ -2156,6 +2163,7 @@ export interface StudySettingsDto {
   customAudioReplacesSentence: boolean;
   /** Below the server's current version the custom-audio fields are overwritten with the current defaults. */
   audioDefaultsVersion: number;
+  cardLayoutVersion: number;
   showReviewActivity: boolean;
   showReviewForecast: boolean;
   timezone: string | null;
@@ -2279,6 +2287,8 @@ export interface DueSummaryDto {
   reviewBudgetLeft: number;
   nextReviewAt: string | null;
   hasStudyDecks: boolean;
+  /** New cards are held back until the due reviews fit the daily limit; on an interleaved summary, read it from each part. */
+  newCardsPaused?: boolean;
   /** New words the kanji gate locks; absent when none. */
   lockedWords?: number;
   /** Kanji those locked words wait for. */
@@ -2567,6 +2577,7 @@ export interface StudyKanjiCardDto {
   componentOf?: string | null;
   /** A new word the kanji gate locks until this kanji is learned. */
   neededFor?: string | null;
+  cardNote?: string | null;
   dueAt?: number;
 }
 
@@ -3062,6 +3073,7 @@ export interface CardMediaDeleteBatchResponse {
 export type CardBlockType =
   | 'cardStatus'
   | 'headword'
+  | 'cardNote'
   | 'cardImage'
   | 'exampleSentence'
   | 'confusableReadings'
@@ -3109,6 +3121,11 @@ export interface DefinitionsBlockOptions {
 }
 
 export interface CustomMeaningBlockOptions {
+  size: CardTextSize;
+  spoiler: boolean;
+}
+
+export interface CardNoteBlockOptions {
   size: CardTextSize;
   spoiler: boolean;
 }
@@ -3162,6 +3179,7 @@ export type CardBlockOptions = Partial<
     FrequencyRankBlockOptions &
     DefinitionsBlockOptions &
     CustomMeaningBlockOptions &
+    CardNoteBlockOptions &
     EtymologyBlockOptions &
     ConfusableReadingsBlockOptions &
     PitchAccentBlockOptions &
@@ -3199,6 +3217,7 @@ export interface JitenPlusPricingInfo {
   lifetimeWindowEnd: string;
   lifetimeAvailable: boolean;
   prices: { monthlyCents: number; yearlyCents: number; lifetimeCents: number };
+  renewalTerms: { monthly: string; yearly: string };
   cardMediaStorage: { trialBytes: number; fullBytes: number };
   limits: {
     studyDecks: JitenPlusLimitPair;
@@ -3534,11 +3553,22 @@ export interface CommunityListItem {
   /** 1-based rank in curator order, whatever order the page is sorted in. */
   position: number;
   note: string | null;
+  /** Titles of the Jiten media the note links to. */
+  noteDecks: LinkedDeck[];
   deck: Deck;
+}
+
+export interface LinkedDeck {
+  deckId: number;
+  originalTitle: string;
+  romajiTitle: string | null;
+  englishTitle: string | null;
 }
 
 export interface CommunityListDetail extends CommunityListSummary {
   canEdit: boolean;
+  /** Titles of the Jiten media the description links to. */
+  descriptionDecks: LinkedDeck[];
   coverage: CommunityListCoverageSummary | null;
   statusCounts: { status: DeckStatus; count: number }[] | null;
   items: PaginatedResponse<CommunityListItem[]>;

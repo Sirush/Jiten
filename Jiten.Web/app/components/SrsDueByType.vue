@@ -2,7 +2,7 @@
   import { useSrsStore } from '~/stores/srsStore';
   import type { DueSummaryDto, StudySessionMode } from '~/types';
   import { formatNextReview } from '~/utils/nextReview';
-  import { componentLockedText, lockedWordsText } from '~/utils/srsStudyEmpty';
+  import { componentLockedText, lockedWordsText, newCardsPausedText } from '~/utils/srsStudyEmpty';
 
   const srsStore = useSrsStore();
   const { startStudy } = useStudySummary();
@@ -27,6 +27,8 @@
   function accessibleName(row: DueRow, summary: DueSummaryDto) {
     return `Study ${row.unit} only. Reviews: ${summary.reviewsDue}. New: ${summary.newCardsAvailable}.`;
   }
+
+  const pausedText = computed(() => newCardsPausedText(srsStore.dueSummary));
 
   const gateDialogVisible = ref(false);
   const componentGateDialogVisible = ref(false);
@@ -93,6 +95,7 @@
         </template>
       </div>
     </div>
+    <SrsNewCardsPausedNote v-if="pausedText" :text="pausedText" />
     <div
       v-for="row in lockedRows"
       :key="row.key"

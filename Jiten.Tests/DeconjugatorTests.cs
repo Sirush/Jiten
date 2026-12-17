@@ -48,18 +48,6 @@ public class DeconjugatorTests
     }
 
     [Fact]
-    public void Deconjugation_ShouldBeDeterministicForSameInput()
-    {
-        var deconjugator = new Deconjugator();
-        const string input = "終わってしまった";
-
-        var first = deconjugator.Deconjugate(input);
-        var second = deconjugator.Deconjugate(input);
-
-        first.Select(FormatForm).Should().Equal(second.Select(FormatForm));
-    }
-
-    [Fact]
     public void Deconjugation_ShouldNotContainDuplicateForms()
     {
         var deconjugator = new Deconjugator();

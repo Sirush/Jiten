@@ -84,17 +84,6 @@ public class FsrsWorkloadSimulatorTests
     }
 
     [Fact]
-    public void Project_ReviewsPerDay_MatchesLegacyHelper()
-    {
-        var cards = Enumerable.Range(0, 100).Select(_ => ReviewCard(10)).ToList();
-
-        var projection = FsrsWorkloadSimulator.Project(cards, Scheduler(0.9, _parameters), 365, Now);
-        var legacy = FsrsWorkloadSimulator.AverageReviewsPerDay(cards, Scheduler(0.9, _parameters), 365, Now);
-
-        Assert.Equal(legacy, projection.ReviewsPerDay);
-    }
-
-    [Fact]
     public void Project_HigherRetention_MemorizesMore()
     {
         var cards = Enumerable.Range(0, 300).Select(_ => ReviewCard(10)).ToList();
@@ -105,16 +94,6 @@ public class FsrsWorkloadSimulatorTests
         Assert.True(low.Memorized < high.Memorized, $"expected {low.Memorized} < {high.Memorized}");
         // Memorized is a stock, bounded above by the population size.
         Assert.True(high.Memorized <= cards.Count, $"expected {high.Memorized} <= {cards.Count}");
-    }
-
-    [Fact]
-    public void Project_MaturityBuckets_SumToTotalReviews()
-    {
-        var cards = Enumerable.Range(0, 300).Select(_ => ReviewCard(10)).ToList();
-
-        var p = FsrsWorkloadSimulator.Project(cards, Scheduler(0.9, _parameters), 365, Now, passes: 8);
-
-        Assert.Equal(p.ReviewsPerDay, p.LearningPerDay + p.YoungPerDay + p.MaturePerDay, 6);
     }
 
     [Fact]

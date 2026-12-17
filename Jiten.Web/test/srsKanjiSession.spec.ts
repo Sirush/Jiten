@@ -1,7 +1,8 @@
 import { computed, ref, watch } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { CardType, type KanjiCardLayoutSettings, type StudyBatchCard, type StudyCardDto, type StudyKanjiCardDto } from '../app/types';
+import { CardType, type StudyBatchCard, type StudyCardDto, type StudyKanjiCardDto } from '../app/types';
+import { isKanjiStudyCard } from '../app/utils/studyCard';
 
 vi.stubGlobal('ref', ref);
 vi.stubGlobal('computed', computed);
@@ -58,6 +59,7 @@ function kanji(character: string, isNewCard = true): StudyKanjiCardDto {
 
 let batchCards: StudyBatchCard[] = [];
 let batchMode: string | undefined;
+let reviewResult: Record<string, unknown> = {};
 type ApiOptions = { method?: string; body?: Record<string, unknown>; query?: Record<string, unknown> };
 const calls: { path: string; options?: ApiOptions }[] = [];
 
@@ -68,7 +70,7 @@ const $api = vi.fn((path: string, options?: ApiOptions) => {
     batchCards = [];
     return Promise.resolve({ sessionId: 'session-1', cards, newCardsRemaining: 0, reviewsRemaining: 0, newCardsToday: 0, reviewsToday: 0, mode: batchMode });
   }
-  if (path === 'srs/review' || path === 'srs/kanji/review') return Promise.resolve({ newState: 1, intervalPreview: preview });
+  if (path === 'srs/review' || path === 'srs/kanji/review') return Promise.resolve({ newState: 1, intervalPreview: preview, ...reviewResult });
   if (path === 'srs/due-summary')
     return Promise.resolve({
       reviewsDue: 0,
@@ -108,6 +110,7 @@ describe('kanji cards in a study session', () => {
     setActivePinia(createPinia());
     calls.length = 0;
     batchMode = undefined;
+    reviewResult = {};
   });
 
   it('grades a kanji through the kanji endpoint, keyed by its character', async () => {
@@ -216,9 +219,70 @@ describe('kanji cards in a study session', () => {
     expect(store.requestedSessionMode).toBeNull();
   });
 
-  it('fills unset kanji card layout options with every section on', () => {
+  it.each(['Words', 'Kanji'] as const)('switches a mixed session to %s when Study More asks for it', async (sessionMode) => {
     const store = useSrsStore();
-    store.studySettings = { ...store.studySettings, kanjiCardLayout: { showReadings: false } as unknown as KanjiCardLayoutSettings };
-    expect(store.kanjiCardLayout).toEqual({ showReadings: false, showComponents: true, showKnownWords: true, showStrokeOrder: true, showBadges: true });
+    batchCards = [word(1), kanji('一')];
+    batchMode = 'Interleaved';
+    await store.fetchBatch();
+
+    batchMode = sessionMode;
+    store.startStudyMore({ mode: 'extraNew', sessionMode, extraNewCards: 5 });
+    await store.fetchBatch();
+
+    const batchRequests = calls.filter((c) => c.path.startsWith('srs/study-batch'));
+    expect(batchRequests[1]!.path).toContain(`mode=${sessionMode}`);
+    expect(batchRequests[1]!.path).toContain('extraNewCards=5');
+    expect(store.activeSessionMode).toBe(sessionMode);
+  });
+
+  it('spends the extra new cards of a mixed session per card type', async () => {
+    const store = useSrsStore();
+    store.studySettings.pauseBetweenBatches = false;
+    batchCards = [{ ...word(1), isNewCard: true }, kanji('一'), kanji('二')];
+    batchMode = 'Interleaved';
+    store.startStudyMore({ mode: 'extraNew', sessionMode: 'Interleaved', extraNewCards: 2 });
+    await store.fetchBatch();
+    for (let i = 0; i < 3; i++) {
+      store.isFlipped = true;
+      store.gradeCard(4);
+      await flush();
+    }
+
+    const extras = calls
+      .filter((c) => c.path.startsWith('srs/study-batch'))
+      .map((c) => new URLSearchParams(c.path.split('?')[1]))
+      .map((p) => [p.get('extraNewCards'), p.get('extraNewKanji')]);
+    expect(extras).toEqual([
+      ['2', '2'],
+      ['1', '0'],
+    ]);
+  });
+
+  it('clears the undo stack when a kanji is forgotten', async () => {
+    const store = await start([kanji('一', false), kanji('二', false)], 'Kanji');
+    await store.quickAction('forget');
+    expect(callsTo('srs/kanji/set-state')[0]?.options?.body).toEqual({ character: '一', state: 'forget-add' });
+    expect(store.canUndo).toBe(false);
+    expect(isKanjiStudyCard(store.currentCard) && store.currentCard.character).toBe('二');
+  });
+
+  it('lists a kanji leech by character for the session summary', async () => {
+    reviewResult = { newState: 2, isLeech: true, leechDetected: true, lapses: 8 };
+    const store = await start([kanji('三', false), word(1)], 'Kanji');
+    store.gradeCard(1);
+    await flush();
+    expect(store.sessionLeeches[0]).toMatchObject({ type: CardType.Kanji, character: '三', wordText: '三' });
+  });
+
+  it('ends the session on a kanji card', async () => {
+    reviewResult = { newState: 2 };
+    const store = await start([word(1), kanji('一', false)], 'Kanji');
+    store.gradeCard(3);
+    await flush();
+    store.isFlipped = true;
+    store.gradeCard(3);
+    await flush();
+    await flush();
+    expect(store.isSessionComplete).toBe(true);
   });
 });

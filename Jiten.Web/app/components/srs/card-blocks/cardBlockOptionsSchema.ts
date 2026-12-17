@@ -71,6 +71,7 @@ export const blockOptionsSchema: Partial<Record<CardBlockType, OptionControl[]>>
     { key: 'hideCrossReferences', label: 'Hide "See also" and synonyms', type: 'toggle' },
   ],
   customMeaning: [sizeControl, spoilerControl],
+  cardNote: [sizeControl, spoilerControl],
   etymology: [spoilerControl],
   confusableReadings: [spoilerControl],
   pitchAccent: [hideHeadingControl, spoilerControl],

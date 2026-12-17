@@ -22,9 +22,10 @@ public class StripeController(
     IBillingAlertService alerts,
     UserDbContext userContext,
     IOptions<LegalDocumentsOptions> legalOptions,
+    IOptions<StripeOptions> stripeOptions,
     ILogger<StripeController> logger) : ControllerBase
 {
-    public record CheckoutRequest(string Plan);
+    public record CheckoutRequest(string Plan, string? AcceptedRenewalTerms = null);
 
     [HttpPost("checkout")]
     [Authorize]
@@ -45,6 +46,10 @@ public class StripeController(
                                                           s.Version == cgvVersion && s.AcceptedAt != null);
         if (!cgvAccepted)
             return Results.Conflict(new { error = "cgv-acceptance-required", version = cgvVersion });
+
+        if (StripeService.SubscriptionPlanFor(plan) is { } recurring &&
+            request.AcceptedRenewalTerms != stripeOptions.Value.RenewalTermsFor(recurring))
+            return Results.Conflict(new { error = "renewal-consent-required" });
 
         var outcome = await stripeService.CreateCheckoutAsync(userId, plan);
         return outcome.Success
@@ -69,6 +74,7 @@ public class StripeController(
 
     [HttpPost("webhook")]
     [AllowAnonymous]
+    [DisableRateLimiting]
     public async Task<IResult> Webhook()
     {
         using var reader = new StreamReader(Request.Body);

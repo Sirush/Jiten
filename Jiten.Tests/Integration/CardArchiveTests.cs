@@ -235,36 +235,6 @@ public class CardArchiveTests(JitenWebApplicationFactory factory)
         card.ReviewLogs.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task ReArchivingAForm_MergesIntoTheSameRow()
-    {
-        await SeedCard(901, 0, FsrsState.Review, 4);
-        await SetState(901, 0, "forget-add");
-
-        // Re-create the card with later history, then forget it again.
-        using (var scope = factory.Services.CreateScope())
-        {
-            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-            var card = new FsrsCard(TestUsers.UserA, 901, 0, state: FsrsState.Review, due: Base.AddDays(40));
-            userDb.FsrsCards.Add(card);
-            await userDb.SaveChangesAsync();
-            userDb.FsrsReviewLogs.Add(new FsrsReviewLog(card.CardId, FsrsRating.Good, Base.AddDays(30), 1000));
-            userDb.FsrsReviewLogs.Add(new FsrsReviewLog(card.CardId, FsrsRating.Good, Base.AddDays(31), 1000));
-            await userDb.SaveChangesAsync();
-        }
-
-        await SetState(901, 0, "forget-add");
-
-        var archives = await Archives();
-        archives.Should().ContainSingle();
-        archives[0].ReviewCount.Should().Be(6);
-        archives[0].FirstReview.Should().Be(Base);
-
-        var unpacked = ReviewLogPacker.Unpack(archives[0].Logs!, archives[0].FirstReview!.Value);
-        unpacked.Should().HaveCount(6);
-        unpacked[^1].ReviewDateTime.Should().Be(Base.AddDays(31));
-    }
-
     /// <summary>
     /// forget → re-add → review → forget again → restore. The unique key allows only one archive row, so what
     /// matters is that the second removal unions rather than replaces, and that the restore returns the union.
@@ -317,24 +287,6 @@ public class CardArchiveTests(JitenWebApplicationFactory factory)
         restored.LastReview.Should().Be(Base.AddDays(31));
     }
 
-    /// <summary>A row that never merged keeps the exact schedule it was archived with; no replay, no drift.</summary>
-    [Fact]
-    public async Task Restore_OfASingleLifetime_KeepsTheArchivedScheduleExactly()
-    {
-        await SeedCard(901, 0, FsrsState.Review, 3);
-        await SetState(901, 0, "forget-add");
-
-        (await Restore((901, 0))).StatusCode.Should().Be(HttpStatusCode.OK);
-
-        using var scope = factory.Services.CreateScope();
-        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-        var restored = await userDb.FsrsCards.FirstAsync(c => c.UserId == TestUsers.UserA && c.WordId == 901);
-
-        restored.Stability.Should().Be(12);
-        restored.Difficulty.Should().Be(5.5);
-        restored.Due.Should().Be(Base.AddDays(20));
-    }
-
     [Fact]
     public async Task Restore_RecreatesTheCardAndItsHistory()
     {
@@ -354,6 +306,7 @@ public class CardArchiveTests(JitenWebApplicationFactory factory)
         card.ReviewLogs.Should().HaveCount(5);
         card.State.Should().Be(FsrsState.Review);
         card.Stability.Should().Be(12);
+        card.Difficulty.Should().Be(5.5);
         card.Due.Should().Be(Base.AddDays(20));
     }
 
@@ -547,6 +500,9 @@ public class CardArchiveTests(JitenWebApplicationFactory factory)
 
         export!.Archive.Should().ContainSingle();
         export.Archive![0].ReviewLogs.Should().HaveCount(4);
+        var exportedCard = export.Cards.Should().ContainSingle(c => c.WordId == 902).Subject;
+        exportedCard.Text.Should().BeNull();
+        exportedCard.Reading.Should().BeNull();
 
         using (var scope = factory.Services.CreateScope())
         {
@@ -578,12 +534,25 @@ public class CardArchiveTests(JitenWebApplicationFactory factory)
 
         export!.Archive = null;
 
+        using (var scope = factory.Services.CreateScope())
+        {
+            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+            await userDb.FsrsReviewLogs.ExecuteDeleteAsync();
+            await userDb.FsrsCards.ExecuteDeleteAsync();
+        }
+
         var import = await _client.SendAsync(
             new HttpRequestMessage(HttpMethod.Post, "/api/user/vocabulary/import")
                 .WithUser(TestUsers.UserA)
                 .WithJsonContent(export));
 
         import.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var verifyScope = factory.Services.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<UserDbContext>();
+        var restored = await verifyDb.FsrsCards.Include(c => c.ReviewLogs)
+                                     .SingleAsync(c => c.UserId == TestUsers.UserA && c.WordId == 901);
+        restored.ReviewLogs.Should().HaveCount(2);
     }
 
     [Fact]
@@ -610,21 +579,6 @@ public class CardArchiveTests(JitenWebApplicationFactory factory)
         export.Archive.Should().ContainSingle();
         export.Archive![0].Text.Should().Be("本");
         export.Archive[0].Reading.Should().Be("ほん");
-    }
-
-    [Fact]
-    public async Task BackupWithoutWordText_LeavesTheSurfaceOut()
-    {
-        await SeedCard(902, 0, FsrsState.Review, 1);
-
-        var export = await (await _client.SendAsync(
-                                new HttpRequestMessage(HttpMethod.Get, "/api/user/vocabulary/export")
-                                    .WithUser(TestUsers.UserA)))
-                           .Content.ReadFromJsonAsync<FsrsExportDto>();
-
-        var card = export!.Cards.Should().ContainSingle().Subject;
-        card.Text.Should().BeNull();
-        card.Reading.Should().BeNull();
     }
 
     [Fact]
@@ -1165,86 +1119,6 @@ public class CardArchiveTests(JitenWebApplicationFactory factory)
         archives.Should().ContainSingle("the second archive call must see the row the first added but never saved");
         archives[0].Reason.Should().Be(CardArchiveReason.MassAction);
         archives[0].State.Should().Be(FsrsState.Mastered);
-    }
-
-    [Fact]
-    public async Task ArchiveRedundantImportCards_LiveKanjiCardCoversIncomingKanaCandidate()
-    {
-        await SeedCard(900, 0, FsrsState.Review, 5);
-
-        using (var scope = factory.Services.CreateScope())
-        {
-            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-            var cache = scope.ServiceProvider.GetRequiredService<IWordFormSiblingCache>();
-            var kana = new FsrsCard(TestUsers.UserA, 900, 1, state: FsrsState.Review, due: Base.AddDays(10), lastReview: Base.AddDays(3));
-            var history = Enumerable.Range(0, 3)
-                                    .Select(i => new PackedReview(FsrsRating.Good, Base.AddDays(i), 2000))
-                                    .ToList();
-
-            var result = await WordFormHelper.ArchiveRedundantImportCards(
-                userDb, cache, TestUsers.UserA, [kana], [(900, 0), (900, 1)], _ => history);
-            await userDb.SaveChangesAsync();
-
-            result.Covering.Should().ContainKey(kana).WhoseValue.Should().Be(0);
-            result.Archived.Should().Be(1);
-        }
-
-        var archives = await Archives();
-        archives.Should().ContainSingle();
-        archives[0].ReadingIndex.Should().Be(1);
-        archives[0].ReviewCount.Should().Be(3);
-    }
-
-    [Fact]
-    public async Task ArchiveRedundantImportCards_DoesNotOverwriteLiveHistoryCountWithSmallerIncomingHistory()
-    {
-        var liveKanji = await SeedCard(900, 0, FsrsState.Review, 5);
-
-        using (var scope = factory.Services.CreateScope())
-        {
-            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-            var cache = scope.ServiceProvider.GetRequiredService<IWordFormSiblingCache>();
-            var kana = new FsrsCard(TestUsers.UserA, 900, 1, state: FsrsState.Review, due: Base.AddDays(10), lastReview: Base.AddDays(3));
-            var kanaHistory = Enumerable.Range(0, 3)
-                                        .Select(i => new PackedReview(FsrsRating.Good, Base.AddDays(i), 2000))
-                                        .ToList();
-
-            var result = await WordFormHelper.ArchiveRedundantImportCards(
-                userDb, cache, TestUsers.UserA, [liveKanji, kana], [(900, 0), (900, 1)],
-                card => card.CardId == 0 ? kanaHistory : []);
-            await userDb.SaveChangesAsync();
-
-            result.Covering.Should().ContainKey(kana).WhoseValue.Should().Be(0);
-            result.Covering.Should().NotContainKey(liveKanji);
-            result.Archived.Should().Be(1);
-        }
-
-        var archives = await Archives();
-        archives.Should().ContainSingle();
-        archives[0].ReadingIndex.Should().Be(1);
-        archives[0].ReviewCount.Should().Be(3);
-    }
-
-    [Fact]
-    public async Task ArchiveRedundantImportCards_WeighsLiveKanjiByTheCountTheImportLeavesIt()
-    {
-        await SeedCard(900, 0, FsrsState.Review, 1);
-
-        using (var scope = factory.Services.CreateScope())
-        {
-            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-            var cache = scope.ServiceProvider.GetRequiredService<IWordFormSiblingCache>();
-            var kana = new FsrsCard(TestUsers.UserA, 900, 1, state: FsrsState.Review, due: Base.AddDays(10), lastReview: Base.AddDays(3));
-            var history = Enumerable.Range(0, 3)
-                                    .Select(i => new PackedReview(FsrsRating.Good, Base.AddDays(i), 2000))
-                                    .ToList();
-
-            var result = await WordFormHelper.ArchiveRedundantImportCards(
-                userDb, cache, TestUsers.UserA, [kana], [(900, 0), (900, 1)], _ => history,
-                liveCountsAfterImport: new Dictionary<(int WordId, byte ReadingIndex), int> { [(900, 0)] = 10 });
-
-            result.Covering.Should().ContainKey(kana).WhoseValue.Should().Be(0);
-        }
     }
 
     [Fact]

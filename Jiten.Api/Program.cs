@@ -437,7 +437,7 @@ builder.Services.AddIdentity<User, IdentityRole>(options =>
 
            // Lockout settings
            options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(10);
-           options.Lockout.MaxFailedAccessAttempts = 3;
+           options.Lockout.MaxFailedAccessAttempts = 5;
            options.Lockout.AllowedForNewUsers = true;
 
            // User settings
@@ -647,7 +647,7 @@ if (!builder.Environment.IsEnvironment("Testing"))
 
 builder.Services.AddRateLimiter(options =>
 {
-    options.AddPolicy("fixed", context =>
+    RateLimitPartition<string> BuildFixedPartition(HttpContext context)
     {
         if (IsTrustedSsr(context))
             return RateLimitPartition.GetNoLimiter("ssr-internal");
@@ -675,6 +675,35 @@ builder.Services.AddRateLimiter(options =>
                                                                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 3,
                                                                    AutoReplenishment = true
                                                                });
+    }
+
+    // Enforced in GlobalLimiter alongside unattributed endpoints so both share one unified "fixed" bucket per user/IP.
+    options.AddPolicy("fixed", _ => RateLimitPartition.GetNoLimiter("global-fixed"));
+
+    // Separate bucket for the SRS review hot path so fast reviewers don't share quota with vocab/kanji/TTS lookups.
+    options.AddPolicy("srs", context =>
+    {
+        var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        var tier = context.User.FindFirst("rate_limit_tier")?.Value ?? "Default";
+        if (tier == "Unlimited")
+            return RateLimitPartition.GetNoLimiter($"user:{userId}");
+
+        var (bucket, permitLimit) = (userId, tier) switch
+        {
+            (not null, "Researcher") => ($"user:{userId}", 3000),
+            (not null, _) when IsFirstPartyBrowser(context) => ($"user:{userId}", 600),
+            (not null, _) => ($"user:{userId}", 300),
+            _ => ($"ip:{GetClientIp(context)}", 120)
+        };
+
+        return RateLimitPartition.GetSlidingWindowLimiter($"{bucket}:{permitLimit}",
+                                                          _ => new SlidingWindowRateLimiterOptions
+                                                               {
+                                                                   PermitLimit = permitLimit, Window = TimeSpan.FromSeconds(60),
+                                                                   SegmentsPerWindow = 6,
+                                                                   QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 5,
+                                                                   AutoReplenishment = true
+                                                               });
     });
 
     // Home-CLI ingest: a drain posts one request per video at 1.5s intervals, so this only bounds key guessing
@@ -695,12 +724,14 @@ builder.Services.AddRateLimiter(options =>
         var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
         var tier = context.User.FindFirst("rate_limit_tier")?.Value ?? "Default";
 
+        if (tier == "Unlimited")
+            return RateLimitPartition.GetNoLimiter($"user:{userId}");
+
         var partitionKey = userId != null ? $"user:{userId}" : $"ip:{GetClientIp(context)}";
 
         var permitLimit = tier switch
         {
             "Researcher" => 300,
-            "Unlimited" => int.MaxValue,
             _ when userId != null => 45,
             _ when IsTrustedIp(context) => 300,
             _ => 20
@@ -724,12 +755,14 @@ builder.Services.AddRateLimiter(options =>
         var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
         var tier = context.User.FindFirst("rate_limit_tier")?.Value ?? "Default";
 
+        if (tier == "Unlimited")
+            return RateLimitPartition.GetNoLimiter($"user:{userId}");
+
         var partitionKey = userId != null ? $"user:{userId}" : $"ip:{GetClientIp(context)}";
 
         var permitLimit = tier switch
         {
             "Researcher" => 300,
-            "Unlimited" => int.MaxValue,
             _ when userId == null && IsTrustedIp(context) => 300,
             _ => 10
         };
@@ -742,6 +775,101 @@ builder.Services.AddRateLimiter(options =>
                                                                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 2,
                                                                    AutoReplenishment = true
                                                                });
+    });
+
+    // Chunked AnkiConnect import sends 2,000 cards/request with 3 client workers (observed up to 145/min).
+    // Keep the per-minute ceiling well above normal imports; the concurrency permits below are the real load bound.
+    options.AddPolicy("anki-import", context =>
+    {
+        var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        var tier = context.User.FindFirst("rate_limit_tier")?.Value ?? "Default";
+        if (tier == "Unlimited")
+            return RateLimitPartition.GetNoLimiter($"user:{userId}");
+
+        var partitionKey = userId != null ? $"user:{userId}" : $"ip:{GetClientIp(context)}";
+        return RateLimitPartition.GetSlidingWindowLimiter(partitionKey,
+            _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = 300, Window = TimeSpan.FromSeconds(60), SegmentsPerWindow = 6,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
+
+    // Single-shot account imports/exports and study-deck import previews, kept separate from the 10/min deck download bucket.
+    options.AddPolicy("import-export", context =>
+    {
+        var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        var tier = context.User.FindFirst("rate_limit_tier")?.Value ?? "Default";
+        if (tier == "Unlimited")
+            return RateLimitPartition.GetNoLimiter($"user:{userId}");
+
+        var partitionKey = userId != null ? $"user:{userId}" : $"ip:{GetClientIp(context)}";
+        var permitLimit = tier == "Researcher" ? 300 : 30;
+        return RateLimitPartition.GetSlidingWindowLimiter($"{partitionKey}:{permitLimit}",
+            _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = permitLimit, Window = TimeSpan.FromSeconds(60), SegmentsPerWindow = 6,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 2,
+                AutoReplenishment = true
+            });
+    });
+
+    // Synchronous full-text Sudachi parse + .apkg generation; kept tight even for Researchers.
+    options.AddPolicy("custom-deck-parse", context =>
+    {
+        var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        var tier = context.User.FindFirst("rate_limit_tier")?.Value ?? "Default";
+        if (tier == "Unlimited")
+            return RateLimitPartition.GetNoLimiter($"user:{userId}");
+
+        var partitionKey = userId != null ? $"user:{userId}" : $"ip:{GetClientIp(context)}";
+        return RateLimitPartition.GetFixedWindowLimiter(partitionKey,
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 3, Window = TimeSpan.FromMinutes(1),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
+
+    options.AddPolicy("report", context =>
+    {
+        var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        var partitionKey = userId != null ? $"user:{userId}" : $"ip:{GetClientIp(context)}";
+        return RateLimitPartition.GetFixedWindowLimiter(partitionKey,
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5, Window = TimeSpan.FromMinutes(10),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
+
+    options.AddPolicy("user-voice-create", context =>
+    {
+        var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        var partitionKey = userId != null ? $"user:{userId}" : $"ip:{GetClientIp(context)}";
+        return RateLimitPartition.GetSlidingWindowLimiter(partitionKey,
+            _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = 60, Window = TimeSpan.FromMinutes(10), SegmentsPerWindow = 10,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
+
+    options.AddPolicy("difficulty-vote", context =>
+    {
+        var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        var partitionKey = userId != null ? $"user:{userId}" : $"ip:{GetClientIp(context)}";
+        return RateLimitPartition.GetSlidingWindowLimiter(partitionKey,
+            _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = 35, Window = TimeSpan.FromSeconds(60), SegmentsPerWindow = 6,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 0,
+                AutoReplenishment = true
+            });
     });
 
     options.AddPolicy("compute", context =>
@@ -929,33 +1057,63 @@ builder.Services.AddRateLimiter(options =>
 
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
     {
-        var policy = context.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName;
-        if (policy is not ("card-media-upload" or "card-media-import"))
-            return RateLimitPartition.GetNoLimiter("unlimited");
+        var endpoint = context.GetEndpoint();
+        if (endpoint is null)
+            return RateLimitPartition.GetNoLimiter("non-endpoint");
 
-        var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
-        var partitionKey = userId != null ? $"user:{userId}" : $"ip:{GetClientIp(context)}";
+        var policy = endpoint.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName;
+        if (policy is null or "fixed")
+            return BuildFixedPartition(context);
 
-        // A batch request normalizes up to twenty images, so it gets a tighter concurrency cap than
-        // single uploads and its own partition. Requests are mostly sequential-CDN-write idle time,
-        // which is why three permits stay cheap on CPU.
-        if (policy == "card-media-import")
-            return RateLimitPartition.GetConcurrencyLimiter($"import:{partitionKey}",
+        if (policy is "card-media-upload" or "card-media-import")
+        {
+            var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            var partitionKey = userId != null ? $"user:{userId}" : $"ip:{GetClientIp(context)}";
+
+            // Batch imports run up to 4 client workers doing mostly sequential-CDN-write idle time;
+            // single uploads get their own 3-permit concurrency partition.
+            if (policy == "card-media-import")
+                return RateLimitPartition.GetConcurrencyLimiter($"import:{partitionKey}",
+                    _ => new ConcurrencyLimiterOptions
+                    {
+                        PermitLimit = 4, QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 4
+                    });
+
+            return RateLimitPartition.GetConcurrencyLimiter(partitionKey,
                 _ => new ConcurrencyLimiterOptions
                 {
-                    PermitLimit = 4, QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 4
+                    PermitLimit = 3, QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 5
                 });
+        }
 
-        return RateLimitPartition.GetConcurrencyLimiter(partitionKey,
-            _ => new ConcurrencyLimiterOptions
-            {
-                PermitLimit = 3, QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 5
-            });
+        if (policy == "anki-import")
+        {
+            var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            var partitionKey = userId != null ? $"user:{userId}" : $"ip:{GetClientIp(context)}";
+            return RateLimitPartition.GetConcurrencyLimiter($"anki-import:{partitionKey}",
+                _ => new ConcurrencyLimiterOptions
+                {
+                    PermitLimit = 3, QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 6
+                });
+        }
+
+        if (policy == "custom-deck-parse")
+        {
+            var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            var partitionKey = userId != null ? $"user:{userId}" : $"ip:{GetClientIp(context)}";
+            return RateLimitPartition.GetConcurrencyLimiter($"parse:{partitionKey}",
+                _ => new ConcurrencyLimiterOptions
+                {
+                    PermitLimit = 1, QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 1
+                });
+        }
+
+        return RateLimitPartition.GetNoLimiter("policy-covered");
     });
 
     options.OnRejected = async (context, token) =>
     {
-        var policy = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName ?? "global";
+        var policy = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName ?? "fixed";
         var partition = context.HttpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier) != null ? "user" : "ip";
         RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", policy),
                                         new KeyValuePair<string, object?>("partition", partition));
@@ -1389,7 +1547,12 @@ app.UseResponseCompression();
 app.UseForwardedHeaders(new ForwardedHeadersOptions
                         {
                             ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
-                            KnownNetworks = { new IPNetwork(IPAddress.Parse("10.0.0.0"), 8) },
+                            KnownNetworks =
+                            {
+                                new IPNetwork(IPAddress.Parse("10.0.0.0"), 8),
+                                new IPNetwork(IPAddress.Parse("172.16.0.0"), 12),
+                                new IPNetwork(IPAddress.Parse("192.168.0.0"), 16)
+                            },
                             KnownProxies = { IPAddress.Parse("10.0.4.2") }, RequireHeaderSymmetry = false, ForwardLimit = 1
                         });
 
@@ -1470,7 +1633,8 @@ var gateHealthOnWarmup = !app.Environment.IsEnvironment("Testing");
 app.MapGet("/health", (StartupReadiness readiness) =>
     !gateHealthOnWarmup || readiness.IsReady
         ? Results.Ok("healthy")
-        : Results.Json(new { status = "warming", pending = readiness.Pending }, statusCode: StatusCodes.Status503ServiceUnavailable));
+        : Results.Json(new { status = "warming", pending = readiness.Pending }, statusCode: StatusCodes.Status503ServiceUnavailable))
+   .DisableRateLimiting();
 
 app.Run();
 

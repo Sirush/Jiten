@@ -1,3 +1,7 @@
+import { RUBY_BASE, RUBY_KANA } from '~/utils/rubyMarkup';
+
+const RUBY_GROUP = new RegExp(`${RUBY_BASE}\\[([${RUBY_KANA}]+)\\]`, 'gu');
+
 export function stripRubyMarkup(text: string): string {
-  return text.replace(/([㐀-䶿一-鿿豈-﫿\u{20000}-\u{3FFFF}０-ｚ々ヵヶ]+)\[([぀-ゟ゠-ヿ]+)\]/gu, '$2');
+  return text.replace(RUBY_GROUP, '$1');
 }

@@ -31,18 +31,7 @@ public class DeckWordResolver(JitenDbContext context, UserDbContext userContext,
             targetPercentage, minOccurrences, maxOccurrences, posFilter, startFromKnown, bandSource, orderSource) = request;
 
         var unfilteredQuery = QuerySource(source);
-        var deckWordsQuery = unfilteredQuery;
-
-        if (!string.IsNullOrEmpty(posFilter))
-        {
-            var posTags = JsonSerializer.Deserialize<string[]>(posFilter);
-            if (posTags is { Length: > 0 })
-            {
-                var wordIdsWithPos = context.JMDictWords.AsNoTracking()
-                    .Where(w => w.PartsOfSpeech.Any(p => posTags.Contains(p)));
-                deckWordsQuery = deckWordsQuery.Where(dw => wordIdsWithPos.Any(w => w.WordId == dw.WordId));
-            }
-        }
+        var deckWordsQuery = VocabularyFilterHelper.ApplyPosFilter(context, unfilteredQuery, posFilter);
 
         List<DeckWord>? deckWordsRaw = null;
 
@@ -859,14 +848,15 @@ public class DeckWordResolver(JitenDbContext context, UserDbContext userContext,
         return counts;
     }
 
-     public async Task<(int Count, HashSet<long> WordKeys)> CountDeckWords(DeckWordResolveRequest request, bool excludeKana,
+    /// <summary>Tags narrow the deck before a deck-frequency or chronological range is cut, as in <see cref="ResolveDeckWords"/>; otherwise served cards fall outside the deck's own review scope.</summary>
+    public async Task<(int Count, HashSet<long> WordKeys)> CountDeckWords(DeckWordResolveRequest request, bool excludeKana,
                                                                           HashSet<long>? globalFrequencyKeys = null)
     {
         var (source, downloadType, order, minFrequency, maxFrequency,
             excludeMatureMasteredBlacklisted, excludeAllTrackedWords,
             targetPercentage, minOccurrences, maxOccurrences, posFilter, startFromKnown, bandSource, _) = request;
 
-        var query = QuerySource(source);
+        var query = VocabularyFilterHelper.ApplyPosFilter(context, QuerySource(source), posFilter);
 
         switch (downloadType)
         {
@@ -878,13 +868,13 @@ public class DeckWordResolver(JitenDbContext context, UserDbContext userContext,
                 break;
             case DeckDownloadType.TopDeckFrequency:
                 query = ThenByGlobalRank(query.OrderByDescending(dw => dw.Occurrences))
-                        .Skip(minFrequency)
-                        .Take(maxFrequency - minFrequency);
+                        .Skip(Math.Max(0, minFrequency))
+                        .Take(Math.Max(0, maxFrequency - minFrequency));
                 break;
             case DeckDownloadType.TopChronological:
                 query = query.OrderBy(dw => dw.DeckWordId)
-                             .Skip(minFrequency)
-                             .Take(maxFrequency - minFrequency);
+                             .Skip(Math.Max(0, minFrequency))
+                             .Take(Math.Max(0, maxFrequency - minFrequency));
                 break;
             case DeckDownloadType.OccurrenceCount:
                 if (minOccurrences.HasValue)
@@ -899,17 +889,6 @@ public class DeckWordResolver(JitenDbContext context, UserDbContext userContext,
         if (excludeKana)
             query = query.Where(dw => context.WordForms
                 .Any(wf => wf.WordId == dw.WordId && wf.ReadingIndex == (short)dw.ReadingIndex && wf.FormType != JmDictFormType.KanaForm));
-
-        if (!string.IsNullOrEmpty(posFilter))
-        {
-            var posTags = JsonSerializer.Deserialize<string[]>(posFilter);
-            if (posTags is { Length: > 0 })
-            {
-                var wordIdsWithPos = context.JMDictWords.AsNoTracking()
-                    .Where(w => w.PartsOfSpeech.Any(p => posTags.Contains(p)));
-                query = query.Where(dw => wordIdsWithPos.Any(w => w.WordId == dw.WordId));
-            }
-        }
 
         var pairs = await query
             .Select(dw => new { dw.WordId, dw.ReadingIndex })

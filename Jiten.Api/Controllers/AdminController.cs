@@ -126,7 +126,7 @@ public partial class AdminController(
 
     [HttpPost("add-deck")]
     [Consumes("multipart/form-data")]
-    [RequestSizeLimit(254857600)]
+    [RequestSizeLimit(256 * 1024 * 1024)]
     public async Task<IActionResult> AddMediaDeck([FromForm] AddMediaRequest model)
     {
         if (!ModelState.IsValid)
@@ -339,7 +339,7 @@ public partial class AdminController(
 
     [HttpPost("update-deck")]
     [Consumes("multipart/form-data")]
-    [RequestSizeLimit(254857600)]
+    [RequestSizeLimit(256 * 1024 * 1024)]
     public async Task<IActionResult> UpdateMediaDeck([FromForm] UpdateMediaRequest model, [FromServices] FranchiseSyncRunner franchiseSync,
                                                      [FromServices] SubdeckListSeeder subdeckListSeeder,
                                                      [FromServices] Jiten.Api.Services.MetadataEdits.MetadataEditService metadataEdits)

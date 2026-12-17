@@ -86,7 +86,10 @@ public class InlineDeckEditTests(JitenWebApplicationFactory factory)
         result.Genres.Should().BeEquivalentTo(new[] { Genre.Drama, Genre.Romance });
         result.Tags.Should().ContainSingle().Which.TagId.Should().Be(TagAlpha);
         result.Links.Should().ContainSingle().Which.Url.Should().Be("https://vndb.org/v1");
-        result.Relationships.Should().ContainSingle().Which.TargetDeckId.Should().Be(OtherDeckId);
+        var relationship = result.Relationships.Should().ContainSingle().Subject;
+        relationship.TargetDeckId.Should().Be(OtherDeckId);
+        relationship.TargetDeck.Should().NotBeNull();
+        relationship.TargetDeck.OriginalTitle.Should().Be("Other");
     }
 
     [Fact]
@@ -177,18 +180,6 @@ public class InlineDeckEditTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Response_CarriesNestedTargetDeck()
-    {
-        await SeedAsync();
-
-        var result = await PatchOkAsync(new { genres = new[] { (int)Genre.Drama } });
-
-        var relationship = result.Relationships.Should().ContainSingle().Subject;
-        relationship.TargetDeck.Should().NotBeNull();
-        relationship.TargetDeck.OriginalTitle.Should().Be("Other");
-    }
-
-    [Fact]
     public async Task NonAdmin_IsForbidden()
     {
         await SeedAsync();
@@ -196,16 +187,6 @@ public class InlineDeckEditTests(JitenWebApplicationFactory factory)
         var response = await PatchAsync(new { genres = Array.Empty<int>() }, admin: false);
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-    }
-
-    [Fact]
-    public async Task UnknownDeck_Returns404()
-    {
-        await SeedAsync();
-
-        var response = await PatchAsync(new { genres = Array.Empty<int>() }, deckId: 999);
-
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [Fact]
@@ -265,60 +246,6 @@ public class InlineDeckEditTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task InvalidGenreValue_IsRejected()
-    {
-        await SeedAsync();
-
-        var response = await PatchAsync(new { genres = new[] { 999 } });
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Theory]
-    [InlineData((int)DeckRelationshipType.Prequel, OtherDeckId)]
-    [InlineData((int)DeckRelationshipType.Sequel, MainDeckId)]
-    public async Task MalformedRelationship_IsRejected(int relationshipType, int targetDeckId)
-    {
-        await SeedAsync();
-
-        var response = await PatchAsync(new
-                                        {
-                                            relationships = new[]
-                                                            {
-                                                                new
-                                                                {
-                                                                    sourceDeckId = MainDeckId,
-                                                                    targetDeckId,
-                                                                    relationshipType
-                                                                }
-                                                            }
-                                        });
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
-    public async Task RelationshipTouchingNeitherEndpoint_IsRejected()
-    {
-        await SeedAsync();
-
-        var response = await PatchAsync(new
-                                        {
-                                            relationships = new[]
-                                                            {
-                                                                new
-                                                                {
-                                                                    sourceDeckId = OtherDeckId,
-                                                                    targetDeckId = 999,
-                                                                    relationshipType = (int)DeckRelationshipType.Sequel
-                                                                }
-                                                            }
-                                        });
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
     public async Task LinkPatch_EditsInPlace_ClearsOnEmpty_AndRejectsNonHttpSchemes()
     {
         await SeedAsync();
@@ -345,12 +272,23 @@ public class InlineDeckEditTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task UnknownLinkType_IsRejected()
+    public async Task Patch_RejectsInvalidPayloadsAndUnknownDeck()
     {
         await SeedAsync();
 
-        var response = await PatchAsync(new { links = new[] { new { linkType = 99, url = "https://example.com" } } });
+        (await PatchAsync(new { genres = Array.Empty<int>() }, deckId: 999))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
 
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var invalidPayloads = new (string Case, object Body)[]
+        {
+            ("invalid genre", new { genres = new[] { 999 } }),
+            ("inverse relationship type", new { relationships = new[] { new { sourceDeckId = MainDeckId, targetDeckId = OtherDeckId, relationshipType = (int)DeckRelationshipType.Prequel } } }),
+            ("self relationship", new { relationships = new[] { new { sourceDeckId = MainDeckId, targetDeckId = MainDeckId, relationshipType = (int)DeckRelationshipType.Sequel } } }),
+            ("relationship touching neither endpoint", new { relationships = new[] { new { sourceDeckId = OtherDeckId, targetDeckId = 999, relationshipType = (int)DeckRelationshipType.Sequel } } }),
+            ("unknown link type", new { links = new[] { new { linkType = 99, url = "https://example.com" } } }),
+        };
+
+        foreach (var (name, body) in invalidPayloads)
+            (await PatchAsync(body)).StatusCode.Should().Be(HttpStatusCode.BadRequest, name);
     }
 }

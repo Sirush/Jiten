@@ -52,7 +52,7 @@
   onMounted(async () => {
     const src = Array.isArray(route.query.src) ? route.query.src[0] : route.query.src;
     recordPlusEntry(src ?? undefined);
-    if (src) await router.replace({ query: { ...route.query, src: undefined } });
+    if (src) await router.replace({ query: { ...route.query, src: undefined }, hash: route.hash });
 
     const raw = Array.isArray(route.query.plan) ? route.query.plan[0] : route.query.plan;
     if (!raw || !auth.isAuthenticated || isFull.value) return;
@@ -62,33 +62,49 @@
     await subscribe(plan);
   });
 
-  // A sale needs recorded acceptance of the Terms of Sale; the API refuses checkout without it.
+  // Checkout needs recorded acceptance of the Terms of Sale and, for a recurring plan, fresh consent to its renewal terms.
   const consentPlan = ref<Plan | null>(null);
   const consentTicked = ref(false);
+  const renewalTicked = ref(false);
   const consentEl = ref<HTMLElement | null>(null);
+
+  const renewalTermsFor = (plan: Plan | null) => (plan === 'monthly' || plan === 'yearly' ? props.pricing?.renewalTerms?.[plan] : undefined);
+  const consentIsRecurring = computed(() => consentPlan.value === 'monthly' || consentPlan.value === 'yearly');
+  const consentRenewalTerms = computed(() => renewalTermsFor(consentPlan.value));
+  const consentComplete = computed(
+    () => (legal.cgvAccepted || consentTicked.value) && (!consentIsRecurring.value || (renewalTicked.value && !!consentRenewalTerms.value))
+  );
+
+  async function askConsent(plan: Plan) {
+    if (consentPlan.value !== plan) renewalTicked.value = false;
+    consentPlan.value = plan;
+    await nextTick();
+    consentEl.value?.focus({ preventScroll: true });
+    consentEl.value?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
 
   async function subscribe(plan: Plan) {
     if (checkingOut.value) return;
     await legal.ensure();
-    if (!legal.cgvAccepted) {
-      consentPlan.value = plan;
-      await nextTick();
-      consentEl.value?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (plan === 'lifetime' && legal.cgvAccepted) {
+      consentPlan.value = null;
+      await startCheckout(plan);
       return;
     }
-    await startCheckout(plan);
+    await askConsent(plan);
   }
 
   async function confirmConsentAndCheckout() {
-    if (!consentTicked.value || !consentPlan.value || checkingOut.value) return;
+    if (!consentComplete.value || !consentPlan.value || checkingOut.value) return;
     const plan = consentPlan.value;
-    try {
-      await legal.acceptCgv();
-    } catch {
-      toast.add({ severity: 'error', summary: 'Something went wrong', detail: 'Could not record your acceptance. Please try again.', life: 6000 });
-      return;
+    if (!legal.cgvAccepted) {
+      try {
+        await legal.acceptCgv();
+      } catch {
+        toast.add({ severity: 'error', summary: 'Something went wrong', detail: 'Could not record your acceptance. Please try again.', life: 6000 });
+        return;
+      }
     }
-    consentPlan.value = null;
     await startCheckout(plan);
   }
 
@@ -99,7 +115,7 @@
     try {
       const result = await $api<{ url: string }>('/stripe/checkout', {
         method: 'POST',
-        body: { plan },
+        body: { plan, acceptedRenewalTerms: renewalTermsFor(plan) },
       });
       markPendingCheckout(attribution);
       window.location.href = result.url;
@@ -107,9 +123,11 @@
       const error = (e as { data?: { error?: string } })?.data?.error || 'Could not start checkout. Please try again.';
       checkingOut.value = null;
       if (error === 'cgv-acceptance-required') {
-        consentPlan.value = plan;
-        await nextTick();
-        consentEl.value?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        await askConsent(plan);
+        return;
+      }
+      if (error === 'renewal-consent-required') {
+        toast.add({ severity: 'error', summary: 'Renewal terms have changed', detail: 'Reload the page to see the current terms.', life: 6000 });
         return;
       }
       toast.add({ severity: 'error', summary: 'Checkout unavailable', detail: error, life: 6000 });
@@ -135,6 +153,7 @@
           </li>
         </ul>
         <div class="jp-card__cta">
+          <p v-if="!isFull" class="mb-2 text-sm text-gray-600 dark:text-gray-300">Renews at <JitenPlusPrice :cents="pricing?.prices?.monthlyCents" /> every month until cancelled.</p>
           <NuxtLink v-if="!auth.isAuthenticated" :to="registerLink('monthly')" class="block" @click="markGuestPrompt('pricing_plan')">
             <Button label="Choose monthly" severity="secondary" class="w-full" />
           </NuxtLink>
@@ -161,6 +180,7 @@
           </li>
         </ul>
         <div class="jp-card__cta">
+          <p v-if="!isFull" class="mb-2 text-sm text-gray-600 dark:text-gray-300">Renews at <JitenPlusPrice :cents="pricing?.prices?.yearlyCents" /> every year until cancelled.</p>
           <NuxtLink v-if="!auth.isAuthenticated" :to="registerLink('yearly')" class="block" @click="markGuestPrompt('pricing_plan')">
             <Button label="Choose yearly" class="w-full" />
           </NuxtLink>
@@ -212,10 +232,22 @@
     <div
       v-if="consentPlan"
       ref="consentEl"
+      tabindex="-1"
+      role="group"
+      aria-labelledby="checkout-consent-title"
       class="max-w-xl mx-auto mt-5 rounded-lg border border-primary-300 dark:border-primary-700 bg-white dark:bg-gray-900 p-4 shadow-sm"
     >
-      <p class="text-sm font-medium text-gray-900 dark:text-white">One step before checkout</p>
-      <div class="mt-2 flex items-start gap-2 text-sm text-gray-700 dark:text-gray-300">
+      <p id="checkout-consent-title" class="text-sm font-medium text-gray-900 dark:text-white">One step before checkout</p>
+      <template v-if="consentIsRecurring">
+        <p class="mt-2 text-sm text-gray-700 dark:text-gray-300">
+          <span class="font-medium capitalize">{{ consentPlan }}</span> plan: {{ consentRenewalTerms }}
+        </p>
+        <div class="mt-3 flex items-start gap-2 text-sm text-gray-700 dark:text-gray-300">
+          <Checkbox v-model="renewalTicked" binary input-id="renewal-consent" />
+          <label for="renewal-consent" class="cursor-pointer select-none">I agree to automatic renewal on these terms</label>
+        </div>
+      </template>
+      <div v-if="!legal.cgvAccepted" class="mt-3 flex items-start gap-2 text-sm text-gray-700 dark:text-gray-300">
         <Checkbox v-model="consentTicked" binary input-id="cgv-consent" />
         <label for="cgv-consent" class="cursor-pointer select-none">
           I have read and accept the
@@ -227,8 +259,8 @@
       </div>
       <Button
         :label="`Continue to ${consentPlan} checkout`"
-        class="w-full mt-3 capitalize"
-        :disabled="!consentTicked"
+        class="w-full mt-3"
+        :disabled="!consentComplete"
         :loading="!!checkingOut"
         @click="confirmConsentAndCheckout"
       />
