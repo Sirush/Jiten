@@ -5,20 +5,15 @@ namespace Jiten.Api.Telemetry;
 
 public static class ClientIp
 {
-    /// <summary>
-    /// Prefers the proxy-resolved connection address (which clients cannot forge once UseForwardedHeaders runs);
-    /// falls back to X-Real-IP and the rightmost X-Forwarded-For hop only when the peer is still an internal proxy
-    /// address (e.g. OTel request enrichment before UseForwardedHeaders or local dev).
-    /// </summary>
+    /// <summary>A public peer address wins; behind an internal peer, the first public address in X-Real-IP, then X-Forwarded-For read right to left, since SSR calls arrive with internal hops after the visitor.</summary>
     public static string Resolve(HttpContext context)
     {
         var remote = Normalise(context.Connection.RemoteIpAddress);
         if (remote != null && !IsInternal(remote))
             return remote.ToString();
 
-        var realIp = context.Request.Headers["X-Real-IP"].FirstOrDefault()?.Trim();
-        if (!string.IsNullOrEmpty(realIp) && !string.Equals(realIp, "unknown", StringComparison.OrdinalIgnoreCase))
-            return NormaliseString(realIp);
+        if (PublicAddress(context.Request.Headers["X-Real-IP"].FirstOrDefault()) is { } realIp)
+            return realIp;
 
         var forwardedFor = context.Request.Headers["X-Forwarded-For"].LastOrDefault();
         if (!string.IsNullOrEmpty(forwardedFor))
@@ -26,8 +21,8 @@ public static class ClientIp
             var hops = forwardedFor.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             for (var i = hops.Length - 1; i >= 0; i--)
             {
-                if (!string.Equals(hops[i], "unknown", StringComparison.OrdinalIgnoreCase))
-                    return NormaliseString(hops[i]);
+                if (PublicAddress(hops[i]) is { } hop)
+                    return hop;
             }
         }
 
@@ -37,8 +32,8 @@ public static class ClientIp
     private static IPAddress? Normalise(IPAddress? ip) =>
         ip is { IsIPv4MappedToIPv6: true } ? ip.MapToIPv4() : ip;
 
-    private static string NormaliseString(string value) =>
-        IPAddress.TryParse(value, out var parsed) ? Normalise(parsed)!.ToString() : value;
+    private static string? PublicAddress(string? value) =>
+        IPAddress.TryParse(value?.Trim(), out var parsed) && Normalise(parsed) is { } ip && !IsInternal(ip) ? ip.ToString() : null;
 
     private static bool IsInternal(IPAddress ip)
     {

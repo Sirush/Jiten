@@ -51,6 +51,39 @@ public class ClientIpTests
     }
 
     [Fact]
+    public void Resolve_SkipsInternalRealIpAndForwardedHopsForSsrCalls()
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("10.0.1.1");
+        context.Request.Headers["X-Real-IP"] = "10.0.1.1";
+        context.Request.Headers["X-Forwarded-For"] = "198.51.100.23, 10.0.1.1";
+
+        ClientIp.Resolve(context).Should().Be("198.51.100.23");
+        VisitorKeyHelper.For(context).Should().Be("198.51.100.23");
+    }
+
+    [Fact]
+    public void Resolve_UsesRemainingForwardedHopAfterForwardedHeadersConsumedTheInternalOne()
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("10.0.1.1");
+        context.Request.Headers["X-Forwarded-For"] = "198.51.100.23";
+
+        ClientIp.Resolve(context).Should().Be("198.51.100.23");
+    }
+
+    [Fact]
+    public void Resolve_FallsBackToPeerWhenEveryHeaderIsInternalOrInvalid()
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("10.0.1.1");
+        context.Request.Headers["X-Real-IP"] = "unknown";
+        context.Request.Headers["X-Forwarded-For"] = "garbage, 172.18.0.5";
+
+        ClientIp.Resolve(context).Should().Be("10.0.1.1");
+    }
+
+    [Fact]
     public void Resolve_FallsBackToLoopbackWhenNoHeadersPresent()
     {
         var context = new DefaultHttpContext();
