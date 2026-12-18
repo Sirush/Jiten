@@ -31,7 +31,7 @@ public class MediaGroupController(
 {
     /// <summary>Every deck of the group, filters not applied.</summary>
     [HttpGet("members")]
-    [ResponseCache(Duration = 300, Location = ResponseCacheLocation.Client, VaryByHeader = "Authorization")]
+    [ResponseCache(Duration = 300, Location = ResponseCacheLocation.Client, VaryByHeader = "Authorization, X-Api-Key")]
     [AllowAnonymous]
     [SwaggerOperation(Summary = "Get the members of a media group")]
     [ProducesResponseType(typeof(MediaGroupMembersDto), StatusCodes.Status200OK)]
