@@ -547,6 +547,12 @@ public class Program
             RubyAlignCommands.RepruneArtifact(options.RubyReprune, options.Output);
         }
 
+        if (!string.IsNullOrEmpty(options.ExportWsdTokens))
+        {
+            var rubyAlignCommands = new RubyAlignCommands(context);
+            await rubyAlignCommands.ExportWsdTokens(options);
+        }
+
         // Benchmark commands
         if (!string.IsNullOrEmpty(options.Benchmark))
         {

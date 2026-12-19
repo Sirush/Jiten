@@ -28,8 +28,8 @@ namespace Jiten.Parser
     {
         public static bool RubyPriorsEnabled
         {
-            get => Scoring.RubyReadingPriors.Enabled;
-            set => Scoring.RubyReadingPriors.Enabled = value;
+            get => Scoring.WsdModel.Enabled;
+            set => Scoring.WsdModel.Enabled = value;
         }
 
         private static readonly bool UseCache = true;
@@ -6198,8 +6198,10 @@ namespace Jiten.Parser
                     bool orphanDeverbalSuffix = TransitionRuleEngine.IsOrphanDeverbalSuffix(
                         currentResult.PartsOfSpeech, currentInfo.Text, prevResult?.PartsOfSpeech, prevInfo?.Text);
 
+                    bool isWsdTarget = !isPreMatched && WsdScorer.HasContextualModel(currentInfo);
+
                     if (!isArchaicPass1 && !nextIsCopula && !nextIsForwardAnchor && !prevNominalTarget && !prevNumericCounter && !hasHint && !infinitiveAfterNominal && !sentenceFinalVerb
-                        && !prevCollocationNoun && !orphanDeverbalSuffix
+                        && !prevCollocationNoun && !orphanDeverbalSuffix && !isWsdTarget
                         && ScoringPolicy.IsHighConfidence(currentMargin))
                     {
                         Interlocked.Increment(ref ParserCounters.AdjHighConfidenceSkips);
@@ -6207,7 +6209,7 @@ namespace Jiten.Parser
                     }
 
                     bool forceRederive = hasHint || nextIsForwardAnchor || prevNominalTarget || prevNumericCounter || prevCollocationNoun
-                                         || orphanDeverbalSuffix
+                                         || orphanDeverbalSuffix || isWsdTarget
                                          || ScoringPolicy.IsLowConfidence(currentMargin);
 
                     // infinitiveAfterNominal bypasses the prefilter: its context may turn nominal only in pass 2.
@@ -6280,6 +6282,9 @@ namespace Jiten.Parser
                 for (int ri = 0; ri < sentenceWords.Count; ri++)
                     resolvedResults[ri] = sentenceWords[ri].result;
 
+                WsdToken[]? wsdTokens = null;
+                int[]? wsdOrigToClean = null;
+
                 for (int i = 0; i < sentenceWords.Count; i++)
                 {
                     var (currentInfo, currentResult, currentMargin) = sentenceWords[i];
@@ -6307,11 +6312,15 @@ namespace Jiten.Parser
                                                                          currentResult.WordId) != null;
                     }
 
+                    bool isWsdTarget = !(currentInfo.PreMatchedWordId.HasValue && currentInfo.PreMatchedCandidateWordIds == null)
+                                       && WsdScorer.HasContextualModel(currentInfo);
+
                     // A confident sentence-final verb takes only the interjection override (行けよ), unless a collocating noun precedes it.
                     bool onlyInterjectionAllowed = i == sentenceWords.Count - 1
                         && ScoringPolicy.IsHighConfidence(currentMargin)
                         && currentResult.PartsOfSpeech.Contains(PartOfSpeech.Verb)
-                        && !hasCollocationNoun;
+                        && !hasCollocationNoun
+                        && !isWsdTarget;
 
                     bool followsClauseArgument = i == sentenceWords.Count - 1 && i > 0
                         && IsClauseArgument(sentenceWords[i - 1].word, resolvedResults[i - 1], currentInfo);
@@ -6342,7 +6351,7 @@ namespace Jiten.Parser
                         if (hasMemoKey && scoredMemo.TryGetValue(memoKey, out var memo))
                         {
                             Interlocked.Increment(ref ParserCounters.AdjMemoHits);
-                            if (diagnostics == null && !hasCollocationNoun && memo.IsStableFor(currentResult, onlyInterjectionAllowed))
+                            if (diagnostics == null && !hasCollocationNoun && !isWsdTarget && memo.IsStableFor(currentResult, onlyInterjectionAllowed))
                             {
                                 currentInfo.ResolvedWordId = currentResult.WordId;
                                 corrected.Add(currentResult);
@@ -6416,7 +6425,7 @@ namespace Jiten.Parser
                             currentResult.WordId, currentResult.ReadingIndex,
                             AllCandidatesRefineTo(candidates, scoringContext, currentResult), interjectionFlip);
                         scoredMemo[memoKey] = entry;
-                        if (diagnostics == null && !hasCollocationNoun && entry.IsStableFor(currentResult, onlyInterjectionAllowed))
+                        if (diagnostics == null && !hasCollocationNoun && !isWsdTarget && entry.IsStableFor(currentResult, onlyInterjectionAllowed))
                         {
                             currentInfo.ResolvedWordId = currentResult.WordId;
                             corrected.Add(currentResult);
@@ -6480,11 +6489,21 @@ namespace Jiten.Parser
                         }
                     }
 
-                    var leftDictForm = prevInfo?.DictionaryForm;
-                    var rightDictForm = nextInfo?.DictionaryForm;
-                    var left2DictForm = i >= 2 ? sentenceWords[i - 2].word.DictionaryForm : null;
-                    var right2DictForm = i < sentenceWords.Count - 2 ? sentenceWords[i + 2].word.DictionaryForm : null;
+                    WsdPrediction? wsdPrediction = null;
+                    bool prevNumericCounterP2 = i > 0
+                        && AdjacentWordScorer.IsNumericSurface(sentenceWords[i - 1].word.Text)
+                        && HasCounterLookup(currentInfo.Text)
+                        && !currentResult.PartsOfSpeech.Contains(PartOfSpeech.Numeral);
+                    if (isWsdTarget && !tokenHasHint && collocMap == null && !prevNumericCounterP2)
+                    {
+                        if (wsdTokens == null)
+                            (wsdTokens, wsdOrigToClean) = WsdScorer.BuildSentenceTokens(sentenceWords);
+                        int cleanIdx = wsdOrigToClean![i];
+                        if (cleanIdx >= 0)
+                            wsdPrediction = WsdScorer.Predict(wsdTokens, cleanIdx);
+                    }
 
+                    bool wsdOverrode = false;
                     string? hintHiragana = matchingHint.HasValue
                         ? KanaScoringHelpers.ToNormalizedHiragana(matchingHint.Value.Reading, convertLongVowelMark: false)
                         : null;
@@ -6492,19 +6511,21 @@ namespace Jiten.Parser
                     long tScore = timing ? Stopwatch.GetTimestamp() : 0;
                     foreach (var candidate in candidates)
                     {
-                        int rubyContextBonus = RubyPriorsScorer.ScoreWithContext(candidate, scoringContext,
-                                                 leftDictForm, rightDictForm, left2DictForm, right2DictForm)
-                                             - candidate.RubyPriorsScore;
+                        int rubyContextBonus = wsdPrediction.HasValue
+                            ? WsdScorer.ComputePass2Bonus(wsdPrediction.Value, candidate, candidates, scoringContext)
+                            : 0;
+                        if (rubyContextBonus > 0) wsdOverrode = true;
 
                         int collocBonus = collocMap != null && collocMap.TryGetValue(candidate.Word.WordId, out var cb) ? cb : 0;
                         int furiganaBonus = Scoring.FuriganaHintScorer.Score(candidate, hintHiragana, currentInfo.Text);
 
                         List<string>? rules = diagnostics != null ? new List<string>() : null;
-                        int effectiveRubyBonus = collocMap != null ? 0 : rubyContextBonus;
-                        int bonus = AdjacentWordScorer.CalculateContextBonus(candidate, context, rules) + collocBonus + effectiveRubyBonus + furiganaBonus;
+                        int bonus = AdjacentWordScorer.CalculateContextBonus(candidate, context, rules) + collocBonus + rubyContextBonus + furiganaBonus;
                         if (collocBonus != 0)
                             (rules ??= []).Add(prevNominalMap != null && prevNominalMap.ContainsKey(candidate.Word.WordId)
                                                    ? "prev-nominal-boost" : "noun-verb-collocation");
+                        if (rubyContextBonus > 0 && wsdPrediction.HasValue)
+                            (rules ??= []).Add($"wsd-{(wsdPrediction.Value.IsKanaHomophone ? "kana" : "kanji")}:{wsdPrediction.Value.BestClass}@{wsdPrediction.Value.BestProb:F2}");
                         if (furiganaBonus != 0)
                             (rules ??= []).Add($"furigana-hint:{matchingHint!.Value.Reading}");
                         bonusCache[candidate] = (bonus, rules, rubyContextBonus);
@@ -6533,7 +6554,20 @@ namespace Jiten.Parser
                     Func<FormCandidate, int> getBonusFunc = c => bonusCache.TryGetValue(c, out var b) ? b.bonus : 0;
 
                     var newBest = FormCandidateSelector.PickTopCandidatesWithBonus(candidates, getBonusFunc);
-                    newBest = FormCandidateSelector.RefineBest(newBest, candidates, scoringContext);
+                    if (newBest != null)
+                    {
+                        if (wsdOverrode || tokenHasHint)
+                        {
+                            // Keep sentence-final interjection (来い!) and kana-form remap, but don't let Pass-1
+                            // frequency/priority caps undo a confident WSD override or explicit furigana hint.
+                            newBest = FormCandidateSelector.ApplySentenceFinalInterjection(newBest, candidates, scoringContext) ?? newBest;
+                            newBest = FormCandidateSelector.ApplyKanaSurfaceKanjiFormRemap(newBest, candidates, scoringContext) ?? newBest;
+                        }
+                        else
+                        {
+                            newBest = FormCandidateSelector.RefineBest(newBest, candidates, scoringContext);
+                        }
+                    }
                     if (timing) ParserCounters.AddSection(ParserCounters.Section.AdjSelect, tSel);
                     int newBestBonus = newBest != null ? getBonusFunc(newBest) : 0;
                     int newBestAdjusted = newBest != null ? ScoringPolicy.EffectiveScore(newBest) + newBestBonus : int.MinValue;

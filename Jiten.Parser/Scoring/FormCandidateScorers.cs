@@ -35,7 +35,7 @@ internal static class FormCandidateScorer
 
         int posAffinityScore = PosAffinityScorer.Score(candidate, context);
 
-        int rubyPriorsScore = RubyPriorsScorer.Score(candidate, context);
+        int rubyPriorsScore = WsdScorer.ScorePass1(candidate, context);
 
         return new FormScoreTrace(
                                   wordScore,

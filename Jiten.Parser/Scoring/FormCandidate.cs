@@ -33,7 +33,7 @@ internal sealed class FormCandidate(
         {
             if (!_rubyReadingResolved)
             {
-                _rubyReading = RubyReadingPriors.Current?.GetKanaReading(Word, ReadingIndex);
+                _rubyReading = WsdScorer.GetKanaReading(Word, ReadingIndex);
                 _rubyReadingResolved = true;
             }
             return _rubyReading;

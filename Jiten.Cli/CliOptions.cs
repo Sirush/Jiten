@@ -418,6 +418,12 @@ public class CliOptions
     [Option(longName: "ruby-reprune", Required = false, HelpText = "Re-prune an existing ruby_reading_priors.msgpack artifact with tighter thresholds. Shows size at various thresholds. Use -o to write the pruned output.")]
     public string? RubyReprune { get; set; }
 
+    [Option(longName: "export-wsd-tokens", Required = false, HelpText = "Tokenize a JSONL file (with 's' text field) via MorphologicalAnalyser for offline WSD experiments. Use -o for output, -t for threads, and --wsd-full-parse to also include full Parser.ParseText baseline picks.")]
+    public string? ExportWsdTokens { get; set; }
+
+    [Option(longName: "wsd-full-parse", Required = false, HelpText = "With --export-wsd-tokens, also run full Parser.ParseText on each sentence to record current parser baseline WordId/ReadingIndex.")]
+    public bool WsdFullParse { get; set; }
+
     [Option(longName: "backfill-speech-stats", Required = false, HelpText = "Backfill speech stats from subtitle files in a directory. Each subdirectory must have metadata.json. Requires --deck-type.")]
     public string? BackfillSpeechStats { get; set; }
 

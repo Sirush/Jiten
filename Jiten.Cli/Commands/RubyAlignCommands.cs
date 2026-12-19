@@ -56,6 +56,125 @@ public class RubyAlignCommands
         Console.WriteLine("Done.");
     }
 
+    public async Task ExportWsdTokens(CliOptions options)
+    {
+        var inputPath = options.ExportWsdTokens!;
+        var outputPath = options.Output ?? Path.ChangeExtension(inputPath, ".tokens.jsonl");
+        var threads = Math.Max(1, options.Threads);
+        var fullParse = options.WsdFullParse;
+
+        if (!File.Exists(inputPath))
+        {
+            Console.WriteLine($"ERROR: Input file not found: {inputPath}");
+            return;
+        }
+
+        if (fullParse)
+        {
+            // Warm up static JMDict/Sudachi caches before parallel parsing.
+            await Jiten.Parser.Parser.ParseText(_context.ContextFactory, "テスト");
+        }
+
+        Console.WriteLine($"Streaming WSD token export from {inputPath} (threads={threads}, fullParse={fullParse})...");
+        var sw = Stopwatch.StartNew();
+        const int chunkSize = 100_000;
+        var chunk = new List<(int Index, string Line)>(chunkSize);
+        int lineIdx = 0;
+        int written = 0;
+
+        using var reader = new StreamReader(inputPath, Encoding.UTF8);
+        await using var writer = new StreamWriter(outputPath, false, new UTF8Encoding(false));
+
+        while (true)
+        {
+            chunk.Clear();
+            while (chunk.Count < chunkSize && await reader.ReadLineAsync() is { } line)
+                chunk.Add((lineIdx++, line));
+
+            if (chunk.Count == 0) break;
+
+            var results = new string?[chunk.Count];
+            var batchSize = Math.Max(64, (chunk.Count + threads * 4 - 1) / (threads * 4));
+            var ranges = new List<(int Start, int End)>();
+            for (int start = 0; start < chunk.Count; start += batchSize)
+                ranges.Add((start, Math.Min(start + batchSize, chunk.Count)));
+
+            await Parallel.ForEachAsync(ranges,
+                new ParallelOptions { MaxDegreeOfParallelism = threads },
+                async (range, ct) =>
+                {
+                    var analyser = new MorphologicalAnalyser();
+                    for (int k = range.Start; k < range.End; k++)
+                    {
+                        var (origIdx, line) = chunk[k];
+                        if (string.IsNullOrWhiteSpace(line)) continue;
+
+                        string? text = null;
+                        try
+                        {
+                            using var doc = JsonDocument.Parse(line);
+                            if (doc.RootElement.TryGetProperty("s", out var sEl))
+                                text = sEl.GetString();
+                        }
+                        catch { continue; }
+
+                        if (string.IsNullOrEmpty(text)) continue;
+
+                        List<SentenceInfo> parsedSentences;
+                        try { parsedSentences = await analyser.Parse(text); }
+                        catch { continue; }
+
+                        var toks = new List<object[]>();
+                        foreach (var si in parsedSentences)
+                        {
+                            foreach (var (w, pos, len) in si.Words)
+                            {
+                                if (w.IsInvalid) continue;
+                                toks.Add([
+                                    w.Text,
+                                    !string.IsNullOrEmpty(w.DictionaryForm) ? w.DictionaryForm : w.Text,
+                                    ToHiragana(w.Reading ?? ""),
+                                    w.PartOfSpeech.ToString(),
+                                    w.StartOffset >= 0 ? w.StartOffset : pos
+                                ]);
+                            }
+                        }
+
+                        List<object[]>? parsedWords = null;
+                        if (fullParse)
+                        {
+                            try
+                            {
+                                var dw = await Jiten.Parser.Parser.ParseText(_context.ContextFactory, text);
+                                parsedWords = new List<object[]>(dw.Count);
+                                foreach (var w in dw)
+                                    parsedWords.Add([w.OriginalText, w.WordId, w.ReadingIndex]);
+                            }
+                            catch { parsedWords = []; }
+                        }
+
+                        results[k] = JsonSerializer.Serialize(new
+                        {
+                            i = origIdx,
+                            toks,
+                            parsed = parsedWords
+                        });
+                    }
+                });
+
+            foreach (var r in results)
+            {
+                if (r == null) continue;
+                await writer.WriteLineAsync(r);
+                written++;
+            }
+
+            Console.WriteLine($"  {written:N0} lines exported ({sw.Elapsed.TotalSeconds:F1}s)...");
+        }
+
+        Console.WriteLine($"Wrote {written:N0} lines to {outputPath} in {sw.Elapsed.TotalSeconds:F1}s");
+    }
+
     public async Task CheckRubyReadings(CliOptions options)
     {
         var inputPath = options.CheckRubyReadings!;
