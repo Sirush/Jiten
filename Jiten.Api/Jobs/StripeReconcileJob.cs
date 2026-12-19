@@ -75,11 +75,28 @@ public class StripeReconcileJob(
 
         var subs = await gateway.ListSubscriptionsAsync(user.StripeCustomerId!);
 
+        var changed = false;
+
+        if (user.IsLifetime)
+        {
+            var redundant = subs.Where(s => StripeOptions.IsActiveStatus(s.Status)).ToList();
+            foreach (var subscription in redundant)
+            {
+                logger.LogWarning("StripeReconcile: lifetime user {UserId} still has live subscription {SubscriptionId}, cancelling", userId,
+                                  subscription.Id);
+                await gateway.CancelSubscriptionImmediatelyAsync(subscription.Id);
+            }
+
+            if (redundant.Count > 0)
+            {
+                subs = await gateway.ListSubscriptionsAsync(user.StripeCustomerId!);
+                changed = true;
+            }
+        }
+
         // The canonical subscription: an active/trialing one if present, otherwise the one we already track.
         var canonical = subs.FirstOrDefault(s => StripeOptions.IsActiveStatus(s.Status))
                         ?? subs.FirstOrDefault(s => s.Id == user.StripeSubscriptionId);
-
-        var changed = false;
 
         if (canonical is null)
         {
@@ -124,10 +141,11 @@ public class StripeReconcileJob(
             changed = true;
         }
 
-        if (canonical.CurrentPeriodEnd.HasValue && user.SubscriptionPeriodEnd != canonical.CurrentPeriodEnd)
+        var periodEnd = EffectivePeriodEnd(canonical);
+        if (periodEnd.HasValue && user.SubscriptionPeriodEnd != periodEnd)
         {
-            logger.LogWarning("StripeReconcile: user {UserId} period end {Old} -> {New}", userId, user.SubscriptionPeriodEnd, canonical.CurrentPeriodEnd);
-            user.SubscriptionPeriodEnd = canonical.CurrentPeriodEnd;
+            logger.LogWarning("StripeReconcile: user {UserId} period end {Old} -> {New}", userId, user.SubscriptionPeriodEnd, periodEnd);
+            user.SubscriptionPeriodEnd = periodEnd;
             changed = true;
         }
 
@@ -141,5 +159,13 @@ public class StripeReconcileJob(
 
         if (changed) await context.SaveChangesAsync();
         return changed;
+    }
+
+    /// <summary>A subscription that ended before its period end stops counting from when it ended, so the grace window is not measured from a renewal date that will never come.</summary>
+    private static DateTime? EffectivePeriodEnd(StripeSubscriptionSnapshot subscription)
+    {
+        var periodEnd = subscription.CurrentPeriodEnd;
+        var endedAt = subscription.EndedAt;
+        return endedAt.HasValue && (!periodEnd.HasValue || endedAt < periodEnd) ? endedAt : periodEnd;
     }
 }

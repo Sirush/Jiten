@@ -240,23 +240,33 @@ public class StripeService(
     /// </summary>
     public async Task GrantLifetimeAsync(User user, LifetimeSource source, CancellationToken ct = default)
     {
-        user.IsLifetime = true;
-        user.LifetimeSource = source;
-
-        var subToCancel = user.StripeSubscriptionActive ? user.StripeSubscriptionId : null;
-        await userContext.SaveChangesAsync(ct);
-
-        if (!string.IsNullOrEmpty(subToCancel))
-            await gateway.CancelSubscriptionImmediatelyAsync(subToCancel, ct);
+        await MarkLifetimeAsync(user, source, ct);
+        await CancelActiveSubscriptionAsync(user, ct);
     }
 
+    private async Task MarkLifetimeAsync(User user, LifetimeSource source, CancellationToken ct)
+    {
+        user.IsLifetime = true;
+        user.LifetimeSource = source;
+        await userContext.SaveChangesAsync(ct);
+    }
+
+    private async Task CancelActiveSubscriptionAsync(User user, CancellationToken ct)
+    {
+        if (user.StripeSubscriptionActive && !string.IsNullOrEmpty(user.StripeSubscriptionId))
+            await gateway.CancelSubscriptionImmediatelyAsync(user.StripeSubscriptionId, ct);
+    }
+
+    /// <summary>The cancel runs on every delivery, replays included: a delivery whose cancel failed is retried by Stripe after the grant was already saved.</summary>
     private async Task HandleLifetimeAsync(User user, StripeWebhookEvent evt, CancellationToken ct)
     {
-        if (user.IsLifetime)
-            return; // already applied — idempotent
+        if (!user.IsLifetime)
+        {
+            await MarkLifetimeAsync(user, LifetimeSource.WindowPurchase, ct);
+            await SafeSend("lifetime-confirmed", user.Id, () => SendLifetimeConfirmedEmailAsync(user, evt.AmountTotalCents));
+        }
 
-        await GrantLifetimeAsync(user, LifetimeSource.WindowPurchase, ct);
-        await SafeSend("lifetime-confirmed", user.Id, () => SendLifetimeConfirmedEmailAsync(user, evt.AmountTotalCents));
+        await CancelActiveSubscriptionAsync(user, ct);
     }
 
     private async Task HandleSubscriptionCheckoutAsync(User user, StripeWebhookEvent evt, CancellationToken ct)

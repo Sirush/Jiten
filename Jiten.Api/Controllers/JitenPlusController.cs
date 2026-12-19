@@ -97,6 +97,7 @@ public class JitenPlusController(
             sources = new
             {
                 subscriptionActive = status.SubscriptionActive,
+                subscriptionLive = status.SubscriptionLive,
                 cancelAtPeriodEnd = status.CancelAtPeriodEnd,
                 plan = status.Plan?.ToString(),
                 periodEnd = status.PeriodEnd,

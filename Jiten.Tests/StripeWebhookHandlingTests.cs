@@ -169,7 +169,7 @@ public class StripeWebhookHandlingTests : IDisposable
         _emails.Sent.Single(e => e.Method == nameof(IEmailService.SendLifetimeConfirmedAsync)).AmountCents;
 
     [Fact]
-    public async Task LifetimeCheckout_ReplayWithNewEventId_IsIdempotent_NoSecondCancel()
+    public async Task LifetimeCheckout_ReplayWithNewEventId_EmailsOnce_AndOnlyCancelsTheTrackedSubscription()
     {
         var user = _context.Users.First(u => u.Id == UserId);
         user.StripeSubscriptionActive = true;
@@ -180,7 +180,29 @@ public class StripeWebhookHandlingTests : IDisposable
         await _service.HandleWebhookAsync(CheckoutLifetime("evt_l2"));
 
         EmailCount(nameof(IEmailService.SendLifetimeConfirmedAsync)).Should().Be(1);
-        _gateway.ImmediatelyCanceledSubscriptions.Should().ContainSingle().Which.Should().Be("sub_1"); // only the first call cancels
+        _gateway.ImmediatelyCanceledSubscriptions.Should().OnlyContain(id => id == "sub_1");
+    }
+
+    [Fact]
+    public async Task LifetimeCheckout_WhenCancelFails_RedeliveryCancelsWithoutSecondEmail()
+    {
+        var user = _context.Users.First(u => u.Id == UserId);
+        user.StripeSubscriptionActive = true;
+        user.StripeSubscriptionId = "sub_1";
+        await _context.SaveChangesAsync();
+
+        _gateway.CancelFailure = new InvalidOperationException("Stripe unavailable");
+        var firstDelivery = () => _service.HandleWebhookAsync(CheckoutLifetime());
+        await firstDelivery.Should().ThrowAsync<InvalidOperationException>();
+
+        Reload().IsLifetime.Should().BeTrue();
+        _gateway.ImmediatelyCanceledSubscriptions.Should().BeEmpty();
+
+        _gateway.CancelFailure = null;
+        await _service.HandleWebhookAsync(CheckoutLifetime());
+
+        _gateway.ImmediatelyCanceledSubscriptions.Should().ContainSingle().Which.Should().Be("sub_1");
+        EmailCount(nameof(IEmailService.SendLifetimeConfirmedAsync)).Should().Be(1);
     }
 
     // ---- customer.subscription.updated --------------------------------------------------------
