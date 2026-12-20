@@ -1,6 +1,7 @@
 <script setup lang="ts">
   import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
   import Button from 'primevue/button';
+  import Checkbox from 'primevue/checkbox';
   import InputText from 'primevue/inputtext';
   import InputNumber from 'primevue/inputnumber';
   import InputGroup from 'primevue/inputgroup';
@@ -133,8 +134,17 @@
   const needsAttention = (t: Tracker) => !!t.lastError || t.held > 0 || flags(t).some((f) => f.label.startsWith('Over') || f.label.startsWith('Short'));
 
   const pendingRemoval = ref(new Map<number, ReturnType<typeof setTimeout>>());
+  const isFinished = (t: Tracker) => {
+    const total = expected(t);
+    return t.finishedAiring && total != null && t.imported >= total && t.queued === 0 && !needsAttention(t);
+  };
+
+  const showFinished = ref(false);
+  const finishedCount = computed(() => trackers.value.filter(isFinished).length);
   const visibleTrackers = computed(() =>
-    [...trackers.value].sort((a, b) => Number(needsAttention(b)) - Number(needsAttention(a)) || Number(b.syncEnabled) - Number(a.syncEnabled)),
+    trackers.value
+      .filter((t) => showFinished.value || !isFinished(t) || expandedId.value === t.deckId || pendingRemoval.value.has(t.deckId))
+      .sort((a, b) => Number(needsAttention(b)) - Number(needsAttention(a)) || Number(b.syncEnabled) - Number(a.syncEnabled)),
   );
 
   const loadTrackers = async () => {
@@ -507,15 +517,22 @@
     </p>
 
     <section aria-labelledby="tracked-heading" class="mb-10">
-      <div class="flex items-center gap-3 mb-3">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mb-3">
         <h2 id="tracked-heading" class="text-xl font-semibold">Tracked Shows</h2>
         <Button label="Refresh" icon="pi pi-refresh" size="small" severity="secondary" text @click="loadTrackers" />
+        <div v-if="finishedCount > 0" class="flex items-center gap-2 min-h-11 sm:ml-auto">
+          <Checkbox v-model="showFinished" input-id="showFinished" binary />
+          <label for="showFinished" class="text-sm cursor-pointer">Show finished ({{ finishedCount }})</label>
+        </div>
       </div>
 
       <Message v-if="loadError" severity="error" :closable="false">{{ loadError }}</Message>
       <div v-else-if="loadingTrackers" class="text-sm text-surface-600 dark:text-surface-300 py-6">Loading tracked shows…</div>
       <div v-else-if="trackers.length === 0" class="rounded-lg border border-dashed border-surface-300 dark:border-surface-600 p-6 text-sm">
         No show is tracked yet. Find an entry below and give it a file pattern to start.
+      </div>
+      <div v-else-if="visibleTrackers.length === 0" class="rounded-lg border border-dashed border-surface-300 dark:border-surface-600 p-6 text-sm">
+        Every tracked show has finished airing and is fully ingested.
       </div>
 
       <ul v-else class="rounded-lg border border-surface-200 dark:border-surface-700 bg-surface-0 dark:bg-surface-900 divide-y divide-surface-200 dark:divide-surface-700">
