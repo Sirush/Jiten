@@ -213,7 +213,7 @@ public class MediaDeckController(
     /// <param name="mediaType">Optional media type filter.</param>
     /// <returns>Ranked list of similar decks with similarity scores.</returns>
     [HttpGet("get-similar-decks/{deckId:int}")]
-    [ResponseCache(Duration = 60 * 60, VaryByQueryKeys = ["limit", "mediaType"], VaryByHeader = "Authorization")]
+    [ResponseCache(Duration = 60 * 60, VaryByQueryKeys = ["limit", "mediaType"], VaryByHeader = "Authorization, X-Api-Key")]
     [SwaggerOperation(Summary = "Get semantically-similar media decks")]
     [ProducesResponseType(typeof(List<SimilarDeckDto>), StatusCodes.Status200OK)]
     public async Task<List<SimilarDeckDto>> GetSimilarDecks(int deckId, [FromQuery] int limit = 10, [FromQuery] MediaType? mediaType = null)
@@ -237,7 +237,7 @@ public class MediaDeckController(
     /// <param name="mediaType">Optional media type filter; overrides a type named in the query.</param>
     [HttpGet("search-by-description")]
     [EnableRateLimiting("heavy")]
-    [ResponseCache(Duration = 60 * 10, VaryByQueryKeys = ["query", "limit", "mediaType"], VaryByHeader = "Authorization")]
+    [ResponseCache(Duration = 60 * 10, VaryByQueryKeys = ["query", "limit", "mediaType"], VaryByHeader = "Authorization, X-Api-Key")]
     [SwaggerOperation(Summary = "Search media by describing it")]
     [ProducesResponseType(typeof(DescriptionSearchResponseDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<DescriptionSearchResponseDto>> SearchByDescription([FromQuery] string query, [FromQuery] int limit = 20,
@@ -700,7 +700,7 @@ public class MediaDeckController(
     /// <param name="favourite">If true, only decks the user has favourited are returned.</param>
     /// <returns>Paginated list of decks.</returns>
     [HttpGet("get-media-decks")]
-    [ResponseCache(Duration = 300, VaryByHeader = "Authorization",
+    [ResponseCache(Duration = 300, VaryByHeader = "Authorization, X-Api-Key",
                    VaryByQueryKeys =
                    [
                        "offset", "mediaType", "wordId", "readingIndex", "titleFilter", "sortBy", "sortOrder", "status", "favourite",

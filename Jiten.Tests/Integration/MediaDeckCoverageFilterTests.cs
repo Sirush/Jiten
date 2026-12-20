@@ -4,6 +4,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Jiten.Core;
 using Jiten.Core.Data;
+using Jiten.Core.Services;
 using Jiten.Parser.Tests.Integration.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -65,6 +66,62 @@ public class MediaDeckCoverageFilterTests(JitenWebApplicationFactory factory)
 
     private static List<int> DeckIds(JsonElement body) =>
         body.GetProperty("data").EnumerateArray().Select(d => d.GetProperty("deckId").GetInt32()).OrderBy(id => id).ToList();
+
+    [Fact]
+    public async Task GetMediaDecks_ReturnsPersonalCoverageAfterAnonymousCacheHit()
+    {
+        await SeedAsync();
+        await AssertPersonalCoverageAsync("/api/media-deck/get-media-decks?limit=3",
+            body => body.GetProperty("data").EnumerateArray().Single(d => d.GetProperty("deckId").GetInt32() == 1));
+    }
+
+    [Fact]
+    public async Task SearchByDescription_ReturnsPersonalCoverageAfterAnonymousCacheHit()
+    {
+        await SeedAsync();
+        var search = factory.Services.GetRequiredService<StubDescriptionSearchService>();
+        search.RankedDeckIds.Clear();
+        search.RankedDeckIds.Add(1);
+
+        await AssertPersonalCoverageAsync("/api/media-deck/search-by-description?query=cooking",
+            body => body.GetProperty("results")[0].GetProperty("deck"));
+    }
+
+    [Fact]
+    public async Task GetSimilarDecks_ReturnsPersonalCoverageAfterAnonymousCacheHit()
+    {
+        await SeedAsync();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+        db.DeckEmbeddingSpaces.Add(new DeckEmbeddingSpace { Id = 1, Dimension = 1, Mean = BitConverter.GetBytes(0f) });
+        db.DeckEmbeddings.AddRange(
+            new DeckEmbedding { DeckId = 1, Vector = BitConverter.GetBytes(1f) },
+            new DeckEmbedding { DeckId = 2, Vector = BitConverter.GetBytes(1f) });
+        await db.SaveChangesAsync();
+        await factory.Services.GetRequiredService<DeckVectorService>().LoadFromDbAsync();
+
+        await AssertPersonalCoverageAsync("/api/media-deck/get-similar-decks/2", body => body[0].GetProperty("deck"));
+    }
+
+    private async Task AssertPersonalCoverageAsync(string url, Func<JsonElement, JsonElement> selectDeck)
+    {
+        using var anonymous = await _client.GetAsync(url);
+        anonymous.EnsureSuccessStatusCode();
+        using var cached = await _client.GetAsync(url);
+        cached.Headers.Age.Should().NotBeNull("anonymous requests should still hit the cache");
+
+        foreach (var (header, value) in new[] { ("X-Api-Key", "test-key"), ("Authorization", "ApiKey test-key") })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url).WithUser(TestUsers.UserA);
+            request.Headers.Add(header, value);
+            using var response = await _client.SendAsync(request);
+            response.EnsureSuccessStatusCode();
+
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            selectDeck(body).GetProperty("coverage").GetSingle().Should().Be(40f, header);
+            (response.Headers.CacheControl?.NoStore).Should().BeTrue(header);
+        }
+    }
 
     [Fact]
     public async Task TotalCoverageMin_KeepsDecksWhoseMaturePlusYoungReachesTheFloor()
