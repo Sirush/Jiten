@@ -23,7 +23,7 @@ A free, open-source platform for Japanese immersion learners. Jiten offers detai
 
 - **Operating System:** Linux, macOS, or Windows (with Docker support)
 - **CPU & Memory:** Minimum 2 CPU cores and 4GB of RAM recommended for development
-- **Ports:** Ensure ports `8080`, `3001`, and `3005` are available for the API, web, and Umami services respectively
+- **Ports:** Ensure ports `8080` and `3001` are available for the API and web services respectively
 
 ## Prerequisites
 
@@ -71,7 +71,7 @@ With Docker and Docker Compose installed and the environment variables configure
 
    This command will:
    - Build and run the API and Web services using their respective Dockerfiles.
-   - Pull and run the Postgres and Umami containers.
+   - Pull and run the Postgres container.
    - Create and attach the required volumes.
 
 ## Installation Steps - CLI
@@ -92,14 +92,10 @@ _coming soon™_
   - Built from the `Jiten.Web/Dockerfile`.
   - Exposes port `3001`.
 
-- **Umami:**
-  - A web analytics tool based on Umami running with PostgreSQL.
-  - Exposes port `3005`.
-
 ## Additional Notes
 
 - **Traefik Labels:**  
-  The services are configured with Traefik labels for reverse proxying. Make sure your Traefik setup is compatible if you plan to use it for routing (e.g., the rules `Host(api.jiten.moe)`, `Host(jiten.moe)`, and `Host(umami.jiten.moe)`).
+  The services are configured with Traefik labels for reverse proxying. Make sure your Traefik setup is compatible if you plan to use it for routing (e.g., the rules `Host(api.jiten.moe)` and `Host(jiten.moe)`).
 
 - **Local Development:**  
   When developing locally, you might want to adjust URLs in the `.env` file to match your local environment (e.g., `API_BASE_URL=http://localhost:8080/api`).
