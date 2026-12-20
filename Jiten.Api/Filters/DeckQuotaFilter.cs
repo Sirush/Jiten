@@ -22,6 +22,14 @@ public sealed class DeckQuotaFilter(IConnectionMultiplexer redis, DeckQuotaExemp
 
     private static readonly TimeSpan KeyLifetime = TimeSpan.FromHours(48);
 
+    private const string CountDeckScript = """
+        if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then return 0 end
+        if redis.call('SCARD', KEYS[1]) >= tonumber(ARGV[2]) then return 1 end
+        redis.call('SADD', KEYS[1], ARGV[1])
+        redis.call('EXPIRE', KEYS[1], ARGV[3])
+        return 0
+        """;
+
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
         var http = context.HttpContext;
@@ -63,16 +71,9 @@ public sealed class DeckQuotaFilter(IConnectionMultiplexer redis, DeckQuotaExemp
     {
         try
         {
-            var db = redis.GetDatabase();
-            if (!await db.SetAddAsync(key, deckId))
-                return false;
-
-            await db.KeyExpireAsync(key, KeyLifetime);
-            if (await db.SetLengthAsync(key) <= limit)
-                return false;
-
-            await db.SetRemoveAsync(key, deckId);
-            return true;
+            var result = await redis.GetDatabase().ScriptEvaluateAsync(CountDeckScript, [key],
+                                                                       [deckId, limit, (long)KeyLifetime.TotalSeconds]);
+            return (int)result == 1;
         }
         catch (RedisException ex)
         {
