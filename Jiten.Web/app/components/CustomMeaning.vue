@@ -36,6 +36,7 @@
   const saving = ref(false);
   const deleting = ref(false);
   const confirmingDelete = ref(false);
+  const meaningInput = ref();
 
   watch(editing, (value) => emit('editingChange', value));
 
@@ -93,6 +94,7 @@
     cardNoteDraft.value = cardNote.value ?? '';
     editing.value = true;
     confirmingDelete.value = false;
+    if (meaning.value == null) nextTick(() => meaningInput.value?.$el?.focus());
   }
 
   async function save() {
@@ -172,11 +174,11 @@
         <label :for="meaningId" class="text-xs text-surface-400 block mb-1">Custom meaning (back)</label>
         <Textarea
           :id="meaningId"
+          ref="meaningInput"
           v-model="draft"
           rows="4"
           class="w-full"
           :maxlength="MAX_LENGTH"
-          autofocus
           placeholder="A note or definition that will always be shown for this word"
         />
         <div class="flex gap-2 justify-end items-center mt-2 md:order-last">
