@@ -84,20 +84,31 @@ internal static class WsdScorer
         var cp = GetCoarsePos(pos);
         if (cp == null) return null;
 
-        if (!string.IsNullOrEmpty(dictForm) && JapaneseTextHelper.IsAllKana(dictForm))
-        {
-            var hira = ToHiragana(dictForm);
-            if (model.KanaModels.TryGetValue(string.Concat(hira, "|", cp), out var hw))
-                return hw;
-            if (model.KanaModels.TryGetValue(hira, out hw))
-                return hw;
-        }
+        if (!string.IsNullOrEmpty(dictForm) && JapaneseTextHelper.IsAllKana(dictForm)
+            && FindKanaModelForText(model, dictForm, cp) is { } hw)
+            return hw;
 
-        var surfHira = ToHiragana(surface);
-        if (model.KanaModels.TryGetValue(string.Concat(surfHira, "|", cp), out var hwSurf))
-            return hwSurf;
-        model.KanaModels.TryGetValue(surfHira, out hwSurf);
-        return hwSurf;
+        return FindKanaModelForText(model, surface, cp);
+    }
+
+    private static WsdHeadwordModel? FindKanaModelForText(WsdModel model, string text, string coarsePos)
+    {
+        const int maxStackChars = 128;
+        int keyLength = text.Length + 1 + coarsePos.Length;
+        Span<char> key = keyLength <= maxStackChars ? stackalloc char[maxStackChars] : new char[keyLength];
+        for (int i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            key[i] = c >= 'ァ' && c <= 'ヶ' ? (char)(c - 0x60) : c;
+        }
+        key[text.Length] = '|';
+        coarsePos.AsSpan().CopyTo(key[(text.Length + 1)..]);
+
+        var lookup = model.KanaModels.GetAlternateLookup<ReadOnlySpan<char>>();
+        if (lookup.TryGetValue(key[..keyLength], out var hw))
+            return hw;
+        lookup.TryGetValue(key[..text.Length], out hw);
+        return hw;
     }
 
     /// <summary>True when Pass 2 should keep this token eligible for contextual WSD scoring.</summary>
@@ -527,8 +538,37 @@ internal static class WsdScorer
     private const ulong FnvOffset = 0xCBF29CE484222325UL;
     private const ulong FnvPrime = 0x100000001B3UL;
 
+    /// <summary>Feeds the UTF-8 bytes of the text without transcoding; text holding a surrogate takes the encoder so invalid pairs hash as its replacement bytes.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ulong FnvFeedUtf8(ulong h, ReadOnlySpan<char> text)
+    {
+        ulong start = h;
+        foreach (char c in text)
+        {
+            if (c < 0x80)
+            {
+                h = (h ^ c) * FnvPrime;
+            }
+            else if (c < 0x800)
+            {
+                h = (h ^ (uint)(0xC0 | (c >> 6))) * FnvPrime;
+                h = (h ^ (uint)(0x80 | (c & 0x3F))) * FnvPrime;
+            }
+            else if (char.IsSurrogate(c))
+            {
+                return FnvFeedUtf8Encoded(start, text);
+            }
+            else
+            {
+                h = (h ^ (uint)(0xE0 | (c >> 12))) * FnvPrime;
+                h = (h ^ (uint)(0x80 | ((c >> 6) & 0x3F))) * FnvPrime;
+                h = (h ^ (uint)(0x80 | (c & 0x3F))) * FnvPrime;
+            }
+        }
+        return h;
+    }
+
+    private static ulong FnvFeedUtf8Encoded(ulong h, ReadOnlySpan<char> text)
     {
         int maxBytes = Encoding.UTF8.GetMaxByteCount(text.Length);
         Span<byte> buf = maxBytes <= 256 ? stackalloc byte[256] : new byte[maxBytes];

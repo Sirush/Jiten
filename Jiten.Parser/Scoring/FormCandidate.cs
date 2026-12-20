@@ -10,20 +10,55 @@ internal sealed class FormCandidate(
     JmDictWordForm form,
     byte readingIndex,
     string targetHiragana,
-    DeconjugationForm? deconjForm = null)
+    DeconjugationForm? deconjForm = null,
+    string? formTextHiragana = null)
 {
     public JmDictWord Word { get; } = word;
     public JmDictWordForm Form { get; } = form;
     public byte ReadingIndex { get; } = readingIndex;
     public string TargetHiragana { get; } = targetHiragana;
     public DeconjugationForm? DeconjForm { get; } = deconjForm;
-    public string FormTextHiragana { get; } = KanaScoringHelpers.ToNormalizedHiragana(form.Text, convertLongVowelMark: false);
+    public string FormTextHiragana { get; } = formTextHiragana ?? KanaScoringHelpers.ToNormalizedHiragana(form.Text, convertLongVowelMark: false);
 
     private HashSet<string>? _cachedReadingPos;
     public HashSet<string> CachedReadingPos => _cachedReadingPos ??= ReadingPosHelper.GetPosForReading(Word, ReadingIndex);
 
     /// <summary>Reading-restricted POS when available, else word-level POS; the set to check for grammatical class.</summary>
     public IEnumerable<string> EffectivePos => CachedReadingPos.Count > 0 ? CachedReadingPos : Word.PartsOfSpeech;
+
+    public bool AnyEffectivePosIn(IReadOnlySet<string> tags)
+    {
+        var readingPos = CachedReadingPos;
+        if (readingPos.Count > 0)
+        {
+            foreach (var p in readingPos)
+                if (tags.Contains(p))
+                    return true;
+            return false;
+        }
+
+        foreach (var p in Word.PartsOfSpeech)
+            if (tags.Contains(p))
+                return true;
+        return false;
+    }
+
+    public bool AnyEffectivePos(Func<string, bool> predicate)
+    {
+        var readingPos = CachedReadingPos;
+        if (readingPos.Count > 0)
+        {
+            foreach (var p in readingPos)
+                if (predicate(p))
+                    return true;
+            return false;
+        }
+
+        foreach (var p in Word.PartsOfSpeech)
+            if (predicate(p))
+                return true;
+        return false;
+    }
 
     private string? _rubyReading;
     private bool _rubyReadingResolved;
@@ -74,7 +109,8 @@ internal readonly record struct FormScoringContext(
     bool IsSentenceFinal = false,
     bool IsSudachiPossibleDependant = false,
     bool IsSudachiNameGuess = false,
-    bool FollowsClauseArgument = false)
+    bool FollowsClauseArgument = false,
+    string? SudachiReadingHiragana = null)
 {
     public static FormScoringContext Create(
         string surface,
@@ -98,6 +134,10 @@ internal readonly record struct FormScoringContext(
         var normalizedFormHiragana = !string.IsNullOrEmpty(normalizedForm)
             ? KanaScoringHelpers.ToNormalizedHiragana(normalizedForm, convertLongVowelMark: false)
             : null;
+        bool isKanaSurface = JapaneseTextHelper.IsAllKana(surface);
+        var sudachiReadingHiragana = !string.IsNullOrEmpty(sudachiReading) && !isKanaSurface
+            ? KanaScoringHelpers.ToNormalizedHiragana(sudachiReading, convertLongVowelMark: false)
+            : null;
 
         return new FormScoringContext(
             surface,
@@ -105,7 +145,7 @@ internal readonly record struct FormScoringContext(
             normalizedForm,
             isNameContext,
             sudachiReading,
-            JapaneseTextHelper.IsAllKana(surface),
+            isKanaSurface,
             surfaceHiragana,
             surfaceHiraganaLoose,
             dictionaryFormHiragana,
@@ -116,7 +156,8 @@ internal readonly record struct FormScoringContext(
             isSentenceFinal,
             isSudachiPossibleDependant,
             isSudachiNameGuess,
-            followsClauseArgument);
+            followsClauseArgument,
+            sudachiReadingHiragana);
     }
 }
 

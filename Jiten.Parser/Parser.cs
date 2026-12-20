@@ -1359,10 +1359,7 @@ namespace Jiten.Parser
 
             bool extractExamples = subtitleSpeech || mediatype is MediaType.Novel or MediaType.NonFiction or MediaType.VideoGame
                 or MediaType.VisualNovel or MediaType.WebNovel;
-            // Started here so the round trip overlaps the stats below, which don't need it.
-            var formFreqRanksTask = extractExamples
-                ? LoadFormFrequencyRanksAsync(processedWords.Select(w => w.WordId).Distinct().ToList())
-                : null;
+            var formFreqRanks = extractExamples ? _parserRuntime.FormFrequencyRanks : null;
 
             var totalWordCount = processedWords.Select(w => w.Occurrences).Sum();
 
@@ -1399,9 +1396,8 @@ namespace Jiten.Parser
             var sentenceProfile = SentenceProfileBuilder.Build(sentences, processedWords, profileLineBreaks);
 
             List<ExampleSentence>? exampleSentences = null;
-            if (formFreqRanksTask != null)
+            if (formFreqRanks != null)
             {
-                var formFreqRanks = await formFreqRanksTask;
                 exampleSentences = ExampleSentenceExtractor.ExtractSentences(
                     sentences, processedWords, formFreqRanks, _wordFrequencyRanks, subtitleSpeech);
             }
@@ -1421,18 +1417,9 @@ namespace Jiten.Parser
             return deck;
         }
 
-        private static async Task<Dictionary<(int WordId, byte ReadingIndex), int>> LoadFormFrequencyRanksAsync(List<int> wordIds)
-        {
-            await using var context = await _contextFactory.CreateDbContextAsync();
-            return await context.WordFormFrequencies
-                .AsNoTracking()
-                .AsSingleQuery()
-                .Where(wff => wordIds.Contains(wff.WordId))
-                .Select(wff => new { wff.WordId, wff.ReadingIndex, wff.FrequencyRank })
-                .ToDictionaryAsync(
-                    wff => (wff.WordId, (byte)wff.ReadingIndex),
-                    wff => wff.FrequencyRank);
-        }
+        /// <summary>Call after jmdict.WordFormFrequencies is rewritten; a process that has not parsed yet loads fresh ranks on first use instead.</summary>
+        public static Task ReloadFormFrequencyRanksAsync(IDbContextFactory<JitenDbContext> contextFactory) =>
+            _parserRuntime.ReloadFormFrequencyRanksAsync(contextFactory);
 
         public static async Task<List<DeckWord?>> ParseMorphenes(IDbContextFactory<JitenDbContext> contextFactory, string text,
                                                                  ParserDiagnostics? diagnostics = null)
@@ -5912,10 +5899,11 @@ namespace Jiten.Parser
             return await ApplyAdjacentScoringCore(sentencePairs, diagnostics, relocatedHints);
         }
 
-        // State stands in for the dedup key: pass 1 builds exactly one RederiveState per dedup key.
+        private readonly record struct RederivedToken(RederivationHelper.RederiveState? State, bool IsWsdTarget);
+
+        // State stands in for the dedup key, normalised form included: pass 1 builds exactly one RederiveState per dedup key.
         private readonly record struct ScoredCandidatesKey(
             RederivationHelper.RederiveState State,
-            string NormalizedForm,
             bool IsPossibleDependant,
             bool IsArchaicSentence,
             bool IsSentenceInitial,
@@ -5984,6 +5972,17 @@ namespace Jiten.Parser
                     return false;
             }
             return true;
+        }
+
+        private static Func<FormCandidate, int> BonusLookup(List<FormCandidate> candidates, int[] bonuses) =>
+            c => IndexOfInstance(candidates, c) is var idx and >= 0 ? bonuses[idx] : 0;
+
+        private static int IndexOfInstance(List<FormCandidate> candidates, FormCandidate candidate)
+        {
+            for (int k = 0; k < candidates.Count; k++)
+                if (ReferenceEquals(candidates[k], candidate))
+                    return k;
+            return -1;
         }
 
         private static FormCandidate? FindCandidate(List<FormCandidate> candidates, int wordId, byte readingIndex)
@@ -6134,7 +6133,7 @@ namespace Jiten.Parser
             long mark = timing ? Stopwatch.GetTimestamp() : 0;
 
             var allWordIds = new HashSet<int>();
-            var rederiveStates = new RederivationHelper.RederiveState?[sentencePairs.Count][];
+            var rederiveStates = new RederivedToken[sentencePairs.Count][];
             var rederiveCache = new Dictionary<WordDedupKey, RederivationHelper.RederiveState?>();
 
             // Surface text is immutable across both passes.
@@ -6238,13 +6237,10 @@ namespace Jiten.Parser
                         rederiveCache[dedupKey] = state;
                         if (state != null) allWordIds.UnionWith(state.CandidateIds);
                         if (timing) ParserCounters.AddSection(ParserCounters.Section.AdjCollectIds, t0);
-                        if (state != null)
-                            foreach (var id in state.CandidateIds)
-                                allWordIds.Add(id);
                     }
                     if (state == null) continue;
 
-                    (rederiveStates[si] ??= new RederivationHelper.RederiveState?[sentenceWords.Count])[i] = state;
+                    (rederiveStates[si] ??= new RederivedToken[sentenceWords.Count])[i] = new RederivedToken(state, isWsdTarget);
                     Interlocked.Increment(ref ParserCounters.AdjRederived);
                 }
             }
@@ -6270,7 +6266,9 @@ namespace Jiten.Parser
                 tokenCount += sentenceWords.Count;
             var corrected = new List<DeckWord>(tokenCount);
             int globalPos = 0;
-            var bonusCache = new Dictionary<FormCandidate, (int bonus, List<string>? rules, int rubyBonus)>();
+            var bonuses = new int[16];
+            List<string>?[]? bonusRules = null;
+            int[]? rubyBonuses = null;
             // Shareable because base scores are context-free and the copula flag clear is keyed; bonuses stay per token.
             var scoredMemo = new Dictionary<ScoredCandidatesKey, ScoredCandidates>();
 
@@ -6297,6 +6295,13 @@ namespace Jiten.Parser
                         continue;
                     }
 
+                    if (rederiveStates[si]?[i] is not { State: { } state } pass1)
+                    {
+                        currentInfo.ResolvedWordId = currentResult.WordId;
+                        corrected.Add(currentResult);
+                        continue;
+                    }
+
                     FuriganaHint? matchingHint = FindMatchingHint(relocatedHints, currentInfo);
                     bool tokenHasHint = matchingHint != null;
                     WordInfo? nextInfo = i < sentenceWords.Count - 1 ? sentenceWords[i + 1].word : null;
@@ -6312,8 +6317,7 @@ namespace Jiten.Parser
                                                                          currentResult.WordId) != null;
                     }
 
-                    bool isWsdTarget = !(currentInfo.PreMatchedWordId.HasValue && currentInfo.PreMatchedCandidateWordIds == null)
-                                       && WsdScorer.HasContextualModel(currentInfo);
+                    bool isWsdTarget = pass1.IsWsdTarget;
 
                     // A confident sentence-final verb takes only the interjection override (行けよ), unless a collocating noun precedes it.
                     bool onlyInterjectionAllowed = i == sentenceWords.Count - 1
@@ -6330,45 +6334,43 @@ namespace Jiten.Parser
                     bool hasMemoKey = false;
                     ScoredCandidatesKey memoKey = default;
                     FormScoringContext? memoContext = null;
-                    if (rederiveStates[si]?[i] is { } state)
+
+                    // Kanji surfaces only: kana after a numeral is usually not a counter (何|か, not 箇/課).
+                    bool admitCounters = i > 0
+                        && AdjacentWordScorer.IsNumericSurface(sentenceWords[i - 1].word.Text)
+                        && currentInfo.Text.Any(JapaneseTextHelper.IsKanji)
+                        && HasCounterLookup(currentInfo.Text);
+
+                    // Hinted tokens skip the memo: the hint changes the POS filter and is per position.
+                    if (!tokenHasHint)
                     {
-                        // Kanji surfaces only: kana after a numeral is usually not a counter (何|か, not 箇/課).
-                        bool admitCounters = i > 0
-                            && AdjacentWordScorer.IsNumericSurface(sentenceWords[i - 1].word.Text)
-                            && currentInfo.Text.Any(JapaneseTextHelper.IsKanji)
-                            && HasCounterLookup(currentInfo.Text);
+                        memoKey = new ScoredCandidatesKey(state,
+                            currentInfo.HasPartOfSpeechSection(PartOfSpeechSection.PossibleDependant),
+                            isArchaicSentence, i == 0, i == sentenceWords.Count - 1, nextIsCopula, admitCounters,
+                            followsClauseArgument);
+                        hasMemoKey = true;
+                    }
 
-                        // Hinted tokens skip the memo: the hint changes the POS filter and is per position.
-                        if (!tokenHasHint)
+                    if (hasMemoKey && scoredMemo.TryGetValue(memoKey, out var memo))
+                    {
+                        Interlocked.Increment(ref ParserCounters.AdjMemoHits);
+                        if (diagnostics == null && !hasCollocationNoun && !isWsdTarget && memo.IsStableFor(currentResult, onlyInterjectionAllowed))
                         {
-                            memoKey = new ScoredCandidatesKey(state, currentInfo.NormalizedForm,
-                                currentInfo.HasPartOfSpeechSection(PartOfSpeechSection.PossibleDependant),
-                                isArchaicSentence, i == 0, i == sentenceWords.Count - 1, nextIsCopula, admitCounters,
-                                followsClauseArgument);
-                            hasMemoKey = true;
+                            currentInfo.ResolvedWordId = currentResult.WordId;
+                            corrected.Add(currentResult);
+                            continue;
                         }
-
-                        if (hasMemoKey && scoredMemo.TryGetValue(memoKey, out var memo))
-                        {
-                            Interlocked.Increment(ref ParserCounters.AdjMemoHits);
-                            if (diagnostics == null && !hasCollocationNoun && !isWsdTarget && memo.IsStableFor(currentResult, onlyInterjectionAllowed))
-                            {
-                                currentInfo.ResolvedWordId = currentResult.WordId;
-                                corrected.Add(currentResult);
-                                continue;
-                            }
-                            candidates = memo.Candidates;
-                            memoContext = memo.Context;
-                            memoHit = true;
-                        }
-                        else
-                        {
-                            long t0 = timing ? Stopwatch.GetTimestamp() : 0;
-                            candidates = RederivationHelper.BuildCandidatesFromWords(state, wordCache, skipPosFilter: tokenHasHint,
-                                                                                     allowCounterCandidates: admitCounters);
-                            ParserCounters.Add(ref ParserCounters.AdjCandidatesBuilt, candidates.Count);
-                            if (timing) ParserCounters.AddSection(ParserCounters.Section.AdjBuildCandidates, t0);
-                        }
+                        candidates = memo.Candidates;
+                        memoContext = memo.Context;
+                        memoHit = true;
+                    }
+                    else
+                    {
+                        long t0 = timing ? Stopwatch.GetTimestamp() : 0;
+                        candidates = RederivationHelper.BuildCandidatesFromWords(state, wordCache, skipPosFilter: tokenHasHint,
+                                                                                 allowCounterCandidates: admitCounters);
+                        ParserCounters.Add(ref ParserCounters.AdjCandidatesBuilt, candidates.Count);
+                        if (timing) ParserCounters.AddSection(ParserCounters.Section.AdjBuildCandidates, t0);
                     }
 
                     // A kana surface can't resolve to a kanji-only homograph (kana なくなる ≠ 亡くなる).
@@ -6386,12 +6388,6 @@ namespace Jiten.Parser
                     WordInfo? prevInfo = i > 0 ? sentenceWords[i - 1].word : null;
                     var prevResult = i > 0 ? resolvedResults[i - 1] : null;
                     var nextResult = i < sentenceWords.Count - 1 ? sentenceWords[i + 1].result : null;
-
-                    var context = AdjacentWordScorer.AdjacentContext.Create(
-                                                                         prevResult?.PartsOfSpeech,
-                                                                         prevInfo?.Text,
-                                                                         nextResult?.PartsOfSpeech,
-                                                                         nextInfo?.Text);
 
                     var scoringContext = memoContext ?? FormScoringContext.Create(
                         currentInfo.Text, currentInfo.DictionaryForm, currentInfo.NormalizedForm,
@@ -6436,7 +6432,12 @@ namespace Jiten.Parser
                     Interlocked.Increment(ref ParserCounters.AdjTokensScored);
                     ParserCounters.Add(ref ParserCounters.AdjCandidatesScored, candidates.Count);
                     bool anyNonZeroBonus = false;
-                    bonusCache.Clear();
+
+                    var context = AdjacentWordScorer.AdjacentContext.Create(
+                                                                         prevResult?.PartsOfSpeech,
+                                                                         prevInfo?.Text,
+                                                                         nextResult?.PartsOfSpeech,
+                                                                         nextInfo?.Text);
 
                     Dictionary<int, int>? collocMap = null;
                     for (int k = Math.Max(0, i - 3); k < i; k++)
@@ -6509,8 +6510,17 @@ namespace Jiten.Parser
                         : null;
                     if (timing) ParserCounters.AddSection(ParserCounters.Section.AdjContext, tCtx);
                     long tScore = timing ? Stopwatch.GetTimestamp() : 0;
-                    foreach (var candidate in candidates)
+                    if (bonuses.Length < candidates.Count)
+                        bonuses = new int[Math.Max(candidates.Count, bonuses.Length * 2)];
+                    if (diagnostics != null && (bonusRules == null || bonusRules.Length < candidates.Count))
                     {
+                        bonusRules = new List<string>?[bonuses.Length];
+                        rubyBonuses = new int[bonuses.Length];
+                    }
+
+                    for (int ci = 0; ci < candidates.Count; ci++)
+                    {
+                        var candidate = candidates[ci];
                         int rubyContextBonus = wsdPrediction.HasValue
                             ? WsdScorer.ComputePass2Bonus(wsdPrediction.Value, candidate, candidates, scoringContext)
                             : 0;
@@ -6521,15 +6531,20 @@ namespace Jiten.Parser
 
                         List<string>? rules = diagnostics != null ? new List<string>() : null;
                         int bonus = AdjacentWordScorer.CalculateContextBonus(candidate, context, rules) + collocBonus + rubyContextBonus + furiganaBonus;
-                        if (collocBonus != 0)
-                            (rules ??= []).Add(prevNominalMap != null && prevNominalMap.ContainsKey(candidate.Word.WordId)
-                                                   ? "prev-nominal-boost" : "noun-verb-collocation");
-                        if (rubyContextBonus > 0 && wsdPrediction.HasValue)
-                            (rules ??= []).Add($"wsd-{(wsdPrediction.Value.IsKanaHomophone ? "kana" : "kanji")}:{wsdPrediction.Value.BestClass}@{wsdPrediction.Value.BestProb:F2}");
-                        if (furiganaBonus != 0)
-                            (rules ??= []).Add($"furigana-hint:{matchingHint!.Value.Reading}");
-                        bonusCache[candidate] = (bonus, rules, rubyContextBonus);
+                        bonuses[ci] = bonus;
                         if (bonus != 0) anyNonZeroBonus = true;
+                        if (rules == null)
+                            continue;
+
+                        if (collocBonus != 0)
+                            rules.Add(prevNominalMap != null && prevNominalMap.ContainsKey(candidate.Word.WordId)
+                                          ? "prev-nominal-boost" : "noun-verb-collocation");
+                        if (rubyContextBonus > 0 && wsdPrediction.HasValue)
+                            rules.Add($"wsd-{(wsdPrediction.Value.IsKanaHomophone ? "kana" : "kanji")}:{wsdPrediction.Value.BestClass}@{wsdPrediction.Value.BestProb:F2}");
+                        if (furiganaBonus != 0)
+                            rules.Add($"furigana-hint:{matchingHint!.Value.Reading}");
+                        bonusRules![ci] = rules;
+                        rubyBonuses![ci] = rubyContextBonus;
                     }
 
                     if (timing) ParserCounters.AddSection(ParserCounters.Section.AdjScoreCandidates, tScore);
@@ -6551,7 +6566,7 @@ namespace Jiten.Parser
                     }
 
                     long tSel = timing ? Stopwatch.GetTimestamp() : 0;
-                    Func<FormCandidate, int> getBonusFunc = c => bonusCache.TryGetValue(c, out var b) ? b.bonus : 0;
+                    var getBonusFunc = BonusLookup(candidates, bonuses);
 
                     var newBest = FormCandidateSelector.PickTopCandidatesWithBonus(candidates, getBonusFunc);
                     if (newBest != null)
@@ -6575,12 +6590,16 @@ namespace Jiten.Parser
                     bool changed = newBest != null &&
                                    (newBest.Word.WordId != currentResult.WordId || newBest.ReadingIndex != currentResult.ReadingIndex);
 
-                    if (diagnostics != null && newBest != null &&
-                        bonusCache.TryGetValue(newBest, out var dnb) && (dnb.rules is { Count: > 0 } || changed))
+                    if (diagnostics != null && newBest != null
+                        && IndexOfInstance(candidates, newBest) is var newBestIdx and >= 0
+                        && (bonusRules![newBestIdx] is { Count: > 0 } || changed))
                     {
+                        var dnb = (rules: bonusRules[newBestIdx], rubyBonus: rubyBonuses![newBestIdx]);
                         var firstPassCandidate = FindCandidate(candidates, currentResult.WordId, currentResult.ReadingIndex);
                         var firstPassScore = firstPassCandidate?.TotalScore ?? 0;
-                        int firstPassRuby = firstPassCandidate != null && bonusCache.TryGetValue(firstPassCandidate, out var fpb) ? fpb.rubyBonus : 0;
+                        int firstPassRuby = firstPassCandidate != null && IndexOfInstance(candidates, firstPassCandidate) is var fpIdx and >= 0
+                            ? rubyBonuses[fpIdx]
+                            : 0;
 
                         diagnostics!.AdjacentScoring.Add(new AdjacentScoringEntry
                                                         {

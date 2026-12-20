@@ -47,7 +47,7 @@ internal static class FormCandidateFactory
             if (!phoneticMatch)
                 continue;
 
-            candidates.Add(new FormCandidate(word, form, (byte)form.ReadingIndex, targetHiragana, deconjForm));
+            candidates.Add(new FormCandidate(word, form, (byte)form.ReadingIndex, targetHiragana, deconjForm, formNormalized));
         }
 
         // A Latin surface must not reach a kanji word via a coincidental reading (ＭＡＯ→まお→苧); dropping beats mis-tagging.

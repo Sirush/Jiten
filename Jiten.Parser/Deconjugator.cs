@@ -12,7 +12,7 @@ public class Deconjugator
 
     public static Deconjugator Instance => _instance.Value;
 
-    private const int DefaultMaxCacheEntries = 50_000;
+    private const int DefaultMaxCacheEntries = 200_000;
     private const int MaxCacheableInputLength = 40;
     private const int MaxCachedFormsBase = 64;
     private const int MaxCachedFormsPerChar = 12;
@@ -326,10 +326,10 @@ public class Deconjugator
                 int newTextLength = prefixLength + entry.VirtualRule.DecEnd.Length;
                 text.AsSpan(0, prefixLength).CopyTo(buffer);
                 entry.VirtualRule.DecEnd.AsSpan().CopyTo(buffer[prefixLength..]);
-                var newText = new string(buffer[..newTextLength]);
-
-                if (newText.Equals(form.OriginalText, StringComparison.Ordinal))
+                if (buffer[..newTextLength].SequenceEqual(form.OriginalText))
                     continue;
+
+                var newText = new string(buffer[..newTextLength]);
 
                 var newForm = CreateNewForm(form, newText, entry.VirtualRule.ConTag,
                     entry.VirtualRule.DecTag, entry.VirtualRule.Detail);
