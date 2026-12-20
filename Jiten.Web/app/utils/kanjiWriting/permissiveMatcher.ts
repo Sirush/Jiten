@@ -296,6 +296,11 @@ function rank(match: DrawingMatch): number {
   return match.distance + tolerance.orderNoteCost * (match.outOfOrder.length + match.backwards.length);
 }
 
+/** Stroke direction is the one thing shape leaves out: 千 fits a 干 with a rising first stroke only when that stroke is read from its end. */
+function needsMoreBackwards(lookAlike: DrawingMatch, target: DrawingMatch): boolean {
+  return lookAlike.backwards.length > target.backwards.length;
+}
+
 /** The look-alike the drawing fits clearly better than its target, e.g. 王 for a 玉 written without its dot. */
 function findConfusable(matcher: DrawingMatcher, target: DrawingMatch, confusables: ConfusableReference[]): string | null {
   const targetErrors = matchErrors(target);
@@ -303,7 +308,7 @@ function findConfusable(matcher: DrawingMatcher, target: DrawingMatch, confusabl
 
   for (const confusable of confusables) {
     const match = matcher.plain(confusable.reference);
-    if (matchErrors(match) > 0) continue;
+    if (matchErrors(match) > 0 || needsMoreBackwards(match, target)) continue;
 
     if (targetErrors === 0 && target.totalFit - match.totalFit < tolerance.confusableMinGap) continue;
     if (!winner || match.totalFit < winner.totalFit) winner = { character: confusable.character, totalFit: match.totalFit };
@@ -316,9 +321,9 @@ function findConfusable(matcher: DrawingMatcher, target: DrawingMatch, confusabl
 function findConfusableOfRefitted(matcher: DrawingMatcher, plain: DrawingMatch, refitted: DrawingMatch, confusables: ConfusableReference[]): string | null {
   const closer = confusables.find(({ reference }) => {
     const asDrawn = matcher.plain(reference);
-    if (matchErrors(asDrawn) === 0 && plain.pairedFit - asDrawn.pairedFit > tolerance.confusableMinGap) return true;
+    if (matchErrors(asDrawn) === 0 && !needsMoreBackwards(asDrawn, refitted) && plain.pairedFit - asDrawn.pairedFit > tolerance.confusableMinGap) return true;
     const match = matcher.refit(reference);
-    return matchErrors(match) === 0 && refitted.totalFit - match.totalFit > tolerance.confusableMinGap;
+    return matchErrors(match) === 0 && !needsMoreBackwards(match, refitted) && refitted.totalFit - match.totalFit > tolerance.confusableMinGap;
   });
   return closer?.character ?? null;
 }
