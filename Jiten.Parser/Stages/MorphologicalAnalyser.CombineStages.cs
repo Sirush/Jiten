@@ -319,6 +319,10 @@ public partial class MorphologicalAnalyser
         tte.Text == "って" && before.Text.EndsWith('く') && before.DictionaryForm.EndsWith('い')
         && after?.Text is not ("さ" or "よ" or "ね" or "わ" or "ぞ" or "ぜ");
 
+    /// <summary>Sudachi normalises past だ to た and the copula to だ; only the past one inflects a verb (食べ過ぎ|だ).</summary>
+    private static bool IsCopulaDa(WordInfo word) =>
+        word is { Text: "だ", PartOfSpeech: PartOfSpeech.Auxiliary, NormalizedForm: "だ" };
+
     private static bool ShouldStopMerging(WordInfo currentWord, WordInfo nextWord,
         List<WordInfo> wordInfos, int i, PartOfSpeech currentPOS)
     {
@@ -367,6 +371,8 @@ public partial class MorphologicalAnalyser
             return true;
 
         if (currentWord.Text.EndsWith('ん') && nextWord.Text is "だ" or "です")
+            return true;
+        if (currentPOS == PartOfSpeech.Verb && IsCopulaDa(nextWord))
             return true;
         if (nextWord is { Text: "じゃ", DictionaryForm: "だ" })
             return true;
