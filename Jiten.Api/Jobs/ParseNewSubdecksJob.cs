@@ -2,6 +2,7 @@ using Hangfire;
 using Jiten.Api.Services;
 using Jiten.Core;
 using Jiten.Core.Data;
+using Jiten.Core.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace Jiten.Api.Jobs;
@@ -46,6 +47,8 @@ public class ParseNewSubdecksJob(
             .Where(e => e.DeckId == parentDeckId)
             .ToListAsync();
 
+        var exclusions = await DeckMetadataExclusionSet.LoadAsync(context, parentDeckId);
+
         var texts = childrenWithText.Select(c => c.RawText!.RawText).ToList();
         var parsedDecks = await Parser.Parser.ParseTextsToDeck(
             contextFactory,
@@ -54,7 +57,8 @@ public class ParseNewSubdecksJob(
             predictDifficulty: true,
             parent.MediaType,
             dictionaryEntries: dictEntries.Count > 0 ? dictEntries : null,
-            speechBoundaries: childrenWithText.Select(c => c.RawText!.SpeechBoundaries).ToList());
+            speechBoundaries: childrenWithText.Select(c => c.RawText!.SpeechBoundaries).ToList(),
+            excludedNames: exclusions.CharacterNames);
 
         for (int i = 0; i < childrenWithText.Count; i++)
         {

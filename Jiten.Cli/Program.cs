@@ -293,6 +293,21 @@ public class Program
             new SpeechBoundaryCommands(context).Parity(options.SpeechBoundaryParity);
         }
 
+        if (options.ExportNameCandidates != null)
+        {
+            await new NameDiscoveryCommands(context).Export(options);
+        }
+
+        if (options.NameDiscoveryParity != null)
+        {
+            new NameDiscoveryCommands(context).Parity(options.NameDiscoveryParity);
+        }
+
+        if (options.BuildFranchiseDfCache != null)
+        {
+            await new NameDiscoveryCommands(context).BuildFranchiseDfCacheCommand(options.BuildFranchiseDfCache, options.NameCandidatesFranchises);
+        }
+
         if (options.SpeechPreview != null)
         {
             await new SpeechBoundaryCommands(context).Preview(options);

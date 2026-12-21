@@ -527,6 +527,27 @@ public class CliOptions
     [Option(longName: "speech-boundary-parity", Required = false, HelpText = "Score the <model>.parity.tsv rows written by scripts/speech_boundaries/train.py with the C# tree walker, and report the largest difference from LightGBM's own probabilities and the time per decision.")]
     public string? SpeechBoundaryParity { get; set; }
 
+    [Option(longName: "export-name-candidates", Required = false, HelpText = "Export Sudachi-tokenized document-level name candidate features + 128d WSD context vectors to the given output directory.")]
+    public string? ExportNameCandidates { get; set; }
+
+    [Option(longName: "name-candidates-decks", Required = false, Default = 1200, HelpText = "With --export-name-candidates: number of unique-franchise decks to sample across media types.")]
+    public int NameCandidatesDecks { get; set; }
+
+    [Option(longName: "name-candidates-phonotactics", Required = false, HelpText = "With --export-name-candidates: path to phonotactics_ngram.json.")]
+    public string? NameCandidatesPhonotactics { get; set; }
+
+    [Option(longName: "name-candidates-curated", Required = false, HelpText = "With --export-name-candidates: optional prod DeckDictionaryEntries CSV (DeckId,Surface) for extra curated gold positives.")]
+    public string? NameCandidatesCurated { get; set; }
+
+    [Option(longName: "name-candidates-franchises", Required = false, HelpText = "With --export-name-candidates: optional prod FranchiseMembers CSV (FranchiseId,DeckId) for Tier-1 franchise clustering.")]
+    public string? NameCandidatesFranchises { get; set; }
+
+    [Option(longName: "name-discovery-parity", Required = false, HelpText = "Score <model>.parity.tsv with C# NameDiscoveryModel and verify <1e-6 parity against Python LightGBM.")]
+    public string? NameDiscoveryParity { get; set; }
+
+    [Option(longName: "build-franchise-df-cache", Required = false, HelpText = "Rebuild franchise_span_df.bin from live DB DeckRawTexts + 3-tier franchise clustering and save to the given path.")]
+    public string? BuildFranchiseDfCache { get; set; }
+
     [Option(longName: "speech-preview", Required = false, HelpText = "Compare today's sentence cuts with model-based cuts for a subtitle file (prints the sentences) or a folder (prints totals over up to 300 files). Needs --speech-boundary-model.")]
     public string? SpeechPreview { get; set; }
 

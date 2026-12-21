@@ -19,6 +19,9 @@ public class WordInfo
     public string Reading { get; set; } = string.Empty;
     public bool IsInvalid { get; set; }
     public bool IsPersonNameContext { get; set; }
+
+    /// <summary>Resolves to a name entry or to nothing, and bypasses DeckWordCache, whose key cannot tell it from a literal use of the same surface.</summary>
+    public bool IsDiscoveredName { get; set; }
     public int? PreMatchedWordId { get; set; }
     public byte? PreMatchedReadingIndex { get; set; }
     public List<string>? PreMatchedConjugations { get; set; }
@@ -73,6 +76,7 @@ public class WordInfo
         Reading = other.Reading;
         IsInvalid = other.IsInvalid;
         IsPersonNameContext = other.IsPersonNameContext;
+        IsDiscoveredName = other.IsDiscoveredName;
         PreMatchedWordId = other.PreMatchedWordId;
         PreMatchedReadingIndex = other.PreMatchedReadingIndex;
         PreMatchedConjugations = other.PreMatchedConjugations?.ToList();

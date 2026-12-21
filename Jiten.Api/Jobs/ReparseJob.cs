@@ -46,12 +46,15 @@ public class ReparseJob(
         if (isFullParse)
             dictEntries = DeckNameDiscovery.CuratedOnly(dictEntries);
 
+        var exclusions = await DeckMetadataExclusionSet.LoadAsync(context, deck.ParentDeckId ?? deck.DeckId);
+        var excludedNames = exclusions.CharacterNames;
+
         var children = deck.Children.ToList();
 
         if (deck.Children.Count == 0)
         {
             Deck newDeck = await Parser.Parser.ParseTextToDeck(contextFactory, deck.RawText!.RawText, true, true, deck.MediaType,
-                dictionaryEntries: dictEntries, speechBoundaries: deck.RawText.SpeechBoundaries, discoveredNames: discoveredNames);
+                dictionaryEntries: dictEntries, speechBoundaries: deck.RawText.SpeechBoundaries, discoveredNames: discoveredNames, excludedNames: excludedNames);
             deck.CharacterCount = newDeck.CharacterCount;
             deck.WordCount = newDeck.WordCount;
             deck.UniqueWordCount = newDeck.UniqueWordCount;
@@ -87,7 +90,8 @@ public class ReparseJob(
                 deck.MediaType,
                 dictionaryEntries: dictEntries,
                 speechBoundaries: children.Select(c => c.RawText!.SpeechBoundaries).ToList(),
-                discoveredNames: discoveredNames);
+                discoveredNames: discoveredNames,
+                excludedNames: excludedNames);
 
             // Copy properties back to original deck objects
             for (int i = 0; i < children.Count; i++)
