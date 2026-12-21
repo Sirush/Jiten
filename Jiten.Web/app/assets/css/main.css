@@ -318,6 +318,12 @@ a:not(.p-button):is(.border, .border-2):hover {
   inset-inline-end: auto !important;
 }
 
+@layer base {
+  .p-inputnumber-input {
+    min-width: 0;
+  }
+}
+
 .p-button-label {
   font-weight: 400 !important;
 }
