@@ -293,6 +293,21 @@ public class Program
             new SpeechBoundaryCommands(context).Parity(options.SpeechBoundaryParity);
         }
 
+        if (options.ExportNameCandidates != null)
+        {
+            await new NameDiscoveryCommands(context).Export(options);
+        }
+
+        if (options.NameDiscoveryParity != null)
+        {
+            new NameDiscoveryCommands(context).Parity(options.NameDiscoveryParity);
+        }
+
+        if (options.BuildFranchiseDfCache != null)
+        {
+            await new NameDiscoveryCommands(context).BuildFranchiseDfCacheCommand(options.BuildFranchiseDfCache, options.NameCandidatesFranchises);
+        }
+
         if (options.SpeechPreview != null)
         {
             await new SpeechBoundaryCommands(context).Preview(options);
@@ -545,6 +560,12 @@ public class Program
         if (!string.IsNullOrEmpty(options.RubyReprune))
         {
             RubyAlignCommands.RepruneArtifact(options.RubyReprune, options.Output);
+        }
+
+        if (!string.IsNullOrEmpty(options.ExportWsdTokens))
+        {
+            var rubyAlignCommands = new RubyAlignCommands(context);
+            await rubyAlignCommands.ExportWsdTokens(options);
         }
 
         // Benchmark commands

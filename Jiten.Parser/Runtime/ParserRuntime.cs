@@ -43,6 +43,25 @@ internal sealed class ParserRuntime
         }
     }
 
+    public Dictionary<(int WordId, byte ReadingIndex), int> FormFrequencyRanks => _snapshot.FormFrequencyRanks;
+
+    public async Task ReloadFormFrequencyRanksAsync(IDbContextFactory<JitenDbContext> contextFactory)
+    {
+        await _initSemaphore.WaitAsync();
+        try
+        {
+            if (!_initialized)
+                return;
+
+            await using var ctx = await contextFactory.CreateDbContextAsync();
+            _snapshot.FormFrequencyRanks = await JmDictHelper.LoadWordFormFrequencyRanks(ctx);
+        }
+        finally
+        {
+            _initSemaphore.Release();
+        }
+    }
+
     private static async Task<ParserRuntimeSnapshot> InitializeAsync(
         IDbContextFactory<JitenDbContext> contextFactory, Action<string>? log = null)
     {
@@ -64,7 +83,7 @@ internal sealed class ParserRuntime
             await new MorphologicalAnalyser().Parse("食べた");
         });
 
-        var (lookups, wordFrequencyRanks, nameOnlyWordIds, expressionWordIds, wordMeta, wordObservedFrequencies, partialKanaSpellings, partialKanaPredicates, lookupsMs, freqMs, nameOnlyMs, metaMs) =
+        var (lookups, wordFrequencyRanks, formFrequencyRanks, nameOnlyWordIds, expressionWordIds, wordMeta, wordObservedFrequencies, partialKanaSpellings, partialKanaPredicates, lookupsMs, freqMs, nameOnlyMs, metaMs) =
             await LoadPreloadDataAsync(contextFactory);
         var dbWallMs = overallSw.ElapsedMilliseconds;
 
@@ -82,7 +101,7 @@ internal sealed class ParserRuntime
 
         var kanjiBackedWordIds = BuildKanjiBackedWordIds(lookups);
 
-        return new ParserRuntimeSnapshot(deckWordCache, jmDictCache, lookups, wordFrequencyRanks, nameOnlyWordIds, expressionWordIds, wordMeta, wordObservedFrequencies, kanjiBackedWordIds, partialKanaSpellings, partialKanaPredicates, prefillTask);
+        return new ParserRuntimeSnapshot(deckWordCache, jmDictCache, lookups, wordFrequencyRanks, formFrequencyRanks, nameOnlyWordIds, expressionWordIds, wordMeta, wordObservedFrequencies, kanjiBackedWordIds, partialKanaSpellings, partialKanaPredicates, prefillTask);
     }
 
     /// <summary>Words with a kanji form; a kana surface hitting one fits only if it is usually-kana (Parser.IsKanaAppropriateId).</summary>
@@ -100,7 +119,7 @@ internal sealed class ParserRuntime
     }
 
     private static async Task<(Dictionary<string, List<int>> lookups, Dictionary<int, int> wordFrequencyRanks,
-        HashSet<int> nameOnlyWordIds, HashSet<int> expressionWordIds, Dictionary<int, JmDictWordMeta> wordMeta,
+        Dictionary<(int WordId, byte ReadingIndex), int> formFrequencyRanks, HashSet<int> nameOnlyWordIds, HashSet<int> expressionWordIds, Dictionary<int, JmDictWordMeta> wordMeta,
         Dictionary<int, double> wordObservedFrequencies,
         Dictionary<string, PartialKanaForm?> partialKanaSpellings,
         Dictionary<string, PartialKanaForm?> partialKanaPredicates,
@@ -116,6 +135,7 @@ internal sealed class ParserRuntime
         await using var ctx7 = await contextFactory.CreateDbContextAsync();
         await using var ctx8 = await contextFactory.CreateDbContextAsync();
         await using var ctx9 = await contextFactory.CreateDbContextAsync();
+        await using var ctx10 = await contextFactory.CreateDbContextAsync();
 
         long lookupsMs = 0, freqMs = 0, nameOnlyMs = 0, metaMs = 0;
         var sw = Stopwatch.StartNew();
@@ -137,14 +157,15 @@ internal sealed class ParserRuntime
         var t7 = JmDictHelper.LoadWordObservedFrequencies(ctx7);
         var t8 = JmDictHelper.LoadNounRubyForms(ctx8);
         var t9 = JmDictHelper.LoadPredicateRubyForms(ctx9);
+        var t10 = JmDictHelper.LoadWordFormFrequencyRanks(ctx10);
 
-        await Task.WhenAll(t1, t2, t3, t4, t5, t6, t7, t8, t9);
+        await Task.WhenAll(t1, t2, t3, t4, t5, t6, t7, t8, t9, t10);
 
         var wordMeta = BuildWordMetadata(t5.Result, t6.Result);
         var partialKanaSpellings = PartialKanaSpellings.Build(t8.Result);
         var partialKanaPredicates = PartialKanaSpellings.Build(t9.Result);
 
-        return (t1.Result, t2.Result, t3.Result, t4.Result, wordMeta, t7.Result, partialKanaSpellings, partialKanaPredicates, lookupsMs, freqMs, nameOnlyMs, metaMs);
+        return (t1.Result, t2.Result, t10.Result, t3.Result, t4.Result, wordMeta, t7.Result, partialKanaSpellings, partialKanaPredicates, lookupsMs, freqMs, nameOnlyMs, metaMs);
     }
 
     private static Dictionary<int, JmDictWordMeta> BuildWordMetadata(
@@ -285,6 +306,7 @@ internal sealed class ParserRuntimeSnapshot(
     IJmDictCache jmDictCache,
     Dictionary<string, List<int>> lookups,
     Dictionary<int, int> wordFrequencyRanks,
+    Dictionary<(int WordId, byte ReadingIndex), int> formFrequencyRanks,
     HashSet<int> nameOnlyWordIds,
     HashSet<int> expressionWordIds,
     Dictionary<int, JmDictWordMeta> wordMeta,
@@ -299,6 +321,16 @@ internal sealed class ParserRuntimeSnapshot(
     public IJmDictCache JmDictCache { get; } = jmDictCache;
     public Dictionary<string, List<int>> Lookups { get; } = lookups;
     public Dictionary<int, int> WordFrequencyRanks { get; } = wordFrequencyRanks;
+
+    private volatile Dictionary<(int WordId, byte ReadingIndex), int> _formFrequencyRanks = formFrequencyRanks;
+
+    /// <summary>Replaced whole on reload, never mutated, so a reader holding the old reference stays consistent.</summary>
+    public Dictionary<(int WordId, byte ReadingIndex), int> FormFrequencyRanks
+    {
+        get => _formFrequencyRanks;
+        set => _formFrequencyRanks = value;
+    }
+
     public HashSet<int> NameOnlyWordIds { get; } = nameOnlyWordIds;
     public HashSet<int> ExpressionWordIds { get; } = expressionWordIds;
     public Dictionary<int, JmDictWordMeta> WordMeta { get; } = wordMeta;

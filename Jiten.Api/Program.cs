@@ -1234,6 +1234,7 @@ builder.Services.AddScoped<DifficultyAdjustmentJob>();
 builder.Services.AddScoped<PopularityScoreJob>();
 builder.Services.AddScoped<SiteStatsJob>();
 builder.Services.AddScoped<RecomputeVectorsJob>();
+builder.Services.AddScoped<RebuildFranchiseDfJob>();
 builder.Services.AddScoped<DescriptionEmbeddingJob>();
 builder.Services.AddScoped<StripeReconcileJob>();
 builder.Services.AddScoped<RenewalReminderJob>();
@@ -1539,7 +1540,18 @@ if (!app.Environment.IsEnvironment("Testing"))
         job => job.WordsForCoverage(),
         Cron.Weekly(DayOfWeek.Sunday, 2, 30));
 
-    scope.ServiceProvider.GetRequiredService<IBackgroundJobClient>().Enqueue<FsrsModelMigrationJob>(job => job.Run());
+    recurringJobs.AddOrUpdate<RebuildFranchiseDfJob>(
+        "rebuild-franchise-df",
+        job => job.RebuildAsync(CancellationToken.None),
+        Cron.Daily(5, 30));
+
+    var backgroundJobs = scope.ServiceProvider.GetRequiredService<IBackgroundJobClient>();
+    backgroundJobs.Enqueue<FsrsModelMigrationJob>(job => job.Run());
+    if (!Jiten.Parser.NameDiscovery.FranchiseSpanDfCache.Default.IsAvailable
+        && Jiten.Parser.NameDiscovery.FranchiseSpanDfCache.ResolveWritePath(app.Configuration) != null)
+    {
+        backgroundJobs.Enqueue<RebuildFranchiseDfJob>(job => job.RebuildAsync(CancellationToken.None));
+    }
 }
 
 app.UseResponseCompression();

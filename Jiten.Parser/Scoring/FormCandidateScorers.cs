@@ -35,7 +35,7 @@ internal static class FormCandidateScorer
 
         int posAffinityScore = PosAffinityScorer.Score(candidate, context);
 
-        int rubyPriorsScore = RubyPriorsScorer.Score(candidate, context);
+        int rubyPriorsScore = WsdScorer.ScorePass1(candidate, context);
 
         return new FormScoreTrace(
                                   wordScore,
@@ -80,9 +80,8 @@ internal static class WordPriorityScorer
         }
 
         // Any modern primary POS exempts (無し adj-ku also has n); "suf" doesn't, since a v2a-s word can also be a suffix.
-        var posToCheck = candidate.EffectivePos;
-        if (posToCheck.Any(archaicPosTypes.Contains)
-            && !posToCheck.Any(p => p is "n" or "n-adv" or "n-t" or "n-pref" or "n-suf"
+        if (candidate.AnyEffectivePosIn(archaicPosTypes)
+            && !candidate.AnyEffectivePos(p => p is "n" or "n-adv" or "n-t" or "n-pref" or "n-suf"
                                      or "v1" or "v1-s"
                                      or "v5a" or "v5b" or "v5g" or "v5k" or "v5k-s" or "v5m"
                                      or "v5n" or "v5r" or "v5r-i" or "v5s" or "v5t"
@@ -94,24 +93,24 @@ internal static class WordPriorityScorer
                                      or "on-mim" or "pn" or "conj"))
             wordScore -= isArchaicSentence ? 15 : 75;
 
-        if (word.PartsOfSpeech.Any(p => p is "on-mim"))
+        if (word.PartsOfSpeech.Exists(p => p is "on-mim"))
             wordScore += 10;
 
-        if (isSentenceInitial && word.PartsOfSpeech.Any(p => p is "adv" or "adv-to"))
+        if (isSentenceInitial && word.PartsOfSpeech.Exists(p => p is "adv" or "adv-to"))
             wordScore += 10;
 
         // Separates the final particle な from homographs like the na-adjective ending.
         if (isSentenceFinal
-            && word.PartsOfSpeech.Any(p => p is "prt")
+            && word.PartsOfSpeech.Exists(p => p is "prt")
             && SentenceFinalParticleSurfaces.Contains(candidate.FormTextHiragana))
             wordScore += 25;
 
         // Unclass entries are uncategorised JMnedict names, a last resort outside name context.
-        if (!isNameContext && word.PartsOfSpeech.All(p => p is "unclass"))
+        if (!isNameContext && word.PartsOfSpeech.TrueForAll(p => p is "unclass"))
             wordScore -= 40;
 
         // Pure counters almost always follow a number, so homophones win elsewhere (色 いろ over counter ショク).
-        if (word.PartsOfSpeech.All(p => p is "ctr"))
+        if (word.PartsOfSpeech.TrueForAll(p => p is "ctr"))
             wordScore -= 10;
 
         int chainCount = candidate.DeconjForm?.Process.Length ?? 0;
@@ -138,7 +137,7 @@ internal static class EntryPriorityScorer
         if (wordPri.Contains("gai1")) entryPriorityScore += 15;
         if (wordPri.Contains("gai2")) entryPriorityScore += 10;
 
-        var wnf = wordPri.FirstOrDefault(p => p.StartsWith("nf", StringComparison.Ordinal));
+        var wnf = FirstNfPriority(wordPri);
         if (wnf is { Length: > 2 } && int.TryParse(wnf[2..], out var wnfRank))
         {
             entryPriorityScore += Math.Max(0, 5 - (int)Math.Round(wnfRank / 10f));
@@ -163,6 +162,14 @@ internal static class EntryPriorityScorer
 
         return entryPriorityScore;
     }
+
+    internal static string? FirstNfPriority(List<string> priorities)
+    {
+        foreach (var p in priorities)
+            if (p.StartsWith("nf", StringComparison.Ordinal))
+                return p;
+        return null;
+    }
 }
 
 internal static class FormPriorityScorer
@@ -181,7 +188,7 @@ internal static class FormPriorityScorer
         if (priorities.Contains("gai1")) formPriorityScore += 8;
         if (priorities.Contains("gai2")) formPriorityScore += 5;
 
-        var nf = priorities.FirstOrDefault(p => p.StartsWith("nf", StringComparison.Ordinal));
+        var nf = EntryPriorityScorer.FirstNfPriority(priorities);
         if (nf is { Length: > 2 } && int.TryParse(nf[2..], out var nfRank))
             formPriorityScore += Math.Max(0, 3 - (int)Math.Round(nfRank / 10f));
 
@@ -469,7 +476,8 @@ internal static class PenaltyScorer
                     if (!string.IsNullOrEmpty(context.SudachiReading) && !context.IsKanaSurface
                         && context.DictionaryForm == context.Surface + "る")
                     {
-                        var sudachiHira = KanaScoringHelpers.ToNormalizedHiragana(context.SudachiReading, convertLongVowelMark: false);
+                        var sudachiHira = context.SudachiReadingHiragana
+                                          ?? KanaScoringHelpers.ToNormalizedHiragana(context.SudachiReading, convertLongVowelMark: false);
                         bool hasExactReadingMatch = candidate.Word.Forms
                             .Where(f => f.FormType == JmDictFormType.KanaForm)
                             .Any(f => KanaScoringHelpers.ToNormalizedHiragana(f.Text, convertLongVowelMark: false) == sudachiHira);
@@ -600,7 +608,8 @@ internal static class ReadingScorer
         if (!string.IsNullOrEmpty(context.SudachiReading) && !context.IsKanaSurface)
         {
             var word = candidate.Word;
-            var sudachiHira = KanaScoringHelpers.ToNormalizedHiragana(context.SudachiReading, convertLongVowelMark: false);
+            var sudachiHira = context.SudachiReadingHiragana
+                              ?? KanaScoringHelpers.ToNormalizedHiragana(context.SudachiReading, convertLongVowelMark: false);
 
             int kanaFormCount = 0;
             bool hasMatchingReading = false;
@@ -727,11 +736,8 @@ internal static class ReadingScorer
                 }
             }
 
-            if (readingMatchScore > 0 && archaicPosTypes is { Count: > 0 })
-            {
-                foreach (var p in candidate.EffectivePos)
-                    if (archaicPosTypes.Contains(p)) { readingMatchScore /= 2; break; }
-            }
+            if (readingMatchScore > 0 && archaicPosTypes is { Count: > 0 } && candidate.AnyEffectivePosIn(archaicPosTypes))
+                readingMatchScore /= 2;
         }
 
         if (identityPenaltyApplied && readingMatchScore > 0)
@@ -795,10 +801,16 @@ internal static class ReadingPosHelper
         if (word.Definitions.Count == 0)
             return [];
 
-        return word.Definitions
-            .Where(d => AppliesToReading(word, d, readingIndex))
-            .SelectMany(d => d.PartsOfSpeech)
-            .ToHashSet();
+        var pos = new HashSet<string>();
+        foreach (var definition in word.Definitions)
+        {
+            if (!AppliesToReading(word, definition, readingIndex))
+                continue;
+            foreach (var p in definition.PartsOfSpeech)
+                pos.Add(p);
+        }
+
+        return pos;
     }
 
     // stagk and stagr share one flat index list, so a restriction only excludes forms of its own type (kanji vs kana).
@@ -808,20 +820,28 @@ internal static class ReadingPosHelper
         if (restrictions == null || restrictions.Count == 0)
             return true;
 
-        var currentForm = word.Forms.Find(f => f.ReadingIndex == readingIndex);
+        var currentForm = FindFormByReadingIndex(word, readingIndex);
         if (currentForm == null)
             return restrictions.Contains((short)readingIndex);
 
         bool sawSameAxis = false;
         foreach (var index in restrictions)
         {
-            var form = word.Forms.Find(f => f.ReadingIndex == index);
+            var form = FindFormByReadingIndex(word, index);
             if (form == null || form.FormType != currentForm.FormType) continue;
             if (index == readingIndex) return true;
             sawSameAxis = true;
         }
 
         return !sawSameAxis;
+    }
+
+    private static JmDictWordForm? FindFormByReadingIndex(JmDictWord word, int readingIndex)
+    {
+        foreach (var f in word.Forms)
+            if (f.ReadingIndex == readingIndex)
+                return f;
+        return null;
     }
 }
 

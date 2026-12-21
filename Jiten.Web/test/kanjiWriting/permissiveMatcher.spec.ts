@@ -223,6 +223,19 @@ describe('permissive grading', () => {
     }
   });
 
+  it('does not read a look-alike into a stroke drawn the other way', () => {
+    const line = (x0: number, y0: number, x1: number, y1: number): Stroke =>
+      Array.from({ length: 12 }, (_, i) => ({ x: x0 + ((x1 - x0) * i) / 11, y: y0 + ((y1 - y0) * i) / 11 }));
+    const middle = line(14.3, 50.3, 95, 49.5);
+    const upright = line(54.6, 24.8, 58.7, 86.7);
+
+    const risingTop = grade('干', [line(34.4, 24.8, 74.8, 20.2), middle, upright]);
+    expect(risingTop.confusable).toBeNull();
+    expect(risingTop.passed).toBe(true);
+
+    expect(grade('干', [line(74.8, 12, 34.4, 30), middle, upright]).confusable).toBe('千');
+  });
+
   it('reads a plainly drawn look-alike as the look-alike, however rough the other strokes', () => {
     const line = (x0: number, y0: number, x1: number, y1: number): Stroke =>
       Array.from({ length: 12 }, (_, i) => ({ x: x0 + ((x1 - x0) * i) / 11, y: y0 + ((y1 - y0) * i) / 11 }));

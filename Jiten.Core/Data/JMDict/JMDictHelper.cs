@@ -447,6 +447,32 @@ public static class JmDictHelper
         }
     }
 
+    public static async Task<Dictionary<(int WordId, byte ReadingIndex), int>> LoadWordFormFrequencyRanks(JitenDbContext context)
+    {
+        var conn = (NpgsqlConnection)context.Database.GetDbConnection();
+        var shouldClose = conn.State == ConnectionState.Closed;
+        if (shouldClose) await conn.OpenAsync();
+        try
+        {
+            long count;
+            await using (var countCmd = new NpgsqlCommand("""SELECT count(*) FROM jmdict."WordFormFrequencies" """, conn))
+                count = (long)(await countCmd.ExecuteScalarAsync() ?? 0L);
+
+            await using var cmd = new NpgsqlCommand(
+                """SELECT "WordId", "ReadingIndex", "FrequencyRank" FROM jmdict."WordFormFrequencies" """, conn);
+            await using var reader = await cmd.ExecuteReaderAsync();
+
+            var result = new Dictionary<(int WordId, byte ReadingIndex), int>((int)Math.Clamp(count, 0, int.MaxValue));
+            while (await reader.ReadAsync())
+                result.Add((reader.GetInt32(0), (byte)reader.GetInt16(1)), reader.GetInt32(2));
+            return result;
+        }
+        finally
+        {
+            if (shouldClose) await conn.CloseAsync();
+        }
+    }
+
     /// Word-level observed corpus frequencies (probabilities summing to ~1). Only words with data.
     public static async Task<Dictionary<int, double>> LoadWordObservedFrequencies(JitenDbContext context)
     {

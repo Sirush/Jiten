@@ -9,7 +9,7 @@ public record PromoCreditInfo(
     DateTime GrantedAt,
     string? ThankYouMessage);
 
-/// <summary>Resolved tier plus the source breakdown that produced it.</summary>
+/// <summary>Resolved tier plus the source breakdown that produced it. SubscriptionActive includes the grace window after a subscription ends; SubscriptionLive is Stripe's own flag and excludes it.</summary>
 public record JitenPlusStatus(
     JitenPlusTier Tier,
     bool SubscriptionActive,
@@ -20,7 +20,8 @@ public record JitenPlusStatus(
     LifetimeSource? LifetimeSource,
     int PromoCreditDays,
     IReadOnlyList<PromoCreditInfo> Credits,
-    bool AdminOverride);
+    bool AdminOverride,
+    bool SubscriptionLive);
 
 public interface IJitenPlusService
 {

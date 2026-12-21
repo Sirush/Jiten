@@ -115,9 +115,7 @@ internal static class FormCandidateSelector
                                     };
                                     if (c.RubyPriorsScore != 0)
                                     {
-                                        var detail = RubyPriorsScorer.ScoreDetailed(c, context);
-                                        diag.RubyPriorSupport = detail.Support;
-                                        diag.RubyPriorLevel = detail.Level;
+                                        diag.RubyPriorLevel = "wsd-pass1";
                                     }
                                     return diag;
                                 })

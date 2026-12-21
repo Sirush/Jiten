@@ -132,6 +132,7 @@ public class JitenPlusStatusTests(JitenWebApplicationFactory factory)
 
         body.GetProperty("tier").GetString().Should().Be("none");
         body.GetProperty("sources").GetProperty("subscriptionActive").GetBoolean().Should().BeFalse();
+        body.GetProperty("sources").GetProperty("subscriptionLive").GetBoolean().Should().BeFalse();
         body.GetProperty("sources").GetProperty("promoCreditDays").GetInt32().Should().Be(0);
         body.GetProperty("quota").GetProperty("usedBytes").GetInt64().Should().Be(0);
         // No access, no allowance: existing media stays readable but nothing new can be uploaded.

@@ -11,6 +11,7 @@ using Jiten.Parser.Data.Redis;
 using Jiten.Parser.Diagnostics;
 using Jiten.Parser.Grammar;
 using Jiten.Parser.Misparse;
+using Jiten.Parser.NameDiscovery;
 using Jiten.Parser.Resegmentation;
 using Jiten.Parser.Resolution;
 using Jiten.Parser.Runtime;
@@ -28,8 +29,8 @@ namespace Jiten.Parser
     {
         public static bool RubyPriorsEnabled
         {
-            get => Scoring.RubyReadingPriors.Enabled;
-            set => Scoring.RubyReadingPriors.Enabled = value;
+            get => Scoring.WsdModel.Enabled;
+            set => Scoring.WsdModel.Enabled = value;
         }
 
         private static readonly bool UseCache = true;
@@ -109,6 +110,8 @@ namespace Jiten.Parser
             await EnsureInitializedAsync(contextFactory, log);
             var settings = ParserRuntimeSettings.Current;
             SudachiInterop.WarmPool(settings.SudachiConfigPath, settings.DictionaryPath, log);
+            if (NameDiscoveryEnabled && MlNameDiscoveryEnabled)
+                await NameDiscoveryRuntime.WarmupAsync(contextFactory, log);
         }
 
         public static async Task WaitForJmDictPrefillAsync(IDbContextFactory<JitenDbContext> contextFactory)
@@ -434,179 +437,14 @@ namespace Jiten.Parser
 
         public static bool NameDiscoveryEnabled { get; set; } = true;
 
-        private const int DiscoveredNameMinCount = 5;
-
-        /// <summary>Without an honorific anywhere in the deck a bound span is as often a coined term (機兵) as a name.</summary>
-        private const int DiscoveredNameMinHonorifics = 1;
-
-        /// <summary>Two suffixes confirm a name without the bound-share test; a full name's honorifics count for its last part (槻司鳶丸さん for 鳶丸).</summary>
-        private const int DiscoveredNameConfirmingSuffixes = 2;
-        private const int DiscoveredNameMinCountWhenConfirmed = 3;
-
-        /// <summary>Share of a kanji's standalone uses that must fall inside the span for it to count as bound to it.</summary>
-        private const double DiscoveredNameMinBoundShare = 0.5;
+        /// <summary>Off leaves only the honorific fallback of <see cref="NameDiscoveryRuntime"/>.</summary>
+        public static bool MlNameDiscoveryEnabled { get; set; } =
+            Environment.GetEnvironmentVariable("JITEN_NO_ML_NAME_DISCOVERY") == null;
 
         private const string KanjiHonorifics = "様君殿氏嬢";
 
         /// <summary>Kanji that follow an unknown name as real words of their own (霞空様, 霞空達).</summary>
         private const string KanjiNameSuffixes = KanjiHonorifics + "達";
-
-        private enum NameEvidence { None, Title, Suffix }
-
-        /// <summary>A suffix (さん) cannot stand without a name; a title (先生) is also a noun that can follow any word (３年前先生は), so it confirms less.</summary>
-        private static NameEvidence EvidenceFrom(WordInfo next)
-        {
-            if (IsKanjiHonorific(next) || next.Text is "さん" or "くん" or "ちゃん" or "さま" or "たん")
-                return NameEvidence.Suffix;
-
-            return PersonHonorifics.Contains(next.Text) || next.Text is "先輩" or "殿下" or "陛下" or "閣下"
-                ? NameEvidence.Title
-                : NameEvidence.None;
-        }
-
-        /// <summary>A kanji honorific only as a suffix: 君 and 殿 are also the words "you" and "lord" (３年前君は).</summary>
-        private static bool IsKanjiHonorific(WordInfo w) =>
-            w.Text.Length == 1 && KanjiHonorifics.Contains(w.Text[0])
-            && w.PartOfSpeech is PartOfSpeech.Suffix or PartOfSpeech.NounSuffix;
-
-        /// <summary>Sequences of adjacent single-kanji tokens, each ended by an honorific or by any other token (霞|空|様|霞|空 gives 霞空 twice).</summary>
-        private static IEnumerable<(int start, int count, NameEvidence evidence)> SingleKanjiRuns(
-            List<(WordInfo word, int position, int length)> words)
-        {
-            static bool IsSingleKanji(WordInfo w) => w.Text.Length == 1 && JapaneseTextHelper.IsKanji(w.Text[0]);
-            bool IsAdjacent(int k) => words[k].position == words[k - 1].position + words[k - 1].length;
-
-            int i = 0;
-            while (i < words.Count)
-            {
-                if (!IsSingleKanji(words[i].word))
-                {
-                    i++;
-                    continue;
-                }
-
-                int j = i + 1;
-                while (j < words.Count && IsSingleKanji(words[j].word) && IsAdjacent(j) && !IsKanjiHonorific(words[j].word))
-                    j++;
-
-                bool followed = j < words.Count && IsAdjacent(j);
-                if (j - i >= 2)
-                    yield return (i, j - i, followed ? EvidenceFrom(words[j].word) : NameEvidence.None);
-
-                i = followed && IsKanjiHonorific(words[j].word) ? j + 1 : j;
-            }
-        }
-
-        private static string SpanText(List<(WordInfo word, int position, int length)> words, int start, int count) =>
-            string.Concat(words.Skip(start).Take(count).Select(w => w.word.Text));
-
-        /// <summary>A recurring kanji span seen with an honorific, whose kanji barely occur outside it, is an unlisted name (碧|桜) and becomes one token; kanji used on their own elsewhere mark a readable compound (人|族).</summary>
-        private static HashSet<string> MergeDiscoveredNames(List<List<SentenceInfo>> allTexts)
-        {
-            var discovered = new HashSet<string>();
-            if (!NameDiscoveryEnabled)
-                return discovered;
-
-            var standalone = new Dictionary<char, int>();
-            var spans = new Dictionary<string, (int count, int suffixes, int titles)>();
-
-            foreach (var sentences in allTexts)
-            foreach (var sentence in sentences)
-            {
-                var words = sentence.Words;
-                foreach (var (word, _, _) in words)
-                    if (word.Text.Length == 1 && JapaneseTextHelper.IsKanji(word.Text[0]))
-                        standalone[word.Text[0]] = standalone.GetValueOrDefault(word.Text[0]) + 1;
-
-                foreach (var (start, count, evidence) in SingleKanjiRuns(words))
-                {
-                    var span = SpanText(words, start, count);
-                    var seen = spans.GetValueOrDefault(span);
-                    spans[span] = (seen.count + 1,
-                                   seen.suffixes + (evidence == NameEvidence.Suffix ? 1 : 0),
-                                   seen.titles + (evidence == NameEvidence.Title ? 1 : 0));
-                }
-            }
-
-            foreach (var (span, (count, ownSuffixes, ownTitles)) in spans)
-            {
-                if (count < DiscoveredNameMinCountWhenConfirmed)
-                    continue;
-                if (span.Any(c => NumeralKanji.Contains(c) || c is '万' or '億' or '兆' or '何'))
-                    continue;
-
-                int suffixes = ownSuffixes, titles = ownTitles;
-                foreach (var (fullName, seen) in spans)
-                {
-                    if (fullName.Length <= span.Length || !fullName.EndsWith(span, StringComparison.Ordinal))
-                        continue;
-                    suffixes += seen.suffixes;
-                    titles += seen.titles;
-                }
-
-                if (suffixes + titles < DiscoveredNameMinHonorifics)
-                    continue;
-
-                bool confirmedBySuffix = suffixes >= DiscoveredNameConfirmingSuffixes;
-                if (count < DiscoveredNameMinCount && !confirmedBySuffix)
-                    continue;
-                if (!confirmedBySuffix && span.Any(c => count < DiscoveredNameMinBoundShare * standalone[c]))
-                    continue;
-                if (HasNonNameLookup(span))
-                    continue;
-
-                discovered.Add(span);
-            }
-
-            if (discovered.Count == 0)
-                return discovered;
-
-            foreach (var sentences in allTexts)
-            foreach (var sentence in sentences)
-            {
-                var words = sentence.Words;
-                var runs = SingleKanjiRuns(words).ToList();
-                for (int r = runs.Count - 1; r >= 0; r--)
-                {
-                    var (runStart, runCount, _) = runs[r];
-                    var names = new List<(int start, int count)>();
-                    for (int p = 0; p < runCount;)
-                    {
-                        int length = runCount - p;
-                        while (length >= 2 && !discovered.Contains(SpanText(words, runStart + p, length)))
-                            length--;
-
-                        if (length >= 2)
-                            names.Add((runStart + p, length));
-                        p += Math.Max(length, 1);
-                    }
-
-                    for (int n = names.Count - 1; n >= 0; n--)
-                        MergeIntoName(words, names[n].start, names[n].count);
-                }
-            }
-
-            return discovered;
-        }
-
-        private static void MergeIntoName(List<(WordInfo word, int position, int length)> words, int start, int count)
-        {
-            var span = SpanText(words, start, count);
-            var first = words[start];
-            var last = words[start + count - 1];
-            var merged = new WordInfo(first.word)
-            {
-                Text = span,
-                DictionaryForm = span,
-                NormalizedForm = span,
-                PartOfSpeech = PartOfSpeech.Noun,
-                Reading = string.Empty,
-                EndOffset = last.word.EndOffset,
-                IsPersonNameContext = true
-            };
-            words[start] = (merged, first.position, last.position + last.length - first.position);
-            words.RemoveRange(start + 1, count - 1);
-        }
 
         private static bool IsNameEntry(DeckDictionaryEntry entry) =>
             entry.EntryType is DeckDictionaryEntryType.Name or DeckDictionaryEntryType.DiscoveredName;
@@ -859,7 +697,9 @@ namespace Jiten.Parser
 
                 var batchResults = UseCache && diagnostics == null
                     ? await ProcessBatchWithCache(batch, deconjugator, batchWordCache)
-                    : await Task.WhenAll(batch.Select(word => ProcessWord(word, deconjugator, null, diagnostics, batchWordCache)));
+                    : await Task.WhenAll(batch.Select(word => word.IsDiscoveredName
+                        ? Task.FromResult(ProcessWordResult.FilteredOut)
+                        : ProcessWord(word, deconjugator, null, diagnostics, batchWordCache)));
 
                 if (UseCache && diagnostics == null)
                 {
@@ -885,6 +725,13 @@ namespace Jiten.Parser
                 {
                     var result = batchResults[j];
                     var surface = batch[j].Text;
+
+                    if (batch[j].IsDiscoveredName)
+                    {
+                        var nameWord = await ResolveAsNameEntry(surface, batchWordCache);
+                        allProcessedWords.Add(nameWord != null ? (nameWord, int.MaxValue) : (null, null));
+                        continue;
+                    }
 
                     if (dictionaryEntriesBySurface != null &&
                         dictionaryEntriesBySurface.TryGetValue(surface, out var dictEntry))
@@ -934,7 +781,7 @@ namespace Jiten.Parser
             for (int j = 0; j < batch.Count; j++)
             {
                 var wordInfo = batch[j];
-                if (IsNumberOrSingleLetter(wordInfo.Text))
+                if (wordInfo.IsDiscoveredName || IsNumberOrSingleLetter(wordInfo.Text))
                 {
                     results[j] = ProcessWordResult.FilteredOut;
                     continue;
@@ -1023,10 +870,14 @@ namespace Jiten.Parser
             return true;
         }
 
+        /// <summary>Lookups key readings in hiragana, so a katakana name with no exact spelling (リリィ) is found under its hiragana key.</summary>
         private static async Task<DeckWord?> ResolveAsNameEntry(string surface,
                                                                  ConcurrentDictionary<int, JmDictWord>? batchWordCache)
         {
-            if (!_lookups.TryGetValue(surface, out var candidates) || candidates.Count == 0)
+            if ((!_lookups.TryGetValue(surface, out var candidates) || candidates.Count == 0)
+                && (!WanaKana.IsKatakana(surface)
+                    || !_lookups.TryGetValue(WanaKana.ToHiragana(surface), out candidates)
+                    || candidates.Count == 0))
                 return null;
 
             var wordCache = await GetWordsWithCache(candidates, batchWordCache);
@@ -1077,6 +928,8 @@ namespace Jiten.Parser
 
             PreprocessSentences(sentences, diagnostics);
             MergeConfirmedNameSplits([sentences]);
+            if (NameDiscoveryEnabled && MlNameDiscoveryEnabled && cleanText.Length >= NameDiscoveryRuntime.MinMlDiscoveryChars)
+                await NameDiscoveryRuntime.DiscoverAndApplyAsync(contextFactory, [sentences]);
             PropagatePersonNameContexts(sentences);
             var wordInfos = ExtractWordInfos(sentences);
             var processedWithMargins = await ProcessWordsInBatches(wordInfos, Deconjugator.Instance, diagnostics: diagnostics);
@@ -1131,11 +984,65 @@ namespace Jiten.Parser
                                                        BenchmarkTimings? timings = null,
                                                        List<DeckDictionaryEntry>? dictionaryEntries = null,
                                                        byte[]? speechBoundaries = null,
-                                                       ICollection<string>? discoveredNames = null)
+                                                       ICollection<string>? discoveredNames = null,
+                                                       IReadOnlySet<string>? excludedNames = null)
         {
             var results = await ParseTextsToDeck(contextFactory, [text], storeRawText, predictDifficulty, mediatype, diagnostics, timings, dictionaryEntries,
-                                                 speechBoundaries: [speechBoundaries], discoveredNames: discoveredNames);
+                                                 speechBoundaries: [speechBoundaries], discoveredNames: discoveredNames, excludedNames: excludedNames);
             return results.Count > 0 ? results[0] : new Deck();
+        }
+
+        public static async Task<List<List<SentenceInfo>>> TokenizeForNameDiscoveryAsync(
+            IDbContextFactory<JitenDbContext> contextFactory,
+            List<string> texts,
+            MediaType mediatype = MediaType.Novel)
+        {
+            if (texts.Count == 0) return [];
+            await EnsureInitializedAsync(contextFactory);
+
+            var parseTexts = texts;
+            if (MediaTypes.IsSubtitleSpeech(mediatype))
+            {
+                parseTexts = new List<string>(texts.Count);
+                foreach (var t in texts)
+                {
+                    var (assembled, _) = SpeechTextAssembler.Prepare(t, null, SpeechBoundaryModel.Default);
+                    parseTexts.Add(assembled);
+                }
+            }
+            else if (mediatype == MediaType.YouTube)
+            {
+                parseTexts = new List<string>(texts.Count);
+                foreach (var t in texts)
+                {
+                    var (prepared, _) = YouTubeSpeechText.Prepare(t, SpeechBoundaryModel.YouTube);
+                    parseTexts.Add(prepared);
+                }
+            }
+
+            var cleanTexts = new List<string>(parseTexts.Count);
+            foreach (var t in parseTexts)
+                cleanTexts.Add(FuriganaHintExtractor.Extract(t).CleanText);
+
+            var analyser = new MorphologicalAnalyser
+            {
+                HasCompoundLookup = HasLookupForCompound,
+                HasNonNameCompoundLookup = HasNonNameLookup,
+                HasPrioritizedNonNameCompoundLookup = HasPrioritizedNonNameLookup,
+                HasKanaAppropriateCompoundLookup = HasKanaAppropriateLookup,
+                HasSuruVerbCompoundLookup = HasSuruVerbLookup,
+                GetNonNameCompoundWordId = GetNonNameCompoundId,
+                GetNonNameCompoundFrequencyRank = GetBestNonNameFrequencyRank,
+                HasVerbOrAdjectiveLookup = HasVerbOrAdjectiveLookup,
+                HasExpressionLookup = HasExpressionLookup,
+                HasCounterSenseLookup = HasCounterSenseAvailable,
+                GetPartialKanaSpelling = GetPartialKanaSpelling
+            };
+
+            var batched = await analyser.ParseBatch(cleanTexts);
+            for (int i = 0; i < batched.Count; i++)
+                PreprocessSentences(batched[i]);
+            return batched;
         }
 
         public static async Task<List<Deck>> ParseTextsToDeck(IDbContextFactory<JitenDbContext> contextFactory,
@@ -1148,11 +1055,18 @@ namespace Jiten.Parser
                                                               List<DeckDictionaryEntry>? dictionaryEntries = null,
                                                               List<List<ParsedOccurrence>>? occurrenceSink = null,
                                                               IReadOnlyList<byte[]?>? speechBoundaries = null,
-                                                              ICollection<string>? discoveredNames = null)
+                                                              ICollection<string>? discoveredNames = null,
+                                                              IReadOnlySet<string>? excludedNames = null)
         {
             if (texts.Count == 0) return [];
 
             await EnsureInitializedAsync(contextFactory);
+
+            var carriedNames = NameDiscoveryEnabled
+                ? await NameDiscoveryRuntime.CommonWordNamesAsync(contextFactory, dictionaryEntries)
+                : null;
+            if (carriedNames != null)
+                dictionaryEntries = dictionaryEntries!.Where(e => !carriedNames.ContainsKey(e.Surface.Trim())).ToList();
 
             var userDictCsv = BuildUserDictCsv(dictionaryEntries);
             var protectedSurfaces = dictionaryEntries is { Count: > 0 }
@@ -1212,7 +1126,9 @@ namespace Jiten.Parser
                 PreprocessSentences(batchedSentences[textIndex], diagnostics, protectedSurfaces, timings);
 
             MergeConfirmedNameSplits(batchedSentences);
-            foreach (var name in MergeDiscoveredNames(batchedSentences))
+            var mlDiscovered = await NameDiscoveryRuntime.DiscoverAndApplyAsync(
+                contextFactory, batchedSentences, excludedNames, protectedSurfaces, carriedNames);
+            foreach (var name in mlDiscovered.Keys)
                 discoveredNames?.Add(name);
             PropagatePersonNameContexts(batchedSentences);
             if (dictionaryEntriesBySurface != null)
@@ -1359,10 +1275,7 @@ namespace Jiten.Parser
 
             bool extractExamples = subtitleSpeech || mediatype is MediaType.Novel or MediaType.NonFiction or MediaType.VideoGame
                 or MediaType.VisualNovel or MediaType.WebNovel;
-            // Started here so the round trip overlaps the stats below, which don't need it.
-            var formFreqRanksTask = extractExamples
-                ? LoadFormFrequencyRanksAsync(processedWords.Select(w => w.WordId).Distinct().ToList())
-                : null;
+            var formFreqRanks = extractExamples ? _parserRuntime.FormFrequencyRanks : null;
 
             var totalWordCount = processedWords.Select(w => w.Occurrences).Sum();
 
@@ -1399,9 +1312,8 @@ namespace Jiten.Parser
             var sentenceProfile = SentenceProfileBuilder.Build(sentences, processedWords, profileLineBreaks);
 
             List<ExampleSentence>? exampleSentences = null;
-            if (formFreqRanksTask != null)
+            if (formFreqRanks != null)
             {
-                var formFreqRanks = await formFreqRanksTask;
                 exampleSentences = ExampleSentenceExtractor.ExtractSentences(
                     sentences, processedWords, formFreqRanks, _wordFrequencyRanks, subtitleSpeech);
             }
@@ -1421,18 +1333,9 @@ namespace Jiten.Parser
             return deck;
         }
 
-        private static async Task<Dictionary<(int WordId, byte ReadingIndex), int>> LoadFormFrequencyRanksAsync(List<int> wordIds)
-        {
-            await using var context = await _contextFactory.CreateDbContextAsync();
-            return await context.WordFormFrequencies
-                .AsNoTracking()
-                .AsSingleQuery()
-                .Where(wff => wordIds.Contains(wff.WordId))
-                .Select(wff => new { wff.WordId, wff.ReadingIndex, wff.FrequencyRank })
-                .ToDictionaryAsync(
-                    wff => (wff.WordId, (byte)wff.ReadingIndex),
-                    wff => wff.FrequencyRank);
-        }
+        /// <summary>Call after jmdict.WordFormFrequencies is rewritten; a process that has not parsed yet loads fresh ranks on first use instead.</summary>
+        public static Task ReloadFormFrequencyRanksAsync(IDbContextFactory<JitenDbContext> contextFactory) =>
+            _parserRuntime.ReloadFormFrequencyRanksAsync(contextFactory);
 
         public static async Task<List<DeckWord?>> ParseMorphenes(IDbContextFactory<JitenDbContext> contextFactory, string text,
                                                                  ParserDiagnostics? diagnostics = null)
@@ -4200,7 +4103,7 @@ namespace Jiten.Parser
                 return best;
             });
 
-        private static bool HasNonNameLookup(string text) =>
+        internal static bool HasNonNameLookup(string text) =>
             HasLookupWhere(text, KanaFallback.ToNormalizedHiragana,
                            static ids => ids.Exists(static id => !_nameOnlyWordIds.Contains(id)));
 
@@ -5828,17 +5731,17 @@ namespace Jiten.Parser
 
         #region Adjacent-word scoring
 
-        // PreMatchedWordId is keyed: same-surface pins (帽子のツバ→鍔, ツバを飲む→唾) must not share a resolution.
+        // PreMatchedWordId and IsDiscoveredName are keyed: same-surface pins (帽子のツバ→鍔, ツバを飲む→唾) and a name beside its literal use (ミルク) must not share a resolution.
         private static WordDedupKey GetDedupKey(WordInfo wi) =>
             new(wi.Text, wi.PartOfSpeech, wi.DictionaryForm, wi.NormalizedForm, wi.Reading, wi.IsPersonNameContext,
                 PosMapper.IsNameLikeSudachiNoun(wi.PartOfSpeech, wi.PartOfSpeechSection1,
                                                 wi.PartOfSpeechSection2, wi.PartOfSpeechSection3),
-                wi.IsImperative, wi.PreMatchedWordId);
+                wi.IsImperative, wi.PreMatchedWordId, wi.IsDiscoveredName);
 
         /// <summary>Every token field first-pass resolution reads; tokens with equal keys share one resolution (もと as 下 and as 元 must not).</summary>
         private readonly record struct WordDedupKey(string Text, PartOfSpeech Pos, string DictionaryForm, string NormalizedForm,
                                                     string Reading, bool IsPersonNameContext, bool IsNameLike, bool IsImperative,
-                                                    int? PreMatchedWordId);
+                                                    int? PreMatchedWordId, bool IsDiscoveredName);
 
         private static (DeckWord? word, int? margin) LookupResult(
             WordInfo wi,
@@ -5912,10 +5815,11 @@ namespace Jiten.Parser
             return await ApplyAdjacentScoringCore(sentencePairs, diagnostics, relocatedHints);
         }
 
-        // State stands in for the dedup key: pass 1 builds exactly one RederiveState per dedup key.
+        private readonly record struct RederivedToken(RederivationHelper.RederiveState? State, bool IsWsdTarget);
+
+        // State stands in for the dedup key, normalised form included: pass 1 builds exactly one RederiveState per dedup key.
         private readonly record struct ScoredCandidatesKey(
             RederivationHelper.RederiveState State,
-            string NormalizedForm,
             bool IsPossibleDependant,
             bool IsArchaicSentence,
             bool IsSentenceInitial,
@@ -5984,6 +5888,17 @@ namespace Jiten.Parser
                     return false;
             }
             return true;
+        }
+
+        private static Func<FormCandidate, int> BonusLookup(List<FormCandidate> candidates, int[] bonuses) =>
+            c => IndexOfInstance(candidates, c) is var idx and >= 0 ? bonuses[idx] : 0;
+
+        private static int IndexOfInstance(List<FormCandidate> candidates, FormCandidate candidate)
+        {
+            for (int k = 0; k < candidates.Count; k++)
+                if (ReferenceEquals(candidates[k], candidate))
+                    return k;
+            return -1;
         }
 
         private static FormCandidate? FindCandidate(List<FormCandidate> candidates, int wordId, byte readingIndex)
@@ -6134,7 +6049,7 @@ namespace Jiten.Parser
             long mark = timing ? Stopwatch.GetTimestamp() : 0;
 
             var allWordIds = new HashSet<int>();
-            var rederiveStates = new RederivationHelper.RederiveState?[sentencePairs.Count][];
+            var rederiveStates = new RederivedToken[sentencePairs.Count][];
             var rederiveCache = new Dictionary<WordDedupKey, RederivationHelper.RederiveState?>();
 
             // Surface text is immutable across both passes.
@@ -6178,7 +6093,7 @@ namespace Jiten.Parser
                     var cachedHint = FindMatchingHint(relocatedHints, currentInfo);
                     bool hasHint = cachedHint != null;
                     bool isPreMatched = currentInfo.PreMatchedWordId.HasValue && currentInfo.PreMatchedCandidateWordIds == null;
-                    if (isPreMatched && !hasHint) continue;
+                    if ((isPreMatched || currentInfo.IsDiscoveredName) && !hasHint) continue;
 
                     WordInfo? prevInfo = i > 0 ? sentenceWords[i - 1].word : null;
                     var prevResult = i > 0 ? sentenceWords[i - 1].result : null;
@@ -6198,8 +6113,10 @@ namespace Jiten.Parser
                     bool orphanDeverbalSuffix = TransitionRuleEngine.IsOrphanDeverbalSuffix(
                         currentResult.PartsOfSpeech, currentInfo.Text, prevResult?.PartsOfSpeech, prevInfo?.Text);
 
+                    bool isWsdTarget = !isPreMatched && WsdScorer.HasContextualModel(currentInfo);
+
                     if (!isArchaicPass1 && !nextIsCopula && !nextIsForwardAnchor && !prevNominalTarget && !prevNumericCounter && !hasHint && !infinitiveAfterNominal && !sentenceFinalVerb
-                        && !prevCollocationNoun && !orphanDeverbalSuffix
+                        && !prevCollocationNoun && !orphanDeverbalSuffix && !isWsdTarget
                         && ScoringPolicy.IsHighConfidence(currentMargin))
                     {
                         Interlocked.Increment(ref ParserCounters.AdjHighConfidenceSkips);
@@ -6207,7 +6124,7 @@ namespace Jiten.Parser
                     }
 
                     bool forceRederive = hasHint || nextIsForwardAnchor || prevNominalTarget || prevNumericCounter || prevCollocationNoun
-                                         || orphanDeverbalSuffix
+                                         || orphanDeverbalSuffix || isWsdTarget
                                          || ScoringPolicy.IsLowConfidence(currentMargin);
 
                     // infinitiveAfterNominal bypasses the prefilter: its context may turn nominal only in pass 2.
@@ -6236,13 +6153,10 @@ namespace Jiten.Parser
                         rederiveCache[dedupKey] = state;
                         if (state != null) allWordIds.UnionWith(state.CandidateIds);
                         if (timing) ParserCounters.AddSection(ParserCounters.Section.AdjCollectIds, t0);
-                        if (state != null)
-                            foreach (var id in state.CandidateIds)
-                                allWordIds.Add(id);
                     }
                     if (state == null) continue;
 
-                    (rederiveStates[si] ??= new RederivationHelper.RederiveState?[sentenceWords.Count])[i] = state;
+                    (rederiveStates[si] ??= new RederivedToken[sentenceWords.Count])[i] = new RederivedToken(state, isWsdTarget);
                     Interlocked.Increment(ref ParserCounters.AdjRederived);
                 }
             }
@@ -6268,7 +6182,9 @@ namespace Jiten.Parser
                 tokenCount += sentenceWords.Count;
             var corrected = new List<DeckWord>(tokenCount);
             int globalPos = 0;
-            var bonusCache = new Dictionary<FormCandidate, (int bonus, List<string>? rules, int rubyBonus)>();
+            var bonuses = new int[16];
+            List<string>?[]? bonusRules = null;
+            int[]? rubyBonuses = null;
             // Shareable because base scores are context-free and the copula flag clear is keyed; bonuses stay per token.
             var scoredMemo = new Dictionary<ScoredCandidatesKey, ScoredCandidates>();
 
@@ -6280,6 +6196,9 @@ namespace Jiten.Parser
                 for (int ri = 0; ri < sentenceWords.Count; ri++)
                     resolvedResults[ri] = sentenceWords[ri].result;
 
+                WsdToken[]? wsdTokens = null;
+                int[]? wsdOrigToClean = null;
+
                 for (int i = 0; i < sentenceWords.Count; i++)
                 {
                     var (currentInfo, currentResult, currentMargin) = sentenceWords[i];
@@ -6289,6 +6208,13 @@ namespace Jiten.Parser
                     {
                         diagnostics?.LogDroppedToken(currentInfo.Text, currentInfo.PartOfSpeech,
                             "Unresolved: no JMDict match found during lookup");
+                        continue;
+                    }
+
+                    if (rederiveStates[si]?[i] is not { State: { } state } pass1)
+                    {
+                        currentInfo.ResolvedWordId = currentResult.WordId;
+                        corrected.Add(currentResult);
                         continue;
                     }
 
@@ -6307,11 +6233,14 @@ namespace Jiten.Parser
                                                                          currentResult.WordId) != null;
                     }
 
+                    bool isWsdTarget = pass1.IsWsdTarget;
+
                     // A confident sentence-final verb takes only the interjection override (行けよ), unless a collocating noun precedes it.
                     bool onlyInterjectionAllowed = i == sentenceWords.Count - 1
                         && ScoringPolicy.IsHighConfidence(currentMargin)
                         && currentResult.PartsOfSpeech.Contains(PartOfSpeech.Verb)
-                        && !hasCollocationNoun;
+                        && !hasCollocationNoun
+                        && !isWsdTarget;
 
                     bool followsClauseArgument = i == sentenceWords.Count - 1 && i > 0
                         && IsClauseArgument(sentenceWords[i - 1].word, resolvedResults[i - 1], currentInfo);
@@ -6321,45 +6250,43 @@ namespace Jiten.Parser
                     bool hasMemoKey = false;
                     ScoredCandidatesKey memoKey = default;
                     FormScoringContext? memoContext = null;
-                    if (rederiveStates[si]?[i] is { } state)
+
+                    // Kanji surfaces only: kana after a numeral is usually not a counter (何|か, not 箇/課).
+                    bool admitCounters = i > 0
+                        && AdjacentWordScorer.IsNumericSurface(sentenceWords[i - 1].word.Text)
+                        && currentInfo.Text.Any(JapaneseTextHelper.IsKanji)
+                        && HasCounterLookup(currentInfo.Text);
+
+                    // Hinted tokens skip the memo: the hint changes the POS filter and is per position.
+                    if (!tokenHasHint)
                     {
-                        // Kanji surfaces only: kana after a numeral is usually not a counter (何|か, not 箇/課).
-                        bool admitCounters = i > 0
-                            && AdjacentWordScorer.IsNumericSurface(sentenceWords[i - 1].word.Text)
-                            && currentInfo.Text.Any(JapaneseTextHelper.IsKanji)
-                            && HasCounterLookup(currentInfo.Text);
+                        memoKey = new ScoredCandidatesKey(state,
+                            currentInfo.HasPartOfSpeechSection(PartOfSpeechSection.PossibleDependant),
+                            isArchaicSentence, i == 0, i == sentenceWords.Count - 1, nextIsCopula, admitCounters,
+                            followsClauseArgument);
+                        hasMemoKey = true;
+                    }
 
-                        // Hinted tokens skip the memo: the hint changes the POS filter and is per position.
-                        if (!tokenHasHint)
+                    if (hasMemoKey && scoredMemo.TryGetValue(memoKey, out var memo))
+                    {
+                        Interlocked.Increment(ref ParserCounters.AdjMemoHits);
+                        if (diagnostics == null && !hasCollocationNoun && !isWsdTarget && memo.IsStableFor(currentResult, onlyInterjectionAllowed))
                         {
-                            memoKey = new ScoredCandidatesKey(state, currentInfo.NormalizedForm,
-                                currentInfo.HasPartOfSpeechSection(PartOfSpeechSection.PossibleDependant),
-                                isArchaicSentence, i == 0, i == sentenceWords.Count - 1, nextIsCopula, admitCounters,
-                                followsClauseArgument);
-                            hasMemoKey = true;
+                            currentInfo.ResolvedWordId = currentResult.WordId;
+                            corrected.Add(currentResult);
+                            continue;
                         }
-
-                        if (hasMemoKey && scoredMemo.TryGetValue(memoKey, out var memo))
-                        {
-                            Interlocked.Increment(ref ParserCounters.AdjMemoHits);
-                            if (diagnostics == null && !hasCollocationNoun && memo.IsStableFor(currentResult, onlyInterjectionAllowed))
-                            {
-                                currentInfo.ResolvedWordId = currentResult.WordId;
-                                corrected.Add(currentResult);
-                                continue;
-                            }
-                            candidates = memo.Candidates;
-                            memoContext = memo.Context;
-                            memoHit = true;
-                        }
-                        else
-                        {
-                            long t0 = timing ? Stopwatch.GetTimestamp() : 0;
-                            candidates = RederivationHelper.BuildCandidatesFromWords(state, wordCache, skipPosFilter: tokenHasHint,
-                                                                                     allowCounterCandidates: admitCounters);
-                            ParserCounters.Add(ref ParserCounters.AdjCandidatesBuilt, candidates.Count);
-                            if (timing) ParserCounters.AddSection(ParserCounters.Section.AdjBuildCandidates, t0);
-                        }
+                        candidates = memo.Candidates;
+                        memoContext = memo.Context;
+                        memoHit = true;
+                    }
+                    else
+                    {
+                        long t0 = timing ? Stopwatch.GetTimestamp() : 0;
+                        candidates = RederivationHelper.BuildCandidatesFromWords(state, wordCache, skipPosFilter: tokenHasHint,
+                                                                                 allowCounterCandidates: admitCounters);
+                        ParserCounters.Add(ref ParserCounters.AdjCandidatesBuilt, candidates.Count);
+                        if (timing) ParserCounters.AddSection(ParserCounters.Section.AdjBuildCandidates, t0);
                     }
 
                     // A kana surface can't resolve to a kanji-only homograph (kana なくなる ≠ 亡くなる).
@@ -6377,12 +6304,6 @@ namespace Jiten.Parser
                     WordInfo? prevInfo = i > 0 ? sentenceWords[i - 1].word : null;
                     var prevResult = i > 0 ? resolvedResults[i - 1] : null;
                     var nextResult = i < sentenceWords.Count - 1 ? sentenceWords[i + 1].result : null;
-
-                    var context = AdjacentWordScorer.AdjacentContext.Create(
-                                                                         prevResult?.PartsOfSpeech,
-                                                                         prevInfo?.Text,
-                                                                         nextResult?.PartsOfSpeech,
-                                                                         nextInfo?.Text);
 
                     var scoringContext = memoContext ?? FormScoringContext.Create(
                         currentInfo.Text, currentInfo.DictionaryForm, currentInfo.NormalizedForm,
@@ -6416,7 +6337,7 @@ namespace Jiten.Parser
                             currentResult.WordId, currentResult.ReadingIndex,
                             AllCandidatesRefineTo(candidates, scoringContext, currentResult), interjectionFlip);
                         scoredMemo[memoKey] = entry;
-                        if (diagnostics == null && !hasCollocationNoun && entry.IsStableFor(currentResult, onlyInterjectionAllowed))
+                        if (diagnostics == null && !hasCollocationNoun && !isWsdTarget && entry.IsStableFor(currentResult, onlyInterjectionAllowed))
                         {
                             currentInfo.ResolvedWordId = currentResult.WordId;
                             corrected.Add(currentResult);
@@ -6427,7 +6348,12 @@ namespace Jiten.Parser
                     Interlocked.Increment(ref ParserCounters.AdjTokensScored);
                     ParserCounters.Add(ref ParserCounters.AdjCandidatesScored, candidates.Count);
                     bool anyNonZeroBonus = false;
-                    bonusCache.Clear();
+
+                    var context = AdjacentWordScorer.AdjacentContext.Create(
+                                                                         prevResult?.PartsOfSpeech,
+                                                                         prevInfo?.Text,
+                                                                         nextResult?.PartsOfSpeech,
+                                                                         nextInfo?.Text);
 
                     Dictionary<int, int>? collocMap = null;
                     for (int k = Math.Max(0, i - 3); k < i; k++)
@@ -6480,35 +6406,61 @@ namespace Jiten.Parser
                         }
                     }
 
-                    var leftDictForm = prevInfo?.DictionaryForm;
-                    var rightDictForm = nextInfo?.DictionaryForm;
-                    var left2DictForm = i >= 2 ? sentenceWords[i - 2].word.DictionaryForm : null;
-                    var right2DictForm = i < sentenceWords.Count - 2 ? sentenceWords[i + 2].word.DictionaryForm : null;
+                    WsdPrediction? wsdPrediction = null;
+                    bool prevNumericCounterP2 = i > 0
+                        && AdjacentWordScorer.IsNumericSurface(sentenceWords[i - 1].word.Text)
+                        && HasCounterLookup(currentInfo.Text)
+                        && !currentResult.PartsOfSpeech.Contains(PartOfSpeech.Numeral);
+                    if (isWsdTarget && !tokenHasHint && collocMap == null && !prevNumericCounterP2)
+                    {
+                        if (wsdTokens == null)
+                            (wsdTokens, wsdOrigToClean) = WsdScorer.BuildSentenceTokens(sentenceWords);
+                        int cleanIdx = wsdOrigToClean![i];
+                        if (cleanIdx >= 0)
+                            wsdPrediction = WsdScorer.Predict(wsdTokens, cleanIdx);
+                    }
 
+                    bool wsdOverrode = false;
                     string? hintHiragana = matchingHint.HasValue
                         ? KanaScoringHelpers.ToNormalizedHiragana(matchingHint.Value.Reading, convertLongVowelMark: false)
                         : null;
                     if (timing) ParserCounters.AddSection(ParserCounters.Section.AdjContext, tCtx);
                     long tScore = timing ? Stopwatch.GetTimestamp() : 0;
-                    foreach (var candidate in candidates)
+                    if (bonuses.Length < candidates.Count)
+                        bonuses = new int[Math.Max(candidates.Count, bonuses.Length * 2)];
+                    if (diagnostics != null && (bonusRules == null || bonusRules.Length < candidates.Count))
                     {
-                        int rubyContextBonus = RubyPriorsScorer.ScoreWithContext(candidate, scoringContext,
-                                                 leftDictForm, rightDictForm, left2DictForm, right2DictForm)
-                                             - candidate.RubyPriorsScore;
+                        bonusRules = new List<string>?[bonuses.Length];
+                        rubyBonuses = new int[bonuses.Length];
+                    }
+
+                    for (int ci = 0; ci < candidates.Count; ci++)
+                    {
+                        var candidate = candidates[ci];
+                        int rubyContextBonus = wsdPrediction.HasValue
+                            ? WsdScorer.ComputePass2Bonus(wsdPrediction.Value, candidate, candidates, scoringContext)
+                            : 0;
+                        if (rubyContextBonus > 0) wsdOverrode = true;
 
                         int collocBonus = collocMap != null && collocMap.TryGetValue(candidate.Word.WordId, out var cb) ? cb : 0;
                         int furiganaBonus = Scoring.FuriganaHintScorer.Score(candidate, hintHiragana, currentInfo.Text);
 
                         List<string>? rules = diagnostics != null ? new List<string>() : null;
-                        int effectiveRubyBonus = collocMap != null ? 0 : rubyContextBonus;
-                        int bonus = AdjacentWordScorer.CalculateContextBonus(candidate, context, rules) + collocBonus + effectiveRubyBonus + furiganaBonus;
-                        if (collocBonus != 0)
-                            (rules ??= []).Add(prevNominalMap != null && prevNominalMap.ContainsKey(candidate.Word.WordId)
-                                                   ? "prev-nominal-boost" : "noun-verb-collocation");
-                        if (furiganaBonus != 0)
-                            (rules ??= []).Add($"furigana-hint:{matchingHint!.Value.Reading}");
-                        bonusCache[candidate] = (bonus, rules, rubyContextBonus);
+                        int bonus = AdjacentWordScorer.CalculateContextBonus(candidate, context, rules) + collocBonus + rubyContextBonus + furiganaBonus;
+                        bonuses[ci] = bonus;
                         if (bonus != 0) anyNonZeroBonus = true;
+                        if (rules == null)
+                            continue;
+
+                        if (collocBonus != 0)
+                            rules.Add(prevNominalMap != null && prevNominalMap.ContainsKey(candidate.Word.WordId)
+                                          ? "prev-nominal-boost" : "noun-verb-collocation");
+                        if (rubyContextBonus > 0 && wsdPrediction.HasValue)
+                            rules.Add($"wsd-{(wsdPrediction.Value.IsKanaHomophone ? "kana" : "kanji")}:{wsdPrediction.Value.BestClass}@{wsdPrediction.Value.BestProb:F2}");
+                        if (furiganaBonus != 0)
+                            rules.Add($"furigana-hint:{matchingHint!.Value.Reading}");
+                        bonusRules![ci] = rules;
+                        rubyBonuses![ci] = rubyContextBonus;
                     }
 
                     if (timing) ParserCounters.AddSection(ParserCounters.Section.AdjScoreCandidates, tScore);
@@ -6530,10 +6482,23 @@ namespace Jiten.Parser
                     }
 
                     long tSel = timing ? Stopwatch.GetTimestamp() : 0;
-                    Func<FormCandidate, int> getBonusFunc = c => bonusCache.TryGetValue(c, out var b) ? b.bonus : 0;
+                    var getBonusFunc = BonusLookup(candidates, bonuses);
 
                     var newBest = FormCandidateSelector.PickTopCandidatesWithBonus(candidates, getBonusFunc);
-                    newBest = FormCandidateSelector.RefineBest(newBest, candidates, scoringContext);
+                    if (newBest != null)
+                    {
+                        if (wsdOverrode || tokenHasHint)
+                        {
+                            // Keep sentence-final interjection (来い!) and kana-form remap, but don't let Pass-1
+                            // frequency/priority caps undo a confident WSD override or explicit furigana hint.
+                            newBest = FormCandidateSelector.ApplySentenceFinalInterjection(newBest, candidates, scoringContext) ?? newBest;
+                            newBest = FormCandidateSelector.ApplyKanaSurfaceKanjiFormRemap(newBest, candidates, scoringContext) ?? newBest;
+                        }
+                        else
+                        {
+                            newBest = FormCandidateSelector.RefineBest(newBest, candidates, scoringContext);
+                        }
+                    }
                     if (timing) ParserCounters.AddSection(ParserCounters.Section.AdjSelect, tSel);
                     int newBestBonus = newBest != null ? getBonusFunc(newBest) : 0;
                     int newBestAdjusted = newBest != null ? ScoringPolicy.EffectiveScore(newBest) + newBestBonus : int.MinValue;
@@ -6541,12 +6506,16 @@ namespace Jiten.Parser
                     bool changed = newBest != null &&
                                    (newBest.Word.WordId != currentResult.WordId || newBest.ReadingIndex != currentResult.ReadingIndex);
 
-                    if (diagnostics != null && newBest != null &&
-                        bonusCache.TryGetValue(newBest, out var dnb) && (dnb.rules is { Count: > 0 } || changed))
+                    if (diagnostics != null && newBest != null
+                        && IndexOfInstance(candidates, newBest) is var newBestIdx and >= 0
+                        && (bonusRules![newBestIdx] is { Count: > 0 } || changed))
                     {
+                        var dnb = (rules: bonusRules[newBestIdx], rubyBonus: rubyBonuses![newBestIdx]);
                         var firstPassCandidate = FindCandidate(candidates, currentResult.WordId, currentResult.ReadingIndex);
                         var firstPassScore = firstPassCandidate?.TotalScore ?? 0;
-                        int firstPassRuby = firstPassCandidate != null && bonusCache.TryGetValue(firstPassCandidate, out var fpb) ? fpb.rubyBonus : 0;
+                        int firstPassRuby = firstPassCandidate != null && IndexOfInstance(candidates, firstPassCandidate) is var fpIdx and >= 0
+                            ? rubyBonuses[fpIdx]
+                            : 0;
 
                         diagnostics!.AdjacentScoring.Add(new AdjacentScoringEntry
                                                         {

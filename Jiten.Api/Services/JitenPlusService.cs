@@ -46,7 +46,7 @@ public class JitenPlusService(UserDbContext userContext, IMemoryCache cache) : I
 
         if (user is null)
         {
-            return new JitenPlusStatus(JitenPlusTier.None, false, false, null, null, false, null, 0, [], false);
+            return new JitenPlusStatus(JitenPlusTier.None, false, false, null, null, false, null, 0, [], false, false);
         }
 
         // GrantsFullTier is denormalised onto the credit (copied from the code at redemption, or set on an
@@ -83,6 +83,7 @@ public class JitenPlusService(UserDbContext userContext, IMemoryCache cache) : I
             user.LifetimeSource,
             creditInfos.Sum(c => c.RemainingDays),
             creditInfos,
-            user.AdminPremiumOverride);
+            user.AdminPremiumOverride,
+            user.StripeSubscriptionActive);
     }
 }

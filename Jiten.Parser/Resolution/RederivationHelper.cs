@@ -118,7 +118,7 @@ internal static class RederivationHelper
                 if (matchedWordIds.Contains(id)) continue;
                 if (!wordCache.TryGetValue(id, out var word)) continue;
                 var posList = word.CachedPOS;
-                if (!posList.Any(p => p is not (PartOfSpeech.Name or PartOfSpeech.Unknown))) continue;
+                if (!posList.Exists(p => p is not (PartOfSpeech.Name or PartOfSpeech.Unknown))) continue;
                 bool isPosIncompat = matchedWordIds.Count > 0 &&
                     !PosMapper.IsJmDictCompatibleWithSudachi(word.CachedPOS, state.WordInfo.PartOfSpeech);
                 var forms = FormCandidateFactory.EnumerateCandidateForms(word, state.TextInHiragana, allowLooseLvmMatch: true, surface: state.Text);
@@ -138,7 +138,7 @@ internal static class RederivationHelper
             if (namesOnly && !IsPureNameEntry(word)) continue;
             if (!skipPosFilter)
             {
-                bool isNameWord = word.CachedPOS.All(p => p is PartOfSpeech.Name or PartOfSpeech.Unknown);
+                bool isNameWord = word.CachedPOS.TrueForAll(p => p is PartOfSpeech.Name or PartOfSpeech.Unknown);
                 // ctr fails the context-free POS check vs Suffix; allowCounterCandidates admits it after numerals (第二|話 → わ).
                 if (!PosMapper.IsJmDictCompatibleWithSudachi(word.CachedPOS, state.WordInfo.PartOfSpeech)
                     && !(state.WordInfo.IsPersonNameContext && isNameWord)
@@ -154,7 +154,7 @@ internal static class RederivationHelper
     }
 
     private static bool IsPureNameEntry(JmDictWord word) =>
-        word.CachedPOS.Contains(PartOfSpeech.Name) && word.CachedPOS.All(p => p is PartOfSpeech.Name or PartOfSpeech.Unknown);
+        word.CachedPOS.Contains(PartOfSpeech.Name) && word.CachedPOS.TrueForAll(p => p is PartOfSpeech.Name or PartOfSpeech.Unknown);
 
     /// <summary>The first pass resolves a person-name context among name entries only (忍さん); rescoring must not reopen it to common nouns.</summary>
     private static bool HasPureNameCandidate(RederiveState state, Dictionary<int, JmDictWord> wordCache)

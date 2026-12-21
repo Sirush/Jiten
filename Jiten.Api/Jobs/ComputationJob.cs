@@ -1001,6 +1001,7 @@ public class ComputationJob(
         Console.WriteLine("Computing global frequencies...");
         var (wordFrequencies, formFrequencies) = batch.Compute(null);
         await JitenHelper.SaveFrequenciesToDatabase(contextFactory, wordFrequencies, formFrequencies);
+        await Parser.Parser.ReloadFormFrequencyRanksAsync(contextFactory);
 
         // Save frequencies to CSV
         await SaveFrequenciesToCsv(wordFrequencies, formFrequencies, Path.Join(path, "jiten_freq_global.csv"), batch.WordForms);

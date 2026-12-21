@@ -297,6 +297,7 @@ user_dic.xml
 
 Shared/resources/conjugations.bin
 Shared/resources/deck_vectors.bin
+Shared/resources/franchise_span_df.bin
 
 ds-bundle/
 .ds-sync/

@@ -18,6 +18,7 @@ public class StubStripeGateway : IStripeGateway
     public string NextPortalUrl { get; set; } = "https://portal.test/session";
     public string NextCouponId { get; set; } = "coupon_stub";
     public string? CustomerUserId { get; set; }
+    public Exception? CancelFailure { get; set; }
 
     public Dictionary<string, StripeSubscriptionSnapshot> Subscriptions { get; } = new();
     public Dictionary<string, IReadOnlyList<StripeInvoiceRecord>> Invoices { get; } = new();
@@ -41,6 +42,7 @@ public class StubStripeGateway : IStripeGateway
         Coupons.Clear();
         CreatedCustomers.Clear();
         CustomerUserId = null;
+        CancelFailure = null;
     }
 
     public Task<string> CreateCustomerAsync(string email, string userId, CancellationToken ct = default)
@@ -69,6 +71,9 @@ public class StubStripeGateway : IStripeGateway
 
     public Task CancelSubscriptionImmediatelyAsync(string subscriptionId, CancellationToken ct = default)
     {
+        if (CancelFailure is not null)
+            throw CancelFailure;
+
         ImmediatelyCanceledSubscriptions.Add(subscriptionId);
         return Task.CompletedTask;
     }

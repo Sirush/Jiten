@@ -1514,6 +1514,8 @@ public class MorphologicalAnalyserTests
 
         // ではなかろうか should be a single token, not split with なかろうか matching 中廊下
         yield return ["少し飲み過ぎではなかろうか", new[] { "少し", "飲み過ぎ", "ではなかろうか" }];
+        yield return ["心配し過ぎだよ", new[] { "心配", "し過ぎ", "だ", "よ" }];
+        yield return ["食べ過ぎだよ", new[] { "食べ過ぎ", "だ", "よ" }];
         yield return ["恥ずかしい振る舞いではなかろうか", new[] { "恥ずかしい", "振る舞い", "ではなかろうか" }];
 
         // 用事 should not be swallowed into 私用 + 事

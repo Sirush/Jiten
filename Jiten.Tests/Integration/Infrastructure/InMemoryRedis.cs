@@ -44,6 +44,9 @@ public static class InMemoryRedis
         dbMock.Setup(db => db.KeyDeleteAsync(It.IsAny<RedisKey[]>(), It.IsAny<CommandFlags>()))
             .Returns((RedisKey[] keys, CommandFlags _) => Task.FromResult((long)keys.Count(k => store.TryRemove(k.ToString(), out RedisValue _))));
 
+        dbMock.Setup(db => db.ScriptEvaluateAsync(It.IsAny<string>(), It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), It.IsAny<CommandFlags>()))
+            .ReturnsAsync(RedisResult.Create((RedisValue)0));
+
         var muxMock = new Mock<IConnectionMultiplexer>();
         muxMock.Setup(m => m.GetDatabase(It.IsAny<int>(), It.IsAny<object>()))
             .Returns(dbMock.Object);

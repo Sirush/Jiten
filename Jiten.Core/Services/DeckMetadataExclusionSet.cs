@@ -53,5 +53,7 @@ public sealed class DeckMetadataExclusionSet
 
     public bool ExcludesAlias(string alias) => _aliases.Contains(alias.Trim());
 
+    public IReadOnlySet<string> CharacterNames => _characterNames;
+
     public bool ExcludesCharacterName(string surface) => _characterNames.Contains(surface.Trim());
 }

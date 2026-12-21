@@ -2434,16 +2434,25 @@ public class FormSelectionTests
         var contextFactory = GetContextFactory();
         static bool IsPiece(DeckWord w) => w.OriginalText is "霞" or "空";
 
+        var filler = LongerThanTheModelMinimum();
+
         var discovered = new HashSet<string>();
-        var full = await Jiten.Parser.Parser.ParseTextToDeck(contextFactory, "霞空さんが来た。" + string.Concat(Enumerable.Repeat("霞空は笑った。", 5)),
+        var fullText = filler
+            + "霞空さんが来た。霞空様も頷いた。霞空嬢の声が響いた。霞空達は静かに立ち上がった。"
+            + string.Concat(Enumerable.Repeat("霞空は笑った。霞空さんが頷いた。", 4));
+        var full = await Jiten.Parser.Parser.ParseTextToDeck(contextFactory, fullText,
                                                              predictDifficulty: false, discoveredNames: discovered);
         discovered.Should().Contain("霞空");
         full.DeckWords.Any(IsPiece).Should().BeFalse("the name recurs enough to be discovered");
+        full.DeckWords.Should().Contain(w => w.OriginalText == "さん", "honorific suffix must remain intact");
+        full.DeckWords.Should().Contain(w => w.OriginalText == "様", "kanji honorific suffix must remain intact");
+        full.DeckWords.Should().Contain(w => w.OriginalText == "達", "plural suffix must remain intact");
 
-        var withoutHonorific = new HashSet<string>();
-        await Jiten.Parser.Parser.ParseTextToDeck(contextFactory, string.Concat(Enumerable.Repeat("霞空は笑った。", 6)),
-                                                  predictDifficulty: false, discoveredNames: withoutHonorific);
-        withoutHonorific.Should().BeEmpty("a span never seen with an honorific may be a coined term");
+        var coinedDiscovered = new HashSet<string>();
+        var coinedText = filler + string.Concat(Enumerable.Repeat("新しい機兵を修理した。あの機兵は壊れた。旧式の機兵を分解した。", 4));
+        await Jiten.Parser.Parser.ParseTextToDeck(contextFactory, coinedText,
+                                                  predictDifficulty: false, discoveredNames: coinedDiscovered);
+        coinedDiscovered.Should().NotContain("機兵", "a coined non-name object term must not be discovered as a name");
 
         const string newSubdeck = "霞空は笑った。";
         var alone = await Jiten.Parser.Parser.ParseTextToDeck(contextFactory, newSubdeck, predictDifficulty: false);
@@ -2453,5 +2462,43 @@ public class FormSelectionTests
         var withParentEntries = await Jiten.Parser.Parser.ParseTextToDeck(contextFactory, newSubdeck, predictDifficulty: false,
                                                                           dictionaryEntries: entries);
         withParentEntries.DeckWords.Any(IsPiece).Should().BeFalse("the parent deck already knows the name");
+    }
+
+    private static string LongerThanTheModelMinimum()
+    {
+        const string sentence = "静かな朝の風が窓から吹き込み、机の上の古い時計がゆっくりと時を刻んでいた。";
+        return string.Concat(Enumerable.Repeat(sentence, Jiten.Parser.NameDiscovery.NameDiscoveryRuntime.MinMlDiscoveryChars / sentence.Length + 1));
+    }
+
+    [Fact]
+    public async Task ShortTextDiscoversOnlyNamesThatTakeAnHonorific()
+    {
+        var contextFactory = GetContextFactory();
+
+        var withHonorific = new HashSet<string>();
+        var deck = await Jiten.Parser.Parser.ParseTextToDeck(contextFactory, "霞空さんが来た。霞空さんは笑った。霞空は頷いた。",
+                                                             predictDifficulty: false, discoveredNames: withHonorific);
+        withHonorific.Should().Contain("霞空");
+        deck.DeckWords.Should().NotContain(w => w.OriginalText == "霞" || w.OriginalText == "空");
+        deck.DeckWords.Should().Contain(w => w.OriginalText == "さん");
+
+        var withoutHonorific = new HashSet<string>();
+        await Jiten.Parser.Parser.ParseTextToDeck(contextFactory, string.Concat(Enumerable.Repeat("霞空は笑った。", 6)),
+                                                  predictDifficulty: false, discoveredNames: withoutHonorific);
+        withoutHonorific.Should().BeEmpty("a span never seen with an honorific may be a coined term");
+    }
+
+    [Fact]
+    public async Task StoredCommonWordNameKeepsItsLiteralUses()
+    {
+        var contextFactory = GetContextFactory();
+        var entries = new List<DeckDictionaryEntry> { new() { Surface = "ミルク", EntryType = DeckDictionaryEntryType.DiscoveredName } };
+
+        var deck = await Jiten.Parser.Parser.ParseTextToDeck(contextFactory, "ミルクは思わず声を上げた。彼は温かいミルクを飲んだ。",
+                                                             predictDifficulty: false, dictionaryEntries: entries);
+
+        deck.DeckWords.Should().Contain(w => w.OriginalText == "ミルク"
+                                             && w.PartsOfSpeech.Any(p => p != PartOfSpeech.Name && p != PartOfSpeech.Unknown),
+                                        "the milk someone drinks is still the word");
     }
 }

@@ -55,11 +55,6 @@ services:
     ports:
       - "5432:5432"
   # ...
-  # This is if you want to use Umami
-  umami:
-    # ...
-    ports:
-      - "3005:3005"
   redis:
     # ...
     ports:
@@ -68,7 +63,7 @@ services:
 
 Start the services:
 ```sh
-docker compose up postgres redis umami
+docker compose up postgres redis
 ```
 You can run it with `-d` for it to be in the background.
 

@@ -77,11 +77,7 @@ public static class JitenHelper
 
         try
         {
-            var existingDeckQuery = context.Decks
-                             .Include(d => d.DeckWords)
-                             .Include(d => d.Children).ThenInclude(d => d.DeckWords)
-                             .Include(d => d.RawText)
-                             .Include(d => d.ExampleSentences);
+            var existingDeckQuery = context.Decks.Include(d => d.RawText);
 
             var existingDeck = deck.DeckId > 0
                 ? await existingDeckQuery.FirstOrDefaultAsync(d => d.DeckId == deck.DeckId)
@@ -103,22 +99,28 @@ public static class JitenHelper
 
                 // Phase 1: Update metadata and delete old data (within transaction)
                 var (deckWords, exampleSentences) = UpdateDeckMetadata(context, existingDeck, deck);
-                await DeleteDeckData(context, existingDeck.DeckId);
 
-                // Collect child deck data for bulk inserts
-                var childBulkData = await CollectChildDeckUpdates(contextFactory, context, existingDeck, deck.Children);
+                var (childBulkData, clearedChildIds, removedChildIds) =
+                    await CollectChildDeckUpdates(context, existingDeck, deck.Children);
+
+                await DeleteDeckData(context, clearedChildIds.Prepend(existingDeck.DeckId).ToArray());
+                if (removedChildIds.Count > 0)
+                {
+                    var removedIds = removedChildIds.ToArray();
+                    await context.Database.ExecuteSqlAsync($@"DELETE FROM jiten.""Decks"" WHERE ""DeckId"" = ANY({removedIds})");
+                    Console.WriteLine($"Deleted {removedIds.Length} child decks.");
+                }
 
                 await context.SaveChangesAsync();
                 await transaction.CommitAsync();
 
                 // Phase 2: Bulk insert new data (after transaction commit to avoid lock conflicts)
-                // Console.WriteLine($"[{DateTime.UtcNow:O}] Transaction committed, starting bulk inserts...");
-                await BulkInsertDeckData(contextFactory, existingDeck.DeckId, deckWords, exampleSentences);
-
-                // Bulk insert child deck data
-                var childBulkTasks = childBulkData.Select(c =>
-                    BulkInsertDeckData(contextFactory, c.deckId, c.deckWords, c.exampleSentences));
-                await Task.WhenAll(childBulkTasks);
+                var treeData = new List<(int DeckId, List<DeckWord> Words, List<ExampleSentence> Sentences)>(childBulkData.Count + 1)
+                {
+                    (existingDeck.DeckId, deckWords, exampleSentences)
+                };
+                treeData.AddRange(childBulkData.Select(c => (c.deckId, c.deckWords, c.exampleSentences)));
+                await BulkInsertDeckTree(contextFactory, treeData);
 
                 await SaveSentenceProfiles(contextFactory, existingDeck.DeckId,
                     childBulkData.Select(c => (c.deckId, c.sentenceProfile)).Append((existingDeck.DeckId, deck.SentenceProfile)));
@@ -259,55 +261,17 @@ public static class JitenHelper
     {
         if (deckWords == null || deckWords.Count == 0) return;
 
-        // Defensive deduplication - merge any duplicates by (WordId, ReadingIndex)
-        var deduplicatedWords = deckWords
-            .GroupBy(dw => new { dw.WordId, dw.ReadingIndex })
-            .Select(g =>
-            {
-                var first = g.First();
-                if (g.Count() > 1)
-                {
-                    Console.WriteLine($"[{DateTime.UtcNow:O}] WARNING: Found {g.Count()} duplicate DeckWords for WordId={first.WordId}, ReadingIndex={first.ReadingIndex} in DeckId={deckId}. Merging.");
-                    first.Occurrences = g.Sum(dw => dw.Occurrences);
-                }
-                return first;
-            })
-            .ToList();
-
+        var deduplicatedWords = DeduplicateDeckWords(deckWords, deckId);
         var timer = Stopwatch.StartNew();
-        // Console.WriteLine($"[{DateTime.UtcNow:O}] Bulk inserting {deduplicatedWords.Count} deck words for DeckId {deckId}...");
 
         await CopySemaphore.WaitAsync();
         try
         {
-            await using (var ctx = await contextFactory.CreateDbContextAsync())
-            {
-                var conn = (NpgsqlConnection)ctx.Database.GetDbConnection();
-                await conn.OpenAsync();
-
-                // Disable statement timeout for this COPY scope
-                await using (var timeoutCmd = new NpgsqlCommand(@"SET LOCAL statement_timeout = 0", conn))
-                {
-                    timeoutCmd.CommandTimeout = 0;
-                    await timeoutCmd.ExecuteNonQueryAsync();
-                }
-
-                // Use binary COPY
-                await using (var writer = await conn.BeginBinaryImportAsync(
-                    @"COPY jiten.""DeckWords"" (""WordId"", ""ReadingIndex"", ""Occurrences"", ""DeckId"") FROM STDIN (FORMAT BINARY)"))
-                {
-                    foreach (var dw in deduplicatedWords)
-                    {
-                        await writer.StartRowAsync();
-                        await writer.WriteAsync(dw.WordId);
-                        await writer.WriteAsync(dw.ReadingIndex);
-                        await writer.WriteAsync(dw.Occurrences);
-                        await writer.WriteAsync(deckId);
-                    }
-
-                    await writer.CompleteAsync();
-                }
-            }
+            await using var ctx = await contextFactory.CreateDbContextAsync();
+            var conn = await OpenCopyConnectionAsync(ctx);
+            await using var tx = await BeginCopyTransactionAsync(conn);
+            await CopyDeckWordsAsync(conn, [(deckId, deduplicatedWords)]);
+            await tx.CommitAsync();
         }
         finally
         {
@@ -320,67 +284,16 @@ public static class JitenHelper
     public static async Task BulkInsertExampleSentences(IDbContextFactory<JitenDbContext> contextFactory, ICollection<ExampleSentence> exampleSentences, int deckId)
     {
         var timer = Stopwatch.StartNew();
-        // Console.WriteLine($"[{DateTime.UtcNow:O}] Bulk inserting {exampleSentences.Count} example sentences for DeckId {deckId}...");
         if (!exampleSentences.Any()) return;
 
         await CopySemaphore.WaitAsync();
         try
         {
-            await using (var ctx = await contextFactory.CreateDbContextAsync())
-            {
-                var conn = (NpgsqlConnection)ctx.Database.GetDbConnection();
-                await conn.OpenAsync();
-
-                // Disable statement timeout for this session scope
-                await using (var timeoutCmd = new NpgsqlCommand(@"SET LOCAL statement_timeout = 0", conn))
-                {
-                    timeoutCmd.CommandTimeout = 0;
-                    await timeoutCmd.ExecuteNonQueryAsync();
-                }
-
-                // Step 1: preallocate unique IDs from the backing sequence (safe under concurrency)
-                var ids = new List<long>(exampleSentences.Count);
-                await using (var idCmd = new NpgsqlCommand(
-                    @"SELECT nextval(pg_get_serial_sequence('jiten.""ExampleSentences""', 'SentenceId')::regclass)
-                         FROM generate_series(1, @cnt)", conn))
-                {
-                    idCmd.CommandTimeout = 0;
-                    idCmd.Parameters.AddWithValue("cnt", exampleSentences.Count);
-                    await using var reader = await idCmd.ExecuteReaderAsync();
-                    while (await reader.ReadAsync())
-                    {
-                        ids.Add(reader.GetInt64(0));
-                    }
-                }
-
-                if (ids.Count != exampleSentences.Count)
-                    throw new InvalidOperationException("Failed to allocate IDs for example sentences.");
-
-                // Step 2: COPY sentences
-                await using (var writer = await conn.BeginBinaryImportAsync(
-                    @"COPY jiten.""ExampleSentences"" (""SentenceId"", ""Text"", ""Position"", ""DeckId"", ""Difficulty"", ""Tokens"", ""WordKeys"") FROM STDIN (FORMAT BINARY)"))
-                {
-                    var idx = 0;
-                    foreach (var sentence in exampleSentences)
-                    {
-                        var id = ids[idx++];
-                        await writer.StartRowAsync();
-                        await writer.WriteAsync(id);
-                        await writer.WriteAsync(sentence.Text);
-                        await writer.WriteAsync(sentence.Position);
-                        await writer.WriteAsync(deckId);
-                        await writer.WriteAsync(sentence.Difficulty);
-
-                        await writer.WriteAsync(sentence.Tokens, NpgsqlDbType.Bytea);
-                        await writer.WriteAsync(sentence.WordKeys, NpgsqlDbType.Array | NpgsqlDbType.Integer);
-
-                        sentence.SentenceId = id;
-                        sentence.DeckId = deckId;
-                    }
-
-                    await writer.CompleteAsync();
-                }
-            }
+            await using var ctx = await contextFactory.CreateDbContextAsync();
+            var conn = await OpenCopyConnectionAsync(ctx);
+            await using var tx = await BeginCopyTransactionAsync(conn);
+            await CopyExampleSentencesAsync(conn, [(deckId, exampleSentences)]);
+            await tx.CommitAsync();
         }
         finally
         {
@@ -388,6 +301,171 @@ public static class JitenHelper
         }
 
         Console.WriteLine($"[{DateTime.UtcNow:O}] Bulk insert (example sentences) took {timer.ElapsedMilliseconds} ms for DeckId {deckId} with {exampleSentences.Count} sentences.");
+    }
+
+    /// <summary>Writes every deck's words and sentences in one transaction; ids are drawn in list order, so each deck keeps its first-appearance order.</summary>
+    public static async Task BulkInsertDeckTree(IDbContextFactory<JitenDbContext> contextFactory,
+                                                IReadOnlyList<(int DeckId, List<DeckWord> Words, List<ExampleSentence> Sentences)> decks)
+    {
+        var words = decks.Where(d => d.Words.Count > 0)
+                         .Select(d => (d.DeckId, DeduplicateDeckWords(d.Words, d.DeckId)))
+                         .ToList();
+        var sentences = decks.Where(d => d.Sentences.Count > 0)
+                             .Select(d => (d.DeckId, (ICollection<ExampleSentence>)d.Sentences))
+                             .ToList();
+        if (words.Count == 0 && sentences.Count == 0) return;
+
+        var timer = Stopwatch.StartNew();
+
+        await CopySemaphore.WaitAsync();
+        try
+        {
+            await using var ctx = await contextFactory.CreateDbContextAsync();
+            var conn = await OpenCopyConnectionAsync(ctx);
+            await using var tx = await BeginCopyTransactionAsync(conn);
+            if (words.Count > 0)
+                await CopyDeckWordsAsync(conn, words);
+            if (sentences.Count > 0)
+                await CopyExampleSentencesAsync(conn, sentences);
+            await tx.CommitAsync();
+        }
+        finally
+        {
+            CopySemaphore.Release();
+        }
+
+        Console.WriteLine($"[{DateTime.UtcNow:O}] Bulk insert took {timer.ElapsedMilliseconds} ms for {decks.Count} decks with " +
+                          $"{words.Sum(w => w.Item2.Count)} unique words and {sentences.Sum(s => s.Item2.Count)} sentences.");
+    }
+
+    /// <summary>Merges duplicate (WordId, ReadingIndex) rows into the first one, summing occurrences; keeps first-appearance order.</summary>
+    private static List<DeckWord> DeduplicateDeckWords(ICollection<DeckWord> deckWords, int deckId)
+    {
+        var indexByKey = new Dictionary<(int WordId, byte ReadingIndex), int>(deckWords.Count);
+        var unique = new List<DeckWord>(deckWords.Count);
+        var occurrenceSums = new List<int>(deckWords.Count);
+        var counts = new List<int>(deckWords.Count);
+
+        foreach (var dw in deckWords)
+        {
+            if (indexByKey.TryGetValue((dw.WordId, dw.ReadingIndex), out var index))
+            {
+                occurrenceSums[index] = checked(occurrenceSums[index] + dw.Occurrences);
+                counts[index]++;
+            }
+            else
+            {
+                indexByKey[(dw.WordId, dw.ReadingIndex)] = unique.Count;
+                unique.Add(dw);
+                occurrenceSums.Add(dw.Occurrences);
+                counts.Add(1);
+            }
+        }
+
+        if (unique.Count == deckWords.Count)
+            return unique;
+
+        for (var i = 0; i < unique.Count; i++)
+        {
+            if (counts[i] == 1) continue;
+
+            var first = unique[i];
+            Console.WriteLine($"[{DateTime.UtcNow:O}] WARNING: Found {counts[i]} duplicate DeckWords for WordId={first.WordId}, ReadingIndex={first.ReadingIndex} in DeckId={deckId}. Merging.");
+            first.Occurrences = occurrenceSums[i];
+        }
+
+        return unique;
+    }
+
+    private static async Task<NpgsqlConnection> OpenCopyConnectionAsync(JitenDbContext ctx)
+    {
+        var conn = (NpgsqlConnection)ctx.Database.GetDbConnection();
+        await conn.OpenAsync();
+        return conn;
+    }
+
+    /// <summary>SET LOCAL only applies inside a transaction block, so COPYs run in one to lift the statement timeout.</summary>
+    private static async Task<NpgsqlTransaction> BeginCopyTransactionAsync(NpgsqlConnection conn)
+    {
+        var tx = await conn.BeginTransactionAsync();
+        try
+        {
+            await using var timeoutCmd = new NpgsqlCommand("SET LOCAL statement_timeout = 0", conn, tx);
+            timeoutCmd.CommandTimeout = 0;
+            await timeoutCmd.ExecuteNonQueryAsync();
+            return tx;
+        }
+        catch
+        {
+            await tx.DisposeAsync();
+            throw;
+        }
+    }
+
+    private static async Task CopyDeckWordsAsync(NpgsqlConnection conn, IReadOnlyList<(int DeckId, List<DeckWord> Words)> decks)
+    {
+        await using var writer = await conn.BeginBinaryImportAsync(
+            @"COPY jiten.""DeckWords"" (""WordId"", ""ReadingIndex"", ""Occurrences"", ""DeckId"") FROM STDIN (FORMAT BINARY)");
+
+        foreach (var (deckId, words) in decks)
+        {
+            foreach (var dw in words)
+            {
+                await writer.StartRowAsync();
+                await writer.WriteAsync(dw.WordId);
+                await writer.WriteAsync(dw.ReadingIndex);
+                await writer.WriteAsync(dw.Occurrences);
+                await writer.WriteAsync(deckId);
+            }
+        }
+
+        await writer.CompleteAsync();
+    }
+
+    private static async Task CopyExampleSentencesAsync(NpgsqlConnection conn, IReadOnlyList<(int DeckId, ICollection<ExampleSentence> Sentences)> decks)
+    {
+        var total = decks.Sum(d => d.Sentences.Count);
+
+        var ids = new List<long>(total);
+        await using (var idCmd = new NpgsqlCommand(
+            @"SELECT nextval(pg_get_serial_sequence('jiten.""ExampleSentences""', 'SentenceId')::regclass)
+                 FROM generate_series(1, @cnt)", conn))
+        {
+            idCmd.CommandTimeout = 0;
+            idCmd.Parameters.AddWithValue("cnt", total);
+            await using var reader = await idCmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+                ids.Add(reader.GetInt64(0));
+        }
+
+        if (ids.Count != total)
+            throw new InvalidOperationException("Failed to allocate IDs for example sentences.");
+
+        await using var writer = await conn.BeginBinaryImportAsync(
+            @"COPY jiten.""ExampleSentences"" (""SentenceId"", ""Text"", ""Position"", ""DeckId"", ""Difficulty"", ""Tokens"", ""WordKeys"") FROM STDIN (FORMAT BINARY)");
+
+        var idx = 0;
+        foreach (var (deckId, sentences) in decks)
+        {
+            foreach (var sentence in sentences)
+            {
+                var id = ids[idx++];
+                await writer.StartRowAsync();
+                await writer.WriteAsync(id);
+                await writer.WriteAsync(sentence.Text);
+                await writer.WriteAsync(sentence.Position);
+                await writer.WriteAsync(deckId);
+                await writer.WriteAsync(sentence.Difficulty);
+
+                await writer.WriteAsync(sentence.Tokens, NpgsqlDbType.Bytea);
+                await writer.WriteAsync(sentence.WordKeys, NpgsqlDbType.Array | NpgsqlDbType.Integer);
+
+                sentence.SentenceId = id;
+                sentence.DeckId = deckId;
+            }
+        }
+
+        await writer.CompleteAsync();
     }
 
     private static (List<DeckWord> deckWords, List<ExampleSentence> exampleSentences) UpdateDeckMetadata(JitenDbContext context, Deck existingDeck, Deck deck)
@@ -449,28 +527,27 @@ public static class JitenHelper
         await context.Database.ExecuteSqlRawAsync($@"DELETE FROM jiten.""ExampleSentences"" WHERE ""DeckId"" = {{0}}", deckId);
     }
 
-    public static async Task BulkInsertDeckData(IDbContextFactory<JitenDbContext> contextFactory, int deckId, List<DeckWord> deckWords, List<ExampleSentence> exampleSentences)
+    public static async Task DeleteDeckData(JitenDbContext context, int[] deckIds)
     {
-        var tasks = new List<Task>();
-
-        if (deckWords.Count > 0)
-            tasks.Add(BulkInsertDeckWords(contextFactory, deckWords, deckId));
-
-        if (exampleSentences.Count > 0)
-            tasks.Add(BulkInsertExampleSentences(contextFactory, exampleSentences, deckId));
-
-        await Task.WhenAll(tasks);
+        await context.Database.ExecuteSqlAsync($@"DELETE FROM jiten.""DeckWords"" WHERE ""DeckId"" = ANY({deckIds})");
+        await context.Database.ExecuteSqlAsync($@"DELETE FROM jiten.""ExampleSentences"" WHERE ""DeckId"" = ANY({deckIds})");
     }
 
-    private static async Task<List<(int deckId, List<DeckWord> deckWords, List<ExampleSentence> exampleSentences, byte[]? sentenceProfile)>> CollectChildDeckUpdates(
-        IDbContextFactory<JitenDbContext> contextFactory, JitenDbContext context, Deck existingDeck, ICollection<Deck> children)
+    public static Task BulkInsertDeckData(IDbContextFactory<JitenDbContext> contextFactory, int deckId, List<DeckWord> deckWords, List<ExampleSentence> exampleSentences) =>
+        BulkInsertDeckTree(contextFactory, [(deckId, deckWords, exampleSentences)]);
+
+    /// <summary>Matches children by title and inserts new ones; clearedIds are the existing decks whose words and sentences the caller must delete, removedIds the unmatched children to drop.</summary>
+    private static async Task<(List<(int deckId, List<DeckWord> deckWords, List<ExampleSentence> exampleSentences, byte[]? sentenceProfile)> bulkData,
+        List<int> clearedIds, List<int> removedIds)> CollectChildDeckUpdates(JitenDbContext context, Deck existingDeck, ICollection<Deck> children)
     {
         var bulkData = new List<(int deckId, List<DeckWord> deckWords, List<ExampleSentence> exampleSentences, byte[]? sentenceProfile)>();
+        var clearedIds = new List<int>();
 
         if (children == null || children.Count == 0)
-            return bulkData;
+            return (bulkData, clearedIds, []);
 
         var existingChildren = await context.Decks
+                                            .Include(d => d.RawText)
                                             .Where(d => d.ParentDeckId == existingDeck.DeckId)
                                             .ToListAsync();
 
@@ -486,20 +563,9 @@ public static class JitenHelper
             if (unmatchedByTitle.TryGetValue(key, out var sameTitle) && sameTitle.TryDequeue(out var existingChild))
             {
                 matchedIds.Add(existingChild.DeckId);
-                try
-                {
-                    await context.Entry(existingChild)
-                                 .Reference(nameof(existingChild.RawText))
-                                 .LoadAsync();
-                }
-                catch (Exception loadEx)
-                {
-                    Console.WriteLine($"Error explicitly loading data for child deck {key}: {loadEx.Message}");
-                    continue;
-                }
 
                 var (childWords, childSentences) = UpdateDeckMetadata(context, existingChild, child);
-                await DeleteDeckData(context, existingChild.DeckId);
+                clearedIds.Add(existingChild.DeckId);
                 bulkData.Add((existingChild.DeckId, childWords, childSentences, child.SentenceProfile));
             }
             else
@@ -536,33 +602,13 @@ public static class JitenHelper
             }
         }
 
-        // Bulk delete removed children
-        var childrenToDelete = existingChildren
-                               .Where(ec => !matchedIds.Contains(ec.DeckId))
-                               .Select(c => c.DeckId)
-                               .ToList();
+        var removedIds = existingChildren
+                         .Where(ec => !matchedIds.Contains(ec.DeckId))
+                         .Select(c => c.DeckId)
+                         .ToList();
+        clearedIds.AddRange(removedIds);
 
-        if (childrenToDelete.Any())
-        {
-            var placeholders = string.Join(",", childrenToDelete.Select((_, i) => "{" + i + "}"));
-            var parameters = childrenToDelete.Cast<object>().ToArray();
-
-            await context.Database.ExecuteSqlRawAsync(
-                @"DELETE FROM jiten.""DeckWords"" WHERE ""DeckId"" IN (" + placeholders + ")",
-                parameters);
-
-            await context.Database.ExecuteSqlRawAsync(
-                @"DELETE FROM jiten.""ExampleSentences"" WHERE ""DeckId"" IN (" + placeholders + ")",
-                parameters);
-
-            await context.Database.ExecuteSqlRawAsync(
-                @"DELETE FROM jiten.""Decks"" WHERE ""DeckId"" IN (" + placeholders + ")",
-                parameters);
-
-            Console.WriteLine($"Deleted {childrenToDelete.Count} child decks.");
-        }
-
-        return bulkData;
+        return (bulkData, clearedIds, removedIds);
     }
 
     private static async Task InsertChildDecks(IDbContextFactory<JitenDbContext> contextFactory, ICollection<Deck> children, int parentDeckId)

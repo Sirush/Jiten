@@ -213,7 +213,7 @@ public class MediaDeckController(
     /// <param name="mediaType">Optional media type filter.</param>
     /// <returns>Ranked list of similar decks with similarity scores.</returns>
     [HttpGet("get-similar-decks/{deckId:int}")]
-    [ResponseCache(Duration = 60 * 60, VaryByQueryKeys = ["limit", "mediaType"], VaryByHeader = "Authorization")]
+    [ResponseCache(Duration = 60 * 60, VaryByQueryKeys = ["limit", "mediaType"], VaryByHeader = "Authorization, X-Api-Key")]
     [SwaggerOperation(Summary = "Get semantically-similar media decks")]
     [ProducesResponseType(typeof(List<SimilarDeckDto>), StatusCodes.Status200OK)]
     public async Task<List<SimilarDeckDto>> GetSimilarDecks(int deckId, [FromQuery] int limit = 10, [FromQuery] MediaType? mediaType = null)
@@ -237,7 +237,7 @@ public class MediaDeckController(
     /// <param name="mediaType">Optional media type filter; overrides a type named in the query.</param>
     [HttpGet("search-by-description")]
     [EnableRateLimiting("heavy")]
-    [ResponseCache(Duration = 60 * 10, VaryByQueryKeys = ["query", "limit", "mediaType"], VaryByHeader = "Authorization")]
+    [ResponseCache(Duration = 60 * 10, VaryByQueryKeys = ["query", "limit", "mediaType"], VaryByHeader = "Authorization, X-Api-Key")]
     [SwaggerOperation(Summary = "Search media by describing it")]
     [ProducesResponseType(typeof(DescriptionSearchResponseDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<DescriptionSearchResponseDto>> SearchByDescription([FromQuery] string query, [FromQuery] int limit = 20,
@@ -698,9 +698,10 @@ public class MediaDeckController(
     /// <param name="sortOrder">Ascending or Descending.</param>
     /// <param name="status">Comma-separated statuses, OR-ed together (nostatus, ignore, planning, ongoing, completed, dropped; empty or "none" shows all). Ignored decks are hidden unless "ignore" is listed. "fav" is a legacy alias for favourite=true.</param>
     /// <param name="favourite">If true, only decks the user has favourited are returned.</param>
+    /// <param name="deckIds">Optional comma-separated top-level deck IDs to restrict results to (max 50). Includes ignored decks unless a status filter is also specified.</param>
     /// <returns>Paginated list of decks.</returns>
     [HttpGet("get-media-decks")]
-    [ResponseCache(Duration = 300, VaryByHeader = "Authorization",
+    [ResponseCache(Duration = 300, VaryByHeader = "Authorization, X-Api-Key",
                    VaryByQueryKeys =
                    [
                        "offset", "mediaType", "wordId", "readingIndex", "titleFilter", "sortBy", "sortOrder", "status", "favourite",
@@ -710,7 +711,7 @@ public class MediaDeckController(
                        "excludeGenres", "tags", "excludeTags", "coverageMin", "coverageMax", "uniqueCoverageMin",
                        "uniqueCoverageMax", "totalCoverageMin", "totalCoverageMax", "uTotalCoverageMin", "uTotalCoverageMax",
                        "speechSpeedMin", "speechSpeedMax", "speechDurationMin", "speechDurationMax", "excludeSequels",
-                       "runtimeMin", "runtimeMax", "excludeMediaTypes", "limit"
+                       "runtimeMin", "runtimeMax", "excludeMediaTypes", "limit", "deckIds"
                    ])]
     [SwaggerOperation(Summary = "List media decks",
                       Description =
@@ -737,7 +738,8 @@ public class MediaDeckController(
                                                                       int? speechDurationMin = null, int? speechDurationMax = null,
                                                                       bool? excludeSequels = null, bool? favourite = null,
                                                                       int? runtimeMin = null, int? runtimeMax = null,
-                                                                      string? excludeMediaTypes = null, int? limit = null)
+                                                                      string? excludeMediaTypes = null, int? limit = null,
+                                                                      string? deckIds = null)
     {
         // Responses carry the viewer's coverage and preferences; they must not be shared from a cache.
         if (currentUserService.IsAuthenticated)
@@ -746,6 +748,21 @@ public class MediaDeckController(
         }
 
         var pageSize = Math.Clamp(limit ?? 50, 1, 50);
+
+        List<int>? requestedDeckIds = null;
+        if (deckIds != null || Request?.Query.ContainsKey("deckIds") == true)
+        {
+            requestedDeckIds = (deckIds ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                                      .Select(t => int.TryParse(t, out var id) && id > 0 ? (int?)id : null)
+                                      .Where(id => id.HasValue)
+                                      .Select(id => id!.Value)
+                                      .Distinct()
+                                      .Take(50)
+                                      .ToList();
+            if (requestedDeckIds.Count == 0)
+                return new PaginatedResponse<List<DeckDto>>([], 0, pageSize, offset ?? 0);
+        }
+
         var query = context.Decks.AsNoTracking();
 
         // Use "Search then Load" pattern to preserve PGroonga ordering
@@ -836,6 +853,11 @@ public class MediaDeckController(
             query = query.Where(d => d.ParentDeckId == null);
         }
 
+        if (requestedDeckIds != null)
+        {
+            query = query.Where(d => requestedDeckIds.Contains(d.DeckId));
+        }
+
         query = ApplyBrowseFilters(query, mediaType, charCountMin, charCountMax, difficultyMin, difficultyMax,
                                    releaseYearMin, releaseYearMax, uniqueKanjiMin, uniqueKanjiMax, subdeckCountMin,
                                    subdeckCountMax, extRatingMin, extRatingMax, speechSpeedMin, speechSpeedMax,
@@ -874,12 +896,13 @@ public class MediaDeckController(
             query = query.Where(d => favDeckIds.Contains(d.DeckId));
         }
 
-        if (currentUserService.IsAuthenticated)
+        if (currentUserService.IsAuthenticated
+            && (requestedDeckIds == null || statusFilter.HasStatusCriteria || statusFilter.Ignored))
         {
-            var (deckIds, exclude) = statusFilter.ResolveDeckIds(allUserPrefs.Values, ignoredDeckIds);
+            var (statusDeckIds, exclude) = statusFilter.ResolveDeckIds(allUserPrefs.Values, ignoredDeckIds);
             query = exclude
-                ? query.Where(d => !deckIds.Contains(d.DeckId))
-                : query.Where(d => deckIds.Contains(d.DeckId));
+                ? query.Where(d => !statusDeckIds.Contains(d.DeckId))
+                : query.Where(d => statusDeckIds.Contains(d.DeckId));
         }
 
         query = query.Include(d => d.Links)

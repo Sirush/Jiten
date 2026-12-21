@@ -3938,6 +3938,7 @@ public partial class MorphologicalAnalyser
         return ScanRewrite(wordInfos, TryRepairSplitMimeticAdverb);
     }
 
+    /// <summary>The first early return must list every shape a branch below can merge.</summary>
     private int TryRepairSplitMimeticAdverb(List<WordInfo> tokens, int i, List<WordInfo>? _, Func<List<WordInfo>> output)
     {
         if (i + 1 >= tokens.Count) return 0;
@@ -3949,6 +3950,11 @@ public partial class MorphologicalAnalyser
             return 0;
 
         bool headEndsInSokuon = head.Text[^1] is 'っ' or 'ッ';
+        if (!(headEndsInSokuon
+                ? head.PartOfSpeech == PartOfSpeech.Adverb && next.Text is "として" or "て"
+                : next.Text == "っと"))
+            return 0;
+
         var stem = headEndsInSokuon ? head.Text[..^1] : head.Text;
         if (!stem.All(JapaneseTextHelper.IsKatakana)
             && ((i > 0 && HasNonNameCompoundLookup!(tokens[i - 1].Text + stem))

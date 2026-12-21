@@ -71,7 +71,13 @@
       .map((c) => ({ id: c.userPromoCreditId, html: parseCustomMeaningHtml(c.thankYouMessage!) }))
   );
 
-  const showSubscribeCta = computed(() => !sources.value?.subscriptionActive && !sources.value?.isLifetime);
+  const showSubscriptionLine = computed(() => {
+    const s = sources.value;
+    if (!s) return false;
+    return s.isLifetime ? s.subscriptionLive : s.subscriptionActive;
+  });
+
+  const showSubscribeCta =computed(() => !sources.value?.subscriptionActive && !sources.value?.isLifetime);
 
   const quotaPercent = computed(() => {
     const q = quota.value;
@@ -186,7 +192,7 @@
               <span v-else>Lifetime access.</span>
             </li>
             <!-- With lifetime already active, a recurring subscription is redundant — say so plainly. -->
-            <li v-if="sources?.subscriptionActive" class="flex items-start gap-2">
+            <li v-if="showSubscriptionLine" class="flex items-start gap-2">
               <Icon
                 :name="
                   sources?.isLifetime
@@ -258,7 +264,7 @@
               <Button label="Subscribe" icon="pi pi-star" class="w-full sm:w-auto" />
             </NuxtLink>
             <Button
-              v-if="sources?.subscriptionActive"
+              v-if="showSubscriptionLine"
               label="Manage subscription"
               icon="pi pi-credit-card"
               :loading="openingPortal"

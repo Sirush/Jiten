@@ -16,7 +16,7 @@ public class FranchiseController(FranchiseService franchiseService, ICurrentUser
 {
     /// <summary>Every deck of the franchise with the story links between them, its lines, series and shared settings.</summary>
     [HttpGet("{franchiseId:int}")]
-    [ResponseCache(Duration = 300, Location = ResponseCacheLocation.Client, VaryByHeader = "Authorization")]
+    [ResponseCache(Duration = 300, Location = ResponseCacheLocation.Client, VaryByHeader = "Authorization, X-Api-Key")]
     [AllowAnonymous]
     [SwaggerOperation(Summary = "Get a franchise")]
     [ProducesResponseType(typeof(FranchiseDto), StatusCodes.Status200OK)]

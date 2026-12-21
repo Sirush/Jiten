@@ -25,6 +25,7 @@ export interface PromoCreditInfo {
 
 export interface JitenPlusSources {
   subscriptionActive: boolean;
+  subscriptionLive: boolean;
   cancelAtPeriodEnd: boolean;
   plan: string | null;
   periodEnd: string | null;

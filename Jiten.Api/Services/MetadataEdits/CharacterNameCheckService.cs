@@ -1,6 +1,7 @@
 using System.Text;
 using Jiten.Core;
 using Jiten.Core.Data;
+using Jiten.Core.Services;
 using Jiten.Parser;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -118,9 +119,11 @@ public sealed class CharacterNameCheckService(JitenDbContext db, IDbContextFacto
                                 }))
                                 .ToList();
 
-        var before = await SegmentAsync(lines, deck.MediaType, existing.Count > 0 ? existing : null);
+        var excludedNames = (await DeckMetadataExclusionSet.LoadAsync(db, deck.ParentDeckId ?? deckId, ct)).CharacterNames;
+
+        var before = await SegmentAsync(lines, deck.MediaType, existing.Count > 0 ? existing : null, excludedNames);
         ct.ThrowIfCancellationRequested();
-        var after = await SegmentAsync(lines, deck.MediaType, withNames);
+        var after = await SegmentAsync(lines, deck.MediaType, withNames, excludedNames);
 
         var changed = 0;
         var examples = new List<CharacterNamePreviewLine>();
@@ -447,11 +450,12 @@ public sealed class CharacterNameCheckService(JitenDbContext db, IDbContextFacto
         return line.Slice(start, MaxPreviewLineLength);
     }
 
-    private async Task<List<string>> SegmentAsync(List<string> lines, MediaType mediaType, List<DeckDictionaryEntry>? entries)
+    private async Task<List<string>> SegmentAsync(List<string> lines, MediaType mediaType, List<DeckDictionaryEntry>? entries,
+                                                  IReadOnlySet<string> excludedNames)
     {
         var sink = new List<List<ParsedOccurrence>>();
         await Jiten.Parser.Parser.ParseTextsToDeck(contextFactory, lines, storeRawText: false, predictDifficulty: false, mediatype: mediaType,
-                                                   dictionaryEntries: entries, occurrenceSink: sink);
+                                                   dictionaryEntries: entries, occurrenceSink: sink, excludedNames: excludedNames);
 
         return lines.Select((_, i) => i < sink.Count ? string.Join(" / ", sink[i].Select(o => o.Surface)) : "").ToList();
     }
