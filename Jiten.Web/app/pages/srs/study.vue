@@ -889,6 +889,7 @@
               @input-change="clearWriteInMessage"
               @retry-draw="retryDrawLoad"
               @practice="startKanjiPractice"
+              @suspend="handleSuspend"
               @flip="handleReveal"
             >
               <template v-if="typedPhase && writeInPlacement === 'inline'" #input>

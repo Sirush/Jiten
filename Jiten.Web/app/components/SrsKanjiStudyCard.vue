@@ -49,6 +49,7 @@
     inputChange: [];
     retryDraw: [];
     practice: [];
+    suspend: [];
   }>();
 
   const historyVisible = defineModel<boolean>('historyVisible', { default: false });
@@ -63,7 +64,12 @@
   const canTapToReveal = computed(() => !props.isFlipped && !inputPhase.value);
   const paper = computed(() => props.mode === 'draw' && srsStore.kanjiReviewStyles.drawMode === 'Paper');
   const canPractice = computed(
-    () => props.mode === 'draw' && !paper.value && props.isFlipped && !!props.drawReference && (!props.drawing || props.drawing.outcome === 'fail')
+    () =>
+      props.mode === 'draw' &&
+      !paper.value &&
+      props.isFlipped &&
+      !!props.drawReference &&
+      (!props.drawing || props.drawing.ungraded || props.drawing.outcome === 'fail')
   );
   const comparedDrawing = computed(() => (props.drawing?.ink.length && props.drawReference ? props.drawing : null));
 
@@ -195,7 +201,8 @@
   const wantsStrokeOrder = computed(() => layout.value.showStrokeOrder || paper.value);
   const strokeState = computed(() => {
     if (!wantsStrokeOrder.value) return 'none';
-    if (referenceStrokes.value || fetchedDiagram.value !== undefined) return strokes.value ? 'ready' : 'none';
+    if (props.mode === 'draw' && props.drawReference) return strokes.value ? 'ready' : 'none';
+    if (fetchedDiagram.value !== undefined) return strokes.value ? 'ready' : 'none';
     return kanjiStrokes.hasFailed(props.card.character) ? 'failed' : 'loading';
   });
   const needsFetch = computed(() => wantsStrokeOrder.value && (props.mode !== 'draw' || (props.isFlipped && !props.drawReference)));
@@ -212,7 +219,7 @@
 
   const showStrokeOrder = computed(() => wantsStrokeOrder.value && strokeState.value !== 'none' && !comparedDrawing.value);
   const hasDetails = computed(() => showReadings.value || showComponents.value);
-  const showCredit = computed(() => showComponents.value || strokeState.value === 'ready' || !!comparedDrawing.value);
+  const showCredit = computed(() => showComponents.value || strokeState.value === 'ready' || (!!comparedDrawing.value && !!referenceStrokes.value));
 
   const { backRef, answerAnnouncement } = useAnswerReveal(() => props.isFlipped);
 
@@ -318,6 +325,7 @@
             @finish="emit('finishDrawing', $event)"
             @change="emit('inputChange')"
             @retry-load="emit('retryDraw')"
+            @suspend="emit('suspend')"
           />
           <slot v-else name="input" />
         </div>

@@ -24,8 +24,7 @@ export function useWritingAttempt() {
     refresh();
   };
 
-  const open = (kanji: WritingKanji | undefined, mode: PracticeMode, carried?: CarriedMistakes) =>
-    start(kanji && mode !== 'paper' ? createWriter(mode, kanji, carried) : null);
+  const open = (kanji: WritingKanji | undefined, mode: PracticeMode, carried?: CarriedMistakes) => start(kanji ? createWriter(mode, kanji, carried) : null);
 
   const openTrace = (kanji: WritingKanji) => start(createTracer(kanji));
 

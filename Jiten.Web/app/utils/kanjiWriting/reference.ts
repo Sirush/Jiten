@@ -23,6 +23,7 @@ export interface ConfusableReference {
 /** A prompt with its strokes sampled once, ready for either matcher. */
 export interface WritingKanji {
   prompt: KanjiWritingPrompt;
+  /** Empty for a kanji without stroke data. */
   references: WritingReference[];
   confusables: ConfusableReference[];
 }
@@ -56,7 +57,11 @@ export function buildConfusables(confusables: (KanjiStrokeSource & { character: 
 }
 
 export function writingKanji(prompt: KanjiWritingPrompt): WritingKanji {
-  return { prompt, references: buildReferences(prompt.reference, prompt.variants), confusables: buildConfusables(prompt.confusables) };
+  return {
+    prompt,
+    references: prompt.reference ? buildReferences(prompt.reference, prompt.variants) : [],
+    confusables: buildConfusables(prompt.confusables),
+  };
 }
 
 /** A suffix made only of order markers (HzFst, VtLst, Ten3) is the same shape written in another order. */

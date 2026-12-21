@@ -33,11 +33,11 @@ public class KanjiWritingController(
 
     [HttpGet("prompts")]
     [SwaggerOperation(Summary = "Get writing prompts for several kanji",
-                      Description = "Returns, for each character that has KanjiVG data, its meanings and readings, the reference strokes on a 109x109 viewBox, every KanjiVG variant (alternative stroke orders and written forms), up to four look-alike kanji with their strokes, and an example word. Characters without stroke data are left out. Stroke data come from KanjiVG (CC BY-SA 3.0).")]
+                      Description = "Returns, for each character that has KanjiVG data, its meanings and readings, the reference strokes on a 109x109 viewBox, every KanjiVG variant (alternative stroke orders and written forms), up to four look-alike kanji with their strokes, and an example word. Kanji without stroke data are left out unless includeWithoutStrokes is true, which returns them with a null reference. Stroke data come from KanjiVG (CC BY-SA 3.0).")]
     [ProducesResponseType(typeof(List<KanjiWritingPromptDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ResponseCache(Duration = 3600, VaryByQueryKeys = ["characters"])]
-    public async Task<IResult> GetPrompts([FromQuery] string characters = "")
+    [ResponseCache(Duration = 3600, VaryByQueryKeys = ["characters", "includeWithoutStrokes"])]
+    public async Task<IResult> GetPrompts([FromQuery] string characters = "", [FromQuery] bool includeWithoutStrokes = false)
     {
         var requested = TextElementHelper.SplitCapped(characters, MaxPromptCharacters);
         if (requested == null)
@@ -48,7 +48,11 @@ public class KanjiWritingController(
                                    .Where(k => distinct.Contains(k.Character))
                                    .Select(k => new { k.Character, k.Paths, k.StrokeTypes, k.NumberPositions })
                                    .ToDictionaryAsync(k => k.Character);
-        var found = distinct.Where(strokes.ContainsKey).ToList();
+        var kanji = await context.Kanjis.AsNoTracking()
+                                 .Where(k => distinct.Contains(k.Character))
+                                 .Select(k => new { k.Character, k.Meanings, k.OnReadings, k.KunReadings, k.StrokeCount })
+                                 .ToDictionaryAsync(k => k.Character);
+        var found = distinct.Where(c => strokes.ContainsKey(c) || (includeWithoutStrokes && kanji.ContainsKey(c))).ToList();
         if (found.Count == 0)
             return Results.Ok(new List<KanjiWritingPromptDto>());
 
@@ -58,17 +62,12 @@ public class KanjiWritingController(
                                      .ToListAsync())
             .ToLookup(v => v.Character);
 
-        var kanji = await context.Kanjis.AsNoTracking()
-                                 .Where(k => found.Contains(k.Character))
-                                 .Select(k => new { k.Character, k.Meanings, k.OnReadings, k.KunReadings })
-                                 .ToDictionaryAsync(k => k.Character);
-
         var exampleWords = await writingWords.GetExampleWords(found);
-        var confusables = await LoadConfusables(found);
+        var confusables = await LoadConfusables(found.Where(strokes.ContainsKey).ToList());
 
         var prompts = found.Select(character =>
         {
-            var reference = strokes[character];
+            var reference = strokes.GetValueOrDefault(character);
             var info = kanji.GetValueOrDefault(character);
             return new KanjiWritingPromptDto
                    {
@@ -76,11 +75,13 @@ public class KanjiWritingController(
                        Meanings = info == null ? [] : KanjiMeanings.WithoutNotes(info.Meanings).Take(MaxMeanings).ToList(),
                        OnReadings = info?.OnReadings ?? [],
                        KunReadings = info?.KunReadings ?? [],
-                       Reference = new KanjiWritingReferenceDto
-                                   {
-                                       Paths = reference.Paths, StrokeTypes = reference.StrokeTypes,
-                                       NumberPositions = reference.NumberPositions
-                                   },
+                       StrokeCount = reference?.Paths.Count ?? info?.StrokeCount ?? 0,
+                       Reference = reference == null
+                           ? null
+                           : new KanjiWritingReferenceDto
+                             {
+                                 Paths = reference.Paths, StrokeTypes = reference.StrokeTypes, NumberPositions = reference.NumberPositions
+                             },
                        Variants = variants[character]
                                   .OrderBy(v => v.Variant, StringComparer.Ordinal)
                                   .Select(v => new KanjiWritingVariantDto { Name = v.Variant, Paths = v.Paths, StrokeTypes = v.StrokeTypes })
@@ -117,7 +118,7 @@ public class KanjiWritingController(
     [HttpGet("known")]
     [Authorize]
     [SwaggerOperation(Summary = "Get the kanji the current user knows",
-                      Description = "Returns the kanji whose kanji card is in review or mastered, limited to those with KanjiVG data, in learning order.")]
+                      Description = "Returns the kanji whose kanji card is in review or mastered, in learning order.")]
     [ProducesResponseType(typeof(List<string>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IResult> GetKnownKanji()
@@ -131,7 +132,7 @@ public class KanjiWritingController(
             return Results.Ok(new List<string>());
 
         var characters = await context.Kanjis.AsNoTracking()
-                                      .Where(k => known.Contains(k.Character) && context.KanjiStrokes.Any(s => s.Character == k.Character))
+                                      .Where(k => known.Contains(k.Character))
                                       .OrderBy(k => k.ComponentOrder == null)
                                       .ThenBy(k => k.ComponentOrder)
                                       .ThenBy(k => k.Character)
@@ -143,7 +144,7 @@ public class KanjiWritingController(
     [HttpGet("words")]
     [Authorize]
     [SwaggerOperation(Summary = "Get words to write whole",
-                      Description = "Returns words whose kanji all have KanjiVG data, each with its reading, first meaning and kanji positions. Source 'known' draws from the words the user has learned; source 'deck' draws from a media deck, limited to learned words unless includeUnknown is set. Order is 'random' or 'frequency' (most frequent first). A page holds up to 50 words; pass nextOffset back as 'offset' for the following page, with the same 'seed' when the order is random.")]
+                      Description = "Returns words whose kanji are all in the kanji dictionary, each with its reading, first meaning and kanji positions. Source 'known' draws from the words the user has learned; source 'deck' draws from a media deck, limited to learned words unless includeUnknown is set. Order is 'random' or 'frequency' (most frequent first). A page holds up to 50 words; pass nextOffset back as 'offset' for the following page, with the same 'seed' when the order is random.")]
     [ProducesResponseType(typeof(KanjiWritingWordPageDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]

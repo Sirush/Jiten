@@ -32,7 +32,7 @@ export function useKanjiDrawReferences() {
       await Promise.all([prompts.load(characters), loadBuilder()]);
     },
     promptOf: prompts.promptOf,
-    /** Null once the server has no stroke data for the kanji; undefined while it is not loaded. */
+    /** Null once the server does not know the kanji; undefined while it is not loaded. */
     referenceOf: (character: string): WritingKanji | null | undefined => {
       const prompt = prompts.promptOf(character);
       const build = builder.value;

@@ -11,13 +11,13 @@ const ITEMS_PER_LOAD = 20;
 const LOAD_AHEAD = 10;
 const LOAD_ERROR = 'Could not load the set. Check the connection and try again.';
 
-/** An item whose kanji are not loaded yet; `build` gives null when one of them has no stroke data. */
+/** An item whose kanji are not loaded yet; `build` gives null when one of them is not in the dictionary. */
 interface PendingItem {
   characters: string[];
   build: () => WritingItem | null;
 }
 
-/** The kanji of a set with stroke data, built for writing when first asked for. */
+/** The kanji of a set, built for writing when first asked for. */
 export interface WritingKanjiLookup {
   get: (character: string) => WritingKanji | undefined;
   has: (character: string) => boolean;
@@ -113,10 +113,10 @@ export function useKanjiPracticeSet() {
         return 'No learned words with kanji yet. Words appear here once they are learned.';
       case 'deck':
         return setup.value.includeUnknown
-          ? 'This deck has no words with kanji that can be drawn.'
+          ? 'This deck has no words with kanji.'
           : 'No learned words in this deck yet. Include the words not learned yet to practice them.';
       default:
-        return 'None of these kanji have stroke data. Choose other kanji.';
+        return 'None of these kanji are in the dictionary. Choose other kanji.';
     }
   };
 
@@ -151,7 +151,7 @@ export function useKanjiPracticeSet() {
     build: () => (ready.boxes.every((b) => kanji.value.has(b.character)) ? ready : null),
   });
 
-  /** Draws from the whole list until `count` kanji with stroke data are found, so kanji without any never shorten the set. */
+  /** Draws from the whole list until `count` kanji of the dictionary are found, so characters outside it never shorten the set. */
   const kanjiSource = (characters: string[], count: number, order: PracticeOrder): SetSource => {
     const promptKind = setup.value.promptKind;
     const candidates = pickCharacters(characters, characters.length, order);

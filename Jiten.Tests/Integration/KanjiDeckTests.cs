@@ -195,6 +195,47 @@ public class KanjiDeckTests(JitenWebApplicationFactory factory)
 
     private Task<int> KanjiCardCount() => InUserDb(db => db.KanjiCards.CountAsync(c => c.UserId == TestUsers.UserA));
 
+    [Fact]
+    public async Task AllDeck_LeavesOutARankedKanjiThatNoWordOrListUses_ButKeepsReviewingItsCard()
+    {
+        const string unused = "您";
+        const string inWord = "啞";
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            db.Kanjis.AddRange(Kanji(unused, grade: null, frequency: 900, order: 6), Kanji(inWord, grade: null, frequency: 800, order: 7));
+            db.WordKanjis.Add(new WordKanji { WordId = OtherWord, ReadingIndex = 0, KanjiCharacter = inWord, Position = 0 });
+            await db.SaveChangesAsync();
+            (scope.ServiceProvider.GetRequiredService<IMemoryCache>() as MemoryCache)?.Compact(1.0);
+        }
+
+        try
+        {
+            await SetSettings(kanjiNewPerDay: 50, reviewFrom: StudyReviewFrom.StudyDecksOnly);
+            var id = await AddDeck(DeckBody(KanjiDeckSource.All));
+
+            NewKanji((await Batch("Kanji")).Kanji).Should().Contain(inWord).And.NotContain(unused);
+
+            await InUserDb(async db =>
+            {
+                db.FsrsCards.Add(FsrsCard.ForKanji(TestUsers.UserA, unused, FsrsState.Review, due: DateTime.UtcNow.AddDays(-1), lastReview: DateTime.UtcNow.AddDays(-3)));
+                return await db.SaveChangesAsync();
+            });
+            (await Batch("Kanji")).Kanji.Select(c => c.GetProperty("character").GetString()).Should().Contain(unused);
+
+            await Json(await Send(HttpMethod.Put, $"/api/srs/study-decks/{id}", new { kanjiIncludeRare = true }));
+            await InUserDb(db => db.FsrsCards.ExecuteDeleteAsync());
+            NewKanji((await Batch("Kanji")).Kanji).Should().Contain([inWord, unused]);
+        }
+        finally
+        {
+            using var scope = factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            await db.WordKanjis.Where(w => w.KanjiCharacter == inWord).ExecuteDeleteAsync();
+            await db.Kanjis.Where(k => k.Character == unused || k.Character == inWord).ExecuteDeleteAsync();
+        }
+    }
+
     private async Task AssertNoNewKanjiRows(string after)
     {
         (await InUserDb(db => db.KanjiCards.CountAsync(c => c.State == FsrsState.New))).Should().Be(0, $"no kanji card sits in New after {after}");

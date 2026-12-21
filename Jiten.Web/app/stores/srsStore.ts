@@ -144,6 +144,8 @@ interface UndoSnapshot {
   card: StudyBatchCard;
   type: 'grade' | 'blacklist' | 'master' | 'forget' | 'suspend' | 'bury';
   rating?: FsrsRating;
+  /** A card can be suspended before its answer shows, and undoing that must not give the answer away. */
+  wasFlipped: boolean;
   batch: StudyBatchCard[];
   cardIndex: number;
   againKeys: Set<string>;
@@ -378,6 +380,7 @@ export const useSrsStore = defineStore('srs', () => {
       card,
       type,
       rating,
+      wasFlipped: isFlipped.value,
       batch: [...currentBatch.value],
       cardIndex: currentCardIndex.value,
       againKeys: new Set(againCardKeys.value),
@@ -1638,7 +1641,7 @@ export const useSrsStore = defineStore('srs', () => {
         ...JSON.parse(JSON.stringify(snap.stats)),
         startTime: snap.stats.startTime ? new Date(snap.stats.startTime) : null,
       };
-      isFlipped.value = true;
+      isFlipped.value = snap.wasFlipped;
       cardShownAt.value = Date.now();
       isSessionComplete.value = false;
       undoStack.value = undoStack.value.slice(0, -1);

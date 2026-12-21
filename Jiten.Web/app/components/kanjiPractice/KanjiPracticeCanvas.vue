@@ -6,6 +6,8 @@
     acceptedPaths: string[];
     hint: { path: string; start: Point } | null;
     guidePaths?: string[];
+    /** A printed kanji to trace, for one without stroke data. */
+    guideGlyph?: string | null;
     /** The learner's ink for the accepted strokes, drawn faintly under them; empty to hide it. */
     ownInk: Stroke[];
     /** Strokes kept as drawn, for a kanji that is only checked once finished. */
@@ -111,6 +113,8 @@
     <g v-if="guidePaths?.length" class="kanji-strokes text-surface-300 dark:text-surface-700">
       <path v-for="(d, i) in guidePaths" :key="i" :d="d" />
     </g>
+
+    <KanjiPrintedGlyph v-if="guideGlyph" :character="guideGlyph" class="text-surface-300 dark:text-surface-700" />
 
     <g v-if="hint" class="kanji-strokes text-surface-400 dark:text-surface-500">
       <path :d="hint.path" />

@@ -93,7 +93,7 @@ public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext
     private static readonly TimeSpan MediaLifetime = TimeSpan.FromHours(1);
 
     private sealed record KanjiRow(string Character, int? ComponentOrder, short? Grade, int? FrequencyRank, short? JlptLevel,
-                                   short StrokeCount, List<string> Meanings, string[] Readings, KanjiSummary Summary);
+                                   short StrokeCount, List<string> Meanings, string[] Readings, bool IsRare, KanjiSummary Summary);
 
     /// <summary>List rows by study deck id, read once per request: a batch and a due summary each ask for the same specs several times.</summary>
     private readonly Dictionary<int, List<string>> _listCharacters = [];
@@ -325,9 +325,7 @@ public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext
                 rows = listPosition.Keys.Where(catalog.ContainsKey).Select(k => catalog[k]);
                 break;
             default:
-                rows = spec.IncludeRare
-                    ? catalog.Values
-                    : catalog.Values.Where(k => k.Grade != null || k.JlptLevel != null || k.FrequencyRank != null);
+                rows = spec.IncludeRare ? catalog.Values : catalog.Values.Where(k => !k.IsRare);
                 break;
         }
 
@@ -368,17 +366,27 @@ public class KanjiDeckResolver(JitenDbContext context, UserDbContext userContext
             return cached;
 
         var rows = await context.Kanjis.AsNoTracking()
-                                .Select(k => new { k.Character, k.ComponentOrder, k.Grade, k.FrequencyRank, k.JlptLevel, k.StrokeCount, k.Meanings, k.OnReadings, k.KunReadings })
+                                .Select(k => new
+                                             {
+                                                 k.Character, k.ComponentOrder, k.Grade, k.FrequencyRank, k.JlptLevel, k.StrokeCount, k.Meanings,
+                                                 k.OnReadings, k.KunReadings, InWord = context.WordKanjis.Any(w => w.KanjiCharacter == k.Character)
+                                             })
                                 .ToListAsync();
+        var listed = KanjiScaleGroups.All.Values.SelectMany(groups => groups).SelectMany(g => g.Characters).ToHashSet(StringComparer.Ordinal);
         var catalog = rows.ToDictionary(k => k.Character,
                                         k => new KanjiRow(k.Character, k.ComponentOrder, k.Grade, k.FrequencyRank, k.JlptLevel, k.StrokeCount,
                                                           k.Meanings, k.OnReadings.Concat(k.KunReadings).Select(SearchableReading).ToArray(),
+                                                          IsRare(k.Grade, k.JlptLevel, k.FrequencyRank, k.InWord || listed.Contains(k.Character)),
                                                           new KanjiSummary(k.Character, KanjiMeanings.WithoutNotes(k.Meanings), k.Grade, k.JlptLevel,
                                                                            k.FrequencyRank is > 0 ? k.FrequencyRank : null)),
                                         StringComparer.Ordinal);
         memoryCache.Set(CatalogCacheKey, catalog, CatalogLifetime);
         return catalog;
     }
+
+    /// <summary>A frequency rank alone is not enough: Chinese text quoted in media ranks characters that no Japanese word or study list uses.</summary>
+    private static bool IsRare(short? grade, short? jlptLevel, int? frequencyRank, bool inWordOrList)
+        => grade == null && jlptLevel == null && (frequencyRank == null || !inWordOrList);
 
     /// <summary>A grade or a JLPT level marks a kanji in real use; radical shapes and obscure phonetic parts have neither.</summary>
     private static bool IsTaughtAsComponent(KanjiRow part) => part.Grade != null || part.JlptLevel != null;

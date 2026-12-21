@@ -1,9 +1,8 @@
 import type { Point, Stroke } from './geometry';
 import { confusableOfAccepted, gradeDrawing, type PermissiveVerdict } from './permissiveMatcher';
 import type { ConfusableReference, WritingKanji } from './reference';
-import { boxResult, permissiveOutcome, strictOutcome, type BoxResult, type Stumbles } from './session';
+import { boxResult, permissiveOutcome, strictOutcome, type BoxResult, type PracticeMode, type Stumbles } from './session';
 import { StrictAttempt, type StrokeVerdict } from './strictMatcher';
-import type { WritingMode } from './tolerance';
 
 /** What the canvas shows of a kanji being written. */
 export interface WritingView {
@@ -12,6 +11,8 @@ export interface WritingView {
   hint: { path: string; start: Point } | null;
   /** The whole model, shown faintly while a kanji is traced. */
   guidePaths: string[];
+  /** The printed kanji, shown faintly while one without stroke data is traced. */
+  guideGlyph: string | null;
   /** Strokes kept as drawn, for a kanji that is only checked once finished. */
   freeStrokes: Stroke[];
   /** The learner's ink behind the accepted paths. */
@@ -41,7 +42,7 @@ export interface KanjiWriter {
   view(): WritingView;
 }
 
-export const EMPTY_VIEW: WritingView = { acceptedPaths: [], hint: null, guidePaths: [], freeStrokes: [], ownInk: [], strokeCount: 0 };
+export const EMPTY_VIEW: WritingView = { acceptedPaths: [], hint: null, guidePaths: [], guideGlyph: null, freeStrokes: [], ownInk: [], strokeCount: 0 };
 
 const NOTHING_CARRIED: CarriedMistakes = { mistakes: 0, hintsUsed: 0 };
 
@@ -123,6 +124,7 @@ function strictWriter(kanji: WritingKanji, carried: CarriedMistakes, traced: boo
         acceptedPaths: shown.paths.slice(0, count),
         hint: hinted ? { path: hinted, start: hintDot(shown.strokes[count]!) } : null,
         guidePaths: traced ? shown.paths : [],
+        guideGlyph: null,
         freeStrokes: [],
         ownInk: [...attempt.ink],
         strokeCount: count,
@@ -131,11 +133,34 @@ function strictWriter(kanji: WritingKanji, carried: CarriedMistakes, traced: boo
   };
 }
 
-function permissiveWriter(kanji: WritingKanji): KanjiWriter {
+/** Keeps every stroke as drawn, for a kanji that is only looked at once it is finished. */
+function freeInk() {
   let strokes: Stroke[] = [];
 
+  return {
+    strokes: () => strokes,
+    submit(stroke: Stroke) {
+      strokes = [...strokes, stroke];
+      return { result: null, refused: null };
+    },
+    undo() {
+      if (strokes.length === 0) return false;
+      strokes = strokes.slice(0, -1);
+      return true;
+    },
+    clear() {
+      strokes = [];
+    },
+    hint: () => false,
+    view: (): WritingView => ({ ...EMPTY_VIEW, freeStrokes: strokes, strokeCount: strokes.length }),
+  };
+}
+
+function permissiveWriter(kanji: WritingKanji): KanjiWriter {
+  const { strokes, ...ink } = freeInk();
+
   const result = (verdict: PermissiveVerdict | null): BoxResult => {
-    if (!verdict) return boxResult(kanji.prompt.character, 'fail', { revealed: true, ink: strokes });
+    if (!verdict) return boxResult(kanji.prompt.character, 'fail', { revealed: true, ink: strokes() });
     const { missing, misplaced, extra, misplacedInk, imperfectInk, joined, split, backwards, outOfOrder, reference } = verdict.match;
     const onModel = (indexes: number[]) => (reference.modelStrokes ? indexes.map((i) => reference.modelStrokes![i]!).sort((a, b) => a - b) : indexes);
     return boxResult(kanji.prompt.character, permissiveOutcome(verdict), {
@@ -153,35 +178,51 @@ function permissiveWriter(kanji: WritingKanji): KanjiWriter {
         outOfOrder: onModel(outOfOrder),
         numbered: reference.modelStrokes !== null,
       },
-      ink: strokes,
+      ink: strokes(),
     });
   };
 
   return {
-    submit(stroke) {
-      strokes = [...strokes, stroke];
-      return { result: null, refused: null };
-    },
-    undo() {
-      if (strokes.length === 0) return false;
-      strokes = strokes.slice(0, -1);
-      return true;
-    },
-    clear() {
-      strokes = [];
-    },
-    hint: () => false,
-    check: () => (strokes.length === 0 ? null : result(gradeDrawing(strokes, kanji.references, kanji.confusables))),
+    ...ink,
+    check: () => (strokes().length === 0 ? null : result(gradeDrawing(strokes(), kanji.references, kanji.confusables))),
     reveal: () => result(null),
-    view: () => ({ ...EMPTY_VIEW, freeStrokes: strokes, strokeCount: strokes.length }),
   };
 }
 
-/** Strict writing over the model's outline, with the next stroke always shown. */
-export function createTracer(kanji: WritingKanji): KanjiWriter {
-  return strictWriter(kanji, NOTHING_CARRIED, true);
+/** The learner compares the drawing with the model; an empty one counts as giving up. */
+function selfGradedWriter(kanji: WritingKanji, guideGlyph: string | null = null): KanjiWriter {
+  const { strokes, ...ink } = freeInk();
+  const { character, strokeCount } = kanji.prompt;
+  const check = () => (strokes().length === 0 ? null : boxResult(character, 'pass', { ungraded: true, expectedStrokes: strokeCount, ink: strokes() }));
+
+  return {
+    ...ink,
+    check,
+    reveal: () => check() ?? boxResult(character, 'fail', { revealed: true }),
+    view: () => ({ ...ink.view(), guideGlyph }),
+  };
 }
 
-export function createWriter(mode: WritingMode, kanji: WritingKanji, carried: CarriedMistakes = NOTHING_CARRIED): KanjiWriter {
-  return mode === 'strict' ? strictWriter(kanji, carried) : permissiveWriter(kanji);
+/** The mode a kanji is really written in: one without stroke data can only be graded by the learner. */
+export function modeFor(mode: PracticeMode, kanji: WritingKanji | null | undefined): PracticeMode {
+  return mode !== 'paper' && kanji?.references.length === 0 ? 'selfGraded' : mode;
+}
+
+/** Strict writing over the model's outline, with the next stroke always shown; over the printed kanji and unchecked without stroke data. */
+export function createTracer(kanji: WritingKanji): KanjiWriter {
+  return kanji.references.length === 0 ? selfGradedWriter(kanji, kanji.prompt.character) : strictWriter(kanji, NOTHING_CARRIED, true);
+}
+
+/** Null for a kanji written on paper. */
+export function createWriter(mode: PracticeMode, kanji: WritingKanji, carried: CarriedMistakes = NOTHING_CARRIED): KanjiWriter | null {
+  switch (modeFor(mode, kanji)) {
+    case 'strict':
+      return strictWriter(kanji, carried);
+    case 'permissive':
+      return permissiveWriter(kanji);
+    case 'selfGraded':
+      return selfGradedWriter(kanji);
+    default:
+      return null;
+  }
 }

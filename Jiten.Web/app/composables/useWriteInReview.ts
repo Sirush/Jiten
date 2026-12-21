@@ -25,7 +25,7 @@ import { isKanjiStudyCard, studyCardKey } from '~/utils/studyCard';
 export function useWriteInReview(opts: {
   commitGrade: (rating: FsrsRating) => void;
   reveal: () => void;
-  /** False once a kanji is known to have no stroke data, so it is never asked to be drawn. */
+  /** False once the server does not know a kanji, so it is never asked to be drawn. */
   isDrawable?: (character: string) => boolean;
   kanjiKeyword?: (character: string) => string | null;
 }) {
@@ -96,7 +96,7 @@ export function useWriteInReview(opts: {
   const suggestedRating = computed<FsrsRating | null>(() => {
     if (!srsStore.isFlipped || !isWriteInCard.value) return null;
     if (missed.value) return FsrsRating.Again;
-    if (drawing.value) return drawingRating(drawing.value, srsStore.studySettings.gradingButtons);
+    if (drawing.value) return drawing.value.ungraded ? null : drawingRating(drawing.value, srsStore.studySettings.gradingButtons);
     if (result.value?.ok) return FsrsRating.Good;
     if (result.value || gaveUp.value) return FsrsRating.Again;
     return null;
@@ -198,8 +198,19 @@ export function useWriteInReview(opts: {
     if (settings.value.autoAdvance && settings.value.autoAdvanceWrong) armAutoAdvance(FsrsRating.Again);
   }
 
+  /** The learner grades this drawing, so nothing is suggested and nothing advances on its own. */
+  function showForGrading(drawn: BoxResult) {
+    message.value = null;
+    drawing.value = drawn;
+    opts.reveal();
+  }
+
   function finishDrawing(drawn: BoxResult) {
     if (!isInputPhase.value || currentMode.value !== 'draw') return;
+    if (drawn.ungraded) {
+      showForGrading(drawn);
+      return;
+    }
     const failed = drawn.outcome === 'fail';
     if (settings.value.sound) playWriteInChime(!failed);
 
@@ -228,6 +239,10 @@ export function useWriteInReview(opts: {
     if (!isInputPhase.value) return;
     if (isPaperDraw.value) {
       opts.reveal();
+      return;
+    }
+    if (unfinished?.ungraded) {
+      showForGrading(unfinished);
       return;
     }
     result.value = null;

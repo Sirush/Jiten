@@ -204,31 +204,30 @@
           </span>
         </h1>
 
-        <div v-if="kanji.strokes?.paths.length || auth.isAuthenticated" class="mb-3">
+        <div class="mb-3">
           <div class="flex flex-wrap items-center justify-center gap-1">
-            <template v-if="kanji.strokes?.paths.length">
-              <Button
-                label="Stroke order"
-                size="small"
-                text
-                :severity="showStrokeOrder ? 'primary' : 'secondary'"
-                :aria-pressed="showStrokeOrder"
-                @click="toggleStrokeOrder"
-              >
-                <template #icon>
-                  <Icon name="mdi:gesture" size="1.1em" />
-                </template>
-              </Button>
-              <Button
-                as="router-link"
-                :to="{ path: '/kanji-practice', query: { characters: kanji.character } }"
-                label="Practice Writing"
-                icon="pi pi-pencil"
-                size="small"
-                severity="secondary"
-                text
-              />
-            </template>
+            <Button
+              v-if="kanji.strokes?.paths.length"
+              label="Stroke order"
+              size="small"
+              text
+              :severity="showStrokeOrder ? 'primary' : 'secondary'"
+              :aria-pressed="showStrokeOrder"
+              @click="toggleStrokeOrder"
+            >
+              <template #icon>
+                <Icon name="mdi:gesture" size="1.1em" />
+              </template>
+            </Button>
+            <Button
+              as="router-link"
+              :to="{ path: '/kanji-practice', query: { characters: kanji.character } }"
+              label="Practice Writing"
+              icon="pi pi-pencil"
+              size="small"
+              severity="secondary"
+              text
+            />
             <KanjiSrsControl v-if="auth.isAuthenticated && kanjiStudyEnabled" class="basis-full justify-center sm:basis-auto" :character="kanji.character" />
           </div>
           <div v-if="showStrokeOrder && kanji.strokes?.paths.length" class="flex flex-wrap items-center justify-center gap-x-1">

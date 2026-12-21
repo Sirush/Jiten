@@ -79,7 +79,7 @@ export function checkKanjiMeaning(input: string, card: StudyKanjiCardDto, keywor
   return { ok: matched.length > 0, normalized, expected, matched };
 }
 
-/** Whether a kanji has what a style asks for; `drawable` is false once the kanji is known to have no stroke data. */
+/** Whether a kanji has what a style asks for; `drawable` is false once the server does not know the kanji. */
 export function kanjiModeFits(mode: StudyCardMode, card: StudyKanjiCardDto, drawable: boolean): boolean {
   switch (mode) {
     case 'meaning':

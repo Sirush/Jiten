@@ -38,7 +38,7 @@ const $api = vi.fn((path: string) => {
 });
 vi.stubGlobal('useNuxtApp', () => ({ $api }));
 
-/** Undefined until loaded; null for a kanji without stroke data. */
+/** Undefined until loaded; null for a kanji the server does not know. */
 const references = ref(new Map<string, WritingKanji | null>());
 const loaded: string[][] = [];
 const reference = (character: string) => ({ prompt: { character } }) as unknown as WritingKanji;
@@ -90,7 +90,7 @@ describe('learning a new kanji before its first review', () => {
     expect(session.learnKanji.value).toBeNull();
   });
 
-  it('teaches nothing for a review, a kanji without stroke data, or with the setting off', async () => {
+  it('teaches nothing for a review, an unknown kanji, or with the setting off', async () => {
     references.value = new Map<string, WritingKanji | null>([
       ['一', reference('一')],
       ['二', null],

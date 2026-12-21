@@ -215,7 +215,7 @@ public class StudyDeckReviewScope(
         {
             var specs = await kanjiDeckResolver.SpecsOf(kanjiDecks);
             foreach (var deck in kanjiDecks)
-                characters.UnionWith((await kanjiDeckResolver.ResolveKanjiCandidates(specs[deck.UserStudyDeckId], NoKanji)).Kanji);
+                characters.UnionWith((await kanjiDeckResolver.ResolveKanjiCandidates(specs[deck.UserStudyDeckId] with { IncludeRare = true }, NoKanji)).Kanji);
         }
 
         var gate = await kanjiGate.ForUser(userId, settings);

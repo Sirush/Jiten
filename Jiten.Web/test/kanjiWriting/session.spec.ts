@@ -14,6 +14,7 @@ import {
   permissiveOutcome,
   pickCharacters,
   RETRY_GAP,
+  selfGraded,
   strictOutcome,
   strokeNumbers,
   withRetry,
@@ -32,6 +33,7 @@ const prompt = (character: string, word: KanjiWritingPrompt['exampleWord']): Kan
   meanings: ['meaning'],
   onReadings: [],
   kunReadings: [],
+  strokeCount: 0,
   reference: { paths: [], strokeTypes: [], numberPositions: [] },
   variants: [],
   confusables: [],
@@ -165,6 +167,15 @@ describe('permissive outcome', () => {
   });
 });
 
+describe('self-graded drawings', () => {
+  it('takes the verdict of the learner only where a drawing waits for one', () => {
+    const boxes = [boxResult('瘦', 'pass', { ungraded: true }), boxResult('身', 'perfect'), boxResult('嚙', 'fail', { revealed: true })];
+    expect(selfGraded(boxes, true).map((b) => b.outcome)).toEqual(['pass', 'perfect', 'fail']);
+    expect(selfGraded(boxes, false).map((b) => b.outcome)).toEqual(['fail', 'perfect', 'fail']);
+    expect(selfGraded(boxes, true).some((b) => b.ungraded)).toBe(false);
+  });
+});
+
 describe('stroke numbers', () => {
   it('reads as a list of one-based numbers', () => {
     expect(strokeNumbers([2])).toBe('3');
@@ -247,6 +258,8 @@ describe('set flow', () => {
       alternative: null,
       confusable: null,
       shape: null,
+      ungraded: false,
+      expectedStrokes: null,
       stumbles: null,
       ink: [],
     });

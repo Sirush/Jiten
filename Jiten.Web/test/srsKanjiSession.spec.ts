@@ -171,6 +171,20 @@ describe('kanji cards in a study session', () => {
     expect(callsTo('srs/set-vocabulary-state')).toHaveLength(0);
   });
 
+  it('undoes a suspension without showing an answer that was still hidden', async () => {
+    const store = await start([kanji('二', false), word(1)], 'Kanji');
+    store.isFlipped = false;
+    await store.quickAction('suspend');
+    await store.undoLastAction();
+    expect(store.currentCardIndex).toBe(0);
+    expect(store.isFlipped).toBe(false);
+
+    store.isFlipped = true;
+    await store.quickAction('suspend');
+    await store.undoLastAction();
+    expect(store.isFlipped).toBe(true);
+  });
+
   it('suspends a kanji leech by character', async () => {
     const store = await start([kanji('三', false), word(1)], 'Kanji');
     await store.suspendLeech({ type: CardType.Kanji, character: '三' });

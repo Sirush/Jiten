@@ -1365,7 +1365,9 @@ export interface KanjiWritingPrompt {
   meanings: string[];
   onReadings: string[];
   kunReadings: string[];
-  reference: KanjiStrokes & KanjiStrokeSource;
+  strokeCount: number;
+  /** Null for a kanji without stroke data, which only the learner can grade. */
+  reference: (KanjiStrokes & KanjiStrokeSource) | null;
   variants: KanjiWritingVariant[];
   confusables: KanjiWritingConfusable[];
   exampleWord: KanjiWritingWord | null;
@@ -2521,7 +2523,7 @@ export interface KanjiCardLayoutSettings {
   showBadges: boolean;
 }
 
-export type KanjiDrawMode = 'Strict' | 'Permissive' | 'Paper';
+export type KanjiDrawMode = 'Strict' | 'Permissive' | 'SelfGraded' | 'Paper';
 export type KanjiDrawPrompt = 'Word' | 'Sentence';
 
 /** Review styles kanji cards rotate through; the write-in behaviour options are shared with words. */

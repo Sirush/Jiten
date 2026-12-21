@@ -8,7 +8,8 @@
 
   const props = defineProps<{
     box: BoxResult;
-    reference?: KanjiStrokes & KanjiStrokeSource;
+    /** Null for a kanji without stroke data, whose model is the printed kanji. */
+    reference?: (KanjiStrokes & KanjiStrokeSource) | null;
     showOutcome?: boolean;
     kanjiPageLink?: boolean;
     startOverlaid?: boolean;
@@ -31,7 +32,8 @@
           :ink="box.ink"
           :flagged-ink="marked.wrong"
           :cautioned-ink="marked.imperfect"
-          :underlay-paths="overlaid ? (reference?.paths ?? []) : undefined"
+          :underlay-paths="overlaid ? reference?.paths : undefined"
+          :underlay-glyph="overlaid && !reference ? box.character : undefined"
         />
         <figcaption class="mt-1 text-center text-xs text-surface-600 dark:text-surface-300">
           {{ overlaid ? 'Your writing over the model' : 'Your writing' }}
@@ -54,8 +56,9 @@
         </div>
         <KanjiPracticeModel
           v-else
-          :label="`Model of ${box.character} with numbered strokes`"
+          :label="reference ? `Model of ${box.character} with numbered strokes` : `${box.character} as printed`"
           :reference="reference"
+          :glyph="reference ? undefined : box.character"
           :emphasised-paths="emphasisedStrokes(box)"
         />
         <figcaption class="mt-1 text-center text-xs text-surface-600 dark:text-surface-300">Model</figcaption>
@@ -63,7 +66,7 @@
     </div>
 
     <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-      <KanjiPracticeOutcome v-if="showOutcome" :outcome="box.outcome" class="text-sm" />
+      <KanjiPracticeOutcome v-if="showOutcome && !box.ungraded" :outcome="box.outcome" class="text-sm" />
       <div class="ml-auto flex items-center gap-1 max-sm:[&_.p-button]:min-h-11">
         <Button
           v-if="box.ink.length"
@@ -75,7 +78,7 @@
           :aria-pressed="overlaid"
           @click="overlaid = !overlaid"
         />
-        <Button label="Replay" icon="pi pi-replay" size="small" severity="secondary" text @click="replayKey++" />
+        <Button v-if="reference" label="Replay" icon="pi pi-replay" size="small" severity="secondary" text @click="replayKey++" />
         <Button
           v-if="kanjiPageLink"
           as="a"

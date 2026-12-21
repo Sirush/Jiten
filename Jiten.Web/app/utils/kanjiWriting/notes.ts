@@ -50,6 +50,13 @@ function stumbleNotes(box: BoxResult): string[] {
   return lines;
 }
 
+/** The one thing that can be checked on a drawing the learner grades. */
+function strokeCountNote(box: BoxResult): string[] {
+  if (!box.expectedStrokes || box.ink.length === 0) return [];
+  const drawn = `${plural(box.ink.length, 'stroke', 'strokes')} drawn`;
+  return [box.ink.length === box.expectedStrokes ? `${drawn}, the right number` : `${drawn}, but this kanji has ${box.expectedStrokes}`];
+}
+
 /** What a finished drawing got right and wrong, one line per point. */
 export function boxNotes(box: BoxResult): string[] {
   const lines: string[] = [];
@@ -57,6 +64,7 @@ export function boxNotes(box: BoxResult): string[] {
   if (box.confusable) lines.push(`This looks like ${box.confusable}`);
   lines.push(...shapeNotes(box));
   lines.push(...stumbleNotes(box));
+  lines.push(...strokeCountNote(box));
   if (box.alternative && box.outcome !== 'fail') {
     lines.push(
       variantKind(box.alternative) === 'order'
