@@ -610,7 +610,7 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
         if (cleanText.Length == 0)
             return Results.BadRequest("Query must contain searchable text");
 
-        var hasJapanese = ContainsJapanese(cleanText);
+        var hasJapanese = SearchHelper.ContainsJapanese(cleanText);
         var hasFullwidthLatin = cleanText.Any(c => (c >= '\uFF21' && c <= '\uFF3A') || (c >= '\uFF41' && c <= '\uFF5A'));
         var isAsciiOnly = cleanText.All(c => c < 128);
         var hasSpaces = cleanText.Contains(' ');
@@ -628,12 +628,12 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
             if (!hasJapanese && isAsciiOnly && !hasSpaces)
             {
                 processedParts = parts.Select(p =>
-                    string.IsNullOrEmpty(p) ? "" : SanitizeLikeInput(JapaneseTextHelper.ToHiragana(p.ToLowerInvariant()))
+                    string.IsNullOrEmpty(p) ? "" : SearchHelper.SanitizeLikeInput(JapaneseTextHelper.ToHiragana(p.ToLowerInvariant()))
                 ).ToArray();
             }
             else
             {
-                processedParts = parts.Select(SanitizeLikeInput).ToArray();
+                processedParts = parts.Select(SearchHelper.SanitizeLikeInput).ToArray();
             }
 
             var likePattern = string.Join("%", processedParts);
@@ -929,10 +929,6 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
             .Cast<DictionaryEntryDto>()
             .ToList();
     }
-
-    private static bool ContainsJapanese(string text) => SearchHelper.ContainsJapanese(text);
-
-    private static string SanitizeLikeInput(string input) => SearchHelper.SanitizeLikeInput(input);
 
     private static string SanitizeRegexInput(string input)
     {

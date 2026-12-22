@@ -1,11 +1,18 @@
+<script setup lang="ts">
+  import { COMPACT_FILL_CLASS, studyCardFrameClass, studyFrontClass } from '~/utils/studyScreen';
+
+  const { compact } = useStudyScreen();
+</script>
+
 <template>
-  <div class="w-full mx-auto">
+  <div class="w-full mx-auto" :class="compact && COMPACT_FILL_CLASS">
     <div
-      class="bg-surface-0 dark:bg-transparent rounded-2xl shadow-lg dark:shadow-none border border-surface-200 dark:border-surface-700 p-6 md:p-8"
+      class="bg-surface-0 dark:bg-transparent"
+      :class="[studyCardFrameClass(compact), compact && COMPACT_FILL_CLASS]"
       role="status"
       aria-label="Loading the card"
     >
-      <div class="min-h-[calc(50vh+2.25rem)]" />
+      <div :class="[studyFrontClass(compact), { 'mt-9': !compact }]" />
     </div>
   </div>
 </template>

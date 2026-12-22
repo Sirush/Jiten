@@ -25,6 +25,8 @@ import type {
 import { FsrsRating, FsrsState, StudyDeckType } from '~/types';
 import { DEFAULT_KEYBINDS } from '~/composables/useStudyKeyboard';
 import { DEFAULT_STUDY_SETTINGS } from '~/utils/defaultStudySettings';
+import { assertImportFileSize } from '~/utils/importErrors';
+import { readFileForUpload } from '~/utils/readFileForUpload';
 import { useAuthStore } from '~/stores/authStore';
 import { useSrsCardTypeStore } from '~/stores/srsCardTypeStore';
 import { CARD_TYPES, cardRefOnly, type CardRef } from '~/utils/cardTypes';
@@ -144,6 +146,8 @@ interface UndoSnapshot {
   card: StudyBatchCard;
   type: 'grade' | 'blacklist' | 'master' | 'forget' | 'suspend' | 'bury';
   rating?: FsrsRating;
+  /** A card can be suspended before its answer shows, and undoing that must not give the answer away. */
+  wasFlipped: boolean;
   batch: StudyBatchCard[];
   cardIndex: number;
   againKeys: Set<string>;
@@ -171,6 +175,8 @@ export const useSrsStore = defineStore('srs', () => {
   const studyDecks = ref<StudyDeckDto[]>([]);
   const overviewVersion = ref<number>(0);
   const hiddenStudyDeckCount = ref<number>(0);
+  /** Moves once the server holds a changed deck list, so totals computed there can be refetched. */
+  const studyDecksRevision = ref(0);
   const sessionId = ref<string | null>(null);
   const currentBatch = ref<StudyBatchCard[]>([]);
   /** The mode of the running session, from its first batch; later batches ask for the same one. */
@@ -378,6 +384,7 @@ export const useSrsStore = defineStore('srs', () => {
       card,
       type,
       rating,
+      wasFlipped: isFlipped.value,
       batch: [...currentBatch.value],
       cardIndex: currentCardIndex.value,
       againKeys: new Set(againCardKeys.value),
@@ -416,6 +423,7 @@ export const useSrsStore = defineStore('srs', () => {
         hiddenStudyDeckCount.value = hiddenDeckCount;
         fetchError.value = null;
         studyDecksFetchedThisLoad = true;
+        studyDecksRevision.value++;
 
         const owner = studyDecksCacheOwner();
         if (owner) writeStudyDecksCache(owner, { version: version ?? UNVERIFIED_VERSION, savedAt: Date.now(), decks, hiddenDeckCount });
@@ -704,14 +712,18 @@ export const useSrsStore = defineStore('srs', () => {
   }
 
   async function importPreview(file: File, parseFullText = false) {
-    if (file.name.endsWith('.epub')) {
+    const isEpub = file.name.toLowerCase().endsWith('.epub');
+    if (!isEpub) assertImportFileSize(file);
+    file = await readFileForUpload(file);
+    if (isEpub) {
       const { stripEpubImages } = await import('~/utils/epubStripper');
       file = await stripEpubImages(file);
+      assertImportFileSize(file);
     }
     const formData = new FormData();
     formData.append('file', file);
     if (parseFullText) formData.append('parseFullText', 'true');
-    return await $api<{ matched: any[]; unmatched: string[]; totalLines: number; previewToken: string }>('srs/study-decks/import/preview', {
+    return await $api<{ matched: any[]; unmatched: string[]; totalLines: number; previewToken: string; truncatedAt: number | null }>('srs/study-decks/import/preview', {
       method: 'POST',
       body: formData,
     });
@@ -728,7 +740,7 @@ export const useSrsStore = defineStore('srs', () => {
   }
 
   async function importPreviewText(lines: string[], parseFullText = false) {
-    return await $api<{ matched: any[]; unmatched: string[]; totalLines: number; previewToken: string }>('srs/study-decks/import/preview-text', {
+    return await $api<{ matched: any[]; unmatched: string[]; totalLines: number; previewToken: string; truncatedAt: number | null }>('srs/study-decks/import/preview-text', {
       method: 'POST',
       body: { lines, parseFullText },
     });
@@ -833,6 +845,7 @@ export const useSrsStore = defineStore('srs', () => {
     if (!deck) return;
     deck.isActive = !deck.isActive;
     await reorderStudyDecks([...studyDecks.value]);
+    studyDecksRevision.value++;
     await fetchDueSummary();
     invalidateSession();
   }
@@ -1638,7 +1651,7 @@ export const useSrsStore = defineStore('srs', () => {
         ...JSON.parse(JSON.stringify(snap.stats)),
         startTime: snap.stats.startTime ? new Date(snap.stats.startTime) : null,
       };
-      isFlipped.value = true;
+      isFlipped.value = snap.wasFlipped;
       cardShownAt.value = Date.now();
       isSessionComplete.value = false;
       undoStack.value = undoStack.value.slice(0, -1);
@@ -1962,6 +1975,7 @@ export const useSrsStore = defineStore('srs', () => {
 
   return {
     studyDecks,
+    studyDecksRevision,
     activeDecks,
     studyDeckUsage,
     inactiveDecks,

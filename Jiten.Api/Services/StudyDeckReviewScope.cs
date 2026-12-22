@@ -58,6 +58,9 @@ public interface IStudyDeckReviewScope
 
     /// <summary>Resolves each distinct frequency range once; a range wider than the hoist cap is left out, so those decks keep the in-query filter.</summary>
     Task<Dictionary<(int Min, int Max), HashSet<long>>> LoadGlobalFrequencyRanges(List<UserStudyDeck> studyDecks);
+
+    /// <summary>Runs the query on contexts of its own, so queries may overlap; the gate bounds how many run at once.</summary>
+    Task<T> CountWithFactoryContext<T>(Func<JitenDbContext, UserDbContext, ICurrentUserService, Task<T>> query, SemaphoreSlim gate);
 }
 
 public class StudyDeckReviewScope(
@@ -215,7 +218,7 @@ public class StudyDeckReviewScope(
         {
             var specs = await kanjiDeckResolver.SpecsOf(kanjiDecks);
             foreach (var deck in kanjiDecks)
-                characters.UnionWith((await kanjiDeckResolver.ResolveKanjiCandidates(specs[deck.UserStudyDeckId], NoKanji)).Kanji);
+                characters.UnionWith((await kanjiDeckResolver.ResolveKanjiCandidates(specs[deck.UserStudyDeckId] with { IncludeRare = true }, NoKanji)).Kanji);
         }
 
         var gate = await kanjiGate.ForUser(userId, settings);
@@ -353,7 +356,7 @@ public class StudyDeckReviewScope(
         return result;
     }
 
-    private async Task<T> CountWithFactoryContext<T>(Func<JitenDbContext, UserDbContext, ICurrentUserService, Task<T>> query,
+    public async Task<T> CountWithFactoryContext<T>(Func<JitenDbContext, UserDbContext, ICurrentUserService, Task<T>> query,
                                                      SemaphoreSlim gate)
     {
         await gate.WaitAsync();

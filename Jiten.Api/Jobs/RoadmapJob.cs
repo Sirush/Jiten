@@ -81,12 +81,16 @@ public class RoadmapJob(
             var definition = roadmap.Definition;
 
             var known = await loader.LoadKnownWordsAsync(roadmap.UserId, definition.IncludeLearningWords);
-            var set = await loader.LoadCandidatesAsync(roadmap.UserId, definition, roadmap.GoalDeckId, MaxCandidates);
+            var set = await loader.LoadCandidatesAsync(roadmap.UserId, definition, roadmap.GoalDeckId, MaxCandidates, known);
 
-            if (set.Candidates.Count == 0)
+            var goalReady = set.Goal is not null && RoadmapEngine.Coverage(set.Goal, known) >= definition.GoalComprehensionTarget;
+
+            if (set.Candidates.Count == 0 && !goalReady)
             {
                 await FailAsync(userContext, roadmap,
-                                "No media matched those filters. Try widening the media types, genres or difficulty band.");
+                                definition.CandidateMode == RoadmapCandidateMode.ListOnly
+                                    ? "None of the titles you marked Planning match these filters. Widen the filters, or pick from more than your list."
+                                    : "No media matched those filters. Try widening the media types, genres, length or difficulty range.");
                 return;
             }
 
@@ -119,7 +123,8 @@ public class RoadmapJob(
                 FrequencyRanks = ranks,
                 Prerequisites = set.Prerequisites,
                 CompletedDeckIds = set.CompletedDeckIds,
-                SeedVectors = set.SeedVectors,
+                UnavailableDeckIds = set.UnavailableDeckIds,
+                ReadPerTaste = set.ReadPerTaste,
                 Goal = set.Goal
             });
 
@@ -160,7 +165,6 @@ public class RoadmapJob(
         {
             GoalReached = result.GoalReached,
             GoalCeilingReached = result.GoalCeilingReached,
-            GoalUnreachableWords = result.GoalUnreachableWords,
             GoalCoverageFinal = result.GoalCoverageFinal,
             GoalWordsRemaining = result.GoalWordsRemaining,
             GoalWordsAtStart = result.GoalWordsAtStart
@@ -250,6 +254,8 @@ public class RoadmapJob(
             {
                 DeckId = result.Drill.DeckId,
                 Title = drillSummary?.Title ?? string.Empty,
+                RomajiTitle = drillSummary?.RomajiTitle,
+                EnglishTitle = drillSummary?.EnglishTitle,
                 Coverage = Math.Round(result.Drill.Coverage, 4),
                 WordsNeeded = result.Drill.Words.Count,
                 Words = result.Drill.Words.Take(DrillWordsShown).Select(w => ToWordDto(w, texts, ranks)).ToList()

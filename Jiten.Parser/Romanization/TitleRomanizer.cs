@@ -5,6 +5,7 @@ using Jiten.Core.Data;
 using Jiten.Core.Data.JMDict;
 using Jiten.Parser.Diagnostics;
 using Microsoft.EntityFrameworkCore;
+using Jiten.Core.Utils;
 
 namespace Jiten.Parser.Romanization;
 
@@ -496,9 +497,9 @@ public static class TitleRomanizer
             Unit? previous = null;
             foreach (var unit in _units)
             {
-                var text = unit.Kind == UnitKind.Word ? Capitalize(HepburnRomanizer.ToRomaji(unit.Kana)) : unit.Text;
+                var text = unit.Kind == UnitKind.Word ? HepburnRomanizer.ToRomaji(unit.Kana).Capitalise() : unit.Text;
                 if (text.Length == 0) continue;
-                if (previous == null && unit.Kind == UnitKind.Particle) text = Capitalize(text);
+                if (previous == null && unit.Kind == UnitKind.Particle) text = text.Capitalise();
 
                 var hugsSymbol = !unit.AfterSeparator && (unit.IsSymbol || previous?.IsSymbol == true);
                 if (previous != null && previous.Kind != UnitKind.Open && unit.Kind is not (UnitKind.Close or UnitKind.Trail) && !hugsSymbol)
@@ -527,8 +528,5 @@ public static class TitleRomanizer
                 "へ" => "e",
                 _ => HepburnRomanizer.ToRomaji(kana)
             };
-
-        private static string Capitalize(string text) =>
-            text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
     }
 }

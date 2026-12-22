@@ -1,6 +1,7 @@
 using Jiten.Core.Data;
 using Jiten.Core.Data.YouTube;
 using Microsoft.EntityFrameworkCore;
+using Jiten.Core.Utils;
 
 namespace Jiten.Core.YouTube;
 
@@ -65,7 +66,7 @@ public class YouTubeSourceRegistrar(IDbContextFactory<JitenDbContext> contextFac
             DeckId = parent.DeckId,
             SourceKind = info.Kind,
             SourceId = info.SourceId,
-            ChannelName = YouTubeDrainService.Truncate(info.ChannelName, 200),
+            ChannelName = info.ChannelName.Truncate(200),
             ChannelId = info.ChannelId,
             TitleFilterInclude = filters.TitleInclude,
             TitleFilterExclude = filters.TitleExclude,
@@ -125,7 +126,7 @@ public class YouTubeSourceRegistrar(IDbContextFactory<JitenDbContext> contextFac
                 SourceDeckId = sourceDeckId,
                 VideoId = video.VideoId,
                 Status = YouTubeVideoStatus.Pending,
-                Title = YouTubeDrainService.Truncate(video.Title, 500),
+                Title = video.Title.Truncate(500),
                 RuntimeSeconds = video.DurationSeconds,
                 UploadedAt = video.UploadedAt,
                 LastCheckedAt = DateTimeOffset.MinValue

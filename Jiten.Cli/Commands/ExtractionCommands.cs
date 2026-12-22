@@ -232,7 +232,7 @@ public class ExtractionCommands
         return false;
     }
 
-    private async Task<string> ExtractEpub(string? file, EbookExtractor extractor, CliOptions options)
+    internal static async Task<string> ExtractEpub(string? file, EbookExtractor extractor, CliOptions options)
     {
         if (options.Verbose)
         {

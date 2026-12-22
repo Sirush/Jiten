@@ -18,7 +18,7 @@
         <PackageReference Include="Hangfire.PostgreSql" Version="1.21.1" />
         <PackageReference Include="HtmlSanitizer" Version="9.2.1039" />
         <PackageReference Include="MailKit" Version="4.18.2" />
-        <PackageReference Include="Microsoft.AspNetCore.Authentication.Google" Version="10.0.14" />
+        <PackageReference Include="Microsoft.AspNetCore.Authentication.Google" Version="10.0.16" />
         <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" Version="1.20.1" />
         <PackageReference Include="SharpCompress" Version="0.50.7" />
         <PackageReference Include="Stripe.net" Version="52.1.0" />

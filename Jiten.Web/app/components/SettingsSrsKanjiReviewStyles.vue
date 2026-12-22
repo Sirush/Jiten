@@ -44,6 +44,11 @@
   const drawModeOptions: { label: string; value: KanjiDrawMode; help: string }[] = [
     { label: 'Strict', value: 'Strict', help: 'draw a stroke and get immediate feedback.' },
     { label: 'Permissive', value: 'Permissive', help: 'draw the whole kanji, then get feedback on each stroke.' },
+    {
+      label: 'Self-graded',
+      value: 'SelfGraded',
+      help: 'draw the whole kanji, then grade it yourself against the model. Always used for kanji without stroke data.',
+    },
     { label: 'Paper', value: 'Paper', help: 'write the kanji on paper, then grade it yourself against the model.' },
   ];
 </script>
@@ -75,7 +80,12 @@
         @update:model-value="set({ drawPrompt: $event })"
       />
     </SettingsRow>
-    <SettingsRow label="Drawing check" :choices="drawModeOptions" :choice="resolved.drawMode" keywords="kanji draw strict permissive paper pen notebook stroke">
+    <SettingsRow
+      label="Drawing check"
+      :choices="drawModeOptions"
+      :choice="resolved.drawMode"
+      keywords="kanji draw strict permissive self-graded paper pen notebook stroke"
+    >
       <SelectButton
         :model-value="resolved.drawMode"
         :options="drawModeOptions"
@@ -84,6 +94,7 @@
         :allow-empty="false"
         :disabled="!resolved.draw"
         size="small"
+        class="flex-wrap [&_.p-togglebutton]:whitespace-nowrap"
         aria-label="Drawing check"
         @update:model-value="set({ drawMode: $event })"
       />
@@ -105,7 +116,7 @@
     <SettingsRow
       label="Learn new kanji first"
       for="kanjiStyle-learnNew"
-      description="Show the meaning, readings and stroke order the first time you see a kanji."
+      description="Show the meaning, readings and stroke order, if available, the first time you see a kanji."
       keywords="kanji lesson primer introduce meet trace new"
       inline
     >

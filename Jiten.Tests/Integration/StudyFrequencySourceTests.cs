@@ -7,6 +7,7 @@ using Jiten.Api.Services;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Core.Data.Billing;
+using Jiten.Core.Data.FSRS;
 using Jiten.Core.Data.JMDict;
 using Jiten.Core.Data.User;
 using Jiten.Parser.Tests.Integration.Infrastructure;
@@ -235,6 +236,78 @@ public class StudyFrequencySourceTests(JitenWebApplicationFactory factory)
         decks[animeDeck].GetProperty("frequencySourceName").GetString().Should().Be("Anime");
         decks[globalDeck].GetProperty("totalWords").GetInt32().Should().Be(5);
         decks[globalDeck].GetProperty("frequencySourceName").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    private async Task<int> UnknownWordTotal()
+    {
+        var res = await _client.SendAsync(
+            new HttpRequestMessage(HttpMethod.Get, "/api/srs/study-decks/unknown-words").WithUser(TestUsers.UserA));
+        res.StatusCode.Should().Be(HttpStatusCode.OK, await res.Content.ReadAsStringAsync());
+        return (await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("unknownWords").GetInt32();
+    }
+
+    private async Task<int> AddWordList(bool excludeKana, params (int WordId, short ReadingIndex)[] words)
+    {
+        using var scope = factory.Services.CreateScope();
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        var deck = new UserStudyDeck
+        {
+            UserId = TestUsers.UserA, DeckType = StudyDeckType.StaticWordList, Name = "List", IsActive = true, ExcludeKana = excludeKana
+        };
+        userDb.UserStudyDecks.Add(deck);
+        await userDb.SaveChangesAsync();
+        userDb.UserStudyDeckWords.AddRange(words.Select(w => new UserStudyDeckWord
+        {
+            UserStudyDeckId = deck.UserStudyDeckId, WordId = w.WordId, ReadingIndex = w.ReadingIndex
+        }));
+        await userDb.SaveChangesAsync();
+        return deck.UserStudyDeckId;
+    }
+
+    [Fact]
+    public async Task UnknownWordTotal_CountsSharedWordsOnceAndSkipsTrackedWordsAndInactiveDecks()
+    {
+        (await UnknownWordTotal()).Should().Be(0);
+
+        await AddDeckOk(GlobalDynamicBody("Anime", mediaType: (int)MediaType.Anime));
+        await AddWordList(excludeKana: false, (2, 0), (3, 0), (4, 0));
+        var inactive = await AddWordList(excludeKana: false, (5, 0));
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+            await userDb.UserStudyDecks.Where(sd => sd.UserStudyDeckId == inactive)
+                        .ExecuteUpdateAsync(s => s.SetProperty(sd => sd.IsActive, false));
+        }
+
+        (await UnknownWordTotal()).Should().Be(4);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+            userDb.FsrsCards.Add(new FsrsCard(TestUsers.UserA, 2, 0));
+            await userDb.SaveChangesAsync();
+        }
+
+        (await UnknownWordTotal()).Should().Be(3);
+    }
+
+    [Fact]
+    public async Task UnknownWordTotal_HonoursAWordListsKanaFilter()
+    {
+        using (var scope = factory.Services.CreateScope())
+        {
+            var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            jitenDb.WordForms.Add(new JmDictWordForm
+            {
+                WordId = 2, ReadingIndex = 1, Text = "ことば", RubyText = "ことば", FormType = JmDictFormType.KanaForm
+            });
+            await jitenDb.SaveChangesAsync();
+        }
+
+        await AddWordList(excludeKana: true, (1, 0), (2, 1));
+
+        (await UnknownWordTotal()).Should().Be(1);
     }
 
     [Fact]

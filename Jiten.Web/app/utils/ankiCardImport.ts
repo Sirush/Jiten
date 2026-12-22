@@ -130,3 +130,5 @@ export function filterAnkiReviews(reviews: AnkiRawReview[], maxReviews: number):
     lastReview: mapped[mapped.length - 1]!.ReviewDateTime,
   };
 }
+
+export const ankiCandidateKey = (word: string, reading: string) => `${word} ${reading}`;

@@ -11,6 +11,8 @@
     wordId?: number;
     hiddenBehaviour?: 'gray' | 'hide';
     hideCrossReferences?: boolean;
+    /** Grey text tags, in a column beside the meanings on wide screens. */
+    plainTags?: boolean;
   }>();
 
   const store = useJitenStore();
@@ -148,101 +150,117 @@
       ? definitionsWithPartsOfSpeech.value.slice(0, definitionLimit.value)
       : definitionsWithPartsOfSpeech.value
   );
+  /** How many meanings follow each tag row, so the tag column can span all of them. */
+  const tagRowSpans = computed(() => {
+    const spans = new Map<number, number>();
+    let current: number | null = null;
+    for (const definition of visibleDefinitions.value) {
+      if (definition.isDifferentPartOfSpeech) current = definition.index;
+      if (current !== null) spans.set(current, (spans.get(current) ?? 0) + 1);
+    }
+    return spans;
+  });
+
+  const definitionOpacity = (definition: Definition) => ({
+    'opacity-40': isRestricted(definition) || (isHidden(definition) && !editingVisibility.value),
+    'opacity-60': isHidden(definition) && editingVisibility.value,
+  });
+
   const hiddenDefinitionCount = computed(() => Math.max(0, definitionsWithPartsOfSpeech.value.length - visibleDefinitions.value.length));
 </script>
 
 <template>
   <div v-if="!isCompact">
-    <ul>
-      <li
-        v-for="definition in visibleDefinitions"
-        :key="definition.index"
-        :class="{
-          'opacity-40': isRestricted(definition) || (isHidden(definition) && !editingVisibility),
-          'opacity-60': isHidden(definition) && editingVisibility,
-        }"
-      >
-        <div v-if="definition.isDifferentPartOfSpeech" class="flex flex-wrap gap-1 mt-1 mb-0.5">
+    <ul :class="{ 'plain-tags': plainTags }">
+      <li v-for="definition in visibleDefinitions" :key="definition.index">
+        <div
+          v-if="definition.isDifferentPartOfSpeech"
+          class="flex flex-wrap"
+          :class="[plainTags ? 'tag-column' : 'mt-1 mb-0.5 gap-1', definitionOpacity(definition)]"
+          :style="plainTags ? { gridRow: `span ${tagRowSpans.get(definition.index) ?? 1}` } : undefined"
+        >
           <Tooltip v-for="pos in definition.partsOfSpeech" :key="pos" :content="pos" placement="top">
-            <span class="pos-badge" :class="`pos-${posColorClass(abbreviatePos(pos))}`">{{ abbreviatePos(pos) }}</span>
+            <span :class="plainTags ? undefined : ['pos-badge', `pos-${posColorClass(abbreviatePos(pos))}`]">{{ abbreviatePos(pos) }}</span>
           </Tooltip>
         </div>
-        <Checkbox
-          v-if="editingVisibility"
-          :model-value="!isHidden(definition)"
-          binary
-          size="small"
-          class="mr-1.5 align-middle"
-          :aria-label="`Show meaning ${definition.index}`"
-          @click.stop
-          @pointerdown.stop
-          @update:model-value="toggle(wordId!, definition.index)"
-        />
-        <span class="text-gray-400 mr-1">{{ definition.index }}.</span>
-        <!-- plain meanings inline (trademarks get a ™) -->
-        <template v-for="(seg, i) in meaningSegments(definition).inline" :key="'inl' + i"
-          ><span v-if="i > 0" class="text-gray-400">; </span><span>{{ seg.text }}<span v-if="seg.tm" class="text-gray-400">™</span></span></template
-        >
-        <!-- trailing tag badges (misc / field / dial / restriction), grouped at the end like genre tags -->
-        <Tooltip v-for="m in definition.misc" :key="'m' + m" :content="miscLabel(m)" placement="top">
-          <span
-            class="ml-1 inline-block rounded-full px-2 py-0.5 text-xs"
-            :class="
-              isWarningMisc(m)
-                ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-                : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
-            "
+        <div class="meaning" :class="[definitionOpacity(definition), { 'group-start': definition.isDifferentPartOfSpeech }]">
+          <Checkbox
+            v-if="editingVisibility"
+            :model-value="!isHidden(definition)"
+            binary
+            size="small"
+            class="mr-1.5 align-middle"
+            :aria-label="`Show meaning ${definition.index}`"
+            @click.stop
+            @pointerdown.stop
+            @update:model-value="toggle(wordId!, definition.index)"
+          />
+          <span class="mr-1" :class="plainTags ? 'meaning-number' : 'text-gray-400'">{{ definition.index }}.</span>
+          <!-- plain meanings inline (trademarks get a ™) -->
+          <template v-for="(seg, i) in meaningSegments(definition).inline" :key="'inl' + i"
+            ><span v-if="i > 0" class="text-gray-400">; </span><span>{{ seg.text }}<span v-if="seg.tm" class="text-gray-400">™</span></span></template
           >
-            {{ m }}
-          </span>
-        </Tooltip>
-        <span
-          v-for="f in definition.field"
-          :key="f"
-          class="ml-1 inline-block rounded-full px-2 py-0.5 text-xs bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"
-        >
-          {{ f }}
-        </span>
-        <span
-          v-for="d in definition.dial"
-          :key="d"
-          class="ml-1 inline-block rounded-full px-2 py-0.5 text-xs bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
-        >
-          {{ d }}
-        </span>
-        <span
-          v-if="restrictedLabel(definition)"
-          class="ml-1 inline-block rounded-full px-2 py-0.5 text-xs bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"
-        >
-          {{ restrictedLabel(definition) }}
-        </span>
-        <!-- typed glosses (literally / figuratively / explanation) on their own indented line -->
-        <div v-for="(blk, i) in meaningSegments(definition).blocks" :key="'blk' + i" class="ml-4 text-sm italic text-gray-500 dark:text-gray-400">
-          <span v-if="blk.prefix" class="not-italic text-gray-400">{{ blk.prefix }}</span
-          >{{ blk.text }}
-        </div>
-        <!-- s_inf usage notes -->
-        <div v-for="(note, i) in definition.senseInfo" :key="'si' + i" class="ml-4 text-sm italic text-gray-500 dark:text-gray-400">
-          {{ note }}
-        </div>
-        <!-- cross-reference chips -->
-        <div v-for="grp in groupedXrefs(definition)" :key="grp.type" class="ml-4 mt-0.5 flex flex-wrap items-center gap-1 text-sm">
-          <span class="text-gray-400">{{ grp.label }}:</span>
-          <template v-for="(x, i) in grp.items" :key="grp.type + i">
-            <NuxtLink
-              v-if="x.targetWordId"
-              :to="`/vocabulary/${x.targetWordId}/${x.targetReadingIndex ?? 0}`"
-              :title="x.targetSenseIndex ? `sense ${x.targetSenseIndex}` : undefined"
-              class="inline-block rounded-full px-2 py-0.5 text-xs bg-indigo-100 text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-300 dark:hover:bg-indigo-900/50"
-              >{{ xrefBaseText(x) }}<sup v-if="x.targetSenseIndex" class="text-[0.65em] opacity-60">{{ x.targetSenseIndex }}</sup></NuxtLink
-            >
+          <!-- trailing tag badges (misc / field / dial / restriction), grouped at the end like genre tags -->
+          <Tooltip v-for="m in definition.misc" :key="'m' + m" :content="miscLabel(m)" placement="top">
             <span
-              v-else
-              :title="x.targetSenseIndex ? `sense ${x.targetSenseIndex}` : undefined"
-              class="inline-block rounded-full px-2 py-0.5 text-xs bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"
-              >{{ xrefBaseText(x) }}<sup v-if="x.targetSenseIndex" class="text-[0.65em] opacity-60">{{ x.targetSenseIndex }}</sup></span
+              class="ml-1 inline-block rounded-full px-2 py-0.5 text-xs"
+              :class="
+                isWarningMisc(m)
+                  ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+                  : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
+              "
             >
-          </template>
+              {{ m }}
+            </span>
+          </Tooltip>
+          <span
+            v-for="f in definition.field"
+            :key="f"
+            class="ml-1 inline-block rounded-full px-2 py-0.5 text-xs bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"
+          >
+            {{ f }}
+          </span>
+          <span
+            v-for="d in definition.dial"
+            :key="d"
+            class="ml-1 inline-block rounded-full px-2 py-0.5 text-xs bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
+          >
+            {{ d }}
+          </span>
+          <span
+            v-if="restrictedLabel(definition)"
+            class="ml-1 inline-block rounded-full px-2 py-0.5 text-xs bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"
+          >
+            {{ restrictedLabel(definition) }}
+          </span>
+          <!-- typed glosses (literally / figuratively / explanation) on their own indented line -->
+          <div v-for="(blk, i) in meaningSegments(definition).blocks" :key="'blk' + i" class="ml-4 text-sm italic text-gray-500 dark:text-gray-400">
+            <span v-if="blk.prefix" class="not-italic text-gray-400">{{ blk.prefix }}</span
+            >{{ blk.text }}
+          </div>
+          <!-- s_inf usage notes -->
+          <div v-for="(note, i) in definition.senseInfo" :key="'si' + i" class="ml-4 text-sm italic text-gray-500 dark:text-gray-400">
+            {{ note }}
+          </div>
+          <!-- cross-reference chips -->
+          <div v-for="grp in groupedXrefs(definition)" :key="grp.type" class="ml-4 mt-0.5 flex flex-wrap items-center gap-1 text-sm">
+            <span class="text-gray-400">{{ grp.label }}:</span>
+            <template v-for="(x, i) in grp.items" :key="grp.type + i">
+              <NuxtLink
+                v-if="x.targetWordId"
+                :to="`/vocabulary/${x.targetWordId}/${x.targetReadingIndex ?? 0}`"
+                :title="x.targetSenseIndex ? `sense ${x.targetSenseIndex}` : undefined"
+                class="inline-block rounded-full px-2 py-0.5 text-xs bg-indigo-100 text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-300 dark:hover:bg-indigo-900/50"
+                >{{ xrefBaseText(x) }}<sup v-if="x.targetSenseIndex" class="text-[0.65em] opacity-60">{{ x.targetSenseIndex }}</sup></NuxtLink
+              >
+              <span
+                v-else
+                :title="x.targetSenseIndex ? `sense ${x.targetSenseIndex}` : undefined"
+                class="inline-block rounded-full px-2 py-0.5 text-xs bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"
+                >{{ xrefBaseText(x) }}<sup v-if="x.targetSenseIndex" class="text-[0.65em] opacity-60">{{ x.targetSenseIndex }}</sup></span
+              >
+            </template>
+          </div>
         </div>
       </li>
     </ul>
@@ -289,4 +307,55 @@
   </div>
 </template>
 
-<style scoped></style>
+<style scoped>
+  .plain-tags .tag-column {
+    align-content: flex-start;
+    column-gap: 0.5rem;
+    margin-top: 0.375rem;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+  }
+
+  .plain-tags .tag-column,
+  .plain-tags .meaning-number {
+    color: light-dark(var(--p-surface-600), var(--p-surface-400));
+  }
+
+  .plain-tags .meaning {
+    position: relative;
+    padding-left: 1.5rem;
+  }
+
+  .plain-tags .meaning-number {
+    position: absolute;
+    left: 0;
+  }
+
+  .plain-tags li:first-child .tag-column {
+    margin-top: 0;
+  }
+
+  @media (min-width: 768px) {
+    .plain-tags {
+      display: grid;
+      grid-template-columns: 4.75rem minmax(0, 1fr);
+      column-gap: 0.25rem;
+    }
+
+    .plain-tags li {
+      display: contents;
+    }
+
+    .plain-tags .tag-column {
+      grid-column: 1;
+    }
+
+    .plain-tags .meaning {
+      grid-column: 2;
+    }
+
+    .plain-tags li:not(:first-child) .group-start {
+      margin-top: 0.375rem;
+    }
+  }
+</style>

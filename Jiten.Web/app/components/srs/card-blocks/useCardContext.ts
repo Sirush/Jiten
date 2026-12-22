@@ -58,6 +58,7 @@ export interface CardContext {
   isFlipped: Ref<boolean>;
   isPreview: boolean;
   sample: CardSampleData | null;
+  compact: Ref<boolean>;
 
   wordData: Ref<Word | null>;
   wordLoading: Ref<boolean>;
@@ -90,6 +91,10 @@ export interface CardContext {
   revealExample: (side?: 'front' | 'back') => void;
 
   registerDictCycler: (fn: ((direction: 1 | -1) => void) | null) => void;
+  /** Null while the word already has a custom meaning, or cannot take one. */
+  registerAddCustomMeaning: (fn: (() => void) | null) => void;
+  /** Null while the default dictionary, the only one with editable meanings, is not on the card. */
+  registerEditMeanings: (fn: (() => void) | null) => void;
 }
 
 const CARD_CONTEXT: InjectionKey<CardContext> = Symbol('cardContext');

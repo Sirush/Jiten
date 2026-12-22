@@ -6,6 +6,7 @@
   import Button from 'primevue/button';
   import Textarea from 'primevue/textarea';
   import InputText from 'primevue/inputtext';
+  import { hasMarkers } from '~/utils/parseCustomSentence';
 
   definePageMeta({ middleware: ['auth'] });
 
@@ -41,12 +42,8 @@
   const adding = ref(false);
   const error = ref('');
 
-  function hasValidMarkers(text: string): boolean {
-    return /\*\*[^*]+\*\*/.test(text);
-  }
-
   function markerHint(text: string): string | null {
-    if (!text || hasValidMarkers(text)) return null;
+    if (!text || hasMarkers(text)) return null;
     return 'Mark words to highlight with **, e.g. **食べる**';
   }
 
@@ -63,13 +60,13 @@
   await loadSentences();
 
   function previewHtml(text: string): string {
-    if (!hasValidMarkers(text)) return sanitiseHtml(text);
+    if (!hasMarkers(text)) return sanitiseHtml(text);
     return parseCustomSentenceHtml(text);
   }
 
   async function addSentence() {
     error.value = '';
-    if (!hasValidMarkers(newText.value)) return;
+    if (!hasMarkers(newText.value)) return;
     if (newText.value.length > 150) return;
     adding.value = true;
     try {
@@ -90,7 +87,7 @@
   async function saveSentence(id: number) {
     error.value = '';
     const text = editTexts.value[id];
-    if (!hasValidMarkers(text)) return;
+    if (!hasMarkers(text)) return;
     if (text.length > 150) return;
     saving.value = { ...saving.value, [id]: true };
     try {
@@ -187,7 +184,7 @@
               <label class="text-xs text-surface-400 block mb-1">Source</label>
               <InputText v-model="editSources[sentence.userExampleSentenceId]" class="w-full" :maxlength="150" placeholder="Naruto - Episode 1" />
             </div>
-            <div v-if="hasValidMarkers(editTexts[sentence.userExampleSentenceId] ?? '')" class="mb-3">
+            <div v-if="hasMarkers(editTexts[sentence.userExampleSentenceId] ?? '')" class="mb-3">
               <label class="text-xs text-surface-400 block mb-1">Preview</label>
               <blockquote class="border-l-4 border-yellow-500 pl-4 py-2 bg-gray-50 dark:bg-gray-900 rounded-r text-sm">
                 <div v-html="previewHtml(editTexts[sentence.userExampleSentenceId] ?? '')" />
@@ -201,7 +198,7 @@
                 icon="pi pi-check"
                 label="Save"
                 :loading="saving[sentence.userExampleSentenceId]"
-                :disabled="!isDirty(sentence) || !hasValidMarkers(editTexts[sentence.userExampleSentenceId] ?? '')"
+                :disabled="!isDirty(sentence) || !hasMarkers(editTexts[sentence.userExampleSentenceId] ?? '')"
                 @click="saveSentence(sentence.userExampleSentenceId)"
               />
             </div>
@@ -237,7 +234,7 @@
           </blockquote>
         </div>
         <div class="flex justify-end">
-          <Button size="small" icon="pi pi-plus" label="Add" :loading="adding" :disabled="!hasValidMarkers(newText)" @click="addSentence" />
+          <Button size="small" icon="pi pi-plus" label="Add" :loading="adding" :disabled="!hasMarkers(newText)" @click="addSentence" />
         </div>
       </div>
 

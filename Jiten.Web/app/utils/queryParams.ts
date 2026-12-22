@@ -1,3 +1,5 @@
+import { MediaType } from '~/types';
+
 export const toNumOrNull = (v: unknown): number | null => {
   if (v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0)) return null;
   const s = Array.isArray(v) ? v[0] : v;
@@ -30,3 +32,9 @@ export const parseStringArray = (v: unknown): string[] => {
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
 };
+
+export function parseMediaTypeQuery(value: unknown): MediaType | null {
+  const parsed = Number(Array.isArray(value) ? value[0] : value);
+  const known = Object.values(MediaType).filter((v) => typeof v === 'number') as MediaType[];
+  return known.includes(parsed as MediaType) ? (parsed as MediaType) : null;
+}

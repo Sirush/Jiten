@@ -164,7 +164,7 @@ public static class MarginMiner
             return sb.ToString();
         }
 
-        private static ulong Fnv1A64(string s)
+        internal static ulong Fnv1A64(string s)
         {
             ulong hash = 14695981039346656037UL;
             foreach (char c in s)

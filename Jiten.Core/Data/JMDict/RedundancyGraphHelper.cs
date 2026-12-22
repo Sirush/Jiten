@@ -27,7 +27,7 @@ public static class RedundancyGraphHelper
         var byNormalised = new Dictionary<string, List<byte>>();
         foreach (var form in forms)
         {
-            var key = ToHiragana(form.Text);
+            var key = JapaneseTextHelper.KatakanaToHiragana(form.Text);
             if (!byNormalised.TryGetValue(key, out var list))
                 byNormalised[key] = list = new List<byte>();
             if (!list.Contains((byte)form.ReadingIndex))
@@ -55,11 +55,11 @@ public static class RedundancyGraphHelper
             if (segments.Count(s => s.IsKanji) is 0 or > MaxKanjiSegments) continue;
 
             var sourceRi = (byte)form.ReadingIndex;
-            var selfNorm = ToHiragana(form.Text);
+            var selfNorm = JapaneseTextHelper.KatakanaToHiragana(form.Text);
 
             foreach (var degraded in EnumerateDegradations(segments))
             {
-                var norm = ToHiragana(degraded);
+                var norm = JapaneseTextHelper.KatakanaToHiragana(degraded);
                 if (norm == selfNorm) continue; // the all-keep combination is the form itself
                 if (!byNormalised.TryGetValue(norm, out var targets)) continue;
                 foreach (var target in targets)
@@ -80,7 +80,7 @@ public static class RedundancyGraphHelper
             var kanji = KanjiSequence(form.Text);
             if (kanji.Length == 0) continue;
 
-            var key = (kanji, ToHiragana(reading));
+            var key = (kanji, JapaneseTextHelper.KatakanaToHiragana(reading));
             if (!byKanjiAndReading.TryGetValue(key, out var list))
                 byKanjiAndReading[key] = list = new List<byte>();
             if (!list.Contains((byte)form.ReadingIndex))
@@ -191,21 +191,5 @@ public static class RedundancyGraphHelper
         for (int keep = 1; keep < segment.Reading.Length; keep++)
             renderings.Add(segment.Text + segment.Reading[keep..]);
         return renderings;
-    }
-
-    private static string ToHiragana(string text)
-    {
-        var chars = text.ToCharArray();
-        bool changed = false;
-        for (int i = 0; i < chars.Length; i++)
-        {
-            // Katakana ァ..ヶ -> hiragana via the fixed 0x60 offset.
-            if (chars[i] is >= 'ァ' and <= 'ヶ')
-            {
-                chars[i] = (char)(chars[i] - 0x60);
-                changed = true;
-            }
-        }
-        return changed ? new string(chars) : text;
     }
 }

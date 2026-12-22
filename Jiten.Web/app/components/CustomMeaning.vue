@@ -12,6 +12,8 @@
     editable?: boolean;
     // Also shows and edits the word's short card note; the study card has a separate block for it.
     withCardNote?: boolean;
+    /** The page offers adding a meaning elsewhere, through the exposed `add`. */
+    hideAddPrompt?: boolean;
   }>();
 
   const emit = defineEmits<{ editingChange: [editing: boolean] }>();
@@ -143,11 +145,14 @@
       deleting.value = false;
     }
   }
+
+  const canAdd = computed(() => !!props.editable && authStore.isAuthenticated && loaded.value && !editing.value && !hasNotes.value);
+  defineExpose({ canAdd, add: startEditing });
 </script>
 
 <template>
   <ClientOnly>
-    <div v-if="authStore.isAuthenticated && loaded">
+    <div v-if="authStore.isAuthenticated && loaded && (editing || hasNotes || (editable && !hideAddPrompt))">
       <!-- Edit form -->
       <div
         v-if="editing"

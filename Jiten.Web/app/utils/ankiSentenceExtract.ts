@@ -3,6 +3,7 @@
  */
 
 import { foldKana } from '~/utils/kana';
+import { decodeEntities } from '~/utils/decodeEntities';
 
 export const SENTENCE_MAX_LENGTH = 150;
 
@@ -25,15 +26,6 @@ const DROPPED_CONTENT_TAGS = new Set(['rt', 'rp', 'script', 'style', 'svg']);
 
 const VOID_TAGS = new Set(['br', 'img', 'hr', 'input', 'meta', 'link', 'source', 'wbr']);
 
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-};
-
 interface MarkedChar {
   c: string;
   m: boolean;
@@ -43,16 +35,6 @@ export interface ExtractedSentence {
   text: string;
   /** Spans the field itself marked up (bold, coloured span, cloze), in `text` offsets. */
   markedRanges: Array<[number, number]>;
-}
-
-function decodeEntities(raw: string): string {
-  return raw.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (match, body: string) => {
-    if (body[0] === '#') {
-      const code = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
-    }
-    return NAMED_ENTITIES[body.toLowerCase()] ?? match;
-  });
 }
 
 function isHighlightTag(name: string, attrs: string): boolean {

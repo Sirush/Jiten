@@ -1,5 +1,6 @@
 <script setup lang="ts">
   import { formatDateTime } from '~/utils/dateFormat';
+  import { useAdminUserSearch } from '~/composables/useAdminUserSearch';
   useHead({ title: 'Jiten+ Management' });
   definePageMeta({ middleware: ['auth-admin'] });
 
@@ -59,10 +60,8 @@
   }
 
   // ---- Grant panel ----
-  const searchQuery = ref('');
-  const searchResults = ref<UserResult[]>([]);
+  const { searchQuery, searchResults, searching, searchUsers } = useAdminUserSearch();
   const selectedUser = ref<UserResult | null>(null);
-  const searching = ref(false);
 
   const grantType = ref<'monthly' | 'yearly' | 'lifetime' | 'custom'>('yearly');
   const grantTypeOptions = [
@@ -99,18 +98,6 @@
     if (grantType.value === 'custom' && (!customDays.value || customDays.value < 1)) return false;
     return true;
   });
-
-  async function searchUsers() {
-    if (searchQuery.value.trim().length < 2) return;
-    try {
-      searching.value = true;
-      searchResults.value = await $api<UserResult[]>(`/admin/search-users?query=${encodeURIComponent(searchQuery.value.trim())}`);
-    } catch (e) {
-      toast.add({ severity: 'error', summary: 'Error', detail: extractApiError(e, 'Failed to search users'), life: 5000 });
-    } finally {
-      searching.value = false;
-    }
-  }
 
   function selectUser(user: UserResult) {
     selectedUser.value = user;

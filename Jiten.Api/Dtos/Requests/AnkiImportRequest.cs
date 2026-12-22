@@ -62,10 +62,5 @@ public class AnkiReviewLogImport
 /// <summary>Npgsql only writes UTC to timestamptz; JSON dates with an offset deserialise as Local and would fail the whole import.</summary>
 internal static class AnkiImportDates
 {
-    public static DateTime AsUtc(DateTime value) => value.Kind switch
-    {
-        DateTimeKind.Utc => value,
-        DateTimeKind.Local => value.ToUniversalTime(),
-        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
-    };
+    public static DateTime AsUtc(DateTime value) => ReviewLogPacker.AsUtc(value);
 }

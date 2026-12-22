@@ -29,7 +29,7 @@
       const saved = await $api<{ id: number; name: string; isSaved: boolean; status: string }[]>('frequency-lists');
       lists.value = saved.filter((l) => l.isSaved && l.status === 'ready').map((l) => ({ id: l.id, name: l.name }));
     } catch {
-      // Custom lists are a Jiten Plus feature; without them the media types still work.
+      // The media types still work without the custom lists.
     }
     selected.value = fromSettings();
     loading.value = false;
@@ -90,9 +90,12 @@
       />
 
       <p class="text-xs text-muted-color mt-3">
-        If the frequency for a word doesn't exist in your chosen source, it will keep its global rank. For custom lists, if your Jiten+ subscription lapses or
-        you delete it, your rank will go back to the Global one by default.
+        If the frequency for a word doesn't exist in your chosen source, it will keep its global rank. If you delete a custom list, your rank will go back to
+        the Global one by default.
       </p>
+      <NuxtLink v-if="lists.length" to="/jiten-plus/frequency-lists" class="mt-2 inline-block text-sm text-primary hover:underline">
+        Manage custom lists
+      </NuxtLink>
     </template>
   </SettingsListItem>
 </template>

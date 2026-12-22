@@ -6,6 +6,7 @@
   import ToggleSwitch from 'primevue/toggleswitch';
   import { useToast } from 'primevue/usetoast';
   import { useConfirm } from 'primevue/useconfirm';
+  import { useAdminUserSearch } from '~/composables/useAdminUserSearch';
 
   useHead({ title: 'Send Notification' });
 
@@ -18,10 +19,8 @@
   const confirm = useConfirm();
 
   const sendToEveryone = ref(false);
-  const searchQuery = ref('');
-  const searchResults = ref<{ userId: string; userName: string; email: string }[]>([]);
+  const { searchQuery, searchResults, searching, searchUsers } = useAdminUserSearch();
   const selectedUser = ref<{ userId: string; userName: string; email: string } | null>(null);
-  const searching = ref(false);
   const title = ref('');
   const message = ref('');
   const linkUrl = ref('');
@@ -32,20 +31,6 @@
     if (!sendToEveryone.value && !selectedUser.value) return false;
     return true;
   });
-
-  async function searchUsers() {
-    if (searchQuery.value.trim().length < 2) return;
-    try {
-      searching.value = true;
-      searchResults.value = await $api<{ userId: string; userName: string; email: string }[]>(
-        `/admin/search-users?query=${encodeURIComponent(searchQuery.value.trim())}`
-      );
-    } catch (e) {
-      toast.add({ severity: 'error', summary: 'Error', detail: extractApiError(e, 'Failed to search users'), life: 5000 });
-    } finally {
-      searching.value = false;
-    }
-  }
 
   function selectUser(user: { userId: string; userName: string; email: string }) {
     selectedUser.value = user;

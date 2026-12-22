@@ -7,12 +7,18 @@
   const props = defineProps<{
     writing: WritingAttempt;
     permissive: boolean;
+    /** The drawing is shown beside the model instead of being checked. */
+    selfGraded?: boolean;
+    /** Another kanji of the word is still to be drawn before the answer shows. */
+    moreToDraw?: boolean;
     disabled: boolean;
     showOwnInk?: boolean;
     /** Small centred controls under a status line that is always shown, for a study card. */
     cardLayout?: boolean;
     /** Shown in red in place of the stroke feedback. */
     message?: string | null;
+    /** Said while there is no stroke feedback. */
+    note?: string | null;
     shake?: boolean;
   }>();
 
@@ -24,7 +30,9 @@
   const view = computed(() => props.writing.view.value);
   const feedback = computed(() => props.writing.feedback.value);
   const rejected = computed(() => props.writing.rejected.value);
-  const canHint = computed(() => !props.permissive && view.value.guidePaths.length === 0);
+  const canHint = computed(() => !props.permissive && !props.selfGraded && view.value.guidePaths.length === 0);
+  const canShowAnswer = computed(() => !!props.selfGraded && !view.value.guideGlyph);
+  const status = computed(() => feedback.value || (props.note ?? ''));
   const hasStrokes = computed(() => view.value.strokeCount > 0);
 
   function onStroke(stroke: Stroke) {
@@ -57,6 +65,11 @@
     if (result) emit('finish', result);
   }
 
+  function showAnswer() {
+    const result = props.disabled ? null : props.writing.reveal();
+    if (result) emit('finish', result);
+  }
+
   function onKeydown(e: KeyboardEvent) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'z' || props.disabled || isTypingTarget(e.target)) return;
     e.preventDefault();
@@ -73,6 +86,7 @@
         :accepted-paths="view.acceptedPaths"
         :hint="view.hint"
         :guide-paths="view.guidePaths"
+        :guide-glyph="view.guideGlyph"
         :own-ink="showOwnInk ? view.ownInk : []"
         :free-strokes="view.freeStrokes"
         :disabled="disabled"
@@ -82,8 +96,13 @@
     </div>
 
     <template v-if="cardLayout">
-      <p class="m-0 min-h-5 text-center text-sm" :class="message ? 'text-red-700 dark:text-red-400' : 'text-surface-700 dark:text-surface-200'" role="status">
-        {{ message ?? feedback }}
+      <p
+        v-if="!selfGraded || message || status"
+        class="m-0 min-h-5 text-center text-sm"
+        :class="message ? 'text-red-700 dark:text-red-400' : 'text-surface-700 dark:text-surface-200'"
+        role="status"
+      >
+        {{ message ?? status }}
       </p>
       <div class="flex flex-wrap justify-center gap-2 max-sm:[&_.p-button]:min-h-11">
         <Button label="Undo Stroke" icon="pi pi-undo" size="small" severity="secondary" outlined :disabled="!hasStrokes || disabled" @click="undo" />
@@ -95,7 +114,19 @@
 
     <template v-else>
       <Button v-if="permissive" label="Check" icon="pi pi-check" class="w-full" :disabled="!hasStrokes || disabled" @click="check" />
-      <p v-else class="m-0 min-h-5 text-sm text-surface-700 dark:text-surface-200" role="status">{{ feedback }}</p>
+      <template v-else>
+        <p v-if="!selfGraded || status" class="m-0 min-h-5 text-sm text-surface-700 dark:text-surface-200" role="status">{{ status }}</p>
+        <Button
+          v-if="selfGraded && moreToDraw"
+          label="Next Kanji"
+          icon="pi pi-arrow-right"
+          icon-pos="right"
+          class="w-full"
+          :disabled="!hasStrokes || disabled"
+          @click="check"
+        />
+        <Button v-else-if="canShowAnswer" label="Show Answer" icon="pi pi-eye" class="w-full" :disabled="disabled" @click="showAnswer" />
+      </template>
       <div class="controls flex flex-wrap gap-2">
         <Button label="Undo" icon="pi pi-undo" severity="secondary" outlined class="compact" :disabled="!hasStrokes || disabled" @click="undo" />
         <Button label="Clear" icon="pi pi-eraser" severity="secondary" outlined class="compact" :disabled="!hasStrokes || disabled" @click="clear" />

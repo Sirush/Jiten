@@ -344,7 +344,7 @@
         <ToggleSwitch v-model="form.includeRare" input-id="kanjiDeckRare" class="shrink-0" />
         <label for="kanjiDeckRare" class="text-sm cursor-pointer">Include rare kanji</label>
       </div>
-      <p class="mt-1 mb-0 text-xs text-gray-500 dark:text-gray-400">Kanji with no school grade, JLPT level or frequency rank.</p>
+      <p class="mt-1 mb-0 text-xs text-gray-500 dark:text-gray-400">Rarely used kanji, and characters found in no dictionary word or study list.</p>
     </div>
 
     <div class="mb-3">

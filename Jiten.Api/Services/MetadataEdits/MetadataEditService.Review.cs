@@ -4,6 +4,7 @@ using Jiten.Core.Data.MetadataEdits;
 using Jiten.Core.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Jiten.Core.Utils;
 
 namespace Jiten.Api.Services.MetadataEdits;
 
@@ -403,7 +404,7 @@ public sealed partial class MetadataEditService
         edit.ReviewedByUserId = actorId;
         edit.ReviewNote = skipped.Count == 0
             ? null
-            : $"{Capitalise(JoinLabels(revertable.Select(c => c.Field)))} restored. {Capitalise(JoinLabels(skipped.Select(f => (MetadataField)f)))} left alone because it had been changed again since.";
+            : $"{JoinLabels(revertable.Select(c => c.Field)).Capitalise()} restored. {JoinLabels(skipped.Select(f => (MetadataField)f)).Capitalise()} left alone because it had been changed again since.";
 
         var revertChanges = revertable.Select(c => new MetadataFieldChange { Field = c.Field, Before = current.Value(c.Field), After = restored[c.Field] })
                                       .ToList();
@@ -422,8 +423,6 @@ public sealed partial class MetadataEditService
 
         return ServiceResult<RevertResultDto>.Ok(new RevertResultDto(revertable.Select(c => (int)c.Field).ToList(), skipped));
     }
-
-    private static string Capitalise(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
 
     public async Task<ServiceResult<object>> SetCheckAsync(long editId, string userId, string? ip, MetadataEditCheckRequest request, CancellationToken ct)
     {

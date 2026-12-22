@@ -14,6 +14,8 @@
   import type { EntryDialogField } from '~/composables/useMediaListSync';
   import { normaliseTitleQuery, titleMatches } from '~/utils/titleSearch';
   import { displayDeckId, isMainEntry } from '~/utils/displayDeck';
+  import { parseMediaTypeQuery } from '~/utils/queryParams';
+  import { useMediaListExport } from '~/composables/useMediaListExport';
 
   const route = useRoute();
   const router = useRouter();
@@ -49,16 +51,10 @@
   const statusSeverity = (status: DeckStatus) => STATUS_ACTIONS.find((a) => a.status === status)?.severity;
 
   /** Client-side, like title search and sorting; the full list is already loaded. */
-  const mediaTypeFilter = ref<MediaType | null>(parseTypeQuery(route.query.type));
+  const mediaTypeFilter = ref<MediaType | null>(parseMediaTypeQuery(route.query.type));
   const titleSearch = ref(typeof route.query.q === 'string' ? route.query.q : '');
   const sortBy = ref<string>(parseSortByQuery(route.query.sortBy));
   const sortOrder = ref<SortOrder>(parseSortOrderQuery(route.query.sortOrder) ?? deckSortMeta[sortBy.value]!.default);
-
-  function parseTypeQuery(value: unknown): MediaType | null {
-    const parsed = Number(Array.isArray(value) ? value[0] : value);
-    const known = Object.values(MediaType).filter((v) => typeof v === 'number') as MediaType[];
-    return known.includes(parsed as MediaType) ? (parsed as MediaType) : null;
-  }
 
   function parseSortByQuery(value: unknown): string {
     const key = Array.isArray(value) ? value[0] : value;
@@ -184,7 +180,7 @@
     resetUnavailableSort();
 
     if (!isOwnProfile.value) return;
-    const type = parseTypeQuery(saved.type);
+    const type = parseMediaTypeQuery(saved.type);
     mediaTypeFilter.value = type !== null && presentTypes.value.has(type) ? type : null;
   }
 
@@ -318,7 +314,7 @@
   const statusMenu = ref();
   const visibilityMenu = ref();
   const exportMenu = ref();
-  const exporting = ref(false);
+  const { exporting, exportList } = useMediaListExport();
 
   function toggleSelected(deckId: number) {
     selected.value = selected.value.includes(deckId) ? selected.value.filter((id) => id !== deckId) : [...selected.value, deckId];
@@ -455,23 +451,6 @@
       ],
     },
   ];
-
-  async function exportList(format: 'csv' | 'json') {
-    exporting.value = true;
-    try {
-      const blob = await $api<Blob>(`user/media-list/export?format=${format}`, { responseType: 'blob' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `jiten-media-list.${format}`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch {
-      toast.add({ severity: 'error', summary: 'Export failed', detail: 'Could not export your media list. Please try again.', life: 6000 });
-    } finally {
-      exporting.value = false;
-    }
-  }
 
   const canLogProgress = (deck: MediaListDeck) => isOwnProfile.value && isInProgressStatus(deck.status);
   const canPlan = (deck: MediaListDeck) => !isOwnProfile.value && auth.isAuthenticated && deck.viewerStatus != null;

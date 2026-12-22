@@ -1,6 +1,6 @@
 <script setup lang="ts">
   import { RequestStatus, RequestKind, MediaType, RequestMetadataStatus } from '~/types';
-  import { formatDateOmitCurrentYear, formatDateShort } from '~/utils/dateFormat';
+  import { formatDateOmitCurrentYear } from '~/utils/dateFormat';
   import type {
     Deck,
     DeckDetail,
@@ -17,6 +17,8 @@
   import { stripEpubImages } from '~/utils/epubStripper';
   import { useAuthStore } from '~/stores/authStore';
   import { useJitenStore } from '~/stores/jitenStore';
+  import { formatTimeAgoOrDate } from '~/utils/relativeTime';
+  import { formatFileSize } from '~/utils/formatBytes';
 
   definePageMeta({
     middleware: ['auth'],
@@ -415,12 +417,6 @@
     selectedFiles.value.splice(index, 1);
   }
 
-  function formatFileSize(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-
   const maxUploadBytes = 104_857_600;
   const totalFileSize = computed(() => selectedFiles.value.reduce((sum, f) => sum + f.size, 0));
 
@@ -701,20 +697,6 @@
     return `/dashboard/add-media?requestId=${req.id}`;
   });
 
-  function formatTimeAgo(dateString: string): string {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffMins = Math.floor(diffMs / 60000);
-    if (diffMins < 1) return 'just now';
-    if (diffMins < 60) return `${diffMins}m ago`;
-    const diffHours = Math.floor(diffMins / 60);
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays < 30) return `${diffDays}d ago`;
-    return formatDateShort(dateString);
-  }
-
   function formatCompletedAt(dateString: string): string {
     const date = new Date(dateString);
     const now = new Date();
@@ -777,7 +759,7 @@
               <Tag v-if="request.kind === RequestKind.Update" :value="getRequestKindText(request.kind)" :icon="getRequestKindIcon(request.kind)" />
               <Tag :value="getMediaTypeText(request.mediaType)" severity="secondary" />
               <Tag :value="getRequestStatusText(request.status)" :severity="getRequestStatusSeverity(request.status)" />
-              <span class="text-sm text-muted-color">{{ formatTimeAgo(request.createdAt) }}</span>
+              <span class="text-sm text-muted-color">{{ formatTimeAgoOrDate(request.createdAt) }}</span>
               <span v-if="request.completedAt" class="text-sm text-muted-color flex items-center gap-1">
                 <i class="pi pi-check-circle" />
                 completed {{ formatCompletedAt(request.completedAt) }}
@@ -1159,7 +1141,7 @@
                 <span v-if="comment.isOwnComment" class="text-xs text-muted-color italic">You</span>
                 <span class="text-xs text-muted-color ml-auto">
                   <span v-if="comment.updatedAt" class="italic mr-1">(edited)</span>
-                  {{ formatTimeAgo(comment.createdAt) }}
+                  {{ formatTimeAgoOrDate(comment.createdAt) }}
                 </span>
                 <Button
                   v-if="comment.isOwnComment && comment.text && canComment && editingCommentId !== comment.id"
@@ -1219,7 +1201,7 @@
                   <span v-if="note.isOwnComment" class="text-xs text-muted-color italic">You</span>
                   <span class="text-xs text-muted-color ml-auto">
                     <span v-if="note.updatedAt" class="italic mr-1">(edited)</span>
-                    {{ formatTimeAgo(note.createdAt) }}
+                    {{ formatTimeAgoOrDate(note.createdAt) }}
                   </span>
                   <Button
                     v-if="authStore.isAdmin && note.isOwnComment && editingCommentId !== note.id"

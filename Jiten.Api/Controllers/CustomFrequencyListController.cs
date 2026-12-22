@@ -17,7 +17,8 @@ namespace Jiten.Api.Controllers;
 
 /// <summary>
 /// User-built custom frequency lists (Jiten+). Generation + own-download is Trial+; persisting, auto-update
-/// and public sharing are Full. This is a NEW controller — the legacy <c>FrequencyListController</c>
+/// and public sharing are Full. Listing, downloading, sharing a saved list and deleting survive a lapsed subscription.
+/// This is a NEW controller — the legacy <c>FrequencyListController</c>
 /// (api/frequency-list) serves the static site-wide Yomitan lists and must not be touched.
 /// </summary>
 [ApiController]
@@ -185,7 +186,6 @@ public class CustomFrequencyListController(
     // ---- List ---------------------------------------------------------------
 
     [HttpGet]
-    [JitenPlus]
     public async Task<IResult> GetLists()
     {
         var userId = currentUserService.UserId;
@@ -220,7 +220,6 @@ public class CustomFrequencyListController(
     // ---- Download -----------------------------------------------------------
 
     [HttpGet("{id:long}/download")]
-    [JitenPlus]
     [EnableRateLimiting("download")]
     public async Task<IResult> Download(long id, [FromQuery] string format = "zip")
     {
@@ -420,7 +419,6 @@ public class CustomFrequencyListController(
     // ---- Share --------------------------------------------------------------
 
     [HttpPost("{id:long}/share")]
-    [JitenPlus(JitenPlusTier.Full, Feature = "freq-list-save")]
     public async Task<IResult> Share(long id)
     {
         var userId = currentUserService.UserId;
@@ -430,6 +428,12 @@ public class CustomFrequencyListController(
         var list = await userContext.UserFrequencyLists.FirstOrDefaultAsync(f => f.Id == id && f.UserId == userId);
         if (list is null)
             return Results.NotFound();
+
+        if (!list.IsSaved)
+        {
+            var forbid = await RequireFullAsync(userId, "freq-list-save");
+            if (forbid != null) return forbid;
+        }
 
         // The slug is minted when the list becomes permanent; sharing just retrieves it. The mint here is a
         // fallback for saved rows that predate slug-at-save (retrying on the off-chance of a collision).
@@ -516,7 +520,6 @@ public class CustomFrequencyListController(
     // ---- Delete -------------------------------------------------------------
 
     [HttpDelete("{id:long}")]
-    [JitenPlus]
     public async Task<IResult> Delete(long id)
     {
         var userId = currentUserService.UserId;

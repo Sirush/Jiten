@@ -48,3 +48,17 @@ export function useFranchiseRename(handlers: { saved: (titles: MediaGroupTitles 
 
   return { value, error, busy, reset, save, submit };
 }
+
+/** Open state of the rename form; closing it hands focus back to the button that opened it. */
+export function useFranchiseRenameToggle() {
+  const renaming = ref(false);
+  const renameButton = ref<{ $el?: HTMLElement } | null>(null);
+
+  async function stopRename() {
+    renaming.value = false;
+    await nextTick();
+    renameButton.value?.$el?.focus();
+  }
+
+  return { renaming, renameButton, stopRename };
+}

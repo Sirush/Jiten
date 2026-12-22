@@ -7,6 +7,8 @@
     word: WordSummary;
     compact?: boolean;
     newTab?: boolean;
+    /** Compact rows leave the rank out by default. */
+    showRank?: boolean;
   }>();
 
   const convertToRuby = useConvertToRuby();
@@ -33,6 +35,7 @@
         v-html="convertToRuby(word.readingFurigana || word.reading)"
       />
       <span v-if="word.mainDefinition" class="min-w-0 truncate text-sm text-surface-600 dark:text-surface-400">{{ word.mainDefinition }}</span>
+      <span v-if="showRank && rankLabel" class="ml-auto shrink-0 text-xs tabular-nums text-surface-600 dark:text-surface-400">{{ rankLabel }}</span>
     </template>
     <template v-else>
       <span class="text-xl font-medium" lang="ja" v-html="convertToRuby(word.readingFurigana)" />

@@ -1,6 +1,8 @@
 import type { CardMediaBatchEntry, CardMediaBatchResponse, CardMediaImportResponse, ResolveWordsResponse } from '~/types';
 import { base64ToBytes, extractAudioRef, extractImageRef } from '~/utils/ankiMediaExtract';
 import { convertHeifImage, isHeifImage } from '~/utils/heifImage';
+import { ankiCandidateKey } from '~/utils/ankiCardImport';
+import { sendWithRateLimitRetry } from '~/utils/rateLimitRetry';
 
 /** Matches the server's per-request manifest cap. */
 const UPLOAD_CHUNK = 20;
@@ -82,8 +84,6 @@ function emptyStats(): AnkiMediaImportStats {
   };
 }
 
-const candidateKey = (word: string, reading: string) => `${word} ${reading}`;
-
 /**
  * Pulls a deck's images and audio into card media. Files are fetched from AnkiConnect just in time, so a
  * deck of thousands never sits in browser memory, and conflicts are reviewed while the rest keeps
@@ -145,7 +145,7 @@ export function useAnkiMediaImport() {
 
     stats.value.extraRefsIgnored += (image?.extraRefs ?? 0) + (audio?.extraRefs ?? 0);
 
-    const key = candidateKey(word, reading);
+    const key = ankiCandidateKey(word, reading);
     const existing = candidates.get(key);
     if (!existing) {
       candidates.set(key, { word, reading, image: image?.filename ?? null, audio: audio?.filename ?? null });
@@ -189,7 +189,7 @@ export function useAnkiMediaImport() {
         body: { pairs: pairs.slice(i, i + chunkSize), parseWords },
       });
       for (const entry of response.resolved ?? []) {
-        resolved.set(candidateKey(entry.word, entry.reading), { wordId: entry.wordId, readingIndex: entry.readingIndex });
+        resolved.set(ankiCandidateKey(entry.word, entry.reading), { wordId: entry.wordId, readingIndex: entry.readingIndex });
       }
     }
 
@@ -313,20 +313,7 @@ export function useAnkiMediaImport() {
       form.append(`file${index}`, new Blob([f.bytes as BlobPart]), f.target.filename);
     });
 
-    for (let attempt = 0; attempt < 5; attempt++) {
-      try {
-        return await $api<CardMediaImportResponse>('srs/card-media/import-batch', { method: 'POST', body: form });
-      } catch (error) {
-        const err = error as { status?: number; response?: { status?: number; headers?: Headers } };
-        const status = err.status ?? err.response?.status;
-        // ofetch does not retry POSTs, so the import's own rate policy has to be honoured here.
-        if (status !== 429 || attempt === 4) throw error;
-        const retryAfter = Number(err.response?.headers?.get?.('Retry-After'));
-        const delay = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 2000 * (attempt + 1);
-        await new Promise((resolve) => setTimeout(resolve, delay));
-      }
-    }
-    return null;
+    return sendWithRateLimitRetry(() => $api<CardMediaImportResponse>('srs/card-media/import-batch', { method: 'POST', body: form }));
   }
 
   /** Splits a fetched chunk so no single request can exceed the endpoint's request size limit. */

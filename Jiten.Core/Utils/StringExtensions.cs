@@ -50,6 +50,12 @@ public static class StringExtensions
         return result.ToString();
     }
     
+    public static string Truncate(this string value, int maxLength) => value.Length <= maxLength ? value : value[..maxLength];
+
+    public static string? NullIfBlank(this string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    public static string Capitalise(this string value) => value.Length == 0 ? value : char.ToUpperInvariant(value[0]) + value[1..];
+
     public static bool IsAsciiOrFullWidthLetter(this string input) => input[0].IsAsciiOrFullWidthLetter();
 
     public static bool IsAsciiOrFullWidthLetter(this char c)

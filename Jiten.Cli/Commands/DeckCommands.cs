@@ -421,7 +421,7 @@ public class DeckCommands(CliContext context)
             if (extension == ".epub")
             {
                 var extractor = new EbookExtractor();
-                var text = await ExtractEpub(filePath, extractor, options);
+                var text = await ExtractionCommands.ExtractEpub(filePath, extractor, options);
 
                 if (string.IsNullOrEmpty(text))
                 {
@@ -504,37 +504,6 @@ public class DeckCommands(CliContext context)
         await deck.AddChildDeckWords(context1);
 
         return deck;
-    }
-
-    private async Task<string> ExtractEpub(string? file, EbookExtractor extractor, CliOptions options)
-    {
-        if (options.Verbose)
-        {
-            Console.WriteLine("=========================================");
-            Console.WriteLine($"=== Processing {file} ===");
-            Console.WriteLine("=========================================");
-        }
-
-        var extension = Path.GetExtension(file)?.ToLower();
-        if (extension is ".epub" or ".txt")
-        {
-            var text = extension switch
-            {
-                ".epub" => await extractor.ExtractTextFromEbook(file),
-                ".txt" => await File.ReadAllTextAsync(file!),
-                _ => throw new NotSupportedException($"File extension {extension} not supported")
-            };
-
-            if (String.IsNullOrEmpty(text))
-            {
-                Console.WriteLine("ERROR: TEXT RETURNED EMPTY");
-                return "";
-            }
-
-            return text;
-        }
-
-        return "";
     }
 
     public async Task BackfillSpeechStatsFromJimaku(CliOptions options)

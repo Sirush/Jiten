@@ -1,4 +1,5 @@
 using System.Text;
+using Jiten.Core;
 
 namespace Jiten.Parser.Romanization;
 
@@ -61,7 +62,7 @@ public static class HepburnRomanizer
 
     public static string ToRomaji(string kana)
     {
-        var text = ToHiragana(kana);
+        var text = JapaneseTextHelper.KatakanaToHiragana(kana);
         var sb = new StringBuilder(text.Length * 2);
         var geminate = false;
 
@@ -117,13 +118,6 @@ public static class HepburnRomanizer
 
         return sb.ToString();
     }
-
-    private static string ToHiragana(string kana) =>
-        string.Create(kana.Length, kana, static (span, src) =>
-        {
-            for (int i = 0; i < src.Length; i++)
-                span[i] = src[i] is >= 'ァ' and <= 'ヶ' ? (char)(src[i] - 0x60) : src[i];
-        });
 
     private static bool IsVowel(char c) => c is 'a' or 'i' or 'u' or 'e' or 'o';
 }

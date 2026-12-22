@@ -587,6 +587,46 @@ public class ProfileTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task KanjiLearnedMilestoneCountsKanjiCardsByTheWordsKnownRule()
+    {
+        await factory.ConfigureProfileAsync(TestUsers.UserA, isPublic: true);
+        await SetKanjiCards();
+        (await LoadKanjiLearned()).Should().BeNull();
+
+        await SetKanjiCards(("日", FsrsState.Review, true), ("月", FsrsState.Mastered, false), ("火", FsrsState.Learning, true), ("水", FsrsState.Suspended, true),
+                            ("木", FsrsState.Learning, false), ("金", FsrsState.New, true), ("土", FsrsState.Blacklisted, true));
+        (await LoadKanjiLearned()).Should().Be(4);
+
+        await SetPrivacy(TestUsers.UserA, """{"profile":"public","hiddenFields":["kanjiKnown"]}""");
+        (await LoadKanjiLearned()).Should().BeNull();
+
+        await SetKanjiCards();
+
+        async Task SetKanjiCards(params (string Character, FsrsState State, bool Reviewed)[] cards)
+        {
+            using var scope = factory.Services.CreateScope();
+            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+            await userDb.FsrsCards.Where(c => c.UserId == TestUsers.UserA).ExecuteDeleteAsync();
+            userDb.FsrsCards.AddRange(cards.Select(c => new FsrsCard
+                                                        {
+                                                            UserId = TestUsers.UserA, CardType = CardType.Kanji, KanjiCharacter = c.Character, State = c.State,
+                                                            Due = DateTime.UtcNow.AddDays(5), LastReview = c.Reviewed ? DateTime.UtcNow : null
+                                                        }));
+            await userDb.SaveChangesAsync();
+            scope.ServiceProvider.GetRequiredService<IKanjiKnowledgeService>().Invalidate(TestUsers.UserA);
+        }
+
+        async Task<long?> LoadKanjiLearned()
+        {
+            var overview = await (await Get($"/api/user/profile/{TestUsers.UserA}/overview", TestUsers.UserB)).Content.ReadFromJsonAsync<JsonElement>();
+            return overview.GetProperty("milestones").EnumerateArray()
+                           .Where(m => m.GetProperty("kind").GetString() == "kanjiLearned")
+                           .Select(m => (long?)m.GetProperty("value").GetInt64())
+                           .SingleOrDefault();
+        }
+    }
+
+    [Fact]
     public async Task VoteMilestoneCountsHandMadeVotesAndRatingsOnly()
     {
         await factory.ConfigureProfileAsync(TestUsers.UserA, isPublic: true);

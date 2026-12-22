@@ -8,7 +8,7 @@
   const props = defineProps<{ block: CardLayoutBlock; side: 'front' | 'back' }>();
   const opts = computed(() => resolveOptions<PitchAccentBlockOptions>(pitchAccentDefaults, props.block.options));
 
-  const { card, wordData, isPreview, sample, writeInInputPhase } = useCardContext();
+  const { card, wordData, isPreview, sample, compact, writeInInputPhase } = useCardContext();
 
   const pitchReadingText = computed(() => {
     if (isPreview) return sample!.reading;
@@ -29,8 +29,8 @@
 
 <template>
   <ClientOnly v-if="!masked">
-    <div v-if="pitchAccents" class="mb-3">
-      <h3 v-if="!opts.hideHeading" class="text-gray-500 dark:text-gray-300 text-sm mb-2">Pitch accent</h3>
+    <div v-if="pitchAccents" :class="{ 'mb-3': !compact }">
+      <h3 v-if="!opts.hideHeading" class="text-gray-500 dark:text-gray-300 text-sm" :class="compact ? 'mb-1' : 'mb-2'">Pitch accent</h3>
       <CardBlockSpoiler :enabled="opts.spoiler">
         <PitchAccentView :reading="pitchReadingText" :accents="pitchAccents" when-hidden="graph" />
       </CardBlockSpoiler>

@@ -133,7 +133,7 @@ public class RubyAlignCommands
                                 toks.Add([
                                     w.Text,
                                     !string.IsNullOrEmpty(w.DictionaryForm) ? w.DictionaryForm : w.Text,
-                                    ToHiragana(w.Reading ?? ""),
+                                    JapaneseTextHelper.KatakanaToHiragana(w.Reading ?? ""),
                                     w.PartOfSpeech.ToString(),
                                     w.StartOffset >= 0 ? w.StartOffset : pos
                                 ]);
@@ -269,7 +269,7 @@ public class RubyAlignCommands
                         var token = tokens[exactIdx];
                         if (token.Text != token.DictionaryForm) { Interlocked.Increment(ref noMatch); continue; }
 
-                        var sudachiReading = ToHiragana(token.Reading);
+                        var sudachiReading = JapaneseTextHelper.KatakanaToHiragana(token.Reading);
                         var rubyReading = ann.R;
 
                         if (sudachiReading == rubyReading)
@@ -662,13 +662,13 @@ public class RubyAlignCommands
 
         var kanaForms = forms.Where(f => f.formType == JmDictFormType.KanaForm).ToList();
         if (kanaForms.Count == 0) return null;
-        if (kanaForms.Count == 1) return ToHiragana(kanaForms[0].text);
+        if (kanaForms.Count == 1) return JapaneseTextHelper.KatakanaToHiragana(kanaForms[0].text);
 
         var candidate = forms.FirstOrDefault(f => f.readingIndex == readingIndex);
         if (candidate.formType == JmDictFormType.KanaForm)
-            return ToHiragana(candidate.text);
+            return JapaneseTextHelper.KatakanaToHiragana(candidate.text);
 
-        return ToHiragana(kanaForms[0].text);
+        return JapaneseTextHelper.KatakanaToHiragana(kanaForms[0].text);
     }
 
     private static string TruncateSentence(string s, int maxLen) =>
@@ -734,7 +734,7 @@ public class RubyAlignCommands
         var kanaByWord = forms
             .Where(f => f.FormType == JmDictFormType.KanaForm)
             .GroupBy(f => f.WordId)
-            .ToDictionary(g => g.Key, g => g.Select(f => ToHiragana(f.Text)).ToHashSet());
+            .ToDictionary(g => g.Key, g => g.Select(f => JapaneseTextHelper.KatakanaToHiragana(f.Text)).ToHashSet());
 
         var readingsByKanji = new Dictionary<string, HashSet<string>>();
         foreach (var (wordId, kanjiTexts) in kanjiByWord)
@@ -1125,19 +1125,6 @@ public class RubyAlignCommands
                 pruned[key] = filtered;
         }
         return pruned;
-    }
-
-    private static string ToHiragana(string katakana)
-    {
-        var sb = new StringBuilder(katakana.Length);
-        foreach (var c in katakana)
-        {
-            if (c >= 'ァ' && c <= 'ヶ')
-                sb.Append((char)(c - 0x60));
-            else
-                sb.Append(c);
-        }
-        return sb.ToString();
     }
 
     private class AlignmentCounts

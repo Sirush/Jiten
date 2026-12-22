@@ -4,6 +4,7 @@ using Jiten.Core;
 using Jiten.Core.Data.WebNovel;
 using Jiten.Core.WebNovel;
 using Microsoft.EntityFrameworkCore;
+using Jiten.Core.Utils;
 
 namespace Jiten.Api.Jobs;
 
@@ -105,7 +106,7 @@ public class WebNovelSyncSweepJob(
             {
                 var error = errors.GetValueOrDefault(novel.SourceId);
                 novel.ConsecutiveFailures++;
-                novel.LastError = WebNovelImportJob.Truncate(error ?? "Not found at the source.", 1000);
+                novel.LastError = (error ?? "Not found at the source.").Truncate(1000);
                 novel.NextCheckAt = WebNovelSchedule.NextCheckAfterFailure(novel.ConsecutiveFailures);
                 logger.LogWarning("WebNovelSweep: {Provider}/{SourceId} could not be polled: {Error}",
                                   provider, novel.SourceId, novel.LastError);

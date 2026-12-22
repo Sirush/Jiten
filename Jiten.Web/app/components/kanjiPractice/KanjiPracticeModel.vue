@@ -7,11 +7,15 @@
   const props = defineProps<{
     label: string;
     /** The model, drawn one colour per stroke with its number. */
-    reference?: KanjiStrokes;
+    reference?: KanjiStrokes | null;
+    /** The printed kanji, for one without stroke data. */
+    glyph?: string;
     /** The learner's own strokes, drawn plain. */
     ink?: Stroke[];
     /** Model paths drawn in grey under the ink, which then takes the accent colour. */
     underlayPaths?: string[];
+    /** The printed kanji in grey under the ink, for one without stroke data. */
+    underlayGlyph?: string;
     /** Model strokes to single out; the others are dimmed. */
     emphasisedPaths?: number[];
     /** Ink strokes that are wrong, drawn in red. */
@@ -21,6 +25,7 @@
   }>();
 
   const numbers = computed(() => (props.reference ? strokeNumberPositions(props.reference) : []));
+  const overlaid = computed(() => !!props.underlayPaths || !!props.underlayGlyph);
   const dimmed = (index: number) => !!props.emphasisedPaths?.length && !props.emphasisedPaths.includes(index);
 </script>
 
@@ -44,6 +49,10 @@
       </g>
     </template>
 
+    <KanjiPrintedGlyph v-if="glyph" :character="glyph" class="text-surface-900 dark:text-surface-0" />
+
+    <KanjiPrintedGlyph v-if="underlayGlyph" :character="underlayGlyph" class="text-surface-300 dark:text-surface-600" />
+
     <g v-if="underlayPaths" class="kanji-strokes text-surface-400 dark:text-surface-500">
       <path v-for="(d, i) in underlayPaths" :key="i" :d="d" />
     </g>
@@ -51,8 +60,8 @@
     <g
       v-if="ink"
       class="kanji-strokes"
-      :class="underlayPaths ? 'text-primary-600 dark:text-primary-400' : 'text-surface-900 dark:text-surface-0'"
-      :opacity="underlayPaths ? 0.8 : 1"
+      :class="overlaid ? 'text-primary-600 dark:text-primary-400' : 'text-surface-900 dark:text-surface-0'"
+      :opacity="overlaid ? 0.8 : 1"
     >
       <KanjiInk :strokes="ink" :flagged="flaggedInk" :cautioned="cautionedInk" />
     </g>

@@ -71,7 +71,7 @@ describe('kanji styles in a study session', () => {
     expect(review.currentMode.value).toBe('draw');
   });
 
-  it('never asks to draw a kanji without stroke data', () => {
+  it('never asks to draw a kanji the server does not know', () => {
     const { review } = setUp([kanji('一')], { draw: true, meaning: true }, () => false);
     expect(review.currentMode.value).toBe('meaning');
   });
@@ -110,6 +110,27 @@ describe('kanji styles in a study session', () => {
     expect(store.isFlipped).toBe(true);
     expect(review.gaveUp.value).toBe(false);
     expect(review.suggestedRating.value).toBeNull();
+  });
+
+  it('shows a self-graded drawing without suggesting a grade or advancing', () => {
+    vi.useFakeTimers();
+    const { store, review, graded } = setUp([kanji('一')], { draw: true, drawMode: 'SelfGraded' });
+    store.studySettings.writeInReview = { ...store.studySettings.writeInReview, wrongBehavior: 'Retry', autoAdvance: true, autoAdvanceSeconds: 0, autoAdvanceWrong: true };
+    const drawn = boxResult('一', 'pass', { ungraded: true, expectedStrokes: 1, ink: [[{ x: 1, y: 1 }]] });
+    review.giveUp(drawn);
+    vi.runAllTimers();
+    expect(store.isFlipped).toBe(true);
+    expect(review.drawing.value).toEqual(drawn);
+    expect(review.gaveUp.value).toBe(false);
+    expect(review.suggestedRating.value).toBeNull();
+    expect(graded).toEqual([]);
+    vi.useRealTimers();
+  });
+
+  it('counts an empty self-graded drawing as given up', () => {
+    const { review } = setUp([kanji('一')], { draw: true, drawMode: 'SelfGraded' });
+    review.giveUp(boxResult('一', 'fail', { revealed: true }));
+    expect(review.suggestedRating.value).toBe(FsrsRating.Again);
   });
 
   it('suggests Again for a typed answer that was right only after a retry', () => {

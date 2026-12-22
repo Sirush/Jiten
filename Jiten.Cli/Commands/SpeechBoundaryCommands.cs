@@ -391,5 +391,5 @@ public class SpeechBoundaryCommands(CliContext context)
 
     private static bool ContainsKana(string text) => text.Any(c => c is >= 'ぁ' and <= 'ヺ');
 
-    private static string Clean(string value) => value.Replace('\t', ' ').Replace('\n', ' ').Replace('\r', ' ');
+    internal static string Clean(string value) => value.Replace('\t', ' ').Replace('\n', ' ').Replace('\r', ' ');
 }

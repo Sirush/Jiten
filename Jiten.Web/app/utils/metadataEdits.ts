@@ -20,6 +20,7 @@ import { tagWeightText } from '~/utils/tags';
 import { detectLinkTypeFromUrl, getLinkLabel, getLinkTypeText } from '~/utils/linkTypeMapper';
 import { getMediaTypeText } from '~/utils/mediaTypeMapper';
 import { getInverseRelationshipType, getRelationshipRoleLabel } from '~/utils/relationshipRoles';
+import { joinList } from '~/utils/joinList';
 
 export const MAX_ALIASES = 15;
 export const MAX_SOURCES = 5;
@@ -94,11 +95,6 @@ export function sortChanges<T extends { field: number }>(changes: T[]): T[] {
 
 export function fieldsFromFlags(flags: number): MetadataField[] {
   return FIELD_ORDER.filter((f) => (flags & f) !== 0);
-}
-
-export function joinList(items: string[]): string {
-  if (items.length <= 1) return items.join('');
-  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
 const capitalise = (text: string) => (text ? text[0]!.toUpperCase() + text.slice(1) : text);

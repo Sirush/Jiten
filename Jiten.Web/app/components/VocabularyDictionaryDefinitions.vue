@@ -16,6 +16,7 @@
       hiddenBehaviour?: 'gray' | 'hide';
       fontControls?: boolean;
       hideCrossReferences?: boolean;
+      plainTags?: boolean;
     }>(),
     { arrowKeyNav: true, maxDefinitions: null, fontControls: true, hideCrossReferences: false }
   );
@@ -74,7 +75,12 @@
   });
   onUnmounted(() => window.removeEventListener('keydown', onWindowKeydown));
 
-  defineExpose({ cycleDictionary });
+  function showDefault() {
+    const group = props.resolvedGroups.find((g) => g.isJmDict);
+    if (group) activeTab.value = group.dictionaryId;
+  }
+
+  defineExpose({ cycleDictionary, showDefault });
 </script>
 
 <template>
@@ -89,6 +95,7 @@
       :word-id="wordId"
       :hidden-behaviour="hiddenBehaviour"
       :hide-cross-references="hideCrossReferences"
+      :plain-tags="plainTags"
     />
   </template>
 
@@ -116,6 +123,7 @@
               :word-id="wordId"
               :hidden-behaviour="hiddenBehaviour"
               :hide-cross-references="hideCrossReferences"
+              :plain-tags="plainTags"
             />
             <div
               v-else-if="group.customDefinitions"

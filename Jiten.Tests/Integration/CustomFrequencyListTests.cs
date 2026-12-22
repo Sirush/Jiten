@@ -9,9 +9,12 @@ using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Core.Data.Billing;
 using Jiten.Core.Data.JMDict;
+using Hangfire;
+using Hangfire.Common;
 using Jiten.Parser.Tests.Integration.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 
 namespace Jiten.Parser.Tests.Integration;
 
@@ -678,6 +681,74 @@ public class CustomFrequencyListTests(JitenWebApplicationFactory factory)
         picked.GetArrayLength().Should().Be(4);
         picked[0].GetProperty("originalTitle").GetString().Should().NotBeNullOrEmpty();
         picked[0].GetProperty("coverName").GetString().Should().NotBeNullOrEmpty();
+    }
+
+    [Fact]
+    public async Task Lapsed_KeepsReadShareAndDelete_ButCannotChangeLists()
+    {
+        await MakeFull(TestUsers.UserA);
+        var (id, _) = await CreateOk(FilterBody("kept", save: true), TestUsers.UserA);
+        var (unsavedId, _) = await CreateOk(FilterBody("unsaved", save: false), TestUsers.UserA);
+        await RunGeneration(id);
+        await ResetBilling();
+
+        HttpRequestMessage Request(HttpMethod method, string path) =>
+            new HttpRequestMessage(method, $"/api/frequency-lists{path}").WithUser(TestUsers.UserA);
+
+        var listRes = await _client.SendAsync(Request(HttpMethod.Get, ""));
+        listRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await listRes.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength().Should().Be(2);
+
+        (await _client.SendAsync(Request(HttpMethod.Get, $"/{id}/download"))).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var shareRes = await _client.SendAsync(Post($"/api/frequency-lists/{id}/share", new { }, TestUsers.UserA));
+        shareRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var slug = (await shareRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("slug").GetString();
+        (await factory.CreateClient().GetAsync($"/api/frequency-lists/shared/{slug}")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await _client.SendAsync(Post($"/api/frequency-lists/{unsavedId}/share", new { }, TestUsers.UserA)))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await _client.SendAsync(Post("/api/frequency-lists", FilterBody("new", save: false), TestUsers.UserA)))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await _client.SendAsync(Post($"/api/frequency-lists/{id}/regenerate", new { }, TestUsers.UserA)))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await _client.SendAsync(Request(HttpMethod.Patch, $"/{id}").WithJsonContent(new { name = "renamed" })))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        (await _client.SendAsync(Request(HttpMethod.Delete, $"/{id}"))).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task AutoUpdate_SkipsLapsedOwner_AndResumesOnResubscribe()
+    {
+        await MakeFull(TestUsers.UserA);
+        await MakeFull(TestUsers.UserB);
+        var (lapsedId, _) = await CreateOk(FilterBody("lapsed", save: true, autoUpdate: true), TestUsers.UserA);
+        var (activeId, _) = await CreateOk(FilterBody("active", save: true, autoUpdate: true), TestUsers.UserB);
+
+        await ResetBilling();
+        await MakeTrial(TestUsers.UserA);
+        await MakeFull(TestUsers.UserB);
+        (await RunAutoUpdate()).Should().BeEquivalentTo([activeId]);
+
+        await MakeFull(TestUsers.UserA);
+        (await RunAutoUpdate()).Should().BeEquivalentTo([lapsedId, activeId]);
+    }
+
+    private async Task<List<long>> RunAutoUpdate()
+    {
+        var jobs = Mock.Get(factory.Services.GetRequiredService<IBackgroundJobClient>());
+        jobs.Invocations.Clear();
+
+        using var scope = factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<FrequencyListJob>().RegenerateAutoUpdateLists();
+
+        return jobs.Invocations
+                   .Where(i => i.Method.Name == nameof(IBackgroundJobClient.Create))
+                   .Select(i => (Job)i.Arguments[0])
+                   .Where(j => j.Method.Name == nameof(FrequencyListJob.Generate))
+                   .Select(j => (long)j.Args[0])
+                   .ToList();
     }
 
     [Fact]

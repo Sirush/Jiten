@@ -2,7 +2,7 @@
   definePageMeta({ middleware: ['auth'] });
   useHead({ title: 'Card media - Settings' });
 
-  const { isFull } = useJitenPlus();
+  const { isPlus, fetched: planFetched } = useJitenPlus();
 </script>
 
 <template>
@@ -16,10 +16,10 @@
 
     <Card>
       <template #content>
-        <p v-if="!isFull" class="mb-4 flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
+        <p v-if="planFetched && !isPlus" class="mb-4 flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
           <i class="pi pi-exclamation-triangle mt-0.5 shrink-0" />
           <span>
-            Without an active Jiten+ subscription you can view and delete your existing card media, but can't add new media. Resubscribe to add media again.
+            Existing card media can still be viewed, downloaded, and deleted. Adding new media needs an active Jiten+.
           </span>
         </p>
         <CardMediaManager />

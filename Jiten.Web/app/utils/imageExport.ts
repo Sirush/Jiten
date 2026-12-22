@@ -128,6 +128,27 @@ export interface SeriesCardOptions {
   footRight: string;
 }
 
+export function setCanvasLetterSpacing(ctx: CanvasRenderingContext2D, px: number): void {
+  (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${px}px`;
+}
+
+export interface ChartAreaGeometry {
+  xAt: (index: number) => number;
+  yAt: (value: number) => number;
+  bottom: number;
+}
+
+export function fillChartArea(ctx: CanvasRenderingContext2D, geometry: ChartAreaGeometry, values: number[], fill: string): void {
+  const { xAt, yAt, bottom } = geometry;
+  ctx.beginPath();
+  ctx.moveTo(xAt(0), bottom);
+  values.forEach((v, i) => ctx.lineTo(xAt(i), yAt(v)));
+  ctx.lineTo(xAt(values.length - 1), bottom);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
 /**
  * Renders the shared "stat + sparkline" share card. The curve is drawn rather than screenshotted,
  * so the export stays crisp at any scale.
@@ -144,10 +165,6 @@ export function drawSeriesCard(options: SeriesCardOptions): HTMLCanvasElement {
   ctx.textBaseline = 'alphabetic';
   ctx.imageSmoothingQuality = 'high';
 
-  const letterSpacing = (v: number) => {
-    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${v}px`;
-  };
-
   ctx.fillStyle = pal.bg;
   ctx.fillRect(0, 0, EXPORT_W, EXPORT_H);
 
@@ -162,9 +179,9 @@ export function drawSeriesCard(options: SeriesCardOptions): HTMLCanvasElement {
 
   ctx.font = `700 11px ${EXPORT_FONT}`;
   ctx.fillStyle = pal.brand;
-  letterSpacing(1.5);
+  setCanvasLetterSpacing(ctx, 1.5);
   ctx.fillText(options.kicker, EXPORT_PAD, EXPORT_PAD + 8);
-  letterSpacing(0);
+  setCanvasLetterSpacing(ctx, 0);
 
   let textX = EXPORT_PAD;
   let statY = EXPORT_PAD + 62;
@@ -205,16 +222,6 @@ export function drawSeriesCard(options: SeriesCardOptions): HTMLCanvasElement {
   const xAt = (i: number) => chartX + (line.length === 1 ? chartW / 2 : (i / (line.length - 1)) * chartW);
   const yAt = (value: number) => chartBottom - ((Math.min(Math.max(value, min), max) - min) / (max - min)) * chartH;
 
-  const area = (values: number[], fill: string) => {
-    ctx.beginPath();
-    ctx.moveTo(xAt(0), chartBottom);
-    values.forEach((v, i) => ctx.lineTo(xAt(i), yAt(v)));
-    ctx.lineTo(xAt(values.length - 1), chartBottom);
-    ctx.closePath();
-    ctx.fillStyle = fill;
-    ctx.fill();
-  };
-
   ctx.strokeStyle = pal.card;
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -222,8 +229,9 @@ export function drawSeriesCard(options: SeriesCardOptions): HTMLCanvasElement {
   ctx.lineTo(chartX + chartW, chartBottom);
   ctx.stroke();
 
-  area(band, pal.band);
-  area(line, pal.fill);
+  const chartArea = { xAt, yAt, bottom: chartBottom };
+  fillChartArea(ctx, chartArea, band, pal.band);
+  fillChartArea(ctx, chartArea, line, pal.fill);
 
   ctx.beginPath();
   line.forEach((v, i) => (i === 0 ? ctx.moveTo(xAt(i), yAt(v)) : ctx.lineTo(xAt(i), yAt(v))));

@@ -5,7 +5,7 @@
 
   defineProps<{ block: CardLayoutBlock; side: 'front' | 'back' }>();
 
-  const { card, isPreview, sample, showBackgroundImage } = useCardContext();
+  const { card, isPreview, sample, showBackgroundImage, compact } = useCardContext();
   const srsStore = useSrsStore();
 
   const cardKey = computed(() => (card.value ? `${card.value.wordId}-${card.value.readingIndex}` : ''));
@@ -16,5 +16,14 @@
 </script>
 
 <template>
-  <SrsCardStatusLine class="mb-4" :again="isAgain" :learning="isLearning" :is-new="isNew" :leech="isLeech" :background-image="showBackgroundImage" />
+  <SrsCardStatusLine
+    v-if="!compact || isAgain || isLearning || isLeech"
+    :class="compact ? 'mb-1' : 'mb-4'"
+    :compact="compact"
+    :again="isAgain"
+    :learning="isLearning"
+    :is-new="isNew"
+    :leech="isLeech"
+    :background-image="showBackgroundImage"
+  />
 </template>

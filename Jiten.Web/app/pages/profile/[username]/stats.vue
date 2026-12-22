@@ -1,20 +1,13 @@
 <script setup lang="ts">
   import { formatNumber } from '~/utils/formatNumber';
-  import {
-    MediaType,
-    type ProfileBar,
-    type ProfileBucket,
-    type ProfileChartMeasure,
-    type ProfileColumn,
-    type ProfileStats,
-    type UserAccomplishment,
-  } from '~/types';
+  import type { MediaType, ProfileBar, ProfileBucket, ProfileChartMeasure, ProfileColumn, ProfileStats, UserAccomplishment } from '~/types';
   import { getCompletedDisplay, getMediaTypeText } from '~/utils/mediaTypeMapper';
   import { difficultyNames, EXPERT_BAND, shelfDifficultyBand } from '~/utils/difficultyColours';
   import { formatApprox, formatCompact } from '~/utils/siteStats';
   import { formatMonthYear, MONTHS_SHORT } from '~/utils/dateFormat';
   import { genreRows } from '~/utils/profileGenres';
   import { useJitenStore } from '~/stores/jitenStore';
+  import { parseMediaTypeQuery } from '~/utils/queryParams';
 
   const { handle, header, isOwner, viewAsQuery, apiPath } = useProfileContext();
   const { chartColour } = useDifficultyColours();
@@ -37,13 +30,7 @@
     return result;
   });
 
-  function parseTypeQuery(value: unknown): MediaType | null {
-    const parsed = Number(Array.isArray(value) ? value[0] : value);
-    const known = Object.values(MediaType).filter((v) => typeof v === 'number') as MediaType[];
-    return known.includes(parsed as MediaType) ? (parsed as MediaType) : null;
-  }
-
-  const mediaType = ref<MediaType | null>(parseTypeQuery(route.query.type));
+  const mediaType = ref<MediaType | null>(parseMediaTypeQuery(route.query.type));
   watch(mediaType, (value) => router.replace({ query: { ...route.query, type: value ?? undefined } }));
 
   /** Types with a visible finished title or with reading totals, so every type the totals card knows stays reachable. */

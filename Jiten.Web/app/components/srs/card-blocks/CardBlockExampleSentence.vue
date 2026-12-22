@@ -8,11 +8,12 @@
   import { useToast } from 'primevue/usetoast';
   import { exampleSentenceDefaults, resolveOptions } from './cardBlockOptions';
   import { useCardContext } from './useCardContext';
+  import { buildMarkedText } from '~/utils/parseCustomSentence';
 
   const props = defineProps<{ block: CardLayoutBlock; side: 'front' | 'back' }>();
   const opts = computed(() => resolveOptions<ExampleSentenceBlockOptions>(exampleSentenceDefaults, props.block.options));
 
-  const { card, isFlipped, isPreview, sample, cardExample, exampleRevealed, revealExample } = useCardContext();
+  const { card, isFlipped, isPreview, sample, compact, cardExample, exampleRevealed, revealExample } = useCardContext();
 
   const { $api } = useNuxtApp();
   const authStore = useAuthStore();
@@ -25,6 +26,14 @@
   const stateHex = useWordStateHex();
 
   const blurred = computed(() => opts.value.blur && !exampleRevealed.value && !(opts.value.unblurOnFlip && isFlipped.value));
+
+  const actionClass = computed(() =>
+    compact.value ? 'h-11 w-7 md:h-8 md:w-8 rounded focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500' : ''
+  );
+  const saveIcon = computed(() => {
+    if (compact.value) return exampleIsCustom.value ? 'pi-bookmark-fill' : 'pi-bookmark';
+    return exampleIsCustom.value ? 'pi-star-fill' : 'pi-star';
+  });
 
   const sizeClass = computed(() => (opts.value.size === 'small' ? 'text-sm' : opts.value.size === 'large' ? 'text-lg' : 'text-base'));
 
@@ -81,16 +90,6 @@
   const exampleIsCustom = computed(() => !!cardExample.value?.isCustom);
   // Custom examples encode a negated UserExampleSentenceId in sentenceId (see BuildCustomStudyExample).
   const exampleUserSentenceId = computed(() => (cardExample.value?.isCustom ? -cardExample.value.sentenceId : null));
-
-  function buildMarkedText(ex: NonNullable<typeof cardExample.value>): string {
-    if (ex.isCustom && ex.customText) return ex.customText;
-    const { text, wordPosition, wordLength } = ex;
-    if (wordPosition < 0 || wordLength <= 0 || wordPosition >= text.length) return text;
-    const before = text.substring(0, wordPosition);
-    const word = text.substring(wordPosition, wordPosition + wordLength);
-    const after = text.substring(wordPosition + wordLength);
-    return `${before}**${word}**${after}`;
-  }
 
   function buildSource(ex: NonNullable<typeof cardExample.value>): string {
     if (ex.isCustom) return ex.customSource ?? '';
@@ -184,7 +183,7 @@
       <span class="text-xs text-primary-600 min-w-0 [overflow-wrap:anywhere]">{{ sample!.example.source }}</span>
     </div>
   </div>
-  <div v-else-if="exampleSentenceHtml || editingExample || side === 'back'" class="my-4 w-full" @click.stop>
+  <div v-else-if="exampleSentenceHtml || editingExample || side === 'back'" class="w-full" :class="compact ? 'my-3' : 'my-4'" @click.stop>
     <InlineSentenceEditor
       v-if="editingExample && card"
       :word-id="card.wordId"
@@ -199,14 +198,26 @@
     <template v-else>
       <template v-if="exampleSentenceHtml">
         <blockquote
-          class="relative inline-block border-l-4 pl-5 pr-3 py-3 bg-surface-50 dark:bg-surface-800 rounded-r shadow-sm overflow-hidden w-full"
-          :class="[cardExample?.isCustom ? 'border-yellow-500' : 'border-primary-500', { 'blur-md grayscale select-none cursor-pointer': blurred }]"
+          class="relative overflow-hidden w-full"
+          :class="[
+            compact
+              ? 'flow-root rounded bg-surface-100 py-2 pl-3 pr-1 dark:bg-surface-800'
+              : [
+                  'inline-block border-l-4 pl-5 pr-3 py-3 bg-surface-50 dark:bg-surface-800 rounded-r shadow-sm',
+                  cardExample?.isCustom ? 'border-yellow-500' : 'border-primary-500',
+                ],
+            { 'blur-md grayscale select-none cursor-pointer': blurred },
+          ]"
           @click.stop="revealExample(side)"
         >
           <!-- Floated so long sentences wrap under the actions instead of staying in a narrow column. -->
-          <div v-if="cardExample?.isIPlusOne || actionsVisible || canRevealDetails" class="float-right ml-2 mt-0.5 flex items-center gap-1">
+          <div
+            v-if="cardExample?.isIPlusOne || actionsVisible || canRevealDetails"
+            class="float-right ml-2 flex items-center"
+            :class="compact ? '-my-2 md:-my-0.5' : 'mt-0.5 gap-1'"
+          >
             <span v-if="cardExample?.isIPlusOne" class="h-5 inline-flex items-center"><IPlusOneBadge /></span>
-            <div v-if="actionsVisible || canRevealDetails" class="flex items-center gap-1" :class="{ 'pointer-events-none': blurred }">
+            <div v-if="actionsVisible || canRevealDetails" class="flex items-center" :class="[{ 'gap-1': !compact }, { 'pointer-events-none': blurred }]">
               <TtsButton
                 v-if="cardExample && actionsVisible"
                 :text="cardExample.text"
@@ -214,21 +225,23 @@
                 :custom-sentence-id="cardExample.isCustom ? -cardExample.sentenceId : undefined"
                 type="sentence"
                 size="sm"
+                :class="actionClass"
               />
               <button
                 v-if="authStore.isAuthenticated && cardExample && actionsVisible"
                 class="inline-flex items-center justify-center transition-colors"
-                :class="exampleIsCustom ? 'text-yellow-500' : 'text-surface-400 hover:text-yellow-500'"
+                :class="[actionClass, exampleIsCustom ? 'text-yellow-500' : 'text-surface-400 hover:text-yellow-500']"
                 :disabled="exampleIsCustom || favouriting"
                 :title="exampleIsCustom ? 'Saved as custom sentence' : 'Save as custom sentence'"
                 @pointerdown.stop
                 @click.stop="favouriteExample"
               >
-                <i class="pi text-sm" :class="exampleIsCustom ? 'pi-star-fill' : 'pi-star'" />
+                <i class="pi text-sm" :class="saveIcon" />
               </button>
               <button
                 v-if="authStore.isAuthenticated && cardExample && actionsVisible"
                 class="inline-flex items-center justify-center text-surface-400 hover:text-primary-500 transition-colors cursor-pointer"
+                :class="actionClass"
                 title="Edit sentence"
                 @pointerdown.stop
                 @click.stop="editingExample = true"
@@ -240,13 +253,16 @@
           </div>
           <div class="leading-relaxed" :class="sizeClass" lang="ja" v-html="exampleSentenceHtml" />
         </blockquote>
-        <template v-if="sourceVisible">
-          <div v-if="cardExample?.isCustom && cardExample.customSource" class="flex items-baseline mt-1">
-            <span class="text-xs italic mr-2 ml-4 shrink-0">Source:</span>
+      </template>
+
+      <div :class="{ 'flex items-center justify-between gap-3': compact }">
+        <template v-if="exampleSentenceHtml && sourceVisible">
+          <div v-if="cardExample?.isCustom && cardExample.customSource" class="flex min-w-0 items-baseline" :class="{ 'mt-1': !compact }">
+            <span class="text-xs italic mr-2 shrink-0" :class="{ 'ml-4': !compact }">Source:</span>
             <span class="text-xs min-w-0 [overflow-wrap:anywhere]">{{ cardExample.customSource }}</span>
           </div>
-          <div v-else-if="cardExample?.sourceDeck" class="flex items-baseline mt-1">
-            <span class="text-xs italic mr-2 ml-4 shrink-0">Source:</span>
+          <div v-else-if="cardExample?.sourceDeck" class="flex min-w-0 items-baseline" :class="{ 'mt-1': !compact }">
+            <span class="text-xs italic mr-2 shrink-0" :class="{ 'ml-4': !compact }">Source:</span>
             <div class="inline-flex items-center text-xs flex-wrap min-w-0 [overflow-wrap:anywhere]">
               <NuxtLink
                 v-if="cardExample.sourceParent"
@@ -264,16 +280,16 @@
             </div>
           </div>
         </template>
-      </template>
-
-      <button
-        class="text-xs text-gray-400 hover:text-gray-500 dark:text-gray-400 dark:hover:text-gray-400 mt-1 ml-1 flex items-center gap-1 cursor-pointer"
-        @pointerdown.stop
-        @click="toggleExtraSentences"
-      >
-        <i :class="extraSentencesExpanded ? 'pi pi-chevron-up' : 'pi pi-plus'" class="text-[0.6rem]" />
-        {{ extraSentencesExpanded ? 'Hide extra sentences' : 'See more sentences' }}
-      </button>
+        <button
+          class="text-xs text-gray-400 hover:text-gray-500 dark:text-gray-400 dark:hover:text-gray-400 flex shrink-0 items-center gap-1 cursor-pointer"
+          :class="compact ? 'ml-auto max-md:min-h-11' : 'mt-1 ml-1'"
+          @pointerdown.stop
+          @click="toggleExtraSentences"
+        >
+          <i :class="extraSentencesExpanded ? 'pi pi-chevron-up' : 'pi pi-plus'" class="text-[0.6rem]" />
+          {{ extraSentencesExpanded ? 'Hide extra sentences' : 'See more sentences' }}
+        </button>
+      </div>
 
       <div v-if="extraSentencesExpanded" class="mt-2 space-y-2">
         <ExampleSentenceEntry

@@ -14,7 +14,8 @@ public sealed record RoadmapCandidateSet(
     Dictionary<int, DeckSummary> Summaries,
     Dictionary<int, int[]> Prerequisites,
     HashSet<int> CompletedDeckIds,
-    List<float[]> SeedVectors,
+    HashSet<int> UnavailableDeckIds,
+    List<int> ReadPerTaste,
     RoadmapCandidate? Goal);
 
 /// <summary>Builder estimate from precomputed per-deck coverage, not the live known-word walk a run does.</summary>
@@ -44,7 +45,7 @@ public interface IRoadmapDataLoader
     Task<HashSet<long>> LoadKnownWordsAsync(string userId, bool includeLearningWords, CancellationToken ct = default);
 
     Task<RoadmapCandidateSet> LoadCandidatesAsync(string userId, RoadmapDefinition definition, int? goalDeckId,
-                                                  int maxCandidates, CancellationToken ct = default);
+                                                  int maxCandidates, HashSet<long> known, CancellationToken ct = default);
 
     Task<RoadmapPreview> PreviewAsync(string userId, RoadmapDefinition definition, int maxCandidates,
                                       int? goalDeckId = null, CancellationToken ct = default);
@@ -143,47 +144,35 @@ public class RoadmapDataLoader(
     }
 
     public async Task<RoadmapCandidateSet> LoadCandidatesAsync(string userId, RoadmapDefinition definition,
-                                                               int? goalDeckId, int maxCandidates,
+                                                               int? goalDeckId, int maxCandidates, HashSet<long> known,
                                                                CancellationToken ct = default)
     {
         await using var jiten = await jitenFactory.CreateDbContextAsync(ct);
         await using var userContext = await userFactory.CreateDbContextAsync(ct);
 
-        var preferences = await userContext.UserDeckPreferences.AsNoTracking()
-                                           .Where(p => p.UserId == userId)
-                                           .Select(p => new { p.DeckId, p.Status, p.IsIgnored })
-                                           .ToListAsync(ct);
+        var history = await LoadHistoryAsync(userContext, userId, definition.CandidateMode, ct);
+        var taste = await LoadTasteProfileAsync(jiten, history.TasteSeeds, ct);
+        var (input, tasteGroups, readPerTaste) = await BuildPoolInputAsync(jiten, userContext, userId, definition, history, taste, goalDeckId, maxCandidates, ct);
+        if (goalDeckId.HasValue && RoadmapPoolSelector.Scope(input).Count > maxCandidates)
+            input.GoalYield = await LoadGoalYieldAsync(jiten, goalDeckId.Value, known, definition.AcquisitionThreshold, ct);
 
-        var completed = (await MediaListEntryHelper.CompletedDeckIds(userContext, userId).ToListAsync(ct)).ToHashSet();
-        var ongoing = preferences.Where(p => p.Status.IsInProgress()).Select(p => p.DeckId).ToHashSet();
-        var dropped = preferences.Where(p => p.Status == DeckStatus.Dropped).Select(p => p.DeckId).ToHashSet();
-        var ignored = preferences.Where(p => p.IsIgnored).Select(p => p.DeckId).ToHashSet();
-        var planning = preferences.Where(p => p.Status == DeckStatus.Planning).Select(p => p.DeckId).ToHashSet();
+        var deckIds = RoadmapPoolSelector.Select(input).ToHashSet();
+        var prequels = await LoadPrequelsAsync(jiten, ct);
 
-        // Titles in progress, paused or not, steer taste like completed ones, but neither is ever suggested.
-        var tasteSeeds = new HashSet<int>(completed);
-        tasteSeeds.UnionWith(ongoing);
-
-        var deckIds = await ResolveCandidateIdsAsync(jiten, definition, planning, tasteSeeds, maxCandidates, ct);
-
-        deckIds.ExceptWith(completed);
-        deckIds.ExceptWith(ongoing);
-        deckIds.ExceptWith(dropped);
-        deckIds.ExceptWith(ignored);
+        // Only a prequel the plan knows of can hold its sequel back, so one the cap or the source left out comes along.
+        if (definition.CandidateMode != RoadmapCandidateMode.ListOnly)
+        {
+            var available = input.Available.Select(d => d.DeckId).ToHashSet();
+            deckIds.UnionWith(deckIds.SelectMany(id => AllPrequels(id, prequels, history.Completed)).Where(available.Contains).ToList());
+        }
 
         if (goalDeckId.HasValue)
             deckIds.Add(goalDeckId.Value);
 
         // A pin lost to filtering would silently drop steps the user approved.
-        foreach (var pinnedId in definition.PinnedDeckIds)
-            deckIds.Add(pinnedId);
+        deckIds.UnionWith(definition.PinnedDeckIds);
 
         var ordered = deckIds.ToList();
-        if (ordered.Count > maxCandidates)
-        {
-            // Trim within the difficulty bands; an arbitrary cut drops relevant decks as often as not.
-            ordered = await TrimToBandAsync(jiten, ordered, definition, goalDeckId, maxCandidates, ct);
-        }
 
         var summaries = await jiten.Decks.AsNoTracking()
                                   .Where(d => ordered.Contains(d.DeckId))
@@ -214,15 +203,14 @@ public class RoadmapDataLoader(
             if (!words.TryGetValue(deckId, out var deckWords) || deckWords.Length == 0)
                 continue;
 
-            vectorService.TryGetVector(deckId, out var vector);
-
             var candidate = new RoadmapCandidate
             {
                 DeckId = deckId,
                 WordCount = summary.WordCount,
-                LengthHours = EstimateHours(summary),
+                LengthHours = RoadmapLength.Hours(summary.CharacterCount, summary.SpeechDuration),
                 Words = deckWords,
-                Vector = vector
+                Taste = RoadmapPoolSelector.TasteOf(input, deckId),
+                TasteGroup = tasteGroups.GetValueOrDefault(deckId, -1)
             };
 
             if (goalDeckId.HasValue && deckId == goalDeckId.Value)
@@ -231,13 +219,14 @@ public class RoadmapDataLoader(
                 candidates.Add(candidate);
         }
 
-        var prerequisites = await LoadPrerequisitesAsync(jiten, ordered, ct);
-        var seedVectors = LoadSeedVectors(tasteSeeds);
+        var prerequisites = ordered.Select(id => (DeckId: id, Prequels: AllPrequels(id, prequels, history.Completed)))
+                                   .Where(d => d.Prequels.Length > 0)
+                                   .ToDictionary(d => d.DeckId, d => d.Prequels);
 
         logger.LogInformation("Roadmap: user {UserId} candidate set = {Count} decks ({Seeds} taste seeds, goal={Goal})",
-                              userId, candidates.Count, tasteSeeds.Count, goalDeckId);
+                              userId, candidates.Count, history.TasteSeeds.Count, goalDeckId);
 
-        return new RoadmapCandidateSet(candidates, summaries, prerequisites, completed, seedVectors, goal);
+        return new RoadmapCandidateSet(candidates, summaries, prerequisites, history.Completed, history.Unavailable, readPerTaste, goal);
     }
 
     /// <summary>Counts what a definition would offer so the builder can warn before a near-empty generation; chunk-based coverage, so counts can drift by a title or two.</summary>
@@ -247,87 +236,169 @@ public class RoadmapDataLoader(
         await using var jiten = await jitenFactory.CreateDbContextAsync(ct);
         await using var userContext = await userFactory.CreateDbContextAsync(ct);
 
+        var history = await LoadHistoryAsync(userContext, userId, definition.CandidateMode, ct);
+        var taste = RoadmapPoolSelector.ScopeFollowsTaste(definition)
+            ? await LoadTasteProfileAsync(jiten, history.TasteSeeds, ct)
+            : new TasteProfile([], []);
+        var (input, _, _) = await BuildPoolInputAsync(jiten, userContext, userId, definition, history, taste, goalDeckId, maxCandidates, ct);
+        var scope = RoadmapPoolSelector.Scope(input);
+
+        var aboveFloor = 0;
+        var aboveComfort = 0;
+        double? goalCoverage = null;
+
+        if (input.Coverage is { } coverage)
+        {
+            foreach (var deck in scope)
+            {
+                var share = coverage(deck.DeckId);
+                if (share >= definition.ComprehensionFloor) aboveFloor++;
+                if (share >= definition.ComfortTarget) aboveComfort++;
+            }
+
+            if (goalDeckId.HasValue)
+                goalCoverage = coverage(goalDeckId.Value);
+        }
+
+        return new RoadmapPreview(input.Available.Count, scope.Count, aboveFloor, aboveComfort, input.Coverage is not null,
+                                  goalCoverage);
+    }
+
+    private sealed record UserHistory(HashSet<int> Completed, HashSet<int> TasteSeeds, HashSet<int> Planning, HashSet<int> Unavailable);
+
+    private static async Task<UserHistory> LoadHistoryAsync(UserDbContext userContext, string userId, RoadmapCandidateMode mode, CancellationToken ct)
+    {
         var preferences = await userContext.UserDeckPreferences.AsNoTracking()
                                            .Where(p => p.UserId == userId)
                                            .Select(p => new { p.DeckId, p.Status, p.IsIgnored })
                                            .ToListAsync(ct);
 
         var completed = (await MediaListEntryHelper.CompletedDeckIds(userContext, userId).ToListAsync(ct)).ToHashSet();
-        var ongoing = preferences.Where(p => p.Status.IsInProgress()).Select(p => p.DeckId).ToHashSet();
-        var dropped = preferences.Where(p => p.Status == DeckStatus.Dropped).Select(p => p.DeckId).ToHashSet();
-        var ignored = preferences.Where(p => p.IsIgnored).Select(p => p.DeckId).ToHashSet();
+        var ongoing = preferences.Where(p => p.Status.IsInProgress()).Select(p => p.DeckId);
+        var rejected = preferences.Where(p => p.Status == DeckStatus.Dropped || p.IsIgnored).Select(p => p.DeckId);
         var planning = preferences.Where(p => p.Status == DeckStatus.Planning).Select(p => p.DeckId).ToHashSet();
 
-        var tasteSeeds = new HashSet<int>(completed);
-        tasteSeeds.UnionWith(ongoing);
+        // Titles in progress, paused or not, steer taste like completed ones, but neither is ever suggested.
+        var read = new HashSet<int>(completed);
+        read.UnionWith(ongoing);
 
-        var unavailable = new HashSet<int>(tasteSeeds);
-        unavailable.UnionWith(dropped);
-        unavailable.UnionWith(ignored);
+        var unavailable = new HashSet<int>(read);
+        unavailable.UnionWith(rejected);
 
-        var filtered = await ResolveFilteredIdsAsync(jiten, definition, ct);
-        var matchingFilters = filtered.Count(id => !unavailable.Contains(id));
-
-        // ApplySeeding may hand back the set it was given, so nothing may be read out of `filtered` after this.
-        var candidates = ApplySeeding(filtered, definition, planning, tasteSeeds, maxCandidates);
-        candidates.ExceptWith(unavailable);
-
-        var candidateIds = candidates.ToList();
-
-        // Never-computed coverage reads as 0% everywhere — that's "unknown", not "nothing readable".
-        var hasCoverageData = await userContext.UserCoverageChunks.AsNoTracking()
-                                               .AnyAsync(c => c.UserId == userId, ct);
-
-        var aboveFloor = 0;
-        var aboveComfort = 0;
-        double? goalCoverage = null;
-
-        if (hasCoverageData && (candidateIds.Count > 0 || goalDeckId.HasValue))
-        {
-            var lookupIds = new List<int>(candidateIds);
-            if (goalDeckId.HasValue && !candidates.Contains(goalDeckId.Value))
-                lookupIds.Add(goalDeckId.Value);
-
-            var coverage = await UserCoverageChunkHelper.GetCoverage(userContext, userId, lookupIds);
-
-            // Chunk coverage is a percentage; the definition's thresholds are fractions.
-            var floor = definition.ComprehensionFloor * 100;
-            var comfort = definition.ComfortTarget * 100;
-
-            double TotalFor(int deckId)
-            {
-                var total = (double)coverage.MatureCoverage.GetValueOrDefault(deckId);
-                return definition.IncludeLearningWords
-                    ? Math.Min(total + coverage.YoungCoverage.GetValueOrDefault(deckId), 100)
-                    : total;
-            }
-
-            foreach (var deckId in candidateIds)
-            {
-                var total = TotalFor(deckId);
-                if (total >= floor) aboveFloor++;
-                if (total >= comfort) aboveComfort++;
-            }
-
-            // Reported as a fraction so it lines up with the generated plan's goal coverage figures.
-            if (goalDeckId.HasValue)
-                goalCoverage = TotalFor(goalDeckId.Value) / 100;
-        }
-
-        return new RoadmapPreview(matchingFilters, candidateIds.Count, aboveFloor, aboveComfort, hasCoverageData,
-                                  goalCoverage);
+        // The list stands in for a missing history, except when it is all the plan picks from: it would be measured against itself.
+        var seeds = read.Count > 0 || mode == RoadmapCandidateMode.ListOnly ? read : planning;
+        return new UserHistory(completed, seeds, planning, unavailable);
     }
 
-    private async Task<HashSet<int>> ResolveCandidateIdsAsync(JitenDbContext jiten, RoadmapDefinition definition,
-                                                              HashSet<int> planning, HashSet<int> tasteSeeds,
-                                                              int maxCandidates, CancellationToken ct)
+    /// <summary>Shared by the preview and the run, so the counts the builder shows describe the pool the run draws from.</summary>
+    private async Task<(RoadmapPoolInput Input, Dictionary<int, int> TasteGroups, List<int> ReadPerTaste)> BuildPoolInputAsync(
+        JitenDbContext jiten, UserDbContext userContext, string userId, RoadmapDefinition definition, UserHistory history,
+        TasteProfile taste, int? goalDeckId, int maxCandidates, CancellationToken ct)
     {
-        var filtered = await ResolveFilteredIdsAsync(jiten, definition, ct);
-        return ApplySeeding(filtered, definition, planning, tasteSeeds, maxCandidates);
+        var available = (await LoadFilteredDecksAsync(jiten, definition, ct))
+                        .Where(d => d.DeckId != goalDeckId && !history.Unavailable.Contains(d.DeckId))
+                        .ToList();
+        var availableIds = available.Select(d => d.DeckId).ToHashSet();
+
+        var titles = available.Select(d => taste.Title(d.DeckId, d.MediaType)).ToList();
+        var tastes = RoadmapTaste.Groups(taste.Read, taste.Catalogue, (a, b) => vectorService.TryGetVector(a, out var first) && vectorService.TryGetVector(b, out var second)
+                                             ? DeckVectorService.Cosine(first, second)
+                                             : 0);
+        var fits = RoadmapTaste.Fit(titles, tastes, readIds => vectorService.ScoreAgainstSet(readIds, availableIds));
+
+        var input = new RoadmapPoolInput
+        {
+            Settings = definition,
+            Available = available,
+            Planning = history.Planning,
+            Taste = fits.ToDictionary(f => f.Key, f => f.Value.Taste),
+            GoalSimilarity = goalDeckId.HasValue ? vectorService.ScoreAgainstSet([goalDeckId.Value], availableIds) : new Dictionary<int, float>(),
+            Coverage = await LoadStoredCoverageAsync(userContext, userId, definition.IncludeLearningWords, ct),
+            Cap = maxCandidates
+        };
+
+        return (input, fits.ToDictionary(f => f.Key, f => f.Value.Group), tastes.Select(t => t.Count).ToList());
     }
 
-    private static async Task<HashSet<int>> ResolveFilteredIdsAsync(JitenDbContext jiten, RoadmapDefinition definition,
-                                                                    CancellationToken ct)
+    /// <param name="Read">The titles taste is judged by.</param>
+    private sealed record TasteProfile(List<RoadmapTasteTitle> Read, Dictionary<int, int[]> Labels)
+    {
+        /// <summary>Every labelled title, whatever the plan's filters.</summary>
+        public List<RoadmapTasteTitle> Catalogue => Labels.Select(l => new RoadmapTasteTitle(l.Key, default, l.Value)).ToList();
+
+        public RoadmapTasteTitle Title(int deckId, MediaType mediaType) => new(deckId, mediaType, Labels.GetValueOrDefault(deckId, []));
+    }
+
+    private static async Task<TasteProfile> LoadTasteProfileAsync(JitenDbContext jiten, HashSet<int> seedIds, CancellationToken ct)
+    {
+        var profile = new TasteProfile([], []);
+        if (seedIds.Count == 0)
+            return profile;
+
+        var genres = await jiten.DeckGenres.AsNoTracking().Select(g => new { g.DeckId, g.Genre }).ToListAsync(ct);
+        var tags = await jiten.DeckTags.AsNoTracking().Select(t => new { t.DeckId, t.TagId }).ToListAsync(ct);
+        profile = new TasteProfile([], genres.Select(g => (g.DeckId, Label: RoadmapTaste.GenreKey((int)g.Genre)))
+                                             .Concat(tags.Select(t => (t.DeckId, Label: RoadmapTaste.TagKey(t.TagId))))
+                                             .GroupBy(l => l.DeckId, l => l.Label)
+                                             .ToDictionary(g => g.Key, g => g.ToArray()));
+
+        var seeds = await jiten.Decks.AsNoTracking()
+                               .Where(d => seedIds.Contains(d.DeckId) && d.ParentDeckId == null)
+                               .OrderBy(d => d.DeckId)
+                               .Select(d => new { d.DeckId, d.MediaType })
+                               .ToListAsync(ct);
+        profile.Read.AddRange(seeds.Select(d => profile.Title(d.DeckId, d.MediaType)));
+        return profile;
+    }
+
+    /// <summary>The goal's missing words worth looking up, most used first; the ones beyond it barely move its coverage.</summary>
+    private const int MaxGoalYieldWords = 1500;
+
+    /// <summary>How much of the goal's text each title would teach. Known words are left out before the query, not after:
+    /// they are the common ones, and make up nearly all of the rows.</summary>
+    private static async Task<Dictionary<int, long>> LoadGoalYieldAsync(JitenDbContext jiten, int goalDeckId, HashSet<long> known,
+                                                                        int threshold, CancellationToken ct)
+    {
+        var goalWords = await jiten.DeckWords.AsNoTracking()
+                                   .Where(w => w.DeckId == goalDeckId)
+                                   .OrderByDescending(w => w.Occurrences)
+                                   .Select(w => new { w.WordId, w.ReadingIndex })
+                                   .ToListAsync(ct);
+
+        var missing = goalWords.Where(w => !known.Contains(RoadmapEngine.PackKey(w.WordId, w.ReadingIndex)))
+                               .Take(MaxGoalYieldWords)
+                               .ToList();
+        var missingWords = missing.Select(w => w.WordId).Distinct().ToArray();
+        var missingForms = missing.Select(w => RoadmapEngine.PackKey(w.WordId, w.ReadingIndex)).ToArray();
+
+        return await (from goal in jiten.DeckWords
+                      where goal.DeckId == goalDeckId && missingWords.Contains(goal.WordId)
+                            && missingForms.Contains(goal.WordId * 256L + goal.ReadingIndex)
+                      join word in jiten.DeckWords on new { goal.WordId, goal.ReadingIndex } equals new { word.WordId, word.ReadingIndex }
+                      where word.Occurrences >= threshold
+                      group goal.Occurrences by word.DeckId
+                      into deck
+                      select new { DeckId = deck.Key, Occurrences = deck.Sum(o => (long)o) })
+            .ToDictionaryAsync(d => d.DeckId, d => d.Occurrences, ct);
+    }
+
+    /// <summary>Null when the user's coverage was never computed: that reads as 0% everywhere, which would pass for "nothing readable".</summary>
+    private static async Task<Func<int, double>?> LoadStoredCoverageAsync(UserDbContext userContext, string userId,
+                                                                           bool includeLearningWords, CancellationToken ct)
+    {
+        if (!await userContext.UserCoverageChunks.AsNoTracking().AnyAsync(c => c.UserId == userId, ct))
+            return null;
+
+        var basisPoints = await UserCoverageChunkHelper.LoadAllBasisPointsAsync(userContext, userId);
+        return deckId =>
+        {
+            var (mature, young) = basisPoints(deckId);
+            return Math.Min(1.0, (includeLearningWords ? mature + young : mature) / 10000.0);
+        };
+    }
+
+    private static async Task<List<RoadmapPoolDeck>> LoadFilteredDecksAsync(JitenDbContext jiten, RoadmapDefinition definition,
+                                                                            CancellationToken ct)
     {
         var filter = ToFilterDefinition(definition);
         var query = DeckFilterHelper.BuildQuery(jiten, filter, FrequencyListMode.Filters)
@@ -338,36 +409,22 @@ public class RoadmapDataLoader(
 
         query = ApplyAdultFilter(query, definition);
 
-        var filtered = await query.Select(d => d.DeckId).ToListAsync(ct);
-        return filtered.ToHashSet();
-    }
+        var rows = await query.Select(d => new
+                              {
+                                  d.DeckId,
+                                  d.MediaType,
+                                  Difficulty = (d.DifficultyOverride > -1 ? d.DifficultyOverride : d.Difficulty)
+                                               + (float)(d.DeckDifficulty != null ? d.DeckDifficulty.UserAdjustment : 0),
+                                  d.CharacterCount,
+                                  d.SpeechDuration
+                              })
+                              .ToListAsync(ct);
 
-    /// <summary>Narrows to the seeded set; may return <paramref name="filteredSet"/> itself, so callers don't own their argument.</summary>
-    private HashSet<int> ApplySeeding(HashSet<int> filteredSet, RoadmapDefinition definition,
-                                      HashSet<int> planning, HashSet<int> tasteSeeds, int maxCandidates)
-    {
-        if (definition.CandidateMode == RoadmapCandidateMode.CatalogWide)
-            return filteredSet;
-
-        // Seeds are intersected with the filters so preferences never override an explicit filter.
-        var seeded = new HashSet<int>();
-
-        foreach (var deckId in planning)
-        {
-            if (filteredSet.Contains(deckId))
-                seeded.Add(deckId);
-        }
-
-        if (tasteSeeds.Count > 0)
-        {
-            // Rank within the filtered set: a global top-N ∩ a narrow filter can collapse to a handful of decks.
-            var similar = vectorService.FindSimilarToSet(tasteSeeds, maxCandidates, filteredSet);
-            foreach (var (deckId, _) in similar)
-                seeded.Add(deckId);
-        }
-
-        // A user with no history at all would otherwise get an empty roadmap; fall back to the filters.
-        return seeded.Count > 0 ? seeded : filteredSet;
+        return rows.Where(d => definition.MaxHoursPerTitle is not { } limit
+                               || RoadmapLength.Hours(d.CharacterCount, d.SpeechDuration, d.Difficulty, definition.ReadingSpeeds) <= limit)
+                   .Select(d => new RoadmapPoolDeck(d.DeckId, d.MediaType, FamilyOf(d.MediaType), d.Difficulty,
+                                                    RoadmapLength.Hours(d.CharacterCount, d.SpeechDuration)))
+                   .ToList();
     }
 
     /// <summary>Must match <c>DeckFilterHelper</c>/<c>DifficultyMapper</c>: a band selects the same decks here as in browse.</summary>
@@ -415,98 +472,6 @@ public class RoadmapDataLoader(
         TagsExclude = definition.TagsExclude
     };
 
-    private static async Task<List<int>> TrimToBandAsync(JitenDbContext jiten, List<int> deckIds,
-                                                         RoadmapDefinition definition, int? goalDeckId,
-                                                         int maxCandidates, CancellationToken ct)
-    {
-        var showsCentre = Midpoint(definition.ShowsDifficultyMin, definition.ShowsDifficultyMax);
-        var novelsCentre = Midpoint(definition.NovelsDifficultyMin, definition.NovelsDifficultyMax);
-
-        var rows = await jiten.Decks.AsNoTracking()
-                              .Where(d => deckIds.Contains(d.DeckId))
-                              .Select(d => new
-                              {
-                                  d.DeckId,
-                                  d.MediaType,
-                                  Difficulty = (d.DifficultyOverride > -1 ? d.DifficultyOverride : d.Difficulty)
-                                               + (float)(d.DeckDifficulty != null ? d.DeckDifficulty.UserAdjustment : 0)
-                              })
-                              .ToListAsync(ct);
-
-        List<int> trimmed;
-        if (rows.Count <= maxCandidates)
-        {
-            trimmed = rows.Select(r => r.DeckId).ToList();
-        }
-        else
-        {
-            var shows = rows.Where(r => FamilyOf(r.MediaType) == DifficultyFamily.Shows)
-                            .Select(r => (r.DeckId, Difficulty: (double)r.Difficulty)).ToList();
-            var novels = rows.Where(r => FamilyOf(r.MediaType) == DifficultyFamily.Novels)
-                             .Select(r => (r.DeckId, Difficulty: (double)r.Difficulty)).ToList();
-
-            // Slots split proportionally so the trim cannot erase the smaller family outright.
-            var showsTake = (int)Math.Round((double)maxCandidates * shows.Count / rows.Count);
-            showsTake = Math.Clamp(showsTake, maxCandidates - novels.Count, Math.Min(shows.Count, maxCandidates));
-
-            trimmed = PickWithinFamily(shows, showsCentre, showsTake);
-            trimmed.AddRange(PickWithinFamily(novels, novelsCentre, maxCandidates - showsTake));
-        }
-
-        if (goalDeckId.HasValue && !trimmed.Contains(goalDeckId.Value))
-            trimmed.Add(goalDeckId.Value);
-
-        // The accepted prefix must survive the trim; see LoadCandidatesAsync.
-        var present = deckIds.ToHashSet();
-        foreach (var pinnedId in definition.PinnedDeckIds)
-        {
-            if (present.Contains(pinnedId) && !trimmed.Contains(pinnedId))
-                trimmed.Add(pinnedId);
-        }
-
-        return trimmed;
-    }
-
-    /// <summary>Keeps <paramref name="take"/> decks nearest the band centre; with no band, an even spread — a fixed centre would trim away the easy titles beginners need.</summary>
-    private static List<int> PickWithinFamily(List<(int DeckId, double Difficulty)> rows, double? centre, int take)
-    {
-        if (take <= 0)
-            return new List<int>();
-        if (rows.Count <= take)
-            return rows.Select(r => r.DeckId).ToList();
-
-        if (centre.HasValue)
-            return rows.OrderBy(r => Math.Abs(r.Difficulty - centre.Value)).Take(take).Select(r => r.DeckId).ToList();
-
-        var sorted = rows.OrderBy(r => r.Difficulty).ToList();
-        var picked = new List<int>(take);
-        for (var i = 0; i < take; i++)
-            picked.Add(sorted[(int)((long)i * sorted.Count / take)].DeckId);
-        return picked;
-    }
-
-    private static double? Midpoint(double? min, double? max)
-    {
-        if (min.HasValue && max.HasValue) return (min.Value + max.Value) / 2;
-        return min ?? max;
-    }
-
-    /// <summary>
-    /// Characters per hour assumed for read media. Mirrors the client's default reading speed; the client
-    /// personalises the hours it displays, while scoring stays on a fixed rate so a plan does not reshuffle
-    /// when the user edits that setting.
-    /// </summary>
-    private const double DefaultReadingSpeed = 14000.0;
-
-    /// <summary>Timed audio wins where present; a subtitle track's character count understates a show's runtime.</summary>
-    private static double EstimateHours(DeckSummary summary)
-    {
-        if (summary.SpeechDuration > 0)
-            return summary.SpeechDuration / 3_600_000.0;
-
-        return summary.CharacterCount > 0 ? summary.CharacterCount / DefaultReadingSpeed : 0;
-    }
-
     private static async Task<Dictionary<int, RoadmapWord[]>> LoadDeckWordsAsync(JitenDbContext jiten,
                                                                                  List<int> deckIds,
                                                                                  CancellationToken ct)
@@ -544,13 +509,11 @@ public class RoadmapDataLoader(
     }
 
     /// <summary>Story-continuity only — a sequel never precedes its prequel; the objective already anti-selects sequels.</summary>
-    private static async Task<Dictionary<int, int[]>> LoadPrerequisitesAsync(JitenDbContext jiten, List<int> deckIds,
-                                                                             CancellationToken ct)
+    private static async Task<Dictionary<int, int[]>> LoadPrequelsAsync(JitenDbContext jiten, CancellationToken ct)
     {
         // Only primary rows are persisted (no Prequel rows); `source --Sequel--> target` makes the target the prerequisite.
         var relationships = await jiten.DeckRelationships.AsNoTracking()
-                                       .Where(r => deckIds.Contains(r.SourceDeckId)
-                                                   && r.RelationshipType == DeckRelationshipType.Sequel)
+                                       .Where(r => r.RelationshipType == DeckRelationshipType.Sequel)
                                        .Select(r => new { r.SourceDeckId, r.TargetDeckId })
                                        .ToListAsync(ct);
 
@@ -559,16 +522,21 @@ public class RoadmapDataLoader(
                .ToDictionary(g => g.Key, g => g.Select(r => r.TargetDeckId).Distinct().ToArray());
     }
 
-    private List<float[]> LoadSeedVectors(HashSet<int> tasteSeedDeckIds)
+    /// <summary>Every earlier title of a series, not just the one before: a missing middle title must not cut the link. Stops at a completed one, since the user is past whatever precedes it.</summary>
+    private static int[] AllPrequels(int deckId, IReadOnlyDictionary<int, int[]> prequels, IReadOnlySet<int> completed)
     {
-        var vectors = new List<float[]>();
-        foreach (var deckId in tasteSeedDeckIds)
+        var found = new HashSet<int>();
+        var open = new Stack<int>([deckId]);
+        while (open.TryPop(out var current))
         {
-            if (vectorService.TryGetVector(deckId, out var vector))
-                vectors.Add(vector);
+            foreach (var prequel in prequels.GetValueOrDefault(current, []))
+            {
+                if (prequel != deckId && !completed.Contains(prequel) && found.Add(prequel))
+                    open.Push(prequel);
+            }
         }
 
-        return vectors;
+        return found.ToArray();
     }
 
     public async Task<Dictionary<long, int>> LoadFrequencyRanksAsync(IReadOnlyCollection<long> wordKeys,

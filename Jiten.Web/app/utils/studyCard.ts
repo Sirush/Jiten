@@ -3,8 +3,20 @@ import { CARD_TYPES, kanjiRef, wordRef, type CardRef } from '~/utils/cardTypes';
 import type { BoxResult } from '~/utils/kanjiWriting/session';
 import { cardReading } from '~/utils/srsWriteIn';
 
+export interface StudyCardMenuItem {
+  key: string;
+  label: string;
+  icon: string;
+  /** Opens in a new tab; items without it call `run`. */
+  to?: string;
+  run?: () => void;
+  disabled?: boolean;
+}
+
 /** What the study page asks of whichever card is showing. */
 export interface StudyCardHandle {
+  readonly editItems: StudyCardMenuItem[];
+  readonly linkItems: StudyCardMenuItem[];
   replayAudio: () => void;
   cycleDictionary: (direction: 1 | -1) => void;
   /** The drawing left unfinished when the answer is revealed without being checked. */

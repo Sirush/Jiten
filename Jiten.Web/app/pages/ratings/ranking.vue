@@ -1,8 +1,9 @@
 <script setup lang="ts">
   import type { DeckSummaryDto, DifficultyRankingSectionDto } from '~/types/types';
-  import { DifficultyRankingMoveMode, type MediaTypeGroup, TitleLanguage } from '~/types';
+  import { DifficultyRankingMoveMode, type MediaTypeGroup } from '~/types';
   import { getMediaTypeGroupText } from '~/utils/mediaTypeMapper';
   import { createBitmapLoader, drawCoverImage, fitCanvasText, saveCanvasPng } from '~/utils/imageExport';
+  import { useLocaliseSummaryTitle } from '~/composables/useLocaliseTitle';
 
   definePageMeta({
     middleware: ['auth'],
@@ -11,7 +12,7 @@
   useHead({ title: 'Rank Difficulties' });
 
   const { fetchRankings, moveRanking } = useDifficultyRankings();
-  const jitenStore = useJitenStore();
+  const deckTitle = useLocaliseSummaryTitle();
 
   const sections = ref<DifficultyRankingSectionDto[]>([]);
   const activeGroup = ref<MediaTypeGroup | null>(null);
@@ -219,12 +220,6 @@
   let offsetX = 0;
   let offsetY = 0;
   let dragRaf = 0;
-
-  function deckTitle(deck: DeckSummaryDto): string {
-    if (jitenStore.titleLanguage === TitleLanguage.English) return deck.englishTitle ?? deck.romajiTitle ?? deck.title;
-    if (jitenStore.titleLanguage === TitleLanguage.Romaji) return deck.romajiTitle ?? deck.title;
-    return deck.title;
-  }
 
   const activeSection = computed(() => {
     if (activeGroup.value === null) return null;

@@ -6,6 +6,7 @@ using Jiten.Parser;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using WanaKanaShaapu;
+using Jiten.Core.Utils;
 
 namespace Jiten.Cli;
 
@@ -118,11 +119,11 @@ public static class CompositionBackfill
                     samples.Add($"- **{surface}** [{source}] = " +
                                 string.Join(" + ", components.Select(c => c.Grammatical
                                                        ? $"[{c.Surface}]"
-                                                       : $"{c.Surface}({Truncate(Gloss(context, c.Wid), 22)})")));
+                                                       : $"{c.Surface}({Gloss(context, c.Wid).Truncate(22)})")));
 
                 if (!dryRun && pending.Count >= 20_000)
                 {
-                    await FlushBatch(context, pending);
+                    await WordCompositionImporter.FlushBatch(context, pending);
                     pending.Clear();
                 }
             }
@@ -130,7 +131,7 @@ public static class CompositionBackfill
                 Console.WriteLine($"  processed {Math.Min(start + chunk, targets.Count):N0}/{targets.Count:N0}...");
         }
 
-        if (!dryRun && pending.Count > 0) await FlushBatch(context, pending);
+        if (!dryRun && pending.Count > 0) await WordCompositionImporter.FlushBatch(context, pending);
 
         int total = Math.Max(stats["total"], 1);
         int compTotal = Math.Max(stats["componentTotal"], 1);
@@ -247,7 +248,7 @@ Name-only component landings: {stats["nameLanding"]:N0}/{compTotal:N0} ({100.0 *
             if (data.KanjiByText.TryGetValue(t, out var k)) cands.AddRange(k);
             if (data.KanaByText.TryGetValue(t, out var n)) cands.AddRange(n);
         }
-        if (cands.Count == 0 && !HasKanji(surface) && data.KanaByText.TryGetValue(reading, out var byReading))
+        if (cands.Count == 0 && !JapaneseTextHelper.ContainsKanji(surface) && data.KanaByText.TryGetValue(reading, out var byReading))
             cands.AddRange(byReading);
         if (cands.Count == 0) return null;
 
@@ -416,8 +417,6 @@ Name-only component landings: {stats["nameLanding"]:N0}/{compTotal:N0} ({100.0 *
     internal static string Hira(string s) =>
         string.IsNullOrEmpty(s) ? "" : JapaneseTextHelper.ToHiragana(s.Replace("ヮ", "わ").Replace("ゎ", "わ"));
 
-    private static bool HasKanji(string s) => s.Any(JapaneseTextHelper.IsKanji);
-
     // ---- data loading ----
 
     private static async Task<ResolverData> LoadData(JitenDbContext context)
@@ -506,18 +505,5 @@ ORDER BY wf.""WordId""" + (limit > 0 ? $"\nLIMIT {limit}" : "");
             "SELECT unnest(\"EnglishMeanings\") AS \"Value\" FROM jmdict.\"Definitions\" " +
             $"WHERE \"WordId\" = {wid} ORDER BY \"SenseIndex\" LIMIT 1").AsEnumerable().FirstOrDefault();
         return def ?? "?";
-    }
-
-    private static string Truncate(string s, int n) => s.Length <= n ? s : s[..n];
-
-    private static async Task FlushBatch(JitenDbContext context, List<JmDictWordComposition> pending)
-    {
-        const int sub = 5_000;
-        for (int i = 0; i < pending.Count; i += sub)
-        {
-            context.WordCompositions.AddRange(pending.GetRange(i, Math.Min(sub, pending.Count - i)));
-            await context.SaveChangesAsync();
-            context.ChangeTracker.Clear();
-        }
     }
 }

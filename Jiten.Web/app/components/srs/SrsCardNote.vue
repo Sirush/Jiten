@@ -18,14 +18,4 @@
       <i class="pi pi-pencil text-xs" aria-hidden="true" />
     </button>
   </div>
-  <button
-    v-else-if="editable"
-    type="button"
-    class="mx-auto mt-3 flex items-center gap-1.5 text-xs text-surface-400 hover:text-primary-500 transition-colors cursor-pointer max-md:min-h-11"
-    @pointerdown.stop
-    @click.stop="emit('edit')"
-  >
-    <i class="pi pi-pencil text-xs" aria-hidden="true" />
-    Add a note
-  </button>
 </template>

@@ -5,16 +5,19 @@
   import { getAllGenres } from '~/utils/genreMapper';
   import type { TagState } from '~/components/TriStateTag.vue';
   import type { TagCloudEntry } from '~/components/MediaListTagCloud.vue';
+  import { useIsBelowMd } from '~/composables/useIsBelowMd';
 
   const props = withDefaults(
     defineProps<{
       genreCounts?: Record<number, number>;
       tagCounts?: Record<number, number>;
+      /** Offers every genre and tag, for callers that have no counts. */
+      offerAll?: boolean;
       resultCount?: number | null;
       noun?: string;
       nounPlural?: string;
     }>(),
-    { genreCounts: () => ({}), tagCounts: () => ({}), resultCount: null, noun: 'request', nounPlural: 'requests' }
+    { genreCounts: () => ({}), tagCounts: () => ({}), offerAll: false, resultCount: null, noun: 'request', nounPlural: 'requests' }
   );
 
   const includeGenres = defineModel<number[]>('includeGenres', { required: true });
@@ -24,18 +27,7 @@
 
   const popover = ref();
   const drawerOpen = ref(false);
-  const isMobile = ref(false);
-  let breakpoint: MediaQueryList | null = null;
-  const syncBreakpoint = (event: MediaQueryListEvent | MediaQueryList) => {
-    isMobile.value = !event.matches;
-  };
-
-  onMounted(() => {
-    breakpoint = window.matchMedia('(min-width: 768px)');
-    syncBreakpoint(breakpoint);
-    breakpoint.addEventListener('change', syncBreakpoint);
-  });
-  onBeforeUnmount(() => breakpoint?.removeEventListener('change', syncBreakpoint));
+  const isMobile = useIsBelowMd();
 
   const { data: availableTags } = useApiFetch<Tag[]>('media-deck/tags', { server: false, lazy: true });
 
@@ -52,14 +44,14 @@
   // Only values some matching item carries are offered; an active selection stays visible so it can be cleared.
   const genreEntries = computed<TagCloudEntry[]>(() =>
     getAllGenres()
-      .filter((genre) => (props.genreCounts[genre.value] ?? 0) > 0 || genreState(genre.value) !== 'neutral')
+      .filter((genre) => props.offerAll || (props.genreCounts[genre.value] ?? 0) > 0 || genreState(genre.value) !== 'neutral')
       .filter((genre) => matches(genre.label, genreSearch.value))
       .map((genre) => ({ id: genre.value, label: withCount(genre.label, props.genreCounts[genre.value]), state: genreState(genre.value) }))
   );
 
   const tagEntries = computed<TagCloudEntry[]>(() =>
     (availableTags.value ?? [])
-      .filter((tag) => (props.tagCounts[tag.tagId] ?? 0) > 0 || tagState(tag.tagId) !== 'neutral')
+      .filter((tag) => props.offerAll || (props.tagCounts[tag.tagId] ?? 0) > 0 || tagState(tag.tagId) !== 'neutral')
       .filter((tag) => matches(tag.name, tagSearch.value))
       .sort((a, b) => (props.tagCounts[b.tagId] ?? 0) - (props.tagCounts[a.tagId] ?? 0) || a.name.localeCompare(b.name))
       .map((tag) => ({ id: tag.tagId, label: withCount(tag.name, props.tagCounts[tag.tagId]), state: tagState(tag.tagId) }))

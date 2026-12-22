@@ -1,10 +1,11 @@
 import { formatNumber } from '~/utils/formatNumber';
 import type { KnowledgeGrowth, ProfileVocabularyStats, StudyHeatmapResponse, UserAccomplishment } from '~/types';
-import { drawCoverImage, fitCanvasText, type ExportPalette } from '~/utils/imageExport';
+import { drawCoverImage, fillChartArea, fitCanvasText, setCanvasLetterSpacing, type ExportPalette } from '~/utils/imageExport';
 import { formatBucketDated } from '~/utils/journeyFormat';
 import { formatCharacters } from '~/utils/mediaListEntry';
 import { getCompletedDisplay } from '~/utils/mediaTypeMapper';
 import { MONTHS_SHORT, formatDateLong } from '~/utils/dateFormat';
+import { heatmapQuartiles } from '~/utils/heatmapQuartiles';
 
 const SCALE = 2;
 const W = 640;
@@ -98,22 +99,6 @@ function heatmapWeeks(heatmap: StudyHeatmapResponse): number[][] {
   return weeks;
 }
 
-/** Quartiles of the non-empty days, matching the on-screen heatmap buckets. */
-function heatmapThresholds(heatmap: StudyHeatmapResponse): [number, number, number] {
-  const counts = heatmap.days
-    .map((d) => d.reviewCount)
-    .filter((c) => c > 0)
-    .sort((a, b) => a - b);
-  if (counts.length === 0) return [1, 2, 3];
-  const quantile = (q: number) => {
-    const pos = (counts.length - 1) * q;
-    const base = Math.floor(pos);
-    const lo = counts[base]!;
-    return lo + ((counts[base + 1] ?? lo) - lo) * (pos - base);
-  };
-  return [quantile(0.25), quantile(0.5), quantile(0.75)];
-}
-
 export function drawProfileShareCard(options: ProfileShareCardOptions): HTMLCanvasElement {
   const pal = options.palette;
   const accents = options.isDark ? DARK_ACCENTS : LIGHT_ACCENTS;
@@ -162,16 +147,12 @@ export function drawProfileShareCard(options: ProfileShareCardOptions): HTMLCanv
   ctx.textBaseline = 'alphabetic';
   ctx.imageSmoothingQuality = 'high';
 
-  const letterSpacing = (v: number) => {
-    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${v}px`;
-  };
-
   const kicker = (text: string, y: number) => {
     ctx.font = `700 11px ${FONT}`;
     ctx.fillStyle = pal.brand;
-    letterSpacing(1.5);
+    setCanvasLetterSpacing(ctx, 1.5);
     ctx.fillText(text, PAD, y);
-    letterSpacing(0);
+    setCanvasLetterSpacing(ctx, 0);
   };
 
   ctx.fillStyle = pal.bg;
@@ -212,9 +193,9 @@ export function drawProfileShareCard(options: ProfileShareCardOptions): HTMLCanv
 
     ctx.font = `700 11px ${FONT}`;
     ctx.fillStyle = pal.brand;
-    letterSpacing(1.5);
+    setCanvasLetterSpacing(ctx, 1.5);
     ctx.fillText('VOCABULARY', innerX, y + 24);
-    letterSpacing(0);
+    setCanvasLetterSpacing(ctx, 0);
 
     ctx.font = `800 32px ${FONT}`;
     ctx.fillStyle = pal.text;
@@ -298,16 +279,6 @@ export function drawProfileShareCard(options: ProfileShareCardOptions): HTMLCanv
     const xAt = (i: number) => PAD + (i / (points.length - 1)) * INNER;
     const yAt = (value: number) => chartBottom - (Math.min(value, max) / max) * GROWTH_CHART_H;
 
-    const area = (values: number[], fill: string) => {
-      ctx.beginPath();
-      ctx.moveTo(xAt(0), chartBottom);
-      values.forEach((v, i) => ctx.lineTo(xAt(i), yAt(v)));
-      ctx.lineTo(xAt(values.length - 1), chartBottom);
-      ctx.closePath();
-      ctx.fillStyle = fill;
-      ctx.fill();
-    };
-
     ctx.strokeStyle = pal.card;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -315,8 +286,9 @@ export function drawProfileShareCard(options: ProfileShareCardOptions): HTMLCanv
     ctx.lineTo(PAD + INNER, chartBottom);
     ctx.stroke();
 
-    area(combined, pal.band);
-    area(known, pal.fill);
+    const chartArea = { xAt, yAt, bottom: chartBottom };
+    fillChartArea(ctx, chartArea, combined, pal.band);
+    fillChartArea(ctx, chartArea, known, pal.fill);
 
     ctx.beginPath();
     known.forEach((v, i) => (i === 0 ? ctx.moveTo(xAt(i), yAt(v)) : ctx.lineTo(xAt(i), yAt(v))));
@@ -406,7 +378,7 @@ export function drawProfileShareCard(options: ProfileShareCardOptions): HTMLCanv
 
     const gridW = weeks.length * CELL_STEP - CELL_GAP;
     const gridX = PAD + Math.max(0, (INNER - gridW) / 2);
-    const thresholds = heatmapThresholds(heat);
+    const thresholds = heatmapQuartiles(heat.days.map((d) => d.reviewCount));
 
     ctx.font = `500 9px ${FONT}`;
     ctx.fillStyle = pal.foot;

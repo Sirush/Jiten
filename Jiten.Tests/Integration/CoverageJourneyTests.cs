@@ -364,6 +364,9 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
         return date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
     }
 
+    /// <summary>A card from <see cref="AddCard"/> matures the day after its first review, so only a start early in the week is mature at the first weekly point.</summary>
+    private static DateTime MondayOfWeek(int daysAgo) => WeekStart(Now.AddDays(-daysAgo)).ToDateTime(TimeOnly.FromDateTime(Now), DateTimeKind.Utc);
+
     private static async Task<JourneyDto> ReadJourney(HttpResponseMessage response)
     {
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -406,7 +409,7 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
     public async Task Journey_DatesWordsByTheirFirstReview()
     {
         await MakeTrial(TestUsers.UserA);
-        await AddCard(1, 0, Now.AddDays(-200), mature: true);
+        await AddCard(1, 0, MondayOfWeek(200), mature: true);
         await AddCard(2, 0, Now.AddDays(-10), mature: true);
 
         var journey = await ReadJourney(await GetJourney(TestUsers.UserA));
@@ -478,7 +481,7 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
             await jitenDb.SaveChangesAsync();
         }
 
-        await AddCard(2, 0, Now.AddDays(-100), mature: true);
+        await AddCard(2, 0, MondayOfWeek(100), mature: true);
         await AddCard(2, 1, Now.AddDays(-30), mature: true);
 
         var journey = await ReadJourney(await GetJourney(TestUsers.UserA));
@@ -638,7 +641,7 @@ public class CoverageJourneyTests(JitenWebApplicationFactory factory)
     public async Task Journey_ShowsALargeBulkMarkKnownAsABaselineBand()
     {
         await MakeTrial(TestUsers.UserA);
-        await AddCard(1, 0, Now.AddDays(-100), mature: true);
+        await AddCard(1, 0, MondayOfWeek(100), mature: true);
         // Deck word 2 is declared alongside enough others to make the batch a knowledge dump.
         await AddBulkMasteredCards(2, 1, Now.AddDays(-20));
         await AddBulkMasteredCards(100, 59, Now.AddDays(-20));

@@ -11,13 +11,14 @@
     parseKanjiList,
     passedCount,
     PRACTICE_STEPS,
+    selfGraded,
     type BoxResult,
     type ItemResult,
     type LearnStep,
     type PracticeMode,
     type WritingItem,
   } from '~/utils/kanjiWriting/session';
-  import type { CarriedMistakes } from '~/utils/kanjiWriting/writer';
+  import { modeFor, type CarriedMistakes } from '~/utils/kanjiWriting/writer';
   import { isTypingTarget } from '~/utils/keyboard';
 
   useSeoMeta({
@@ -55,6 +56,9 @@
   const gotItButton = ref<{ $el: HTMLElement } | null>(null);
 
   const item = computed(() => items.value[itemIndex.value] ?? null);
+  /** Every kanji is drawn and at least one waits for the learner's verdict. */
+  const comparing = ref(false);
+  const answerShown = computed(() => resultShown.value || paperRevealed.value || comparing.value);
   const activeCharacter = computed(() => item.value?.boxes[boxIndex.value]?.character ?? null);
   const itemPrompt = computed(() => (item.value ? (kanji.value.get(item.value.boxes[0]!.character)?.prompt ?? null) : null));
   const currentResult = computed(() => results.value[itemIndex.value] ?? null);
@@ -78,6 +82,9 @@
   const comesBack = computed(() => !!currentResult.value && !currentResult.value.item.retry && itemOutcome(currentResult.value) === 'fail');
   const learningKanji = computed(() => (learning.value ? (kanji.value.get(learning.value.characters[learning.value.index]!) ?? null) : null));
   const boxInks = computed(() => (item.value ? item.value.boxes.map((_, i) => boxResults.value[i]?.ink) : []));
+  const boxMode = computed(() => modeFor(mode.value, activeCharacter.value ? kanji.value.get(activeCharacter.value) : null));
+  const moreToDraw = computed(() => !!item.value?.boxes.some((_, i) => i !== boxIndex.value && !boxResults.value[i]));
+  const hasStrokeData = (character: string) => !!kanji.value.get(character)?.prompt.reference;
   const severalBoxes = computed(() => mode.value !== 'paper' && set.hasWords.value);
 
   const openBox = (index: number) => {
@@ -93,7 +100,7 @@
   };
 
   const reroll = () => {
-    if (item.value && !resultShown.value) sentences.reroll(item.value.key);
+    if (item.value && !answerShown.value) sentences.reroll(item.value.key);
   };
 
   const openItem = (index: number) => {
@@ -101,6 +108,7 @@
     boxResults.value = [];
     rewritten.clear();
     paperRevealed.value = false;
+    comparing.value = false;
     openBox(0);
     loadSentences(items.value[index]);
     loadSentences(items.value[index + 1]);
@@ -176,50 +184,56 @@
     results.value = [...results.value, { item: item.value!, boxes, overridden: false }];
   };
 
-  const finishBox = (written: BoxResult) => {
+  /** `endItem` leaves the kanji of the word that are not drawn yet as failed. */
+  const finishBox = (written: BoxResult, endItem = false) => {
     if (!item.value) return;
     const boxes = [...boxResults.value];
     boxes[boxIndex.value] = written;
     boxResults.value = boxes;
 
     const open = nextOpenBox(item.value.boxes.length, boxes);
-    if (!written.revealed && open >= 0) {
+    if (!endItem && !written.revealed && open >= 0) {
       openBox(open);
       return;
     }
 
     const finished = item.value.boxes.map((box, i) => boxes[i] ?? boxResult(box.character, 'fail', { revealed: true }));
     boxResults.value = finished;
+    if (finished.some((box) => box.ungraded)) {
+      comparing.value = true;
+      nextTick(() => gotItButton.value?.$el.focus());
+      return;
+    }
     addResult(finished);
     nextTick(() => nextButton.value?.$el.focus());
   };
 
   const reopenBox = (index: number) => {
     const written = boxResults.value[index];
-    if (resultShown.value || !written || index === boxIndex.value) return;
+    if (answerShown.value || !written || index === boxIndex.value) return;
     rewritten.set(index, { mistakes: written.mistakes, hintsUsed: written.hintsUsed, stumbles: written.stumbles });
     boxResults.value = boxResults.value.map((box, i) => (i === index ? undefined : box));
     openBox(index);
   };
 
   const clearStrokes = () => {
-    if (!resultShown.value) writing.clear();
+    if (!answerShown.value) writing.clear();
   };
 
   const checkDrawing = () => {
-    const graded = resultShown.value ? null : writing.check();
+    const graded = answerShown.value ? null : writing.check();
     if (graded) finishBox(graded);
   };
 
   const showAnswer = () => {
-    if (resultShown.value) return;
+    if (answerShown.value) return;
     if (mode.value === 'paper') {
       paperRevealed.value = true;
       nextTick(() => gotItButton.value?.$el.focus());
       return;
     }
     const revealed = writing.reveal();
-    if (revealed) finishBox(revealed);
+    if (revealed) finishBox(revealed, true);
   };
 
   const next = async () => {
@@ -242,9 +256,12 @@
     else phase.value = 'summary';
   };
 
-  const gradePaper = (passed: boolean) => {
-    if (!item.value || !paperRevealed.value || resultShown.value) return;
-    addResult(item.value.boxes.map((b) => boxResult(b.character, passed ? 'pass' : 'fail')));
+  const gradeYourself = (passed: boolean) => {
+    if (!item.value || resultShown.value || !(paperRevealed.value || comparing.value)) return;
+    const boxes = comparing.value
+      ? selfGraded(boxResults.value as BoxResult[], passed)
+      : item.value.boxes.map((b) => boxResult(b.character, passed ? 'pass' : 'fail'));
+    addResult(boxes);
     next();
   };
 
@@ -258,12 +275,12 @@
     Escape: clearStrokes,
     h: showAnswer,
     r: reroll,
-    g: () => gradePaper(true),
-    m: () => gradePaper(false),
+    g: () => gradeYourself(true),
+    m: () => gradeYourself(false),
     Enter: () => {
       if (resultShown.value) next();
+      else if (answerShown.value) gradeYourself(true);
       else if (mode.value !== 'paper') checkDrawing();
-      else if (paperRevealed.value) gradePaper(true);
       else showAnswer();
     },
   }));
@@ -289,7 +306,7 @@
   <div class="mx-auto flex w-full max-w-5xl flex-col gap-3 px-4 py-3 sm:gap-4 sm:py-4">
     <div v-if="phase !== 'test'">
       <h1 class="m-0 text-2xl font-bold">Kanji Writing Practice</h1>
-      <p class="m-0 text-sm text-surface-600 dark:text-surface-300">Write each kanji from memory and have it checked.</p>
+      <p class="m-0 text-sm text-surface-600 dark:text-surface-300">Write each kanji from memory, then have it checked or grade it yourself.</p>
     </div>
 
     <Card v-if="phase === 'setup'">
@@ -322,11 +339,11 @@
         class="prompt"
         :item="item"
         :prompt="itemPrompt"
-        :active-box="resultShown || mode === 'paper' ? -1 : boxIndex"
+        :active-box="answerShown || mode === 'paper' ? -1 : boxIndex"
         :thumbnails="mode !== 'paper'"
         :class="{ 'with-sentence': sentenceMode, 'with-boxes': severalBoxes }"
         :inks="boxInks"
-        :answer-shown="resultShown || paperRevealed"
+        :answer-shown="answerShown"
         :sentence="rotation?.sentence ?? null"
         :can-reroll="rotation?.canReroll ?? false"
         :rerolling="rotation?.rerolling ?? false"
@@ -353,37 +370,68 @@
           </div>
         </template>
 
+        <template v-else-if="answerShown">
+          <ul v-if="comparing" class="m-0 flex list-none flex-col gap-3 p-0">
+            <li v-for="(box, i) in item.boxes" :key="i" class="flex flex-col gap-2">
+              <template v-if="boxResults[i]">
+                <KanjiPracticeComparison
+                  :box="boxResults[i]"
+                  :reference="kanji.get(box.character)?.prompt.reference"
+                  :show-outcome="item.boxes.length > 1"
+                  kanji-page-link
+                />
+                <div v-if="boxResults[i].ungraded || boxResults[i].outcome === 'fail'">
+                  <Button
+                    label="Practice This Kanji"
+                    icon="pi pi-pencil"
+                    size="small"
+                    severity="secondary"
+                    outlined
+                    class="max-sm:min-h-11"
+                    @click="practice(box.character)"
+                  />
+                </div>
+              </template>
+            </li>
+          </ul>
+          <ul v-else class="m-0 flex list-none flex-wrap justify-center gap-3 p-0">
+            <li v-for="(box, i) in item.boxes" :key="i" class="paper-model">
+              <KanjiPracticeModel
+                :label="hasStrokeData(box.character) ? `Model of ${box.character} with numbered strokes` : `${box.character} as printed`"
+                :reference="kanji.get(box.character)?.prompt.reference"
+                :glyph="hasStrokeData(box.character) ? undefined : box.character"
+              />
+            </li>
+          </ul>
+          <div class="flex flex-wrap gap-2">
+            <Button ref="gotItButton" label="Got It" icon="pi pi-check" class="flex-1" @click="gradeYourself(true)" />
+            <Button label="Missed" icon="pi pi-times" severity="secondary" outlined class="flex-1" @click="gradeYourself(false)" />
+          </div>
+        </template>
+
         <template v-else-if="mode === 'paper'">
-          <template v-if="paperRevealed">
-            <ul class="m-0 flex list-none flex-wrap justify-center gap-3 p-0">
-              <li v-for="(box, i) in item.boxes" :key="i" class="paper-model">
-                <KanjiPracticeModel :label="`Model of ${box.character} with numbered strokes`" :reference="kanji.get(box.character)?.prompt.reference" />
-              </li>
-            </ul>
-            <div class="flex flex-wrap gap-2">
-              <Button ref="gotItButton" label="Got It" icon="pi pi-check" class="flex-1" @click="gradePaper(true)" />
-              <Button label="Missed" icon="pi pi-times" severity="secondary" outlined class="flex-1" @click="gradePaper(false)" />
-            </div>
-          </template>
-          <template v-else>
-            <p class="m-0 text-sm text-surface-700 dark:text-surface-200">Write it on paper, then compare with the model.</p>
-            <Button label="Show Answer" icon="pi pi-eye" class="w-full" @click="showAnswer" />
-          </template>
+          <p class="m-0 text-sm text-surface-700 dark:text-surface-200">Write it on paper, then compare with the model.</p>
+          <Button label="Show Answer" icon="pi pi-eye" class="w-full" @click="showAnswer" />
         </template>
 
         <template v-else-if="activeCharacter">
           <KanjiWritingPad
             :writing="writing"
-            :permissive="mode === 'permissive'"
+            :permissive="boxMode === 'permissive'"
+            :self-graded="boxMode === 'selfGraded'"
+            :note="
+              hasStrokeData(activeCharacter) ? null : 'There is no stroke data for this kanji. Draw it, then compare it with the answer and grade it yourself.'
+            "
             :disabled="resultShown"
             :show-own-ink="showInk"
-            @finish="finishBox"
+            :more-to-draw="moreToDraw"
+            @finish="finishBox($event)"
           >
             <template #controls>
-              <Button label="Show Answer" icon="pi pi-eye" severity="secondary" outlined @click="showAnswer" />
+              <Button v-if="boxMode !== 'selfGraded' || moreToDraw" label="Show Answer" icon="pi pi-eye" severity="secondary" outlined @click="showAnswer" />
             </template>
           </KanjiWritingPad>
-          <div v-if="mode === 'strict'" class="flex min-h-11 items-center gap-2">
+          <div v-if="boxMode === 'strict'" class="flex min-h-11 items-center gap-2">
             <Checkbox v-model="showInk" input-id="practice-show-ink" binary />
             <label for="practice-show-ink" class="cursor-pointer text-sm">Show my strokes under the model</label>
           </div>

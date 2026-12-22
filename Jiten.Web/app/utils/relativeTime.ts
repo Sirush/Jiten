@@ -1,3 +1,5 @@
+import { formatDateShort } from '~/utils/dateFormat';
+
 type RelativeTimeStyle = 'long' | 'short';
 
 interface RelativeUnit {
@@ -37,4 +39,26 @@ export function formatRelativeTime(value: string | Date, now: Date = new Date(),
   const plural = style === 'long' ? `${unit.long}s` : unit.shortPlural;
   const label = `${count} ${count === 1 ? singular : plural}`;
   return isPast ? `${label} ago` : `in ${label}`;
+}
+
+function timeAgo(date: Date, beyondThirtyDays: (diffDays: number) => string): string {
+  const diffMins = Math.floor((new Date().getTime() - date.getTime()) / 60000);
+  if (diffMins < 1) return 'just now';
+  if (diffMins < 60) return `${diffMins}m ago`;
+  const diffHours = Math.floor(diffMins / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 30) return `${diffDays}d ago`;
+  return beyondThirtyDays(diffDays);
+}
+
+/** "5m ago", "3h ago", "12d ago", then whole 30-day months: "2mo ago". */
+export function formatTimeAgo(dateString: string): string {
+  return timeAgo(new Date(dateString), (diffDays) => `${Math.floor(diffDays / 30)}mo ago`);
+}
+
+/** As `formatTimeAgo` up to 30 days, then the short date. */
+export function formatTimeAgoOrDate(dateString: string): string {
+  const date = new Date(dateString);
+  return timeAgo(date, () => formatDateShort(date));
 }

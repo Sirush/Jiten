@@ -4,6 +4,7 @@ using Jiten.Core.Data;
 using Jiten.Core.Data.MetadataEdits;
 using Jiten.Core.Services;
 using Microsoft.EntityFrameworkCore;
+using Jiten.Core.Utils;
 
 namespace Jiten.Api.Services;
 
@@ -138,11 +139,11 @@ public sealed class DeckMetadataService(JitenDbContext dbContext)
         if (patch.OriginalTitle != null)
             SetLocked(deck, MetadataField.OriginalTitle, deck.OriginalTitle, patch.OriginalTitle.Trim(), v => deck.OriginalTitle = v!);
         if (patch.RomajiTitle != null)
-            SetLocked(deck, MetadataField.RomajiTitle, NullIfBlank(deck.RomajiTitle), NullIfBlank(patch.RomajiTitle), v => deck.RomajiTitle = v);
+            SetLocked(deck, MetadataField.RomajiTitle, deck.RomajiTitle.NullIfBlank(), patch.RomajiTitle.NullIfBlank(), v => deck.RomajiTitle = v);
         if (patch.EnglishTitle != null)
-            SetLocked(deck, MetadataField.EnglishTitle, NullIfBlank(deck.EnglishTitle), NullIfBlank(patch.EnglishTitle), v => deck.EnglishTitle = v);
+            SetLocked(deck, MetadataField.EnglishTitle, deck.EnglishTitle.NullIfBlank(), patch.EnglishTitle.NullIfBlank(), v => deck.EnglishTitle = v);
         if (patch.Description != null)
-            SetLocked(deck, MetadataField.Description, NullIfBlank(deck.Description), NullIfBlank(patch.Description), v => deck.Description = v);
+            SetLocked(deck, MetadataField.Description, deck.Description.NullIfBlank(), patch.Description.NullIfBlank(), v => deck.Description = v);
         if (patch.ReleaseDate != null)
             SetLocked(deck, MetadataField.ReleaseDate, deck.ReleaseDate, ParseDate(patch.ReleaseDate)!.Value, v => deck.ReleaseDate = v);
         if (patch.MediaType.HasValue)
@@ -545,6 +546,4 @@ public sealed class DeckMetadataService(JitenDbContext dbContext)
         await PinAsync(withDeckId, franchise.FranchiseId, ct);
         return franchise.FranchiseId;
     }
-
-    private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }

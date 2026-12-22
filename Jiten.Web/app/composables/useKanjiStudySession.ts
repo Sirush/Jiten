@@ -74,7 +74,7 @@ export function useKanjiStudySession(opts: { modeFor: (card: StudyBatchCard) => 
     { immediate: true }
   );
 
-  /** The new kanji to teach before its first review; null once the answer is showing, or for a kanji without stroke data. */
+  /** The new kanji to teach before its first review; null once the answer is showing. */
   const learnKanji = computed(() => {
     const card = kanjiCard.value;
     if (!card || !srsStore.kanjiReviewStyles.learnNew || srsStore.isFlipped || !awaitsLearning(card)) return null;

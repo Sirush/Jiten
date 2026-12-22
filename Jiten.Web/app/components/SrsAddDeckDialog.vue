@@ -19,6 +19,8 @@
   import { useSrsStore } from '~/stores/srsStore';
   import { useToast } from 'primevue/usetoast';
   import { debounce } from 'perfect-debounce';
+  import { importErrorMessage } from '~/utils/importErrors';
+  import { toggled } from '~/utils/toggled';
 
   type Mode = 'manual' | 'target' | 'occurrence';
 
@@ -489,7 +491,7 @@
       const lists = await $api<SavedFrequencyList[]>('frequency-lists');
       savedFrequencyLists.value = (lists ?? []).filter((list) => list.isSaved);
     } catch {
-      // Custom lists are Jiten+ only; without them the selector offers global and media types alone.
+      // Without the custom lists the selector offers global and media types alone.
       savedFrequencyLists.value = [];
     }
   }
@@ -518,15 +520,13 @@
   const importMatched = ref<{ wordId: number; readingIndex: number; text: string; reading: string }[]>([]);
   const importUnmatched = ref<string[]>([]);
   const importTotalLines = ref(0);
+  const importTruncatedAt = ref<number | null>(null);
   const importExcludedWordIds = ref(new Set<number>());
 
   const importIncludedCount = computed(() => importMatched.value.length - importExcludedWordIds.value.size);
 
   function toggleImportExclude(wordId: number) {
-    const s = new Set(importExcludedWordIds.value);
-    if (s.has(wordId)) s.delete(wordId);
-    else s.add(wordId);
-    importExcludedWordIds.value = s;
+    importExcludedWordIds.value = toggled(importExcludedWordIds.value, wordId);
   }
 
   const importIsFullTextOnly = computed(() => (importFile.value ? isFullTextOnlyFile(importFile.value.name) : false));
@@ -549,12 +549,13 @@
       importMatched.value = result.matched;
       importUnmatched.value = result.unmatched;
       importTotalLines.value = result.totalLines;
+      importTruncatedAt.value = result.truncatedAt;
       if (!staticName.value) {
         staticName.value = importFile.value.name.replace(/\.[^.]+$/, '');
       }
       step.value = 'static-import-preview';
-    } catch (error: any) {
-      toast.add({ severity: 'error', summary: 'Upload failed', detail: String(error?.data || error?.message || 'Unknown error'), life: 5000 });
+    } catch (error) {
+      toast.add({ severity: 'error', summary: 'Upload failed', detail: importErrorMessage(error), life: 5000 });
     } finally {
       importUploading.value = false;
     }
@@ -574,8 +575,8 @@
       const createdId = result.userStudyDeckId;
       resetForm();
       router.push(`/srs/decks/${createdId}/vocabulary`);
-    } catch (error: any) {
-      toast.add({ severity: 'error', summary: 'Import failed', detail: String(error?.data || error?.message || 'Unknown error'), life: 5000 });
+    } catch (error) {
+      toast.add({ severity: 'error', summary: 'Import failed', detail: importErrorMessage(error), life: 5000 });
     } finally {
       importCommitting.value = false;
     }
@@ -721,6 +722,7 @@
     importMatched.value = [];
     importUnmatched.value = [];
     importTotalLines.value = 0;
+    importTruncatedAt.value = null;
     importExcludedWordIds.value = new Set();
   }
 
@@ -1233,6 +1235,7 @@
       <SrsImportPreview
         :matched="importMatched"
         :unmatched="importUnmatched"
+        :truncated-at="importTruncatedAt"
         :excluded-word-ids="importExcludedWordIds"
         @toggle-exclude="toggleImportExclude"
       />

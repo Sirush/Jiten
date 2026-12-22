@@ -151,13 +151,15 @@ public static class ReviewLogPacker
         return deciseconds >= MaxDurationDs ? MaxDurationDs : (ushort)deciseconds;
     }
 
-    private static DateTime AsUtc(DateTime value) => value.Kind switch
+    /// <summary>Stored review timestamps are UTC; SQLite hands them back as Unspecified, which the scheduler rejects.</summary>
+    public static DateTime AsUtc(DateTime value) => value.Kind switch
     {
         DateTimeKind.Utc => value,
         DateTimeKind.Local => value.ToUniversalTime(),
         _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
     };
 
-    private static DateTime TruncateToSecond(DateTime value)
+    /// <summary>Second precision is the resolution shared by Anki exports, the packed blob and Jiten's own logs.</summary>
+    public static DateTime TruncateToSecond(DateTime value)
         => new(value.Ticks - value.Ticks % TimeSpan.TicksPerSecond, value.Kind);
 }

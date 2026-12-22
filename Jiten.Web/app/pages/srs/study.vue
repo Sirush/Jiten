@@ -14,6 +14,10 @@
   import { canResumeSession, parseSessionMode, summaryForMode } from '~/utils/srsSessionMode';
   import { isKanjiStudyCard, isWordStudyCard, studyCardKey, studyCardType, type StudyCardHandle } from '~/utils/studyCard';
   import { studyEmptyReason, studyEmptyText, studyMoreLockedNotes, studyMoreReviewBudgetHit } from '~/utils/srsStudyEmpty';
+  import { layoutHasBlock, resolveCardLayout } from '~/utils/cardLayout';
+  import { COMPACT_FILL_CLASS, STUDY_CARD_WIDTHS, STUDY_THEMES, isStudyTheme, studyCardFrameClass, studyCardWidthClass } from '~/utils/studyScreen';
+  import { UNDO_TOAST_GROUP, showUndoToast } from '~/composables/useMediaListSync';
+  import { studyLookupFromClick } from '~/utils/studyLookup';
   import SrsStudyCardPlaceholder from '~/components/SrsStudyCardPlaceholder.vue';
 
   /** Word-only sessions never load the kanji card; until it lands a placeholder of the card holds its place. */
@@ -21,7 +25,16 @@
   const SrsKanjiStudyCard = defineAsyncComponent({ loader: loadKanjiStudyCard, loadingComponent: SrsStudyCardPlaceholder, delay: 0 });
 
   definePageMeta({ middleware: ['auth'] });
-  useHead({ title: 'Study', htmlAttrs: { class: 'stable-gutter' } });
+  const bottomBarHeight = ref(0);
+  useHead({
+    title: 'Study',
+    htmlAttrs: {
+      class: 'stable-gutter',
+      style: computed(() =>
+        bottomBarHeight.value ? `--study-bar-height: ${bottomBarHeight.value}px; --undo-toast-bottom: ${bottomBarHeight.value + 12}px` : undefined
+      ),
+    },
+  });
 
   const srsStore = useSrsStore();
   useSrsSessionCache();
@@ -108,12 +121,35 @@
   const currentCardType = computed(() => studyCardType(srsStore.currentCard));
   const kanjiHistoryOpen = ref(false);
   const practiceKanji = shallowRef<WritingKanji | null>(null);
+  const lookup = useStudyLookup();
+  const lookupAsSheet = useIsBelowMd();
+  const lookupUsed = ref(false);
+
+  /** Kanji and word links open over the card. Before the answer is shown they act as the card itself, since the lookup would give it away. */
+  function handleCardLink(event: MouseEvent) {
+    const target = studyLookupFromClick(event);
+    if (!target) return;
+    event.preventDefault();
+    if (!srsStore.isFlipped) return;
+    event.stopPropagation();
+    cancelWriteInAuto();
+    lookupUsed.value = true;
+    lookup.open(target);
+  }
+
   const timerSuspended = computed(
-    () => showSettingsDialog.value || srsStore.isNoteEditorOpen || kanjiHistoryOpen.value || learnKanji.value !== null || practiceKanji.value !== null
+    () =>
+      lookup.current.value !== null ||
+      showSettingsDialog.value ||
+      srsStore.isNoteEditorOpen ||
+      kanjiHistoryOpen.value ||
+      learnKanji.value !== null ||
+      practiceKanji.value !== null
   );
 
   watch(cardKey, () => {
     practiceKanji.value = null;
+    lookup.close();
     const wasDismissing = swipe.isDismissing.value;
     swipe.resetInstant();
     if (wasDismissing) {
@@ -124,46 +160,20 @@
     }
   });
 
-  const cardWidths = ['max-w-xl', 'max-w-3xl', 'max-w-5xl'] as const;
-  const cardWidthLabels = ['S', 'M', 'L'] as const;
-  const cardWidthIndex = ref(0);
-  onMounted(() => {
-    const stored = localStorage.getItem('srs-card-width');
-    if (stored) cardWidthIndex.value = Math.min(Number(stored) || 0, 2);
-  });
-  function setCardWidth(index: number) {
-    cardWidthIndex.value = index;
-    localStorage.setItem('srs-card-width', String(index));
-  }
-  const cardWidthClass = computed(() => cardWidths[cardWidthIndex.value]);
-
-  const studyThemes = [
-    { id: 'rainbow', icon: 'material-symbols:palette-outline' },
-    { id: 'mono', icon: 'material-symbols:contrast' },
-  ] as const;
-  type StudyThemeId = (typeof studyThemes)[number]['id'];
-  const studyTheme = ref<StudyThemeId>('rainbow');
+  const { mode: screenMode, compact, noticePending, cardWidth: cardWidthIndex, theme: studyTheme, settle, setMode, keepCompact, setCardWidth, setTheme } = useStudyScreen();
   const isMono = computed(() => studyTheme.value === 'mono');
-  onMounted(() => {
-    const stored = localStorage.getItem('srs-study-theme') as StudyThemeId | null;
-    if (stored && studyThemes.some((t) => t.id === stored)) studyTheme.value = stored;
-  });
-  function setStudyTheme(id: StudyThemeId) {
-    studyTheme.value = id;
-    localStorage.setItem('srs-study-theme', id);
-  }
+  const cardWidthClass = computed(() => studyCardWidthClass(screenMode.value, cardWidthIndex.value));
   function selectStudyTheme(id: string) {
-    if (studyThemes.some((t) => t.id === id)) setStudyTheme(id as StudyThemeId);
+    if (isStudyTheme(id)) setTheme(id);
   }
+  const marksCardType = computed(() => compact.value && (!wordCard.value || layoutHasBlock(resolveCardLayout(srsStore.studySettings), 'cardStatus')));
 
-  const compactBar = ref(false);
-  onMounted(() => {
-    compactBar.value = localStorage.getItem('srs-compact-bar') === '1';
-  });
-  function toggleCompactBar() {
-    compactBar.value = !compactBar.value;
-    localStorage.setItem('srs-compact-bar', compactBar.value ? '1' : '0');
-  }
+  const headerButtonSize = computed(() => (compact.value ? 'h-11 w-10 md:w-11' : 'p-2'));
+  const headerButtonIdle = computed(() =>
+    compact.value
+      ? 'text-surface-600 hover:bg-surface-100 dark:text-surface-300 dark:hover:bg-surface-800'
+      : 'bg-gray-200/60 dark:bg-gray-800/60 hover:bg-gray-300 dark:hover:bg-gray-700 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+  );
 
   const progressAsPercent = ref(false);
   onMounted(() => {
@@ -179,7 +189,6 @@
   });
 
   const bottomBarRef = ref<HTMLElement | null>(null);
-  const bottomBarHeight = ref(0);
   let barObserver: ResizeObserver | null = null;
   onMounted(() => {
     barObserver = new ResizeObserver((entries) => {
@@ -450,12 +459,25 @@
       timedActive.value = srsStore.studySettings.timedReview.enabled;
     }
     srsStore.fetchDueSummary();
+    settle(srsStore.currentBatch.some((card) => !card.isNewCard));
     loading.value = false;
     if (!srsStore.isSessionComplete && (srsStore.currentCard || restored)) startElapsedTimer();
   });
 
+  /** The offered undo reverts the latest action, so it goes away once anything else happens. */
+  function clearActionUndo() {
+    toast.removeGroup(UNDO_TOAST_GROUP);
+  }
+  onUnmounted(clearActionUndo);
+
+  function offerActionUndo(summary: string) {
+    if (!compact.value || !srsStore.canUndo) return;
+    showUndoToast(toast, summary, handleUndo);
+  }
+
   async function handleGrade(rating: FsrsRating) {
     cancelWriteInAuto();
+    clearActionUndo();
     const ok = await srsStore.gradeCard(rating);
     const wasDismissing = swipe.isDismissing.value;
     swipe.resetInstant();
@@ -507,15 +529,24 @@
   }
 
   async function handleBlacklist() {
+    if (srsStore.isBusy) return;
+    clearActionUndo();
     const ok = await srsStore.quickAction('blacklist');
     if (!ok) toast.add({ severity: 'error', summary: 'Action failed', detail: 'Could not blacklist card. Try again.', life: 5000 });
+    else offerActionUndo('Blacklisted');
   }
 
   async function handleMaster() {
     const copy = CARD_TYPES[currentCardType.value].copy;
+    if (srsStore.isBusy) return;
+    clearActionUndo();
     const ok = await srsStore.quickAction('master');
-    if (!ok) toast.add({ severity: 'error', summary: 'Action failed', detail: 'Could not master card. Try again.', life: 5000 });
-    else if (srsStore.lastAutoRestoredCount > 0)
+    if (!ok) {
+      toast.add({ severity: 'error', summary: 'Action failed', detail: 'Could not master card. Try again.', life: 5000 });
+      return;
+    }
+    offerActionUndo('Mastered');
+    if (srsStore.lastAutoRestoredCount > 0)
       toast.add({
         severity: 'info',
         summary: 'History restored',
@@ -525,11 +556,13 @@
   }
 
   async function handleSuspend() {
+    clearActionUndo();
     const ok = await srsStore.quickAction('suspend');
     if (!ok) toast.add({ severity: 'error', summary: 'Action failed', detail: 'Could not suspend card. Try again.', life: 5000 });
   }
 
   async function handleBury() {
+    clearActionUndo();
     const ok = await srsStore.quickAction('bury');
     if (!ok) toast.add({ severity: 'error', summary: 'Action failed', detail: 'Could not bury card. Try again.', life: 5000 });
   }
@@ -541,6 +574,7 @@
       acceptLabel: 'Forget',
       rejectLabel: 'Cancel',
       accept: async () => {
+        clearActionUndo();
         const ok = await srsStore.quickAction('forget');
         if (!ok) toast.add({ severity: 'error', summary: 'Action failed', detail: 'Could not reset card. Try again.', life: 5000 });
       },
@@ -548,6 +582,7 @@
   }
 
   async function handleUndo() {
+    clearActionUndo();
     const ok = await srsStore.undoLastAction();
     if (ok) toast.add({ severity: 'info', summary: 'Undone', life: 2000 });
     else toast.add({ severity: 'error', summary: 'Undo failed', detail: 'Could not undo last action. Try again.', life: 5000 });
@@ -627,9 +662,12 @@
 <template>
   <div class="flex-1 min-h-0 flex flex-col">
     <!-- Loading (card-front skeleton) -->
-    <div v-if="loading" class="flex-1 overflow-y-auto min-h-0 flex flex-col items-center px-2 pt-4 md:pt-8">
+    <div v-if="loading" class="flex-1 overflow-y-auto min-h-0 flex flex-col items-center" :class="compact ? 'md:px-4' : 'px-2 pt-4 md:pt-8'">
       <!-- Progress row placeholder -->
-      <div class="w-full mb-4 grid grid-cols-[1fr_auto_1fr] items-center" :class="cardWidthClass">
+      <div
+        class="w-full grid grid-cols-[1fr_auto_1fr] items-center"
+        :class="[cardWidthClass, compact ? 'mb-[3px] h-12 px-2 md:mb-[15px] md:px-0' : 'mb-5']"
+      >
         <div class="flex items-center gap-2">
           <div class="h-5 w-14 rounded bg-surface-200 dark:bg-surface-700 animate-pulse" />
           <div class="h-5 w-16 rounded bg-surface-200 dark:bg-surface-700 animate-pulse" />
@@ -639,8 +677,8 @@
       </div>
       <!-- Card front placeholder -->
       <div class="w-full" :class="cardWidthClass">
-        <div class="rounded-2xl shadow-lg dark:shadow-none border border-surface-200 dark:border-surface-700 p-6 md:p-8 flex flex-col items-center">
-          <div class="h-4 w-16 rounded bg-surface-200 dark:bg-surface-700 animate-pulse mb-6" />
+        <div class="flex flex-col items-center" :class="studyCardFrameClass(compact)">
+          <div v-if="!compact" class="h-4 w-16 rounded bg-surface-200 dark:bg-surface-700 animate-pulse mb-6" />
           <div class="h-12 md:h-14 w-48 md:w-56 rounded-lg bg-surface-200 dark:bg-surface-700 animate-pulse" />
           <div class="h-4 w-40 rounded bg-surface-200 dark:bg-surface-700 animate-pulse mt-10" />
         </div>
@@ -680,16 +718,26 @@
     <template v-else-if="srsStore.currentCard || srsStore.isLoading">
       <!-- Scrollable content area -->
       <div
-        class="flex-1 overflow-y-auto min-h-0 flex flex-col items-center px-2 pt-4 md:pt-8"
-        :style="{ paddingBottom: `${bottomBarHeight + 16}px`, minHeight: `${bottomBarHeight + 200}px` }"
+        class="flex-1 overflow-y-auto min-h-0 flex flex-col items-center"
+        :class="compact ? 'md:px-4 md:after:h-4 md:after:shrink-0' : 'px-2 pt-4 md:pt-8'"
+        :style="{ paddingBottom: `${bottomBarHeight + (compact ? 0 : 16)}px`, minHeight: `${bottomBarHeight + 200}px` }"
       >
         <!-- Progress info -->
-        <div class="w-full mb-4 grid grid-cols-[1fr_auto_1fr] items-center" :class="cardWidthClass">
-          <div class="flex items-center gap-2">
-            <span class="text-xs px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-300 tabular-nums">
+        <div
+          class="w-full grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 md:grid-cols-[1fr_auto_1fr]"
+          :class="[cardWidthClass, compact ? 'min-h-12 px-2 md:px-0' : 'mb-2']"
+        >
+          <div class="flex items-center gap-1.5 whitespace-nowrap">
+            <span
+              class="text-xs px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 tabular-nums"
+              :class="{ 'font-bold': marksCardType && srsStore.currentCard?.isNewCard }"
+            >
               {{ srsStore.remainingByType.new }} new
             </span>
-            <span class="text-xs px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-300 tabular-nums">
+            <span
+              class="text-xs px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300 tabular-nums"
+              :class="{ 'font-bold': marksCardType && srsStore.currentCard && !srsStore.currentCard.isNewCard }"
+            >
               {{ srsStore.remainingByType.review }} review
             </span>
             <span
@@ -699,11 +747,11 @@
               {{ srsStore.progress.remaining }} left
             </span>
           </div>
-          <div class="text-center">
+          <div class="flex flex-wrap items-baseline justify-center gap-x-2">
             <Tooltip :content="progressAsPercent ? 'Show card count' : 'Show percentage'">
               <button
                 type="button"
-                class="text-lg font-semibold tabular-nums text-surface-700 dark:text-surface-200 cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+                class="text-base md:text-lg font-semibold tabular-nums whitespace-nowrap text-surface-700 dark:text-surface-200 cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
                 @click="toggleProgressAsPercent"
               >
                 <template v-if="progressAsPercent">{{ progressPercent }}%</template>
@@ -713,11 +761,11 @@
                 </template>
               </button>
             </Tooltip>
-            <div v-if="srsStore.studySettings.showElapsedTime" class="text-[11px] tabular-nums text-surface-400 dark:text-surface-400 -mt-0.5">
+            <div v-if="srsStore.studySettings.showElapsedTime" class="text-xs tabular-nums text-surface-600 dark:text-surface-400">
               {{ elapsedDisplay }}
             </div>
           </div>
-          <div class="flex items-center gap-1 justify-end">
+          <div class="flex items-center justify-end" :class="{ 'gap-1': !compact }">
             <Tooltip
               :content="
                 !timedActive
@@ -728,14 +776,15 @@
               "
             >
               <button
-                class="p-2 rounded-lg transition-colors"
-                :class="
+                class="inline-flex items-center justify-center rounded-lg transition-colors"
+                :class="[
+                  headerButtonSize,
                   !timedActive
-                    ? 'bg-gray-200/60 dark:bg-gray-800/60 hover:bg-gray-300 dark:hover:bg-gray-700 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+                    ? headerButtonIdle
                     : timerPaused
                       ? 'bg-amber-500 text-white hover:bg-amber-600'
-                      : 'bg-indigo-500 text-white hover:bg-indigo-600'
-                "
+                      : 'bg-indigo-500 text-white hover:bg-indigo-600',
+                ]"
                 :aria-label="timedActive ? 'Turn off timed review' : 'Turn on timed review'"
                 @click="toggleTimed()"
               >
@@ -744,12 +793,8 @@
             </Tooltip>
             <Tooltip :content="srsStore.isWrappingUp ? 'Cancel wrap-up' : 'Finish learning cards then end'">
               <button
-                class="p-2 rounded-lg transition-colors"
-                :class="
-                  srsStore.isWrappingUp
-                    ? 'bg-amber-500 text-white hover:bg-amber-600'
-                    : 'bg-gray-200/60 dark:bg-gray-800/60 hover:bg-gray-300 dark:hover:bg-gray-700 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
-                "
+                class="inline-flex items-center justify-center rounded-lg transition-colors"
+                :class="[headerButtonSize, srsStore.isWrappingUp ? 'bg-amber-500 text-white hover:bg-amber-600' : headerButtonIdle]"
                 :aria-label="srsStore.isWrappingUp ? 'Cancel wrap-up' : 'Wrap up session'"
                 @click="handleWrapUp()"
               >
@@ -757,7 +802,8 @@
               </button>
             </Tooltip>
             <button
-              class="p-2 rounded-lg bg-gray-200/60 dark:bg-gray-800/60 hover:bg-gray-300 dark:hover:bg-gray-700 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"
+              class="inline-flex items-center justify-center rounded-lg transition-colors"
+              :class="[headerButtonSize, headerButtonIdle]"
               aria-label="Toggle navigation"
               @click="studyHeaderVisible = !studyHeaderVisible"
             >
@@ -767,9 +813,12 @@
         </div>
 
         <!-- Progress indicator -->
-        <div class="w-full mb-6" :class="cardWidthClass">
+        <div class="relative z-10 w-full" :class="[cardWidthClass, { 'mb-4': !compact }]">
           <div class="group relative" @click.stop="showProgressTooltip = !showProgressTooltip">
-            <div class="h-1.5 bg-surface-200 dark:bg-surface-700 rounded-full overflow-hidden flex cursor-pointer">
+            <div
+              class="flex cursor-pointer overflow-hidden bg-surface-200 dark:bg-surface-700"
+              :class="compact ? 'h-[3px] md:rounded-full' : 'h-1 rounded-full'"
+            >
               <div
                 v-for="seg in barSegments"
                 :key="seg.key"
@@ -811,12 +860,15 @@
           </div>
         </div>
 
+        <SrsCompactNotice v-if="compact && noticePending" :class="cardWidthClass" @keep="keepCompact" @switch-back="setMode('standard', 'notice')" />
+
         <!-- Card -->
-        <div class="w-full" :class="cardWidthClass">
+        <div class="w-full" :class="[cardWidthClass, compact && ['md:mt-3', COMPACT_FILL_CLASS]]">
           <!-- Timed-review countdown bar (sits on top of the card while a timer runs) -->
           <div
             v-if="showTimerBar"
-            class="mb-2 h-1 rounded-full bg-surface-200 dark:bg-surface-700 overflow-hidden"
+            class="h-1 bg-surface-200 dark:bg-surface-700 overflow-hidden"
+            :class="compact ? 'md:mb-2 md:rounded-full' : 'mb-2 rounded-full'"
             role="progressbar"
             aria-label="Timed review countdown"
           >
@@ -831,6 +883,7 @@
             ref="swipeCardRef"
             class="relative touch-pan-y"
             :class="{
+              [COMPACT_FILL_CLASS]: compact,
               'swipe-transitioning': swipe.isTransitioning.value,
               'swipe-snap': swipe.isTransitioning.value && !swipe.isDismissing.value,
               'swipe-dismiss': swipe.isTransitioning.value && swipe.isDismissing.value,
@@ -839,17 +892,18 @@
               'card-entering': cardEntering,
             }"
             :style="swipeStyle"
+            @click.capture="handleCardLink"
           >
             <!-- Green overlay (right swipe = Good) -->
             <div
-              class="absolute inset-0 rounded-2xl pointer-events-none z-10"
-              :class="isMono ? 'bg-surface-500' : 'bg-green-500'"
+              class="absolute inset-0 pointer-events-none z-10"
+              :class="[compact ? 'md:rounded-xl' : 'rounded-2xl', isMono ? 'bg-surface-500' : 'bg-green-500']"
               :style="{ opacity: rightOverlayOpacity }"
             />
             <!-- Red overlay (left swipe = Again) -->
             <div
-              class="absolute inset-0 rounded-2xl pointer-events-none z-10"
-              :class="isMono ? 'bg-surface-600' : 'bg-red-500'"
+              class="absolute inset-0 pointer-events-none z-10"
+              :class="[compact ? 'md:rounded-xl' : 'rounded-2xl', isMono ? 'bg-surface-600' : 'bg-red-500']"
               :style="{ opacity: leftOverlayOpacity }"
             />
             <!-- Direction labels (Tinder-style at edges) -->
@@ -884,11 +938,13 @@
               :shake="writeInShake"
               :message="writeInMessage"
               :disabled="srsStore.isBusy"
+              :compact="compact"
               @reroll-sentence="rerollDrawSentence"
               @finish-drawing="finishDrawing"
               @input-change="clearWriteInMessage"
               @retry-draw="retryDrawLoad"
               @practice="startKanjiPractice"
+              @suspend="handleSuspend"
               @flip="handleReveal"
             >
               <template v-if="typedPhase && writeInPlacement === 'inline'" #input>
@@ -904,6 +960,7 @@
               :front-furigana="frontFuriganaForCard"
               :write-in-mode="writeInMode"
               :write-in-outcome="writeInOutcome"
+              :compact="compact"
               @flip="handleFlip"
             >
               <template v-if="writeInPlacement === 'inline'" #writeInput>
@@ -922,11 +979,13 @@
         ref="bottomBarRef"
         class="border-t border-surface-200 dark:border-surface-800 bg-surface-0 dark:bg-surface-900 fixed bottom-0 left-0 right-0 z-40 isolate"
         :class="[
-          compactBar ? 'px-3 pt-1.5 pb-2' : 'px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]',
+          compact
+            ? [typedPhase ? 'pb-[max(0.5rem,env(safe-area-inset-bottom))]' : 'pb-[max(0.125rem,env(safe-area-inset-bottom))]', 'px-2 pt-2 lg:px-4 lg:pb-[max(0.5rem,env(safe-area-inset-bottom))]']
+            : 'px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]',
           { 'max-md:hidden': srsStore.isNoteEditorOpen },
         ]"
       >
-        <div class="w-full mx-auto" :class="cardWidthClass">
+        <div class="w-full mx-auto" :class="compact ? (typedPhase ? cardWidthClass : 'max-w-xl lg:max-w-none') : cardWidthClass">
           <SrsWriteInInput
             v-if="typedPhase && writeInPlacement === 'bar'"
             ref="writeInInputRef"
@@ -938,7 +997,7 @@
           <div
             v-else-if="typedPhase"
             class="flex items-center justify-center gap-1 text-sm text-surface-400 dark:text-surface-400"
-            :class="compactBar ? 'min-h-[36px]' : 'min-h-[44px] md:min-h-[72px]'"
+            :class="compact ? 'min-h-13' : 'min-h-[44px] md:min-h-[72px]'"
           >
             Type your answer in the card
             <span class="hidden md:inline">· press Enter to check</span>
@@ -960,9 +1019,11 @@
             :suggested-rating="writeInSuggested ?? undefined"
             :auto-advance-rating="writeInAutoRating ?? undefined"
             :auto-advance-fraction="writeInAutoFraction"
-            :compact="compactBar"
+            :compact="compact"
+            :edit-items="studyCardRef?.editItems"
+            :link-items="studyCardRef?.linkItems"
             :pressed-key="pressedKey"
-            :themes="studyThemes"
+            :themes="STUDY_THEMES"
             :active-theme="studyTheme"
             @grade="handleGrade"
             @flip="handleReveal"
@@ -973,13 +1034,12 @@
             @forget="handleForget"
             @undo="handleUndo"
             @settings="showSettingsDialog = true"
-            @expand="toggleCompactBar"
             @set-theme="selectStudyTheme"
           />
-          <div v-if="!compactBar" class="mt-1 hidden md:flex items-center justify-center gap-2 text-xs text-gray-400">
+          <div v-if="!compact" class="mt-1 hidden md:flex items-center justify-center gap-2 text-xs text-gray-400">
             <div class="flex gap-0.5">
               <button
-                v-for="(label, i) in cardWidthLabels"
+                v-for="(label, i) in STUDY_CARD_WIDTHS"
                 :key="label"
                 class="px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors cursor-pointer"
                 :class="
@@ -994,7 +1054,7 @@
             </div>
             <div class="flex gap-0.5">
               <button
-                v-for="theme in studyThemes"
+                v-for="theme in STUDY_THEMES"
                 :key="theme.id"
                 class="p-1 rounded transition-colors cursor-pointer"
                 :class="
@@ -1003,7 +1063,7 @@
                     : 'bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400 hover:bg-gray-300 dark:hover:bg-gray-600'
                 "
                 :aria-label="theme.id + ' theme'"
-                @click="setStudyTheme(theme.id)"
+                @click="setTheme(theme.id)"
               >
                 <Icon :name="theme.icon" size="14" />
               </button>
@@ -1014,13 +1074,6 @@
               @click="showSettingsDialog = true"
             >
               <Icon name="material-symbols:settings-outline" size="14" />
-            </button>
-            <button
-              class="p-1 rounded text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors cursor-pointer"
-              aria-label="Collapse bar"
-              @click="toggleCompactBar"
-            >
-              <Icon name="material-symbols:keyboard-double-arrow-down" size="18" />
             </button>
           </div>
         </div>
@@ -1086,6 +1139,16 @@
       :practice="practiceKanji !== null"
       :with-writing="srsStore.kanjiReviewStyles.draw && srsStore.kanjiReviewStyles.drawMode !== 'Paper'"
       @done="handleKanjiLearned"
+    />
+
+    <LazySrsLookupDialog
+      v-if="lookupUsed"
+      :target="lookup.current.value"
+      :previous="lookup.previous.value"
+      :sheet="lookupAsSheet"
+      @open="lookup.open"
+      @back="lookup.back"
+      @close="lookup.close"
     />
 
     <Dialog v-model:visible="showSettingsDialog" header="Study Settings" :modal="true" class="w-full md:w-[36rem]" @after-hide="writeInInputRef?.focus()">

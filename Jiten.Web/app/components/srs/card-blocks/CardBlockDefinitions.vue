@@ -7,7 +7,7 @@
   const props = defineProps<{ block: CardLayoutBlock; side: 'front' | 'back' }>();
   const opts = computed(() => resolveOptions<DefinitionsBlockOptions>(definitionsDefaults, props.block.options));
 
-  const { card, wordData, wordLoading, isPreview, sample, registerDictCycler } = useCardContext();
+  const { card, wordData, wordLoading, isPreview, sample, compact, registerDictCycler, registerEditMeanings } = useCardContext();
 
   const sizeClass = computed(() => (opts.value.size === 'small' ? 'text-sm' : opts.value.size === 'large' ? 'text-lg' : ''));
 
@@ -19,7 +19,7 @@
   );
 
   const wordId = computed(() => card.value?.wordId);
-  const { hiddenFor, ensureLoaded, isEditing } = useHiddenDefinitions();
+  const { hiddenFor, ensureLoaded, isEditing, startEditing } = useHiddenDefinitions();
   watch(wordId, (id) => ensureLoaded(id), { immediate: true });
 
   const fallbackDefinitions = computed(() => {
@@ -61,7 +61,15 @@
   );
   const fallbackHiddenCount = computed(() => Math.max(0, fallbackDefinitions.value.length - visibleFallback.value.length));
 
-  const dictDefinitionsRef = ref<{ cycleDictionary: (direction: 1 | -1) => void } | null>(null);
+  const dictDefinitionsRef = ref<{ cycleDictionary: (direction: 1 | -1) => void; showDefault: () => void } | null>(null);
+  const canEditMeanings = computed(() => wordId.value != null && !isEditing(wordId.value) && resolvedGroups.value.some((g) => g.isJmDict));
+  function editMeanings() {
+    if (wordId.value == null) return;
+    dictDefinitionsRef.value?.showDefault();
+    startEditing(wordId.value);
+  }
+  watch(canEditMeanings, (can) => registerEditMeanings(can ? editMeanings : null), { immediate: true });
+  onUnmounted(() => registerEditMeanings(null));
   onMounted(() => registerDictCycler((direction) => dictDefinitionsRef.value?.cycleDictionary(direction)));
   onUnmounted(() => registerDictCycler(null));
 </script>
@@ -85,7 +93,7 @@
         Show {{ previewHiddenCount }} more
       </button>
     </div>
-    <div v-else class="mb-4" :class="sizeClass">
+    <div v-else :class="[sizeClass, compact ? 'compact-definitions mb-3 leading-snug' : 'mb-4']">
       <template v-if="wordData">
         <ClientOnly>
           <VocabularyDictionaryDefinitions
@@ -99,6 +107,7 @@
             :word-id="wordId"
             hidden-behaviour="hide"
             :hide-cross-references="opts.hideCrossReferences"
+            :plain-tags="compact"
           />
           <template #fallback>
             <VocabularyDefinitions
@@ -110,15 +119,18 @@
               :word-id="wordId"
               hidden-behaviour="hide"
               :hide-cross-references="opts.hideCrossReferences"
+              :plain-tags="compact"
             />
           </template>
         </ClientOnly>
       </template>
       <template v-else>
         <div v-for="def in visibleFallback" :key="def.index">
-          <div v-if="def.showPos" class="flex flex-wrap gap-1 mt-2 mb-0.5">
+          <div v-if="def.showPos" class="flex flex-wrap mt-2 mb-0.5" :class="compact ? 'gap-x-2' : 'gap-1'">
             <Tooltip v-for="pos in def.partsOfSpeech" :key="pos" :content="pos" placement="top">
-              <span class="pos-badge" :class="`pos-${posColorClass(abbreviatePos(pos))}`">{{ abbreviatePos(pos) }}</span>
+              <span :class="compact ? 'text-xs text-surface-600 dark:text-surface-400' : ['pos-badge', `pos-${posColorClass(abbreviatePos(pos))}`]">{{
+                abbreviatePos(pos)
+              }}</span>
             </Tooltip>
           </div>
           <div>
@@ -139,12 +151,21 @@
           <span>Loading full entry…</span>
         </div>
       </template>
-      <HiddenDefinitionsToggle v-if="wordId != null" :word-id="wordId" hidden-behaviour="hide" class="mt-2" />
+      <HiddenDefinitionsToggle v-if="wordId != null" :word-id="wordId" hidden-behaviour="hide" only-when-hidden class="mt-2" />
     </div>
   </CardBlockSpoiler>
 </template>
 
 <style scoped>
+  /** The frequency rank floats beside the dictionary tabs on phones; as a flex box the text under them would stay that narrow too. */
+  .compact-definitions :deep([data-pc-name='tabs']) {
+    display: block;
+  }
+
+  .compact-definitions :deep([data-pc-name='tablist']) {
+    margin-bottom: 0.375rem;
+  }
+
   :deep([data-pc-name='tabs']),
   :deep([data-pc-name='tabpanels']),
   :deep([data-pc-name='tabpanel']),

@@ -45,7 +45,6 @@
     draftFromEditable,
     fieldLabel,
     isNameTooShort,
-    joinList,
     linkUrlError,
     normaliseSourceUrl,
     rebaseDraft,
@@ -59,6 +58,7 @@
     type MetadataDraft,
     type SubmitOutcome,
   } from '~/utils/metadataEdits';
+  import { joinList } from '~/utils/joinList';
 
   definePageMeta({
     middleware: ['auth'],

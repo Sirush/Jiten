@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Jiten.Core.Utils;
 
 namespace Jiten.Api.Controllers;
 
@@ -359,7 +360,7 @@ public class YouTubeIngestController(
             return;
 
         info.VideoId = videoId;
-        info.Title = YouTubeDrainService.Truncate(info.Title ?? videoId, 500);
+        info.Title = (info.Title ?? videoId).Truncate(500);
         info.Description = null;
         if (!YtDlpClient.IsYouTubeImageUrl(info.ThumbnailUrl))
             info.ThumbnailUrl = null;

@@ -21,7 +21,7 @@ Dependencies: Api and Cli use Core and Parser; Parser uses Core; Tests use Api a
 ## Build & Run Commands
 
 ```bash
-# Backend (.NET 9.0) - run from root directory
+# Backend (.NET 10) - run from root directory
 dotnet build Jiten.sln
 dotnet run --project Jiten.Api/Jiten.Api.csproj          # API at https://localhost:7299
 dotnet run --project Jiten.Cli/Jiten.Cli.csproj -- [options]
@@ -45,7 +45,7 @@ The frontend has its own vitest suite in `Jiten.Web/test/`; a change touching bo
 
 - **Core:** `JitenDbContext` holds deck data (schema `jiten`) and dictionary data (schema `jmdict`); `UserDbContext` holds accounts, SRS and billing. `Data/FSRS/` is the scheduler, optimiser, load balancer and replay; `Data/Billing/` the Jiten Plus tiers. Cross-cutting engines live in `Services/`.
 - **Api:** JWT + API key + Google OAuth. Admin surfaces are `AdminController.*.cs` partials. Hangfire jobs under `Jobs/`. Tiered rate limiting, OpenTelemetry, Swagger at `/swagger`.
-- **Web:** all code under `app/`. API calls go through `useApiFetch` (JWT auto-refresh). `auth`/`authAdmin` route middleware. Nuxt auto-imports composables, components and utils.
+- **Web:** the Vue app is under `app/`; Nitro routes, middleware and plugins are under `server/`. API calls go through `useApiFetch` (JWT auto-refresh). `auth`/`authAdmin` route middleware. Nuxt auto-imports composables, components and utils.
 - **Known state:** there is no `UserKnownWord` table. `KnownState` is derived per request in `CurrentUserService`: an existing `FsrsCard` wins, then `UserWordSetStates`, then a covering derivation sibling (which yields `Redundant`).
 
 ## Feature Subsystems
@@ -57,7 +57,7 @@ Controllers are under `Jiten.Api/Controllers/`, services under `Jiten.Api/Servic
 | Media decks, browsing, downloads | `MediaDeckController`, `DeckDownloadService`, `DeckImportService`, `DeckMetadataService`, `ParseJob`/`ReparseJob` |
 | Vocabulary, example sentences, reader | `VocabularyController`, `ReaderController`, `ExampleSentenceQueryService`, `DeckWordResolver` |
 | SRS reviews (FSRS) | `SrsController`, `StudyController`, `Jiten.Core/Data/FSRS/`, `StudySessionService`, `SrsRecomputeJob`, `ReviewRollupJob` |
-| Card media and TTS | `CardMediaController`, `TtsController`, `AdminController.CardMedia.cs`, `CardMedia*` services, `TtsService` |
+| Card media and TTS | `CardMediaController`, `TtsController`, `CardMedia*` services, `TtsService` |
 | Card archive / backup | `CardArchiveService`, `CardRestoreService`, `FsrsCardArchive` |
 | Jiten Plus and billing | `JitenPlusController`, `StripeController`, `AdminController.JitenPlus.cs`, `Services/Stripe/`, `JitenPlusService`, `JitenPlusTierResolver`, `Jiten.Core/Data/Billing/`, `StripeReconcileJob`, `RenewalReminderJob` |
 | Immersion plans (roadmaps) | `RoadmapController`, `RoadmapEngine`, `RoadmapDataLoader`, `RoadmapJob` |

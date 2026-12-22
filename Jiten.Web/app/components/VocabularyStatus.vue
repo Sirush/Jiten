@@ -243,10 +243,23 @@
     }
   };
 
+  const reloadKnownStates = async () => {
+    knownStates.value = await $api<KnownState[]>(`vocabulary/${wordPath.value}/known-state`);
+  };
+
   const removeWord = async () => {
     try {
       await $api<boolean>(`user/vocabulary/remove/${wordPath.value}`, { method: 'POST' });
-      knownStates.value = [KnownState.New];
+      await reloadKnownStates();
+      // A word set can still hold the word once its card is gone
+      if (!isRedundant.value && (heldTier.value === 'mastered' || heldTier.value === 'blacklisted')) {
+        toast.add({
+          severity: 'info',
+          summary: `Still ${heldTier.value} by a word set`,
+          detail: `Use ${heldTier.value === 'mastered' ? 'Unmaster' : 'Unblacklist'} in the menu to override the set for this word.`,
+          life: 6000,
+        });
+      }
     } catch {
       /* state unchanged on failure */
     }
@@ -266,24 +279,24 @@
     });
   };
 
-  const srsAction = async (action: string, optimistic: KnownState[]) => {
+  const srsAction = async (action: string) => {
     try {
       await $api('srs/set-vocabulary-state', {
         method: 'POST',
         body: { wordId: props.word.wordId, readingIndex: props.word.mainReading.readingIndex, state: action },
       });
-      knownStates.value = optimistic;
+      await reloadKnownStates();
     } catch {
       /* state unchanged on failure */
     }
   };
 
-  const resumeWord = () => srsAction('suspend-remove', [KnownState.Young]);
-  const suspendWord = () => srsAction('suspend-add', [KnownState.Suspended]);
-  const unmasterWord = () => srsAction('neverForget-remove', [KnownState.Young]);
-  const unblacklistWord = () => srsAction('blacklist-remove', [KnownState.Young]);
+  const resumeWord = () => srsAction('suspend-remove');
+  const suspendWord = () => srsAction('suspend-add');
+  const unmasterWord = () => srsAction('neverForget-remove');
+  const unblacklistWord = () => srsAction('blacklist-remove');
 
-  const confirmReset = () => confirm.require(resetScheduleConfirm(plainText.value, () => srsAction('reset-schedule', [KnownState.Young])));
+  const confirmReset = () => confirm.require(resetScheduleConfirm(plainText.value, () => srsAction('reset-schedule')));
 
   type StateAction = CardDeckMenuAction & { run: () => void };
 

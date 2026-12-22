@@ -43,7 +43,7 @@ public static class FsrsReplay
             var activeScheduler = isSurvivingPlacement ? scheduler : replayScheduler;
 
             var prevState = log.State ?? tempCard.State;
-            var review = activeScheduler.ReviewCard(tempCard, log.Rating, AsUtc(log.ReviewDateTime), log.ReviewDuration);
+            var review = activeScheduler.ReviewCard(tempCard, log.Rating, ReviewLogPacker.AsUtc(log.ReviewDateTime), log.ReviewDuration);
             if (IsLapse(prevState, previousRating, log.Rating))
                 lapses++;
             previousRating = log.Rating;
@@ -80,13 +80,13 @@ public static class FsrsReplay
 
         var tempCard = new FsrsCard("", 0, 0);
         for (var i = 0; i < ordered.Count - 1; i++)
-            tempCard = replayScheduler.ReviewCard(tempCard, ordered[i].Rating, AsUtc(ordered[i].ReviewDateTime), ordered[i].ReviewDuration).UpdatedCard;
+            tempCard = replayScheduler.ReviewCard(tempCard, ordered[i].Rating, ReviewLogPacker.AsUtc(ordered[i].ReviewDateTime), ordered[i].ReviewDuration).UpdatedCard;
 
         var last = ordered[^1];
         var placements = new (FsrsState, DateTime, DateTime?)[finalSchedulers.Count];
         for (var i = 0; i < finalSchedulers.Count; i++)
         {
-            var placed = finalSchedulers[i].ReviewCard(tempCard, last.Rating, AsUtc(last.ReviewDateTime), last.ReviewDuration).UpdatedCard;
+            var placed = finalSchedulers[i].ReviewCard(tempCard, last.Rating, ReviewLogPacker.AsUtc(last.ReviewDateTime), last.ReviewDuration).UpdatedCard;
             placements[i] = (placed.State, placed.Due, placed.LastReview);
         }
 
@@ -121,12 +121,4 @@ public static class FsrsReplay
         Recompute(probe, logs, scheduler, scheduler, preserveTerminalState: false);
         return probe.Lapses;
     }
-
-    /// <summary>Stored review timestamps are UTC; SQLite hands them back as Unspecified, which the scheduler rejects.</summary>
-    private static DateTime AsUtc(DateTime value) => value.Kind switch
-    {
-        DateTimeKind.Utc => value,
-        DateTimeKind.Local => value.ToUniversalTime(),
-        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
-    };
 }

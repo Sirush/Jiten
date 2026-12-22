@@ -1,3 +1,5 @@
+import { naturalCompare } from '~/utils/naturalCompare';
+
 /**
  * Best-effort detection of the numbering scheme embedded in a batch of file names
  * (arabic incl. decimals/full-width, kanji, daiji, roman, circled, 上/中/下 ordinal sets),
@@ -496,4 +498,16 @@ export function buildSubdeckTitles(fileNames: string[], label: string, opts?: { 
     if (fallback === 'filename') return { title: cleanFileName(name), detected: false };
     return { title: label ? `${label} ${i + 1}` : String(i + 1), detected: false };
   });
+}
+
+export function markTitleEdited(subdeck: { titleEdited?: boolean; autoDetected?: boolean }): void {
+  subdeck.titleEdited = true;
+  subdeck.autoDetected = false;
+}
+
+export function subdecksSortedByTitle<T extends { originalTitle: string }>(subdecks: T[]): T[] {
+  return subdecks
+    .map((sd, i) => ({ sd, i }))
+    .sort((a, b) => naturalCompare(a.sd.originalTitle, b.sd.originalTitle) || a.i - b.i)
+    .map((x) => x.sd);
 }

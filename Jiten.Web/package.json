@@ -109,7 +109,7 @@
       "@simple-git/argv-parser": "^2.0.1",
       "@fastify/busboy@3": "^3.2.2",
       "launch-editor": "^2.14.2",
-      "vite@8": "^8.2.4",
+      "vite@8": "~8.3.7",
       "source-map-js": "^1.2.2",
       "fflate@0.7": "^0.7.5",
       "esbuild@0.27": "^0.28.1"

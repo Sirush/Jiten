@@ -1,3 +1,5 @@
+import { decodeEntities } from '~/utils/decodeEntities';
+
 /**
  * Finds the image and audio a card references. Anki stores both inline in the field HTML: images as
  * `<img src="file.jpg">` or an animated `<video src="file.webm">`, audio as `[sound:file.mp3]`.
@@ -12,25 +14,6 @@ const WEBM_EXTENSION = /\.webm$/i;
 const IMAGE_TAG = /<(img|video)\b[^>]*>/gi;
 const SRC_ATTR = /\bsrc\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i;
 const SOUND_TAG = /\[sound:([^\]]+)\]/g;
-
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-};
-
-function decodeEntities(raw: string): string {
-  return raw.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (match, body: string) => {
-    if (body[0] === '#') {
-      const code = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
-    }
-    return NAMED_ENTITIES[body.toLowerCase()] ?? match;
-  });
-}
 
 export interface ExtractedMediaRef {
   /** The Anki media filename, exactly as AnkiConnect keys it. */

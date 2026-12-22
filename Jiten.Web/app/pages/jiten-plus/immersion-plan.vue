@@ -1,6 +1,6 @@
 <script setup lang="ts">
   import { formatNumber } from '~/utils/formatNumber';
-  import { ref, computed, reactive, watch, onBeforeUnmount } from 'vue';
+  import { ref, computed, watch, onBeforeUnmount } from 'vue';
   import { debounce } from 'perfect-debounce';
   import Card from 'primevue/card';
   import Button from 'primevue/button';
@@ -10,28 +10,26 @@
   import MultiSelect from 'primevue/multiselect';
   import AutoComplete from 'primevue/autocomplete';
   import type { AutoCompleteCompleteEvent } from 'primevue/autocomplete';
-  import Tag from 'primevue/tag';
   import SelectButton from 'primevue/selectbutton';
   import Checkbox from 'primevue/checkbox';
   import Dialog from 'primevue/dialog';
+  import Menu from 'primevue/menu';
   import Message from 'primevue/message';
-  import ProgressSpinner from 'primevue/progressspinner';
+  import Skeleton from 'primevue/skeleton';
   import { useToast } from 'primevue/usetoast';
   import { useConfirm } from 'primevue/useconfirm';
-  import { useApiFetch } from '~/composables/useApiFetch';
   import { useAuthStore } from '~/stores/authStore';
   import { useSrsStore } from '~/stores/srsStore';
   import { buildPlanStudyBatch, isDeckStudied, planStepsToAdd } from '~/utils/planStudyBatch';
   import { useJitenStore } from '~/stores/jitenStore';
   import { useLocaliseTitle } from '~/composables/useLocaliseTitle';
-  import { MediaType, type Tag as MediaTag, type MediaSuggestion } from '~/types';
+  import { MediaType, type MediaSuggestion } from '~/types';
   import { getMediaTypeText } from '~/utils/mediaTypeMapper';
-  import { getAllGenres } from '~/utils/genreMapper';
   import { extractApiError } from '~/utils/toast';
   import { createBitmapLoader, drawCoverImage, fitCanvasText, saveCanvasPng } from '~/utils/imageExport';
   import { coverUrl } from '~/utils/coverImage';
-  import type { TagState } from '~/components/TriStateTag.vue';
   import DifficultyDisplay from '~/components/DifficultyDisplay.vue';
+  import { difficultyNames } from '~/utils/difficultyColours';
 
   const wordRankLabel = useWordRankLabel();
 
@@ -93,6 +91,8 @@
   interface RoadmapDrill {
     deckId: number;
     title: string;
+    romajiTitle?: string | null;
+    englishTitle?: string | null;
     coverage: number;
     wordsNeeded: number;
     words: RoadmapWord[];
@@ -106,6 +106,7 @@
     coverName: string | null;
     mediaType: number;
     difficulty: number;
+    adjustedDifficulty?: number | null;
     wordCount: number;
     coverage: number;
     reached: boolean;
@@ -117,7 +118,6 @@
     drill: RoadmapDrill | null;
     goalReached: boolean;
     goalCeilingReached: boolean;
-    goalUnreachableWords: number;
     goalCoverageFinal: number | null;
     goalWordsRemaining: number | null;
     goalWordsAtStart: number | null;
@@ -132,6 +132,10 @@
     genresExclude: number[];
     tagsInclude: number[];
     tagsExclude: number[];
+    yearFrom: number | null;
+    yearTo: number | null;
+    maxHoursPerTitle: number | null;
+    readingSpeeds: number[] | null;
     showsDifficultyMin: number | null;
     showsDifficultyMax: number | null;
     novelsDifficultyMin: number | null;
@@ -144,7 +148,7 @@
     steps: number;
     goalSteps: number;
     preference: 'efficiency' | 'volume';
-    candidateMode: 'seeded' | 'catalogwide';
+    candidateMode: CandidateMode;
     contentSimilarity: number;
     includeAdultOnly: boolean;
     adultOnlyExclusive: boolean;
@@ -169,9 +173,10 @@
   // ---- Builder state ------------------------------------------------------
 
   type Mode = 'discovery' | 'goal';
+  type CandidateMode = 'listonly' | 'seeded' | 'catalogwide';
   const modeOptions = [
     { label: 'Next picks', value: 'discovery' as Mode },
-    { label: 'Target media', value: 'goal' as Mode },
+    { label: 'Reach a title', value: 'goal' as Mode },
   ];
   const mode = ref<Mode>('discovery');
   const name = ref('');
@@ -184,15 +189,23 @@
   const countLearningWords = ref(true);
   const acquisitionThreshold = ref(12);
   const steps = ref(5);
-  const goalSteps = ref(30);
+  const MAX_GOAL_STEPS = 30;
+  const goalSteps = ref(MAX_GOAL_STEPS);
   const preference = ref<'efficiency' | 'volume'>('efficiency');
-  const candidateMode = ref<'seeded' | 'catalogwide'>('seeded');
-  const contentSimilarity = ref(0);
+  const candidateMode = ref<CandidateMode>('seeded');
+  const DEFAULT_SIMILARITY = 1.5;
+  const contentSimilarity = ref(DEFAULT_SIMILARITY);
   const includeAdultOnly = ref(false);
   const adultOnlyExclusive = ref(false);
 
-  const genreStates = reactive<Record<number, TagState>>({});
-  const tagStates = reactive<Record<number, TagState>>({});
+  const genresInclude = ref<number[]>([]);
+  const genresExclude = ref<number[]>([]);
+  const tagsInclude = ref<number[]>([]);
+  const tagsExclude = ref<number[]>([]);
+  const currentYear = new Date().getFullYear();
+  const yearFrom = ref<number | null>(null);
+  const yearTo = ref<number | null>(null);
+  const maxHours = ref<number | null>(null);
 
   const goalDeck = ref<MediaSuggestion | string | null>(null);
   const deckSuggestions = ref<MediaSuggestion[]>([]);
@@ -201,20 +214,18 @@
   const goalTarget = ref(95);
 
   const preferenceOptions = [
-    { label: 'By time spent', value: 'efficiency' },
-    { label: 'Per title', value: 'volume' },
+    { label: 'Words per hour', value: 'efficiency' },
+    { label: 'Words per title', value: 'volume' },
   ];
   const candidateModeOptions = [
-    { label: 'My list & similar', value: 'seeded' },
+    { label: 'My list', value: 'listonly' },
+    { label: 'List & similar', value: 'seeded' },
     { label: 'Everything', value: 'catalogwide' },
   ];
 
   const mediaTypeOptions = getListedMediaTypes()
     .map((v) => ({ name: getMediaTypeText(v), id: v }))
     .sort((a, b) => a.name.localeCompare(b.name));
-
-  const genres = getAllGenres();
-  const { data: availableTags } = useApiFetch<MediaTag[]>('media-deck/tags', { server: true, lazy: false });
 
   const AUDIO_VISUAL_TYPES = [MediaType.Anime, MediaType.Movie, MediaType.Drama, MediaType.Audio, MediaType.YouTube];
 
@@ -225,27 +236,52 @@
 
   const similarityLabel = computed(() => {
     const v = contentSimilarity.value;
-    if (v <= -1.5) return 'Something totally different';
-    if (v < -0.25) return 'A bit of a change';
+    if (v <= -2) return 'Very different titles';
+    if (v < -0.25) return 'Somewhat different titles';
     if (v <= 0.25) return 'No preference';
-    if (v < 1.5) return 'A bit like what I know';
-    return 'More of what I already like';
+    if (v < 2) return 'Somewhat similar titles';
+    return 'Very similar titles';
   });
 
   const coverageBasisOptions = [
-    { label: 'Mature + Young words', value: true },
-    { label: 'Only mature words', value: false },
+    { label: 'Mature & young', value: true },
+    { label: 'Mature only', value: false },
   ];
+
+  // What each collapsed group is set to, so nothing that shapes the plan is out of sight.
+  const filtersSummary = computed(() => {
+    const parts: string[] = [];
+    const [showsMin, showsMax] = showsDifficulty.value;
+    const [novelsMin, novelsMax] = novelsDifficulty.value;
+    if (showsInScope.value && (showsMin > 0 || showsMax < 5)) parts.push(`watching ${showsMin}-${showsMax}`);
+    if (novelsInScope.value && (novelsMin > 0 || novelsMax < 5)) parts.push(`reading ${novelsMin}-${novelsMax}`);
+    const difficulty = parts.length > 0 ? [`Difficulty: ${parts.join(', ')}`] : [];
+
+    const others: string[] = [];
+    if (yearFrom.value != null && yearTo.value != null) others.push(`${yearFrom.value}-${yearTo.value}`);
+    else if (yearFrom.value != null) others.push(`From ${yearFrom.value}`);
+    else if (yearTo.value != null) others.push(`Up to ${yearTo.value}`);
+
+    const picked = genresInclude.value.length + genresExclude.value.length + tagsInclude.value.length + tagsExclude.value.length;
+    if (picked > 0) others.push(`${picked} ${picked === 1 ? 'genre or tag' : 'genres & tags'}`);
+    if (includeAdultOnly.value) others.push(adultOnlyExclusive.value ? 'Adult-only titles' : 'Adult-only titles included');
+
+    return [...difficulty, ...others].join('; ') || 'None';
+  });
+
+  const wordsSummary = computed(
+    () =>
+      `${countLearningWords.value ? 'Mature & young words known' : 'Mature words known'}; new ones after ${acquisitionThreshold.value} occurrences; most per ${preference.value === 'efficiency' ? 'hour' : 'title'}`
+  );
 
   // ---- Defaults -----------------------------------------------------------
 
-  const loadingDefaults = ref(false);
-  const hasSuggestedBands = ref(false);
+  const suggestedShows = ref<[number, number]>([0, 5]);
+  const suggestedNovels = ref<[number, number]>([0, 5]);
   const maxRoadmaps = ref(50);
 
   async function loadDefaults() {
     if (!isPlus.value) return;
-    loadingDefaults.value = true;
     try {
       const res = await $api<{
         showsDifficultyMin: number | null;
@@ -256,15 +292,17 @@
         maxRoadmaps: number;
       }>('roadmaps/defaults');
 
-      if (res.showsDifficultyMin != null && res.showsDifficultyMax != null) showsDifficulty.value = [res.showsDifficultyMin, res.showsDifficultyMax];
-      if (res.novelsDifficultyMin != null && res.novelsDifficultyMax != null) novelsDifficulty.value = [res.novelsDifficultyMin, res.novelsDifficultyMax];
+      if (res.showsDifficultyMin != null && res.showsDifficultyMax != null) suggestedShows.value = [res.showsDifficultyMin, res.showsDifficultyMax];
+      if (res.novelsDifficultyMin != null && res.novelsDifficultyMax != null) suggestedNovels.value = [res.novelsDifficultyMin, res.novelsDifficultyMax];
 
-      hasSuggestedBands.value = res.hasBands;
+      // A plan opened while this was loading has its own range.
+      if (editingId.value === null) {
+        showsDifficulty.value = [...suggestedShows.value];
+        novelsDifficulty.value = [...suggestedNovels.value];
+      }
       if (res.maxRoadmaps) maxRoadmaps.value = res.maxRoadmaps;
     } catch {
-      hasSuggestedBands.value = false;
-    } finally {
-      loadingDefaults.value = false;
+      // The full range stays in place, which only widens the search.
     }
   }
 
@@ -291,24 +329,20 @@
 
   // ---- Build & submit -----------------------------------------------------
 
-  function toIdList(states: Record<number, TagState>, wanted: TagState): number[] {
-    return Object.entries(states)
-      .filter(([, s]) => s === wanted)
-      .map(([id]) => Number(id));
-  }
-
   function buildDefinition() {
     const [showsMin, showsMax] = showsDifficulty.value;
     const [novelsMin, novelsMax] = novelsDifficulty.value;
 
     return {
       mediaTypes: mediaTypes.value,
-      genresInclude: toIdList(genreStates, 'include'),
-      genresExclude: toIdList(genreStates, 'exclude'),
-      tagsInclude: toIdList(tagStates, 'include'),
-      tagsExclude: toIdList(tagStates, 'exclude'),
-      yearFrom: null,
-      yearTo: null,
+      genresInclude: genresInclude.value,
+      genresExclude: genresExclude.value,
+      tagsInclude: tagsInclude.value,
+      tagsExclude: tagsExclude.value,
+      yearFrom: yearFrom.value,
+      yearTo: yearTo.value,
+      maxHoursPerTitle: maxHours.value,
+      readingSpeeds: maxHours.value == null ? null : difficultyNames.map((_, band) => store.readingSpeedFor(band)),
       showsDifficultyMin: showsMin > 0 ? showsMin : null,
       showsDifficultyMax: showsMax < 5 ? showsMax : null,
       novelsDifficultyMin: novelsMin > 0 ? novelsMin : null,
@@ -367,8 +401,14 @@
       candidateMode,
       includeAdultOnly,
       adultOnlyExclusive,
-      genreStates,
-      tagStates,
+      contentSimilarity,
+      genresInclude,
+      genresExclude,
+      tagsInclude,
+      tagsExclude,
+      yearFrom,
+      yearTo,
+      maxHours,
       mode,
       goalDeckId,
     ],
@@ -386,15 +426,26 @@
   // would read as "nothing is readable" when the truth is simply not known yet.
   const previewWarning = computed(() => {
     const p = preview.value;
-    if (!p || !p.hasCoverageData || p.aboveFloor >= HEALTHY_POOL) return null;
+    if (!p) return null;
+    if (mode.value === 'goal' && p.goalCoverage != null && p.goalCoverage * 100 >= goalTarget.value) return null;
 
-    return `Only ${p.aboveFloor} titles are at ${comprehension.value[0]}% or above for you, which might be too little. Lower the minimum or widen the filters for an optimal plan.`;
+    const wantedTitles = mode.value === 'goal' ? goalSteps.value : steps.value;
+
+    const listOnly = candidateMode.value === 'listonly';
+    if (p.candidates === 0) return listOnly ? 'No title marked Planning matches these filters.' : 'No title matches these filters.';
+
+    if (!p.hasCoverageData || p.aboveFloor >= (listOnly ? wantedTitles : HEALTHY_POOL)) return null;
+
+    const floor = comprehension.value[0];
+    return listOnly
+      ? `${p.aboveFloor === 0 ? 'None' : `Only ${formatNumber(p.aboveFloor)}`} of the ${formatNumber(p.candidates)} matching titles on your list ${p.aboveFloor === 1 ? 'is' : 'are'} at ${floor}% or above. Lower the minimum or include similar titles for a fuller plan.`
+      : `Only ${formatNumber(p.aboveFloor)} ${p.aboveFloor === 1 ? 'title is' : 'titles are'} at ${floor}% or above. Lower the minimum or widen the filters for a better plan.`;
   });
 
   const previewSummary = computed(() => {
     const p = preview.value;
     if (!p || !p.hasCoverageData || previewWarning.value) return null;
-    return `${formatNumber(p.aboveFloor)} of ${formatNumber(p.candidates)} matching titles are at ${comprehension.value[0]}% or above for you, ${formatNumber(p.aboveComfort)} at ${comprehension.value[1]}% or above.`;
+    return `${formatNumber(p.aboveFloor)} of ${formatNumber(p.candidates)} matching titles are at ${comprehension.value[0]}% or above, ${formatNumber(p.aboveComfort)} at ${comprehension.value[1]}% or above.`;
   });
 
   const creating = ref(false);
@@ -402,11 +453,16 @@
   // Null while composing a new plan; set to a plan's id when its settings are loaded in for editing.
   const editingId = ref<number | null>(null);
 
-  const canSubmit = computed(() => {
-    if (!name.value.trim()) return false;
-    if (mode.value === 'goal' && goalDeckId.value == null) return false;
-    return true;
+  const canSubmit = computed(() => mode.value !== 'goal' || goalDeckId.value != null);
+
+  const MAX_NAME_LENGTH = 100;
+
+  const defaultName = computed(() => {
+    if (mode.value === 'goal') return goalDeckId.value != null ? `Path to ${goalTitleText.value}`.slice(0, MAX_NAME_LENGTH) : 'Path to a title';
+    const types = mediaTypes.value.map((t) => getMediaTypeText(t)).join(', ');
+    return (types ? `Next picks: ${types}` : 'Next picks').slice(0, MAX_NAME_LENGTH);
   });
+  const planName = computed(() => name.value.trim() || defaultName.value);
 
   async function create() {
     if (!canSubmit.value) return;
@@ -415,12 +471,14 @@
       const created = await $api<Roadmap>('roadmaps', {
         method: 'POST',
         body: {
-          name: name.value.trim(),
+          name: planName.value,
           mode: mode.value,
           goalDeckId: goalDeckId.value,
           definition: buildDefinition(),
         },
       });
+      name.value = created.name;
+      builderOpen.value = false;
       roadmaps.value = [created, ...roadmaps.value];
       activeId.value = created.id;
 
@@ -439,10 +497,24 @@
 
   // ---- Edit an existing plan ---------------------------------------------
 
-  function applyTagStates(states: Record<number, TagState>, include: number[], exclude: number[]) {
-    for (const key of Object.keys(states)) states[Number(key)] = 'neutral';
-    for (const id of include) states[id] = 'include';
-    for (const id of exclude) states[id] = 'exclude';
+  // Below the two-column breakpoint the form would push the plan itself off the screen, so it opens on demand.
+  const builderOpen = ref(false);
+  const builderEl = ref<HTMLElement | null>(null);
+
+  async function showBuilder() {
+    builderOpen.value = true;
+    await nextTick();
+    builderEl.value?.scrollIntoView({ block: 'start' });
+  }
+
+  function startNewPlan() {
+    resetBuilder();
+    showBuilder();
+  }
+
+  function editPlan(roadmap: Roadmap) {
+    loadDefinitionIntoBuilder(roadmap);
+    showBuilder();
   }
 
   function resetBuilder() {
@@ -450,8 +522,8 @@
     mode.value = 'discovery';
     name.value = '';
     mediaTypes.value = [];
-    showsDifficulty.value = [0, 5];
-    novelsDifficulty.value = [0, 5];
+    showsDifficulty.value = [...suggestedShows.value];
+    novelsDifficulty.value = [...suggestedNovels.value];
     comprehension.value = [80, 90];
     goalTarget.value = 95;
     countLearningWords.value = true;
@@ -460,12 +532,17 @@
     goalSteps.value = 30;
     preference.value = 'efficiency';
     candidateMode.value = 'seeded';
-    contentSimilarity.value = 0;
+    contentSimilarity.value = DEFAULT_SIMILARITY;
     includeAdultOnly.value = false;
     adultOnlyExclusive.value = false;
     goalDeck.value = null;
-    applyTagStates(genreStates, [], []);
-    applyTagStates(tagStates, [], []);
+    genresInclude.value = [];
+    genresExclude.value = [];
+    tagsInclude.value = [];
+    tagsExclude.value = [];
+    yearFrom.value = null;
+    yearTo.value = null;
+    maxHours.value = null;
   }
 
   // The goal title isn't in the definition; it's resolved from the loaded plan's payload.
@@ -488,8 +565,13 @@
     mode.value = roadmap.mode;
     name.value = roadmap.name;
     mediaTypes.value = [...d.mediaTypes];
-    applyTagStates(genreStates, d.genresInclude, d.genresExclude);
-    applyTagStates(tagStates, d.tagsInclude, d.tagsExclude);
+    genresInclude.value = [...d.genresInclude];
+    genresExclude.value = [...d.genresExclude];
+    tagsInclude.value = [...d.tagsInclude];
+    tagsExclude.value = [...d.tagsExclude];
+    yearFrom.value = d.yearFrom;
+    yearTo.value = d.yearTo;
+    maxHours.value = d.maxHoursPerTitle;
     showsDifficulty.value = [d.showsDifficultyMin ?? 0, d.showsDifficultyMax ?? 5];
     novelsDifficulty.value = [d.novelsDifficultyMin ?? 0, d.novelsDifficultyMax ?? 5];
     comprehension.value = [Math.round(d.comprehensionFloor * 100), Math.round(d.comfortTarget * 100)];
@@ -505,7 +587,7 @@
     adultOnlyExclusive.value = d.adultOnlyExclusive;
     goalDeck.value =
       roadmap.mode === 'goal'
-        ? (goalSuggestionFromPayload() ?? (roadmap.goalDeckId != null ? { deckId: roadmap.goalDeckId, originalTitle: '', mediaType: 0, coverName: '' } : null))
+        ? (goalSuggestionFromPayload() ?? (roadmap.goalDeckId != null ? { deckId: roadmap.goalDeckId, originalTitle: '', mediaType: 0 as MediaType, coverName: '' } : null))
         : null;
   }
 
@@ -521,16 +603,20 @@
       const updated = await $api<Roadmap>(`roadmaps/${editingId.value}`, {
         method: 'PUT',
         body: {
-          name: name.value.trim(),
+          name: planName.value,
           mode: mode.value,
           goalDeckId: goalDeckId.value,
           definition: buildDefinition(),
         },
       });
+      name.value = updated.name;
+      builderOpen.value = false;
       roadmaps.value = roadmaps.value.map((r) => (r.id === updated.id ? updated : r));
-      activeDetail.value = updated;
+      const shown = activeDetail.value;
+      const sameRoute = shown?.id === updated.id && shown.mode === updated.mode && shown.goalDeckId === updated.goalDeckId;
+      activeDetail.value = { ...updated, payload: sameRoute ? shown.payload : null };
       ensurePolling();
-      toast.add({ severity: 'success', summary: 'Plan updated', detail: 'Rebuilding with your changes…', life: 4000 });
+      toast.add({ severity: 'success', summary: 'Plan updated', detail: 'It is being rebuilt with the new settings.', life: 4000 });
     } catch (e) {
       toast.add({ severity: 'error', summary: "Couldn't update the plan", detail: extractApiError(e, 'Something went wrong.'), life: 6000 });
     } finally {
@@ -543,23 +629,23 @@
   const roadmaps = ref<Roadmap[]>([]);
   const activeId = ref<number | null>(null);
   const activeDetail = ref<Roadmap | null>(null);
-  const loadingList = ref(false);
+  const listLoaded = ref(false);
   const loadingDetail = ref(false);
 
   async function loadList() {
     if (!auth.isAuthenticated) return;
-    loadingList.value = true;
     try {
       roadmaps.value = await $api<Roadmap[]>('roadmaps');
       if (activeId.value == null && roadmaps.value.length > 0) activeId.value = roadmaps.value[0]!.id;
       ensurePolling();
     } finally {
-      loadingList.value = false;
+      listLoaded.value = true;
     }
   }
 
   async function loadDetail(id: number) {
     loadingDetail.value = true;
+    expandedStep.value = null;
     stepWordsCache.value = {};
     try {
       activeDetail.value = await $api<Roadmap>(`roadmaps/${id}`);
@@ -625,14 +711,14 @@
       await $api(`roadmaps/${activeId.value}/steps/${step.index}/swap`, { method: 'POST' });
       toast.add({
         severity: 'info',
-        summary: 'Looking for something else',
-        detail: `"${step.title}" won't come up again on this plan.`,
+        summary: 'Finding another title',
+        detail: `${stepTitle(step)} will not come up again in this plan.`,
         life: 4000,
       });
       await refreshPending();
       ensurePolling();
     } catch (e) {
-      toast.add({ severity: 'error', summary: "Couldn't swap that one", detail: extractApiError(e, 'Something went wrong.'), life: 6000 });
+      toast.add({ severity: 'error', summary: "Couldn't replace the title", detail: extractApiError(e, 'Something went wrong.'), life: 6000 });
     } finally {
       swapping.value = null;
     }
@@ -645,7 +731,7 @@
       await refreshPending();
       ensurePolling();
     } catch (e) {
-      toast.add({ severity: 'error', summary: "Couldn't undo the skips", detail: extractApiError(e, 'Something went wrong.'), life: 6000 });
+      toast.add({ severity: 'error', summary: "Couldn't bring back the skipped titles", detail: extractApiError(e, 'Something went wrong.'), life: 6000 });
     }
   }
 
@@ -655,7 +741,7 @@
       await refreshPending();
       ensurePolling();
     } catch (e) {
-      toast.add({ severity: 'error', summary: "Couldn't start over", detail: extractApiError(e, 'Something went wrong.'), life: 6000 });
+      toast.add({ severity: 'error', summary: "Couldn't rebuild the plan", detail: extractApiError(e, 'Something went wrong.'), life: 6000 });
     }
   }
 
@@ -676,11 +762,12 @@
     const roadmap = roadmaps.value.find((r) => r.id === editingId.value);
     if (!roadmap) return false;
 
-    if (name.value.trim() !== roadmap.name) return true;
+    if (planName.value !== roadmap.name) return true;
     if (mode.value !== roadmap.mode) return true;
     if ((goalDeckId.value ?? null) !== (roadmap.goalDeckId ?? null)) return true;
 
-    const current = buildDefinition() as Record<string, unknown>;
+    // Reading speeds come from the display settings, so a difference there is not an edit made in this form.
+    const { readingSpeeds: _, ...current } = buildDefinition() as Record<string, unknown>;
     const saved = Object.fromEntries(Object.keys(current).map((key) => [key, (roadmap.definition as unknown as Record<string, unknown>)[key] ?? null]));
 
     return comparableDefinition(current) !== comparableDefinition(saved);
@@ -697,7 +784,7 @@
         toast.add({
           severity: 'warn',
           summary: 'Finish your changes first',
-          detail: mode.value === 'goal' && goalDeckId.value == null ? 'Pick a target title.' : 'Give the plan a name.',
+          detail: 'Pick a target title.',
           life: 5000,
         });
         return;
@@ -714,10 +801,14 @@
       header: 'Delete plan',
       icon: 'pi pi-exclamation-triangle',
       acceptClass: 'p-button-danger',
+      acceptLabel: 'Delete',
+      rejectLabel: 'Cancel',
+      rejectClass: 'p-button-secondary p-button-text',
       accept: async () => {
         try {
           await $api(`roadmaps/${roadmap.id}`, { method: 'DELETE' });
           roadmaps.value = roadmaps.value.filter((r) => r.id !== roadmap.id);
+          if (editingId.value === roadmap.id) resetBuilder();
           if (activeId.value === roadmap.id) {
             activeId.value = roadmaps.value[0]?.id ?? null;
           }
@@ -750,6 +841,10 @@
     });
   }
 
+  function drillTitle(drill: RoadmapDrill): string {
+    return localiseTitle({ originalTitle: drill.title, romajiTitle: drill.romajiTitle, englishTitle: drill.englishTitle });
+  }
+
   function goalCardTitle(goal: RoadmapGoal): string {
     return localiseTitle({
       originalTitle: goal.title,
@@ -764,10 +859,10 @@
 
   const bandDefs: { key: keyof FrequencyBands; label: string; cls: string }[] = [
     { key: 'band0To3k', label: 'Top 3k', cls: 'bg-green-500' },
-    { key: 'band3kTo10k', label: '3k–10k', cls: 'bg-emerald-400' },
-    { key: 'band10kTo25k', label: '10k–25k', cls: 'bg-cyan-400' },
-    { key: 'band25kTo50k', label: '25k–50k', cls: 'bg-amber-400' },
-    { key: 'band50kTo80k', label: '50k–80k', cls: 'bg-orange-400' },
+    { key: 'band3kTo10k', label: '3k-10k', cls: 'bg-emerald-400' },
+    { key: 'band10kTo25k', label: '10k-25k', cls: 'bg-cyan-400' },
+    { key: 'band25kTo50k', label: '25k-50k', cls: 'bg-amber-400' },
+    { key: 'band50kTo80k', label: '50k-80k', cls: 'bg-orange-400' },
     { key: 'band80kPlus', label: '80k+', cls: 'bg-red-400' },
     { key: 'unranked', label: 'No data', cls: 'bg-surface-400' },
   ];
@@ -823,7 +918,22 @@
   }
 
   const activeRoadmap = computed(() => roadmaps.value.find((r) => r.id === activeId.value) ?? null);
-  const activePayload = computed(() => activeDetail.value?.payload ?? null);
+  const activePayload = computed(() => {
+    const payload = activeDetail.value?.payload ?? null;
+    // A plan on its first run is served with an empty payload, which would read as a finished plan that found nothing.
+    if ((activeBusy.value || loadingDetail.value) && payload && payload.steps.length === 0 && !payload.drill) return null;
+    return payload;
+  });
+  const activeGoalTitle = computed(() => (activePayload.value?.goal ? goalCardTitle(activePayload.value.goal) : 'the target'));
+
+  // The step budget is only the culprit when the plan used all of it.
+  const shortfallAdvice = computed(() => {
+    const definition = activeRoadmap.value?.definition;
+    if (!definition || planSteps.value.length < definition.goalSteps) return 'Lower the minimum coverage of each title or widen the filters to find more titles.';
+    return definition.goalSteps < MAX_GOAL_STEPS
+      ? 'Raise the maximum number of titles, or lower the target coverage.'
+      : 'Lower the target coverage, or allow longer titles, which teach more words each.';
+  });
 
   // How much media the plan actually is. Audio-visual steps are timed by their speech duration and everything
   // else by the user's reading speed, matching how a deck card states its own duration.
@@ -840,9 +950,34 @@
 
   const readingSpeedPhrase = computed(() =>
     store.readingSpeedByDifficulty
-      ? 'your reading speed for each title’s difficulty'
-      : `your reading speed of ${formatNumber(store.readingSpeed)} characters per hour`
+      ? 'your reading speed for each title\'s difficulty'
+      : `${formatNumber(store.readingSpeed)} characters per hour`
   );
+
+  const candidateModeTip = computed(() =>
+    [
+      '**My list:** titles marked Planning',
+      `**List & similar:** also titles like the ones already started${mode.value === 'goal' ? ' or the target' : ''}`,
+      '**Everything:** any title on Jiten',
+      '',
+      'Titles already started, finished, dropped, or ignored are never suggested.',
+    ].join('\n')
+  );
+  const comprehensionTip = [
+    'Words already known when starting a title.',
+    '',
+    '**Left handle:** the minimum',
+    '**Right handle:** the preferred level. Titles below it must teach a lot more to be picked.',
+  ].join('\n');
+  const coverageBasisTip = ['**Mature & young:** every learned word', '**Mature only:** well-known words only'].join('\n');
+  const tasteTip = [
+    'Compares words, genres, tags, and media type with the titles already started or finished.',
+    '**Different:** also picks titles that List & similar leaves out',
+  ].join('\n');
+  const preferenceTip = ['**Words per hour:** favours shorter titles', '**Words per title:** favours longer titles'].join('\n');
+  const timingTip = computed(() => [`**Reading:** ${readingSpeedPhrase.value}`, '**Anime, movies, drama, and audio:** speech time only'].join('\n'));
+  const maxLengthTip = computed(() => `Skips longer titles${mode.value === 'goal' ? ', except the target' : ''}.\n\n${timingTip.value}`);
+  const timeTip = computed(() => `${timingTip.value}\n\nReading speed can be changed in the display settings.`);
 
   function stepHours(step: RoadmapStep): number {
     if (step.speechDuration > 0) return step.speechDuration / 3_600_000;
@@ -850,7 +985,7 @@
   }
 
   function formatHours(hours: number): string {
-    if (hours <= 0) return '—';
+    if (hours <= 0) return '0 min';
     if (hours < 1) return `${Math.round(hours * 60)} min`;
     if (hours < 10) {
       const whole = Math.floor(hours);
@@ -1042,7 +1177,7 @@
         ctx.fillStyle = pal.text;
         ctx.fillText(fitCanvasText(ctx, stepTitle(step), maxTextW), textX, y + 25);
 
-        const subParts = [getMediaTypeText(step.mediaType), `Difficulty ${step.difficulty.toFixed(1)}`];
+        const subParts = [getMediaTypeText(step.mediaType), `Difficulty ${(step.adjustedDifficulty ?? step.difficulty).toFixed(1)}`];
         const hours = stepHours(step);
         if (hours > 0) subParts.push(formatHours(hours));
         ctx.font = `400 12px ${FONT}`;
@@ -1105,7 +1240,7 @@
         ls(0);
         ctx.font = `400 12px ${FONT}`;
         ctx.fillStyle = pal.sub;
-        ctx.fillText(fitCanvasText(ctx, ` · Difficulty ${goal.difficulty.toFixed(1)}`, maxTextW - kickerW), textX + kickerW, y + 43);
+        ctx.fillText(fitCanvasText(ctx, ` · Difficulty ${(goal.adjustedDifficulty ?? goal.difficulty).toFixed(1)}`, maxTextW - kickerW), textX + kickerW, y + 43);
 
         y += EXPORT_ROW_H;
       } else {
@@ -1130,7 +1265,7 @@
 
   // ---- Study decks --------------------------------------------------------
 
-  const planThreshold = computed(() => activeRoadmap.value?.definition.acquisitionThreshold ?? 10);
+  const planThreshold = computed(() => activeRoadmap.value?.definition.acquisitionThreshold ?? 12);
   const planSteps = computed(() => activePayload.value?.steps ?? []);
 
   const studyStep = ref<RoadmapStep | null>(null);
@@ -1214,6 +1349,28 @@
     }
   }
 
+  const isBelowMd = useIsBelowMd();
+  const rebuildLabel = computed(() => (editingId.value === activeId.value && builderDirty.value ? 'Save & rebuild' : 'Rebuild'));
+
+  const moreMenu = ref<InstanceType<typeof Menu> | null>(null);
+  const moreItems = computed(() => {
+    const roadmap = activeRoadmap.value;
+    if (!roadmap) return [];
+    const items = [];
+    if (isPlus.value && isBelowMd.value)
+      items.push({ label: rebuildLabel.value, icon: 'pi pi-refresh', disabled: activeBusy.value || creating.value, command: () => startOver(roadmap.id) });
+    if (roadmap.status === 'ready' && planSteps.value.length > 0) items.push({ label: 'Export as image', icon: 'pi pi-download', command: () => exportPng() });
+    if (isPlus.value && roadmap.swappedCount > 0)
+      items.push({
+        label: `Bring back ${roadmap.swappedCount} skipped ${roadmap.swappedCount === 1 ? 'title' : 'titles'}`,
+        icon: 'pi pi-undo',
+        disabled: activeBusy.value,
+        command: () => resetSwaps(),
+      });
+    items.push({ label: 'Delete plan…', icon: 'pi pi-trash', command: () => confirmDelete(roadmap) });
+    return items;
+  });
+
   // The API rejects regenerate/reset-swaps while a run is in flight; disabling matches that.
   const activeBusy = computed(() => activeRoadmap.value?.status === 'pending' || activeRoadmap.value?.status === 'generating');
 
@@ -1264,115 +1421,99 @@
         <Icon name="material-symbols:explore-rounded" class="shrink-0 text-primary-500" />
         Immersion plans
       </h1>
-      <p class="mt-1 max-w-3xl text-sm opacity-80">
-        Find what to immerse in next or forge a path towards a title you really care about. The algorithm will try to find the ideal picks according to your
-        preferences.
-      </p>
+      <p class="mt-1 max-w-[68ch] text-sm opacity-80">What to read or watch next, in order, or a route to a title that is still too hard.</p>
     </header>
 
-    <div class="grid grid-cols-1 gap-6 lg:grid-cols-[380px_1fr]">
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-[380px_minmax(0,1fr)]">
       <!-- Builder — Jiten+ only. Lapsed viewers see it locked, but keep read/delete on their lists. -->
-      <div class="self-start">
+      <div ref="builderEl" class="scroll-mt-4 self-start" :class="{ 'hidden lg:block': !builderOpen && (!listLoaded || roadmaps.length > 0) }">
         <JitenPlusGate feature="immersion-plan-generate" feature-label="Immersion plans">
           <Card>
             <template #title>
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="text-lg">{{ editingId !== null ? 'Edit plan' : 'Make a plan' }}</span>
-                <div class="flex flex-wrap gap-2">
+              <div class="flex min-h-9 items-center justify-between gap-2">
+                <span class="text-lg">{{ editingId !== null ? 'Edit plan' : 'New plan' }}</span>
+                <div class="flex items-center gap-1">
                   <Button
                     v-if="editingId !== null && builderDirty"
                     label="Discard changes"
-                    icon="pi pi-undo"
                     size="small"
                     severity="secondary"
-                    outlined
+                    text
                     :disabled="creating"
                     @click="discardBuilderChanges"
                   />
                   <Button
-                    v-if="editingId !== null"
-                    label="New plan"
-                    icon="pi pi-plus"
-                    size="small"
+                    v-if="roadmaps.length > 0"
+                    icon="pi pi-times"
+                    aria-label="Close"
                     severity="secondary"
-                    outlined
-                    :disabled="creating"
-                    @click="resetBuilder"
+                    text
+                    class="min-h-11 min-w-11 lg:hidden!"
+                    @click="builderOpen = false"
                   />
                 </div>
               </div>
             </template>
             <template #content>
               <div class="flex flex-col gap-5">
-                <div>
-                  <label class="mb-1 block text-sm font-medium" for="roadmap-name">Name</label>
-                  <InputText id="roadmap-name" v-model="name" class="w-full" placeholder="e.g. Anime fluency plan" />
-                </div>
+                <SelectButton
+                  v-model="mode"
+                  :options="modeOptions"
+                  option-label="label"
+                  option-value="value"
+                  :allow-empty="false"
+                  class="w-full"
+                  aria-label="Kind of plan"
+                />
 
-                <div>
-                  <label class="mb-2 block text-sm font-medium">
-                    Goal
-                    <Tooltip
-                      content="'Next picks' suggests what to read or watch next. 'Target media' builds a path towards a specific title you pick."
-                      placement="top"
+                <div v-if="mode === 'goal'" class="flex flex-col gap-4">
+                  <div>
+                    <label class="mb-1 block text-sm font-medium" for="goal-deck">Target title</label>
+                    <AutoComplete
+                      v-model="goalDeck"
+                      input-id="goal-deck"
+                      :suggestions="deckSuggestions"
+                      :option-label="deckOptionLabel"
+                      class="w-full"
+                      input-class="w-full"
+                      placeholder="Search titles"
+                      @complete="searchDecks"
                     >
-                      <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
-                    </Tooltip>
-                  </label>
-                  <SelectButton v-model="mode" :options="modeOptions" option-label="label" option-value="value" :allow-empty="false" class="w-full" />
-                </div>
-
-                <div v-if="mode === 'goal'">
-                  <label class="mb-1 block text-sm font-medium" for="goal-deck">Target media</label>
-                  <AutoComplete
-                    id="goal-deck"
-                    v-model="goalDeck"
-                    :suggestions="deckSuggestions"
-                    :option-label="deckOptionLabel"
-                    class="w-full"
-                    input-class="w-full"
-                    placeholder="Search for a media title"
-                    @complete="searchDecks"
-                  >
-                    <template #option="{ option }">
-                      <div class="flex items-center gap-3">
-                        <img :src="coverUrl(option.coverName, 'xs')" :alt="localiseTitle(option)" class="h-14 w-10 shrink-0 rounded object-cover" />
-                        <div class="min-w-0">
-                          <div class="truncate text-sm font-medium" v-bind="japaneseTextAttrs(localiseTitle(option))">{{ localiseTitle(option) }}</div>
-                          <div class="text-xs opacity-70">{{ getMediaTypeText(option.mediaType) }}</div>
+                      <template #option="{ option }">
+                        <div class="flex items-center gap-3">
+                          <img :src="coverUrl(option.coverName, 'xs')" :alt="localiseTitle(option)" class="h-14 w-10 shrink-0 rounded object-cover" />
+                          <div class="min-w-0">
+                            <div class="truncate text-sm font-medium" v-bind="japaneseTextAttrs(localiseTitle(option))">{{ localiseTitle(option) }}</div>
+                            <div class="text-xs opacity-70">{{ getMediaTypeText(option.mediaType) }}</div>
+                          </div>
                         </div>
-                      </div>
-                    </template>
-                  </AutoComplete>
-                  <p class="mt-1 text-xs opacity-70">You will be suggested titles that build up to the vocabulary of the target media.</p>
+                      </template>
+                    </AutoComplete>
+                  </div>
 
-                  <div class="mt-4">
-                    <div class="mb-1 flex items-baseline justify-between gap-2">
-                      <label class="text-sm font-medium">
-                        Comprehension goal
-                        <Tooltip
-                          content="Set the target coverage you want to achieve by reading all the suggested titles up to the target media."
-                          placement="top"
-                        >
+                  <div>
+                    <div class="flex items-baseline justify-between gap-2">
+                      <span class="text-sm font-medium">
+                        Target coverage
+                        <Tooltip content="The share of the target's words to know by the end of the plan." placement="top">
                           <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
                         </Tooltip>
-                      </label>
-                      <span class="shrink-0 text-sm font-semibold">{{ goalTarget }}%</span>
+                      </span>
+                      <span class="shrink-0 text-sm font-semibold tabular-nums">
+                        <span v-if="goalCurrentCoverage != null" class="font-normal opacity-70">now {{ pct(goalCurrentCoverage) }}, </span>{{ goalTarget }}%
+                      </span>
                     </div>
-                    <div class="px-2 py-2">
-                      <Slider v-model="goalTarget" :min="60" :max="99" :step="1" class="w-full" />
+                    <div class="px-2 py-3">
+                      <Slider v-model="goalTarget" :min="60" :max="99" :step="1" class="w-full" aria-label="Target coverage" />
                     </div>
-                    <p class="text-xs opacity-70">
-                      The plan lines up as many titles as it takes to get you to {{ goalTarget }}% coverage of {{ goalTitleText }}.
-                      <template v-if="goalCurrentCoverage != null"> You're at {{ pct(goalCurrentCoverage) }} of it right now. </template>
-                    </p>
                   </div>
                 </div>
 
                 <div>
-                  <label class="mb-1 block text-sm font-medium">Media types</label>
+                  <label class="mb-1 block text-sm font-medium" for="plan-media-types">Media types</label>
                   <MultiSelect
                     v-model="mediaTypes"
+                    input-id="plan-media-types"
                     :options="mediaTypeOptions"
                     option-label="name"
                     option-value="id"
@@ -1383,217 +1524,248 @@
                   />
                 </div>
 
-                <!-- px-2: the slider thumb is centred on the track ends, so a value at either extreme would
-                   otherwise be clipped by the card edge. py-2 keeps the thumb clear of the label above. -->
                 <div>
-                  <div class="mb-1 flex items-baseline justify-between gap-2">
-                    <label class="text-sm font-medium">
-                      Count as known
-                      <Tooltip
-                        content="'Mature + Young' counts every word you've learned, including ones you're still reviewing, the same as Total coverage on deck pages. 'Only mature' counts just the words you know well, so percentages come out lower."
-                        placement="top"
-                      >
-                        <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
-                      </Tooltip>
-                    </label>
-                  </div>
-                  <SelectButton
-                    v-model="countLearningWords"
-                    :options="coverageBasisOptions"
-                    option-label="label"
-                    option-value="value"
-                    :allow-empty="false"
-                    class="w-full"
-                  />
-                </div>
-
-                <div>
-                  <div class="mb-1 flex items-baseline justify-between gap-2">
-                    <label class="text-sm font-medium">
-                      {{ mode === 'goal' ? 'Steps comprehension goal' : 'Comprehension goal' }}
-                      <Tooltip
-                        :content="
-                          mode === 'goal'
-                            ? 'Applies to the titles suggested on the way to your goal. The left handle is absolute, nothing below it will be suggested. The right handle is your minimum comfort zone, titles above it will be preferred.'
-                            : 'The left handle is absolute, nothing below it will be suggested. The right handle is your minimum comfort zone, titles above it will be preferred.'
-                        "
-                        placement="top"
-                      >
-                        <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
-                      </Tooltip>
-                    </label>
-                    <span class="shrink-0 text-sm font-semibold"> {{ comprehension[0] }}–{{ comprehension[1] }}% </span>
-                  </div>
-                  <div class="px-2 py-2">
-                    <Slider v-model="comprehension" range :min="60" :max="98" :step="1" class="w-full" />
-                  </div>
-                  <p class="text-xs opacity-70">
-                    Nothing below {{ comprehension[0] }}% is suggested. Titles at {{ comprehension[1] }}% or above are preferred, and lower ones are only
-                    selected when they will teach you a lot more words.
-                  </p>
-
-                  <!-- Counts come from stored coverage, not the live known-word set generation walks, so they
-                     can lag by a recompute. -->
-                  <Message v-if="previewWarning" severity="warn" size="small" :closable="false" class="mt-2">
-                    <span class="text-xs">{{ previewWarning }}</span>
-                  </Message>
-                  <p v-else-if="previewSummary" class="mt-2 text-xs opacity-70">
-                    <i v-if="previewLoading" class="pi pi-spin pi-spinner mr-1 text-[10px]" />{{ previewSummary }}
-                  </p>
-                </div>
-
-                <div>
-                  <div class="mb-1 flex items-baseline justify-between gap-2">
-                    <label class="text-sm font-medium">
-                      Variety
-                      <Tooltip
-                        content="More to the right to have similar content to your list, more to the left to have completely different content."
-                        placement="top"
-                      >
-                        <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
-                      </Tooltip>
-                    </label>
-                    <span class="shrink-0 text-xs opacity-80">{{ similarityLabel }}</span>
-                  </div>
-                  <div class="px-2 py-2">
-                    <Slider v-model="contentSimilarity" :min="-3" :max="3" :step="0.5" class="w-full" />
-                  </div>
-                </div>
-
-                <div v-if="showsInScope">
-                  <div class="mb-1 flex items-baseline justify-between gap-2">
-                    <label class="text-sm font-medium">
-                      Difficulty — watching
-                      <Tooltip
-                        content="Only suggest anime, movies, drama and audio within this difficulty range (0–5). Automatically set fit your current level."
-                        placement="top"
-                      >
-                        <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
-                      </Tooltip>
-                    </label>
-                    <span class="shrink-0 text-xs opacity-80">{{ showsDifficulty[0] }} – {{ showsDifficulty[1] }}</span>
-                  </div>
-                  <div class="px-2 py-2">
-                    <Slider v-model="showsDifficulty" range :min="0" :max="5" :step="0.1" class="w-full" />
-                  </div>
-                </div>
-
-                <div v-if="novelsInScope">
-                  <div class="mb-1 flex items-baseline justify-between gap-2">
-                    <label class="text-sm font-medium">
-                      Difficulty — reading
-                      <Tooltip
-                        content="Only suggest novels, visual novels, manga and games within this difficulty range (0–5). Automatically set to fit your current level."
-                        placement="top"
-                      >
-                        <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
-                      </Tooltip>
-                    </label>
-                    <span class="shrink-0 text-xs opacity-80">{{ novelsDifficulty[0] }} – {{ novelsDifficulty[1] }}</span>
-                  </div>
-                  <div class="px-2 py-2">
-                    <Slider v-model="novelsDifficulty" range :min="0" :max="5" :step="0.1" class="w-full" />
-                  </div>
-                </div>
-
-                <div class="grid grid-cols-2 gap-3">
-                  <div v-if="mode === 'goal'" class="min-w-0">
-                    <label class="mb-1 block text-sm font-medium" for="goalSteps">
-                      Max titles
-                      <Tooltip
-                        content="How many titles the route may use at most. It stops early once you reach your target; if the budget runs out first, you'll be told how close it got."
-                        placement="top"
-                      >
-                        <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
-                      </Tooltip>
-                    </label>
-                    <InputNumber id="goalSteps" v-model="goalSteps" :min="1" :max="30" show-buttons fluid class="w-full" />
-                  </div>
-                  <div v-else class="min-w-0">
-                    <label class="mb-1 block text-sm font-medium" for="steps">Suggestion count</label>
-                    <InputNumber id="steps" v-model="steps" :min="1" :max="15" show-buttons fluid class="w-full" />
-                  </div>
-                  <div class="min-w-0">
-                    <label class="mb-1 block text-sm font-medium" for="threshold">
-                      Min. occurrences
-                      <Tooltip
-                        content="How many times a word must appear in a title to consider it as known. Raise it for a more cautious estimate."
-                        placement="top"
-                      >
-                        <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
-                      </Tooltip>
-                    </label>
-                    <InputNumber id="threshold" v-model="acquisitionThreshold" :min="1" :max="50" show-buttons fluid class="w-full" />
-                  </div>
-                </div>
-
-                <div>
-                  <label class="mb-2 block text-sm font-medium">
-                    Learn the most words
-                    <Tooltip
-                      content="'By time spent' favours shorter titles with the most new words per hour. 'Per title' favours longer titles that teach the most in total."
-                      placement="top"
-                    >
-                      <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
-                    </Tooltip>
-                  </label>
-                  <SelectButton
-                    v-model="preference"
-                    :options="preferenceOptions"
-                    option-label="label"
-                    option-value="value"
-                    :allow-empty="false"
-                    class="w-full"
-                  />
-                </div>
-
-                <div>
-                  <label class="mb-2 block text-sm font-medium">
+                  <span class="mb-1 block text-sm font-medium">
                     Pick titles from
                     <Tooltip
-                      content="'My list & similar' picks from titles you marked Planning, plus titles similar to the ones you marked Ongoing, Paused or Completed. 'Everything' searches the whole catalogue. Either way, Ongoing, Paused, Completed, Dropped and ignored titles are never suggested."
+                      :content="candidateModeTip"
                       placement="top"
                     >
                       <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
                     </Tooltip>
-                  </label>
+                  </span>
                   <SelectButton
                     v-model="candidateMode"
                     :options="candidateModeOptions"
                     option-label="label"
                     option-value="value"
                     :allow-empty="false"
-                    class="w-full"
+                    class="compact-options w-full"
+                    aria-label="Pick titles from"
                   />
                 </div>
 
-                <div class="flex flex-col gap-2">
-                  <div class="flex items-center gap-2">
-                    <Checkbox v-model="includeAdultOnly" input-id="adult" binary />
-                    <label class="text-sm" for="adult">Include adult-only titles</label>
+                <div>
+                  <div class="flex items-baseline justify-between gap-2">
+                    <span class="text-sm font-medium">
+                      Match to my taste
+                      <Tooltip
+                        :content="tasteTip"
+                        placement="top"
+                      >
+                        <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
+                      </Tooltip>
+                    </span>
+                    <span class="shrink-0 text-sm">{{ similarityLabel }}</span>
                   </div>
-                  <div v-if="includeAdultOnly" class="ml-6 flex items-center gap-2">
-                    <Checkbox v-model="adultOnlyExclusive" input-id="adult-only" binary />
-                    <label class="text-sm" for="adult-only">Adult-only titles only</label>
+                  <div class="px-2 py-3">
+                    <Slider v-model="contentSimilarity" :min="-3" :max="3" :step="0.5" class="w-full" aria-label="Match to my taste" />
+                  </div>
+                  <div class="flex justify-between text-xs text-gray-600 dark:text-gray-300"><span>Different</span><span>Similar</span></div>
+                </div>
+
+                <div class="grid grid-cols-2 items-end gap-3">
+                  <div v-if="mode === 'goal'" class="min-w-0">
+                    <label class="mb-1 block text-sm font-medium" for="goalSteps">
+                      Max titles
+                      <Tooltip content="The plan can be shorter if it reaches the target coverage first." placement="top">
+                        <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
+                      </Tooltip>
+                    </label>
+                    <InputNumber v-model="goalSteps" input-id="goalSteps" :min="1" :max="30" :allow-empty="false" show-buttons fluid class="w-full" />
+                  </div>
+                  <div v-else class="min-w-0">
+                    <label class="mb-1 block text-sm font-medium" for="steps">Titles</label>
+                    <InputNumber v-model="steps" input-id="steps" :min="1" :max="15" :allow-empty="false" show-buttons fluid class="w-full" />
+                  </div>
+                  <div class="min-w-0">
+                    <label class="mb-1 block text-sm font-medium" for="maxHours">
+                      Max length each
+                      <Tooltip
+                        :content="maxLengthTip"
+                        placement="top"
+                      >
+                        <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
+                      </Tooltip>
+                    </label>
+                    <InputNumber v-model="maxHours" input-id="maxHours" :min="1" :max="9999" suffix=" h" placeholder="No limit" fluid class="w-full" />
                   </div>
                 </div>
 
+                <!-- px-2: the slider thumb is centred on the track ends, so a value at either extreme would
+                   otherwise be clipped by the card edge. -->
+                <div>
+                  <div class="flex items-baseline justify-between gap-2">
+                    <span class="text-sm font-medium">
+                      Coverage of each title
+                      <Tooltip
+                        :content="comprehensionTip"
+                        placement="top"
+                      >
+                        <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
+                      </Tooltip>
+                    </span>
+                    <span class="shrink-0 text-sm font-semibold tabular-nums">{{ comprehension[0] }}-{{ comprehension[1] }}%</span>
+                  </div>
+                  <div class="px-2 py-3">
+                    <Slider v-model="comprehension" range :min="60" :max="98" :step="1" class="w-full" aria-label="Coverage of each title" />
+                  </div>
+
+                  <!-- Counts come from stored coverage, not the live known-word set generation walks, so they
+                     can lag by a recompute. -->
+                  <div class="min-h-12 transition-opacity duration-200" :class="{ 'opacity-60 delay-200': previewLoading }" aria-live="polite">
+                    <Message v-if="previewWarning" severity="warn" size="small" :closable="false">
+                      <span class="text-xs">{{ previewWarning }}</span>
+                    </Message>
+                    <p v-else-if="previewSummary" class="text-xs text-gray-600 dark:text-gray-300">{{ previewSummary }}</p>
+                  </div>
+                </div>
+
+                <div class="divide-y divide-surface-200 border-y border-surface-200 dark:divide-surface-700 dark:border-surface-700">
+                  <PlanOptionGroup title="Filters" :summary="filtersSummary">
+                    <div>
+                      <span class="mb-1 block text-sm font-medium">Genres & tags</span>
+                      <RequestGenreTagFilter
+                        v-model:include-genres="genresInclude"
+                        v-model:exclude-genres="genresExclude"
+                        v-model:include-tags="tagsInclude"
+                        v-model:exclude-tags="tagsExclude"
+                        offer-all
+                        noun="title"
+                        noun-plural="titles"
+                      />
+                    </div>
+
+                    <div v-if="showsInScope">
+                      <div class="flex items-baseline justify-between gap-2">
+                        <span class="text-sm font-medium">
+                          Watching difficulty
+                          <Tooltip
+                            content="For anime, movies, drama, audio, and YouTube. Starts from the range of the titles marked Completed."
+                            placement="top"
+                          >
+                            <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
+                          </Tooltip>
+                        </span>
+                        <span class="shrink-0 text-sm tabular-nums">{{ showsDifficulty[0] }}-{{ showsDifficulty[1] }}</span>
+                      </div>
+                      <div class="px-2 py-3">
+                        <Slider v-model="showsDifficulty" range :min="0" :max="5" :step="0.1" class="w-full" aria-label="Watching difficulty" />
+                      </div>
+                    </div>
+
+                    <div v-if="novelsInScope">
+                      <div class="flex items-baseline justify-between gap-2">
+                        <span class="text-sm font-medium">
+                          Reading difficulty
+                          <Tooltip
+                            content="For novels, visual novels, manga, games, and other text. Starts from the range of the titles marked Completed."
+                            placement="top"
+                          >
+                            <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
+                          </Tooltip>
+                        </span>
+                        <span class="shrink-0 text-sm tabular-nums">{{ novelsDifficulty[0] }}-{{ novelsDifficulty[1] }}</span>
+                      </div>
+                      <div class="px-2 py-3">
+                        <Slider v-model="novelsDifficulty" range :min="0" :max="5" :step="0.1" class="w-full" aria-label="Reading difficulty" />
+                      </div>
+                    </div>
+
+                    <div>
+                      <span class="mb-1 block text-sm font-medium">Release year</span>
+                      <div class="grid grid-cols-2 gap-3">
+                        <InputNumber v-model="yearFrom" :use-grouping="false" :min="1900" :max="currentYear" placeholder="From" aria-label="Earliest release year" fluid />
+                        <InputNumber v-model="yearTo" :use-grouping="false" :min="1900" :max="currentYear" placeholder="To" aria-label="Latest release year" fluid />
+                      </div>
+                    </div>
+
+                    <div class="flex flex-col gap-2">
+                      <div class="flex min-h-6 items-center gap-2">
+                        <Checkbox v-model="includeAdultOnly" input-id="adult" binary />
+                        <label class="cursor-pointer text-sm" for="adult">Include adult-only titles</label>
+                      </div>
+                      <div v-if="includeAdultOnly" class="ml-6 flex min-h-6 items-center gap-2">
+                        <Checkbox v-model="adultOnlyExclusive" input-id="adult-only" binary />
+                        <label class="cursor-pointer text-sm" for="adult-only">Leave out everything else</label>
+                      </div>
+                    </div>
+                  </PlanOptionGroup>
+
+                  <PlanOptionGroup title="Words" :summary="wordsSummary">
+                    <div>
+                      <span class="mb-1 block text-sm font-medium">
+                        Count as known
+                        <Tooltip
+                          :content="coverageBasisTip"
+                          placement="top"
+                        >
+                          <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
+                        </Tooltip>
+                      </span>
+                      <SelectButton
+                        v-model="countLearningWords"
+                        :options="coverageBasisOptions"
+                        option-label="label"
+                        option-value="value"
+                        :allow-empty="false"
+                        class="w-full"
+                        aria-label="Count as known"
+                      />
+                    </div>
+                    <div>
+                      <label class="mb-1 block text-sm font-medium" for="threshold">
+                        Occurrences to learn a word
+                        <Tooltip
+                          content="How often a word must appear in a title to count as learned. Higher is more cautious."
+                          placement="top"
+                        >
+                          <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
+                        </Tooltip>
+                      </label>
+                      <InputNumber v-model="acquisitionThreshold" input-id="threshold" :min="1" :max="50" :allow-empty="false" show-buttons fluid class="w-full" />
+                    </div>
+                    <div>
+                      <span class="mb-1 block text-sm font-medium">
+                        Prefer the most
+                        <Tooltip :content="preferenceTip" placement="top">
+                          <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
+                        </Tooltip>
+                      </span>
+                      <SelectButton
+                        v-model="preference"
+                        :options="preferenceOptions"
+                        option-label="label"
+                        option-value="value"
+                        :allow-empty="false"
+                        class="w-full"
+                        aria-label="Prefer the most"
+                      />
+                    </div>
+                  </PlanOptionGroup>
+                </div>
+
+                <div>
+                  <label class="mb-1 block text-sm font-medium" for="roadmap-name">Plan name</label>
+                  <InputText id="roadmap-name" v-model="name" class="w-full" :placeholder="defaultName" :maxlength="MAX_NAME_LENGTH" />
+                </div>
+
                 <Message v-if="atCap && editingId === null" severity="warn" size="small" :closable="false">
-                  <span class="text-xs"> You've reached {{ maxRoadmaps }} plans. Delete one to make room for a new one. </span>
+                  <span class="text-xs">All {{ maxRoadmaps }} plans are used. Delete one to make room.</span>
                 </Message>
 
                 <Button
                   v-if="editingId !== null"
-                  :label="creating ? 'Saving…' : 'Save & regenerate'"
+                  label="Save & rebuild"
                   icon="pi pi-save"
                   :loading="creating"
-                  :disabled="!canSubmit || creating"
+                  :disabled="!canSubmit || creating || activeBusy"
                   class="w-full"
                   @click="saveAndRegenerate"
                 />
                 <Button
                   v-else
-                  :label="creating ? 'Working…' : 'Make my plan'"
+                  label="Create plan"
                   icon="pi pi-compass"
                   :loading="creating"
                   :disabled="!canSubmit || creating || atCap"
@@ -1607,28 +1779,30 @@
       </div>
 
       <!-- Results — always visible to the owner, even after Jiten+ lapses -->
-      <div class="flex flex-col gap-4">
+      <div class="flex min-w-0 flex-col gap-4">
         <Card v-if="roadmaps.length > 0">
           <template #content>
             <div class="mb-3 flex items-center justify-between gap-2">
-              <span class="text-sm font-medium">Your plans</span>
-              <span class="text-xs opacity-70">{{ roadmaps.length }} / {{ maxRoadmaps }}</span>
+              <h2 class="text-sm font-medium">
+                Your plans <span class="ml-1 font-normal tabular-nums opacity-70">{{ roadmaps.length }}/{{ maxRoadmaps }}</span>
+              </h2>
+              <Button v-if="isPlus" label="New plan" icon="pi pi-plus" size="small" severity="secondary" outlined :disabled="creating" @click="startNewPlan" />
             </div>
-            <div class="flex flex-wrap items-center gap-2">
+            <div class="flex max-h-44 flex-wrap items-center gap-2 overflow-y-auto">
               <Button
                 v-for="r in roadmaps"
                 :key="r.id"
-                :label="r.name"
                 :severity="r.id === activeId ? 'primary' : 'secondary'"
                 :outlined="r.id !== activeId"
+                :aria-pressed="r.id === activeId"
                 size="small"
+                class="max-w-full"
                 @click="selectPlan(r)"
               >
-                <template #icon>
-                  <i v-if="r.status === 'generating' || r.status === 'pending'" class="pi pi-spin pi-spinner mr-2" />
-                  <i v-else-if="r.status === 'failed'" class="pi pi-exclamation-circle mr-2" />
-                  <i v-else class="pi pi-compass mr-2" />
-                </template>
+                <i v-if="r.status === 'generating' || r.status === 'pending'" class="pi pi-spin pi-spinner" aria-label="Being built" />
+                <i v-else-if="r.status === 'failed'" class="pi pi-exclamation-circle" aria-label="Failed" />
+                <i v-else :class="r.mode === 'goal' ? 'pi pi-flag' : 'pi pi-compass'" aria-hidden="true" />
+                <span class="truncate" v-bind="japaneseTextAttrs(r.name)">{{ r.name }}</span>
               </Button>
             </div>
           </template>
@@ -1636,472 +1810,385 @@
 
         <Card v-if="activeRoadmap">
           <template #content>
-            <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 class="text-xl font-semibold">{{ activeRoadmap.name }}</h2>
-                <p class="text-sm opacity-70">
-                  <span v-if="activeRoadmap.mode === 'goal'">Path towards your target media</span>
-                  <span v-else>Your next picks</span>
-                  <span v-if="activeRoadmap.candidateCount > 0"> · picked from {{ formatNumber(activeRoadmap.candidateCount) }} titles</span>
-                  <span v-if="activeRoadmap.swappedCount > 0"> · {{ activeRoadmap.swappedCount }} skipped</span>
+            <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
+              <div class="min-w-0">
+                <h2 class="text-xl font-semibold break-words" v-bind="japaneseTextAttrs(activeRoadmap.name)">{{ activeRoadmap.name }}</h2>
+                <p class="text-sm text-gray-600 dark:text-gray-300">
+                  <template v-if="activeRoadmap.generatedAt">Built {{ formatDateLong(activeRoadmap.generatedAt) }}</template>
+                  <template v-if="activeRoadmap.candidateCount > 0"> from {{ formatNumber(activeRoadmap.candidateCount) }} titles</template>
                 </p>
               </div>
-              <div class="flex flex-wrap gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <Button
                   v-if="activeRoadmap.status === 'ready' && planSteps.length > 0"
-                  label="Add all to study"
+                  label="Study all…"
                   icon="pi pi-plus"
                   size="small"
-                  severity="secondary"
-                  outlined
                   @click="openBulkStudy"
                 />
                 <Button
-                  v-if="activeRoadmap.status === 'ready'"
-                  label="Export as image"
-                  icon="pi pi-download"
-                  size="small"
-                  severity="secondary"
-                  outlined
-                  :loading="isExporting"
-                  :disabled="!activePayload || activePayload.steps.length === 0"
-                  @click="exportPng"
-                />
-                <Button
-                  v-if="isPlus && activeRoadmap.swappedCount > 0"
-                  label="Undo skips"
-                  icon="pi pi-undo"
-                  size="small"
-                  severity="secondary"
-                  outlined
-                  :disabled="activeBusy"
-                  @click="resetSwaps"
-                />
-                <Button
                   v-if="isPlus"
-                  :label="editingId === activeRoadmap.id && builderDirty ? 'Save & start over' : 'Start over'"
-                  icon="pi pi-refresh"
+                  label="Edit"
+                  icon="pi pi-sliders-h"
                   size="small"
                   severity="secondary"
                   outlined
-                  :disabled="activeBusy || creating"
-                  @click="startOver(activeRoadmap.id)"
+                  class="lg:hidden!"
+                  @click="editPlan(activeRoadmap)"
                 />
-                <Button icon="pi pi-trash" size="small" severity="danger" outlined @click="confirmDelete(activeRoadmap)" />
+                <Tooltip v-if="isPlus && !isBelowMd" content="Picks every title again using today's known words. Skipped titles stay out." placement="top">
+                  <Button
+                    :label="rebuildLabel"
+                    icon="pi pi-refresh"
+                    size="small"
+                    severity="secondary"
+                    outlined
+                    :disabled="activeBusy || creating"
+                    @click="startOver(activeRoadmap.id)"
+                  />
+                </Tooltip>
+                <Button
+                  icon="pi pi-ellipsis-v"
+                  size="small"
+                  severity="secondary"
+                  text
+                  :loading="isExporting"
+                  aria-label="More actions"
+                  aria-haspopup="menu"
+                  @click="moreMenu?.toggle($event)"
+                />
+                <Menu ref="moreMenu" :model="moreItems" popup />
               </div>
             </div>
 
             <Message v-if="!isPlus" severity="secondary" size="small" :closable="false" class="mb-4">
-              <span class="text-xs">
-                Your Jiten+ has lapsed. You can still read and delete your plans, but making new ones or changing them needs an active Jiten+.
-              </span>
+              <span class="text-xs">Jiten+ has lapsed. Existing plans stay readable; creating or changing one needs an active Jiten+.</span>
             </Message>
 
-            <div v-if="activeRoadmap.status === 'pending' || activeRoadmap.status === 'generating'" class="flex flex-col items-center gap-3 py-12">
-              <ProgressSpinner style="width: 48px; height: 48px" />
-              <p class="text-sm opacity-80">Picking your titles…</p>
-            </div>
-
-            <Message v-else-if="activeRoadmap.status === 'failed'" severity="error" :closable="false">
-              {{ activeRoadmap.failureReason ?? "We couldn't put this plan together." }}
+            <Message v-if="activeRoadmap.status === 'failed'" severity="error" :closable="false">
+              {{ activeRoadmap.failureReason ?? "This plan couldn't be built." }}
             </Message>
 
-            <div v-else-if="loadingDetail" class="flex justify-center py-12">
-              <ProgressSpinner style="width: 40px; height: 40px" />
+            <div v-else-if="!activePayload && !activeBusy && !loadingDetail" class="flex flex-col items-start gap-2 text-sm">
+              <p>The plan couldn't be loaded.</p>
+              <Button label="Try again" size="small" severity="secondary" outlined @click="loadDetail(activeRoadmap.id)" />
             </div>
 
-            <div v-else-if="activePayload" class="flex flex-col gap-4">
-              <Message v-if="activeRoadmap.mode === 'goal' && activePayload.goalReached" severity="success" :closable="false">
-                <span v-if="activePayload.steps.length === 0">
-                  You can already follow this — you know {{ pct(activePayload.goalCoverageFinal ?? 0) }} of the words. Go for it.
-                </span>
-                <span v-else>
-                  Go through these {{ activePayload.steps.length }} first and you'll know {{ pct(activePayload.goalCoverageFinal ?? 0) }} of the words in the
-                  title you picked.
-                </span>
-              </Message>
+            <template v-else>
+              <p v-if="activeBusy" class="mb-3 flex items-center gap-2 text-sm" role="status">
+                <i class="pi pi-spin pi-spinner text-primary-500" />
+                Picking titles. This can take a minute.
+              </p>
 
-              <Message v-else-if="activeRoadmap.mode === 'goal' && activePayload.goalCeilingReached" severity="success" :closable="false">
-                As far as other titles can take you — you'll know
-                {{ pct(activePayload.goalCoverageFinal ?? 0) }} of {{ activePayload.goal ? goalCardTitle(activePayload.goal) : 'the title' }}. The last
-                {{ formatNumber(activePayload.goalUnreachableWords) }} words appear only in it, so no other title can teach them — you'll pick them up by
-                reading it.
-              </Message>
-
-              <Message v-else-if="activeRoadmap.mode === 'goal' && !activePayload.goalReached" severity="warn" :closable="false">
-                These get you to {{ pct(activePayload.goalCoverageFinal ?? 0) }} of the words in the title you picked, about
-                {{ formatNumber(activePayload.goalWordsRemaining ?? 0) }} short of your target, using all {{ activePayload.steps.length }} of the titles it
-                was allowed. Raise the title limit to let it go further. This can also happen because the frequent words of this title are very specific, in
-                which case lowering the target percentage helps more.
-              </Message>
-
-              <!-- Plan summary -->
-              <div v-if="activePayload.steps.length > 0" class="rounded-lg bg-surface-50 px-4 py-3 dark:bg-surface-800/50">
-                <div class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
-                  <div>
-                    <div class="text-xs uppercase tracking-wide text-gray-600 dark:text-gray-300">Titles</div>
-                    <div class="text-lg font-semibold tabular-nums">{{ activePayload.steps.length }}</div>
-                  </div>
-                  <div>
-                    <div class="text-xs uppercase tracking-wide text-gray-600 dark:text-gray-300">
-                      New words
-                      <Tooltip
-                        v-if="activePayload.totalGoalNewWords != null"
-                        content="Everything these titles teach, whether or not your goal uses it. The amber figure is the part that counts toward the goal."
-                        placement="top"
-                      >
-                        <i class="pi pi-info-circle ml-0.5 cursor-help text-xs text-primary-400" />
-                      </Tooltip>
-                    </div>
-                    <div class="text-lg font-semibold tabular-nums text-green-600 dark:text-green-400">
-                      {{ formatNumber(activePayload.totalNewWords) }}
-                    </div>
-                    <div v-if="activePayload.totalGoalNewWords != null" class="text-sm font-semibold tabular-nums text-amber-600 dark:text-amber-400">
-                      {{ formatNumber(activePayload.totalGoalNewWords) }} your goal uses
-                    </div>
-                  </div>
-                  <div v-if="planTotals.characters > 0">
-                    <div class="text-xs uppercase tracking-wide text-gray-600 dark:text-gray-300">Characters</div>
-                    <div class="text-lg font-semibold tabular-nums">
-                      {{ formatNumber(planTotals.characters) }}
-                    </div>
-                  </div>
-                  <div v-if="planTotals.hours > 0">
-                    <div class="text-xs uppercase tracking-wide text-gray-600 dark:text-gray-300">
-                      Time
-                      <Tooltip
-                        :content="`Anime, film, drama and audio are timed by their speech duration; everything else by ${readingSpeedPhrase}, which you can change in the display settings.`"
-                        placement="top"
-                      >
-                        <i class="pi pi-info-circle ml-0.5 cursor-help text-xs text-primary-400" />
-                      </Tooltip>
-                    </div>
-                    <div class="text-lg font-semibold tabular-nums">{{ formatHours(planTotals.hours) }}</div>
-                  </div>
-                </div>
-                <p class="mt-2 text-sm opacity-80">Get through all of these and that's what you'll have covered.</p>
-                <p v-if="activePayload.goalWordsAtStart" class="mt-1 text-sm opacity-80">
-                  Studied on their own, the
-                  <strong class="tabular-nums">{{ formatNumber(activePayload.goalWordsAtStart) }}</strong>
-                  most-used words you're still missing from {{ goalTitleText }} would get you there too. No real title teaches only those, so a reading route
-                  always costs more words than the bare minimum.
-                </p>
+              <div v-if="!activePayload" class="flex flex-col gap-4" aria-hidden="true">
+                <Skeleton height="5.5rem" />
+                <Skeleton v-for="i in 4" :key="i" height="10.5rem" />
               </div>
 
-              <!-- Steps -->
-              <div
-                v-for="step in activePayload.steps"
-                :key="step.index"
-                class="flex flex-col gap-3 rounded-lg border border-surface-200 p-3 sm:flex-row dark:border-surface-700"
-              >
-                <div class="flex shrink-0 items-start gap-3">
-                  <span class="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-sm font-bold text-primary-contrast">
-                    {{ step.index }}
-                  </span>
-                  <div class="flex shrink-0 flex-col items-center gap-1">
-                    <Tag
-                      :value="getMediaTypeText(step.mediaType)"
-                      severity="secondary"
-                      rounded
-                      class="!px-2 !py-0.5 !text-[0.65rem] !font-semibold !uppercase !tracking-wider"
-                    />
-                    <a :href="`/decks/media/${step.deckId}/detail`" target="_blank" rel="noopener">
-                      <img :src="coverUrl(step.coverName, 'sm')" :alt="stepTitle(step)" class="h-28 w-20 rounded object-cover" loading="lazy" />
-                    </a>
-                  </div>
-                </div>
-
-                <div class="min-w-0 flex-1">
-                  <div class="flex flex-wrap items-start justify-between gap-2">
-                    <a
-                      :href="`/decks/media/${step.deckId}/detail`"
-                      target="_blank"
-                      rel="noopener"
-                      :title="stepTitle(step)"
-                      class="line-clamp-1 min-w-0 flex-1 font-semibold break-words hover:underline"
-                    >
-                      {{ stepTitle(step) }}
-                    </a>
-                    <div class="flex shrink-0 items-center gap-1">
-                      <span v-if="stepIsStudied(step)" class="inline-flex items-center gap-1 text-xs font-medium text-green-700 dark:text-green-400">
-                        <i class="pi pi-check-circle text-xs" />
-                        In your study list
-                      </span>
-                      <Tooltip v-else content="Make a study deck from this title">
-                        <Button label="Study" icon="pi pi-plus" size="small" severity="secondary" outlined @click="studyStep = step" />
-                      </Tooltip>
-                      <Tooltip v-if="isPlus" content="Not this one — show me something else" placement="left">
-                        <Button
-                          icon="pi pi-refresh"
-                          size="small"
-                          severity="secondary"
-                          text
-                          :loading="swapping === step.index"
-                          :disabled="swapping !== null"
-                          @click="swapStep(step)"
-                        />
-                      </Tooltip>
-                    </div>
-                  </div>
-
-                  <!-- Genres (reuses the deck card's GenreTagDisplay) -->
-                  <GenreTagDisplay v-if="step.genres.length > 0" :genres="step.genres" label="Genres" class="mt-1.5" />
-
-                  <!-- Difficulty — matches the deck card's stat row -->
-                  <div class="stat-row row-hover mt-1 flex items-center justify-between">
-                    <span class="pr-2 font-normal text-gray-600 dark:text-gray-300">Difficulty</span>
-                    <DifficultyDisplay :difficulty="step.adjustedDifficulty ?? step.difficulty" />
-                  </div>
-
-                  <div v-if="stepHours(step) > 0" class="stat-row row-hover flex items-center justify-between">
-                    <span class="pr-2 font-normal text-gray-600 dark:text-gray-300">
-                      Length
-                      <Tooltip
-                        :content="
-                          step.speechDuration > 0
-                            ? 'Total duration of speech, excluding silence.'
-                            : `At ${readingSpeedPhrase}.`
-                        "
-                        placement="top"
-                      >
-                        <i class="pi pi-info-circle ml-0.5 cursor-help text-xs text-primary-400" />
-                      </Tooltip>
-                    </span>
-                    <span class="tabular-nums font-semibold">
-                      {{ formatHours(stepHours(step)) }}
-                      <span v-if="step.characterCount > 0" class="ml-1 text-xs font-normal opacity-60"> {{ formatNumber(step.characterCount) }} chars </span>
-                    </span>
-                  </div>
-
-                  <div class="stat-row row-hover flex items-center justify-between">
-                    <span class="pr-2 font-normal text-gray-600 dark:text-gray-300">
-                      You know of this title
-                      <Tooltip
-                        content="How much of this title's text you will be able to read when you reach it if you follow the exact steps."
-                        placement="top"
-                      >
-                        <i class="pi pi-info-circle ml-0.5 cursor-help text-xs text-primary-400" />
-                      </Tooltip>
-                    </span>
-                    <span class="tabular-nums font-semibold">{{ pct(step.coverage) }} of the words</span>
-                  </div>
-
-                  <div class="stat-row row-hover flex items-center justify-between">
-                    <span class="pr-2 font-normal text-gray-600 dark:text-gray-300">
-                      Teaches
-                      <Tooltip content="New words that appear often enough here to actually stick, assuming you've read the steps above first." placement="top">
-                        <i class="pi pi-info-circle ml-0.5 cursor-help text-xs text-primary-400" />
-                      </Tooltip>
-                    </span>
-                    <span class="tabular-nums font-semibold text-green-600 dark:text-green-400">
-                      {{ formatNumber(step.newWords) }} new words
-                      <span v-if="step.goalNewWords != null" class="ml-1 text-xs font-normal opacity-70">
-                        ({{ formatNumber(step.goalNewWords) }} your goal uses)
-                      </span>
-                    </span>
-                  </div>
-
-                  <div v-if="step.goalCoverageAfter != null" class="stat-row row-hover flex items-center justify-between">
-                    <span class="pr-2 font-normal text-gray-600 dark:text-gray-300">
-                      Then, of your goal
-                      <Tooltip content="Your coverage of the title you're aiming for, after this step. This one only ever goes up." placement="top">
-                        <i class="pi pi-info-circle ml-0.5 cursor-help text-xs text-primary-400" />
-                      </Tooltip>
-                    </span>
-                    <span class="tabular-nums font-semibold text-amber-600 dark:text-amber-400">
-                      {{ pct(step.goalCoverageAfter) }}
-                    </span>
-                  </div>
-
-                  <!-- Frequency mix: how useful the new words are -->
-                  <div v-if="bandTotal(step.frequencyBands) > 0" class="mt-2">
-                    <div class="mb-1 flex items-center justify-between text-xs">
-                      <span class="text-gray-600 dark:text-gray-300">
-                        {{ Math.round(usefulShare(step.frequencyBands) * 100) }}% are common, everyday words
-                      </span>
-                      <button type="button" class="font-semibold text-primary-500 hover:text-primary-700 hover:underline" @click="toggleWords(step.index)">
-                        {{ expandedStep === step.index ? 'Hide words' : 'See all words' }}
-                      </button>
-                    </div>
-                    <div class="flex h-2 overflow-hidden rounded-full">
-                      <Tooltip v-for="b in bandDefs" :key="b.key" :content="`${b.label}: ${formatNumber(step.frequencyBands[b.key])} words`" placement="top">
-                        <div
-                          v-if="step.frequencyBands[b.key] > 0"
-                          :class="b.cls"
-                          :style="{ width: `${(step.frequencyBands[b.key] / bandTotal(step.frequencyBands)) * 100}%` }"
-                          class="h-full"
-                        />
-                      </Tooltip>
-                    </div>
-                  </div>
-
-                  <!-- Expandable word list — resolved lazily on first expand -->
-                  <div v-if="expandedStep === step.index" class="mt-3">
-                    <div v-if="stepWordsStatus(step.index) === 'loading'" class="flex items-center gap-2 py-3 text-sm opacity-70">
-                      <i class="pi pi-spin pi-spinner" /> Loading words…
-                    </div>
-                    <div v-else-if="stepWordsStatus(step.index) === 'error'" class="py-3 text-sm text-red-500 dark:text-red-400">
-                      Couldn't load the words.
-                      <button type="button" class="font-semibold underline" @click="loadStepWords(step.index)">Try again</button>
-                    </div>
-                    <template v-else-if="stepWordsStatus(step.index) === 'ready'">
-                      <div class="max-h-64 overflow-y-auto rounded border border-surface-200 dark:border-surface-700">
-                        <a
-                          v-for="w in stepWords(step.index)"
-                          :key="`${w.wordId}-${w.readingIndex}`"
-                          :href="`/vocabulary/${w.wordId}/${w.readingIndex}`"
-                          target="_blank"
-                          rel="noopener"
-                          class="flex items-baseline justify-between gap-3 border-b border-surface-100 px-3 py-1.5 text-sm last:border-0 row-hover dark:border-surface-800"
-                        >
-                          <span>
-                            {{ w.text }}
-                            <span v-if="w.reading && w.reading !== w.text" class="ml-1 text-xs opacity-60">
-                              {{ w.reading }}
-                            </span>
-                          </span>
-                          <span class="shrink-0 text-xs opacity-50">
-                            {{ wordRankLabel(w.frequencyRank) ?? 'rare' }}
-                          </span>
-                        </a>
-                      </div>
-                      <p v-if="step.newWords > stepWords(step.index).length" class="mt-1 text-xs opacity-60">
-                        Showing the {{ formatNumber(stepWords(step.index).length) }} most common of {{ formatNumber(step.newWords) }}.
-                        <a
-                          :href="`/decks/media/${step.deckId}/vocabulary?display=unknown&sortBy=deckFreq`"
-                          target="_blank"
-                          rel="noopener"
-                          class="font-medium hover:underline"
-                          >See them all</a
-                        >.
-                      </p>
+              <div v-else class="flex flex-col gap-4 transition-opacity duration-200" :class="{ 'opacity-60': activeBusy }" :inert="activeBusy">
+                <!-- Goal outcome -->
+                <template v-if="activeRoadmap.mode === 'goal'">
+                  <Message v-if="activePayload.goalReached" severity="success" :closable="false">
+                    <template v-if="activePayload.steps.length === 0">
+                      {{ activeGoalTitle }} is ready to start: {{ pct(activePayload.goalCoverageFinal ?? 0) }} of its words are already known.
                     </template>
-                  </div>
-                </div>
-              </div>
+                    <template v-else>
+                      These {{ activePayload.steps.length }} titles lead to {{ pct(activePayload.goalCoverageFinal ?? 0) }} coverage of {{ activeGoalTitle }}.
+                    </template>
+                  </Message>
+                  <Message v-else-if="activePayload.goalCeilingReached" severity="info" :closable="false">
+                    This plan tops out at {{ pct(activePayload.goalCoverageFinal ?? 0) }} of {{ activeGoalTitle }}. None of the titles it could pick from repeats the
+                    {{ formatNumber(activePayload.goalWordsRemaining ?? 0) }} {{ activePayload.goalWordsRemaining === 1 ? 'word' : 'words' }} still needed often enough.
+                  </Message>
+                  <Message v-else severity="warn" :closable="false">
+                    This plan reaches {{ pct(activePayload.goalCoverageFinal ?? 0) }} of {{ activeGoalTitle }}, about
+                    {{ formatNumber(activePayload.goalWordsRemaining ?? 0) }} words short of the target. {{ shortfallAdvice }}
+                  </Message>
+                </template>
 
-              <!-- Drill step -->
-              <div v-if="activePayload.drill" class="rounded-lg border border-dashed border-surface-300 p-4 dark:border-surface-600">
-                <h3 class="font-semibold">
-                  <span v-if="activePayload.steps.length === 0">Start here</span>
-                  <span v-else>After that</span>
-                </h3>
-                <p class="mt-1 text-sm opacity-80">
-                  Nothing else is easy enough for you yet. Learn
-                  <strong>{{ formatNumber(activePayload.drill.wordsNeeded) }}</strong> more words and
-                  <a :href="`/decks/media/${activePayload.drill.deckId}/detail`" target="_blank" rel="noopener" class="font-medium hover:underline">
-                    {{ activePayload.drill.title }}
-                  </a>
-                  opens up — you know {{ pct(activePayload.drill.coverage) }} of it right now.
-                </p>
-                <div class="mt-2 flex flex-wrap gap-1">
-                  <a
-                    v-for="w in activePayload.drill.words"
-                    :key="`${w.wordId}-${w.readingIndex}`"
-                    :href="`/vocabulary/${w.wordId}/${w.readingIndex}`"
-                    target="_blank"
-                    rel="noopener"
-                    class="rounded bg-surface-100 px-2 py-0.5 text-sm hover:underline dark:bg-surface-800"
-                  >
-                    {{ w.text }}
-                  </a>
+                <!-- Plan summary -->
+                <div v-if="activePayload.steps.length > 0" class="rounded-lg bg-surface-50 px-4 py-3 dark:bg-surface-800/50">
+                  <dl class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+                    <div>
+                      <dt class="flex h-4 items-center text-xs text-gray-600 dark:text-gray-300">Titles</dt>
+                      <dd class="text-lg font-semibold tabular-nums">{{ activePayload.steps.length }}</dd>
+                    </div>
+                    <div v-if="planTotals.hours > 0">
+                      <dt class="flex h-4 items-center text-xs text-gray-600 dark:text-gray-300">
+                        Time
+                        <Tooltip
+                          :content="timeTip"
+                          placement="top"
+                        >
+                          <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
+                        </Tooltip>
+                      </dt>
+                      <dd class="text-lg font-semibold tabular-nums">{{ formatHours(planTotals.hours) }}</dd>
+                    </div>
+                    <div>
+                      <dt class="flex h-4 items-center text-xs text-gray-600 dark:text-gray-300">New words</dt>
+                      <dd class="text-lg font-semibold tabular-nums">{{ formatNumber(activePayload.totalNewWords) }}</dd>
+                    </div>
+                    <div v-if="activePayload.totalGoalNewWords != null">
+                      <dt class="flex h-4 items-center text-xs text-gray-600 dark:text-gray-300">Used by the target</dt>
+                      <dd class="text-lg font-semibold tabular-nums text-amber-700 dark:text-amber-400">{{ formatNumber(activePayload.totalGoalNewWords) }}</dd>
+                    </div>
+                    <div v-else-if="planTotals.characters > 0">
+                      <dt class="flex h-4 items-center text-xs text-gray-600 dark:text-gray-300">Characters</dt>
+                      <dd class="text-lg font-semibold tabular-nums">{{ formatNumber(planTotals.characters) }}</dd>
+                    </div>
+                  </dl>
+                  <p v-if="activePayload.goalWordsAtStart" class="mt-2 max-w-[68ch] text-sm text-gray-600 dark:text-gray-300">
+                    Studying only the {{ formatNumber(activePayload.goalWordsAtStart) }} most used missing words of the target would reach the same coverage. Titles
+                    always teach other words along the way.
+                  </p>
                 </div>
-              </div>
 
-              <!-- Goal destination — the target title itself, closing the sequence -->
-              <div
-                v-if="activePayload.goal"
-                class="flex flex-col gap-3 rounded-lg border-2 border-amber-400 bg-amber-50/60 p-3 sm:flex-row dark:border-amber-500/60 dark:bg-amber-500/10"
-              >
-                <div class="flex shrink-0 items-start gap-3">
-                  <span class="flex h-8 w-8 items-center justify-center rounded-full bg-amber-400 text-white dark:bg-amber-500">
-                    <i class="pi pi-flag-fill text-sm" />
-                  </span>
-                  <div class="flex shrink-0 flex-col items-center gap-1">
-                    <Tag
-                      value="Goal"
-                      rounded
-                      class="!bg-amber-400 !px-2 !py-0.5 !text-[0.65rem] !font-semibold !uppercase !tracking-wider !text-white dark:!bg-amber-500"
-                    />
-                    <a :href="`/decks/media/${activePayload.goal.deckId}/detail`" target="_blank" rel="noopener">
+                <!-- Steps -->
+                <ol class="flex flex-col gap-3">
+                  <li v-for="step in activePayload.steps" :key="step.index" class="flex gap-3 rounded-lg border border-surface-200 p-3 dark:border-surface-700">
+                    <a :href="`/decks/media/${step.deckId}/detail`" target="_blank" rel="noopener" class="shrink-0 self-start" tabindex="-1" aria-hidden="true">
                       <img
-                        :src="coverUrl(activePayload.goal.coverName, 'sm')"
-                        :alt="goalCardTitle(activePayload.goal)"
-                        class="h-28 w-20 rounded object-cover"
+                        :src="coverUrl(step.coverName, 'sm')"
+                        alt=""
+                        class="h-24 w-[4.25rem] rounded bg-surface-100 object-cover sm:h-32 sm:w-[5.625rem] dark:bg-surface-800"
                         loading="lazy"
                       />
                     </a>
+
+                    <div class="min-w-0 flex-1">
+                      <div class="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
+                        <div class="min-w-0">
+                          <p class="text-xs text-gray-600 dark:text-gray-300">
+                            <span class="font-semibold tabular-nums text-surface-900 dark:text-surface-0">{{ step.index }}.</span>
+                            {{ getMediaTypeText(step.mediaType) }}
+                          </p>
+                          <a
+                            :href="`/decks/media/${step.deckId}/detail`"
+                            target="_blank"
+                            rel="noopener"
+                            :title="stepTitle(step)"
+                            class="line-clamp-2 font-semibold break-words hover:underline"
+                            v-bind="japaneseTextAttrs(stepTitle(step))"
+                          >
+                            {{ stepTitle(step) }}
+                          </a>
+                        </div>
+                        <div class="step-actions flex shrink-0 items-center gap-1">
+                          <Tooltip v-if="stepIsStudied(step)" content="In your study list" placement="left">
+                            <span class="inline-flex items-center gap-1 px-1 text-xs font-medium text-green-700 dark:text-green-400">
+                              <i class="pi pi-check-circle text-xs" />
+                              Studying
+                            </span>
+                          </Tooltip>
+                          <Button v-else label="Study…" icon="pi pi-plus" size="small" severity="secondary" outlined @click="studyStep = step" />
+                          <Tooltip v-if="isPlus" content="Skip this title and pick the next ones again" placement="left">
+                            <Button
+                              icon="pi pi-times"
+                              size="small"
+                              severity="secondary"
+                              text
+                              aria-label="Skip this title"
+                              :loading="swapping === step.index"
+                              :disabled="swapping !== null"
+                              @click="swapStep(step)"
+                            />
+                          </Tooltip>
+                        </div>
+                      </div>
+
+                      <GenreTagDisplay v-if="step.genres.length > 0" :genres="step.genres" label="Genres" class="mt-1.5" />
+
+                      <dl class="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm whitespace-nowrap sm:grid sm:grid-cols-4">
+                        <div>
+                          <dt class="flex h-4 items-center text-xs text-gray-600 dark:text-gray-300">Difficulty</dt>
+                          <dd><DifficultyDisplay :difficulty="step.adjustedDifficulty ?? step.difficulty" /></dd>
+                        </div>
+                        <div v-if="stepHours(step) > 0">
+                          <dt class="flex h-4 items-center text-xs text-gray-600 dark:text-gray-300">Length</dt>
+                          <dd class="font-semibold tabular-nums">
+                            <Tooltip v-if="step.characterCount > 0" :content="`${formatNumber(step.characterCount)} characters`" placement="top">
+                              <span>{{ formatHours(stepHours(step)) }}</span>
+                            </Tooltip>
+                            <template v-else>{{ formatHours(stepHours(step)) }}</template>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt class="flex h-4 items-center text-xs text-gray-600 dark:text-gray-300">
+                            Coverage
+                            <Tooltip content="Words known when starting this title, after finishing the ones before it." placement="top">
+                              <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
+                            </Tooltip>
+                          </dt>
+                          <dd class="font-semibold tabular-nums">{{ pct(step.coverage) }}</dd>
+                        </div>
+                        <div v-if="step.goalCoverageAfter != null">
+                          <dt class="flex h-4 items-center text-xs text-gray-600 dark:text-gray-300">
+                            Target after
+                            <Tooltip content="Target words known after this title." placement="top">
+                              <i class="pi pi-info-circle ml-1 cursor-help text-xs text-surface-400" />
+                            </Tooltip>
+                          </dt>
+                          <dd class="font-semibold tabular-nums text-amber-700 dark:text-amber-400">{{ pct(step.goalCoverageAfter) }}</dd>
+                        </div>
+                      </dl>
+
+                      <!-- Frequency mix: how useful the new words are -->
+                      <div v-if="bandTotal(step.frequencyBands) > 0" class="mt-2">
+                        <div class="mb-1 flex flex-wrap items-center justify-between gap-x-3 text-xs">
+                          <span class="text-gray-600 dark:text-gray-300">
+                            <span class="font-semibold text-surface-900 dark:text-surface-0"
+                              >{{ formatNumber(step.newWords) }} new {{ step.newWords === 1 ? 'word' : 'words' }}</span
+                            ><template v-if="step.goalNewWords != null">, {{ formatNumber(step.goalNewWords) }} used by the target</template>,
+                            {{ Math.round(usefulShare(step.frequencyBands) * 100) }}% common
+                          </span>
+                          <button
+                            type="button"
+                            class="-my-1 cursor-pointer py-1 font-semibold text-primary-600 hover:underline dark:text-primary-400"
+                            :aria-expanded="expandedStep === step.index"
+                            @click="toggleWords(step.index)"
+                          >
+                            {{ expandedStep === step.index ? 'Hide words' : 'Show words' }}
+                          </button>
+                        </div>
+                        <div class="flex h-1.5 overflow-hidden rounded-full">
+                          <Tooltip v-for="b in bandDefs" :key="b.key" :content="`${b.label}: ${formatNumber(step.frequencyBands[b.key])} words`" placement="top">
+                            <div
+                              v-if="step.frequencyBands[b.key] > 0"
+                              :class="b.cls"
+                              :style="{ width: `${(step.frequencyBands[b.key] / bandTotal(step.frequencyBands)) * 100}%` }"
+                              class="h-full"
+                            />
+                          </Tooltip>
+                        </div>
+                      </div>
+
+                      <!-- Expandable word list, resolved lazily on first expand -->
+                      <div v-if="expandedStep === step.index" class="mt-3">
+                        <div v-if="stepWordsStatus(step.index) === 'loading'" class="flex items-center gap-2 py-3 text-sm opacity-70">
+                          <i class="pi pi-spin pi-spinner" /> Loading words
+                        </div>
+                        <div v-else-if="stepWordsStatus(step.index) === 'error'" class="py-3 text-sm text-red-600 dark:text-red-400">
+                          Couldn't load the words.
+                          <button type="button" class="cursor-pointer font-semibold underline" @click="loadStepWords(step.index)">Try again</button>
+                        </div>
+                        <template v-else-if="stepWordsStatus(step.index) === 'ready'">
+                          <div class="max-h-64 overflow-y-auto rounded border border-surface-200 dark:border-surface-700">
+                            <a
+                              v-for="w in stepWords(step.index)"
+                              :key="`${w.wordId}-${w.readingIndex}`"
+                              :href="`/vocabulary/${w.wordId}/${w.readingIndex}`"
+                              target="_blank"
+                              rel="noopener"
+                              class="flex items-baseline justify-between gap-3 border-b border-surface-100 px-3 py-1.5 text-sm last:border-0 row-hover dark:border-surface-800"
+                            >
+                              <span lang="ja">
+                                {{ w.text }}
+                                <span v-if="w.reading && w.reading !== w.text" class="ml-1 text-xs opacity-70">
+                                  {{ w.reading }}
+                                </span>
+                              </span>
+                              <span class="shrink-0 text-xs opacity-70">
+                                {{ wordRankLabel(w.frequencyRank) ?? 'rare' }}
+                              </span>
+                            </a>
+                          </div>
+                          <p v-if="step.newWords > stepWords(step.index).length" class="mt-1 text-xs opacity-70">
+                            The {{ formatNumber(stepWords(step.index).length) }} most common of {{ formatNumber(step.newWords) }}.
+                            <a
+                              :href="`/decks/media/${step.deckId}/vocabulary?display=unknown&sortBy=deckFreq`"
+                              target="_blank"
+                              rel="noopener"
+                              class="font-medium underline"
+                              >Show all unknown words</a
+                            >
+                          </p>
+                        </template>
+                      </div>
+                    </div>
+                  </li>
+                </ol>
+
+                <!-- Drill step -->
+                <div v-if="activePayload.drill" class="rounded-lg border border-dashed border-surface-300 p-4 dark:border-surface-600">
+                  <h3 class="font-semibold">{{ activePayload.steps.length === 0 ? 'Words to learn first' : 'Words to learn next' }}</h3>
+                  <p class="mt-1 max-w-[68ch] text-sm">
+                    {{ activePayload.steps.length === 0 ? 'No title' : 'No other title' }}{{ activePayload.goal ? ' that helps with the goal' : '' }} reaches the minimum
+                    coverage yet. The closest is
+                    <a :href="`/decks/media/${activePayload.drill.deckId}/detail`" target="_blank" rel="noopener" class="font-medium underline">{{
+                      drillTitle(activePayload.drill)
+                    }}</a>
+                    at {{ pct(activePayload.drill.coverage) }}: {{ formatNumber(activePayload.drill.wordsNeeded) }} more
+                    {{ activePayload.drill.wordsNeeded === 1 ? 'word unlocks' : 'words unlock' }} it.
+                  </p>
+                  <div class="mt-2 flex flex-wrap gap-1" lang="ja">
+                    <a
+                      v-for="w in activePayload.drill.words"
+                      :key="`${w.wordId}-${w.readingIndex}`"
+                      :href="`/vocabulary/${w.wordId}/${w.readingIndex}`"
+                      target="_blank"
+                      rel="noopener"
+                      class="rounded bg-surface-100 px-2 py-0.5 text-sm hover:underline dark:bg-surface-800"
+                    >
+                      {{ w.text }}
+                    </a>
                   </div>
                 </div>
 
-                <div class="min-w-0 flex-1">
-                  <div class="flex flex-wrap items-start justify-between gap-2">
+                <!-- Goal destination: the target title itself, closing the sequence -->
+                <div
+                  v-if="activePayload.goal"
+                  class="flex gap-3 rounded-lg border-2 border-amber-400 bg-amber-50 p-3 dark:border-amber-500/60 dark:bg-amber-500/10"
+                >
+                  <img
+                    :src="coverUrl(activePayload.goal.coverName, 'sm')"
+                    alt=""
+                    class="h-24 w-[4.25rem] shrink-0 rounded bg-surface-100 object-cover sm:h-32 sm:w-[5.625rem] dark:bg-surface-800"
+                    loading="lazy"
+                  />
+                  <div class="min-w-0 flex-1">
+                    <p class="flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-400"><i class="pi pi-flag-fill text-xs" />Target</p>
                     <a
                       :href="`/decks/media/${activePayload.goal.deckId}/detail`"
                       target="_blank"
                       rel="noopener"
-                      :title="goalCardTitle(activePayload.goal)"
-                      class="line-clamp-1 min-w-0 flex-1 font-semibold break-words hover:underline"
+                      :title="activeGoalTitle"
+                      class="line-clamp-2 font-semibold break-words hover:underline"
+                      v-bind="japaneseTextAttrs(activeGoalTitle)"
                     >
-                      {{ goalCardTitle(activePayload.goal) }}
+                      {{ activeGoalTitle }}
                     </a>
-                    <span class="text-xs font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400"> Your goal </span>
+                    <dl class="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm whitespace-nowrap sm:grid sm:grid-cols-4">
+                      <div>
+                        <dt class="flex h-4 items-center text-xs text-gray-600 dark:text-gray-300">Difficulty</dt>
+                        <dd><DifficultyDisplay :difficulty="activePayload.goal.adjustedDifficulty ?? activePayload.goal.difficulty" /></dd>
+                      </div>
+                      <div>
+                        <dt class="flex h-4 items-center text-xs text-gray-600 dark:text-gray-300">Coverage by then</dt>
+                        <dd class="font-semibold tabular-nums">{{ pct(activePayload.goal.coverage) }}</dd>
+                      </div>
+                    </dl>
                   </div>
-
-                  <div class="stat-row row-hover mt-1 flex items-center justify-between">
-                    <span class="pr-2 font-normal text-gray-600 dark:text-gray-300">Difficulty</span>
-                    <DifficultyDisplay :difficulty="activePayload.goal.difficulty" />
-                  </div>
-
-                  <div class="stat-row row-hover flex items-center justify-between">
-                    <span class="pr-2 font-normal text-gray-600 dark:text-gray-300">
-                      {{ activePayload.goal.reached ? "By the end you'll understand" : "By the end you'll reach" }}
-                    </span>
-                    <span
-                      class="tabular-nums font-semibold"
-                      :class="
-                        activePayload.goal.reached || activePayload.goalCeilingReached
-                          ? 'text-green-600 dark:text-green-400'
-                          : 'text-amber-600 dark:text-amber-400'
-                      "
-                    >
-                      {{ pct(activePayload.goal.coverage) }} of the words
-                    </span>
-                  </div>
-
-                  <p v-if="activePayload.goal.reached" class="mt-2 inline-flex items-center gap-1.5 text-sm font-medium text-green-600 dark:text-green-400">
-                    <i class="pi pi-check-circle" />
-                    Target reached — this is what the plan builds you up to.
-                  </p>
-                  <p
-                    v-else-if="activePayload.goalCeilingReached"
-                    class="mt-2 inline-flex items-start gap-1.5 text-sm font-medium text-green-600 dark:text-green-400"
-                  >
-                    <i class="pi pi-check-circle mt-0.5" />
-                    <span>
-                      As far as other titles reach — the last
-                      {{ formatNumber(activePayload.goalUnreachableWords) }} words appear only here, so you'll pick them up by reading it.
-                    </span>
-                  </p>
-                  <p v-else class="mt-2 text-sm text-gray-600 dark:text-gray-300">
-                    Still about
-                    <strong>{{ formatNumber(activePayload.goal.wordsRemaining) }}</strong> words short of your target.
-                  </p>
                 </div>
-              </div>
 
-              <Message v-if="activeRoadmap.mode !== 'goal' && activePayload.steps.length === 0 && !activePayload.drill" severity="info" :closable="false">
-                Nothing matched. Try adding media types, widening the difficulty range, or lowering how much you want to understand.
-              </Message>
-            </div>
+                <Message v-if="activeRoadmap.mode !== 'goal' && activePayload.steps.length === 0 && !activePayload.drill" severity="info" :closable="false">
+                  No title fits. Add media types, widen the difficulty range or lower the minimum coverage.
+                </Message>
+              </div>
+            </template>
           </template>
         </Card>
 
-        <Card v-else-if="!loadingList">
+        <div v-else-if="!listLoaded" class="flex flex-col gap-4" aria-hidden="true">
+          <Skeleton height="7rem" />
+          <Skeleton height="26rem" />
+        </div>
+
+        <Card v-else>
           <template #content>
             <div class="py-10 text-center">
               <i class="pi pi-compass mb-3 text-4xl opacity-40" />
-              <p class="opacity-80">Make your first plan to see what you should pick up next.</p>
+              <p>No plans yet. Create one to see what to read or watch next.</p>
             </div>
           </template>
         </Card>
@@ -2128,8 +2215,8 @@
       <div class="flex flex-col gap-4">
         <p class="text-sm">
           <span v-if="bulkStepsToAdd.length > 0">
-            This will add {{ bulkStepsToAdd.length }} {{ bulkStepsToAdd.length === 1 ? 'title' : 'titles' }} to the bottom of your study list in the same order
-            as the plan.
+            {{ bulkStepsToAdd.length }} {{ bulkStepsToAdd.length === 1 ? 'title' : 'titles' }} will be added to the {{ bulkAddToTop ? 'top' : 'bottom' }} of your
+            study list, in plan order.
           </span>
           <span v-else>Every title in this plan is already in your study list.</span>
           <span v-if="bulkAlreadyCount > 0" class="opacity-80">
@@ -2196,12 +2283,6 @@
 </template>
 
 <style scoped>
-  /* Matches MediaDeckCard's stat rows so the step metadata reads as the same component family. */
-  .stat-row {
-    padding: 0.2rem;
-    border-radius: var(--radius-sm);
-  }
-
   /* InputNumber's inner <input> carries an intrinsic size that survives `fluid`, which pushes the
      spinner variant past its grid column inside the narrow builder card. */
   :deep(.p-inputnumber) {
@@ -2224,5 +2305,19 @@
   :deep(.p-selectbutton > .p-togglebutton) {
     flex: 1 1 0;
     justify-content: center;
+  }
+
+  @media (pointer: coarse) {
+    .step-actions :deep(.p-button) {
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+    }
+  }
+
+  /* Three labels of unequal length: equal shares would wrap the middle one. */
+  :deep(.compact-options.p-selectbutton > .p-togglebutton) {
+    flex: 1 1 auto;
+    padding-inline: 0.25rem;
+    white-space: nowrap;
   }
 </style>

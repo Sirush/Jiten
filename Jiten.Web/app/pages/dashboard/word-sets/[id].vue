@@ -2,6 +2,7 @@
   import { ref, onMounted } from 'vue';
   import { useDebounceFn } from '@vueuse/core';
   import type { DictionaryEntry } from '~/types/types';
+  import { getFormTypeLabel, getFormTypeSeverity } from '~/utils/formTypeTag';
 
   const wordRankLabel = useWordRankLabel();
 
@@ -376,14 +377,6 @@
     } finally {
       savingEdit.value = false;
     }
-  }
-
-  function getFormTypeLabel(formType: number) {
-    return formType === 0 ? 'Kanji' : 'Kana';
-  }
-
-  function getFormTypeSeverity(formType: number): string {
-    return formType === 0 ? 'info' : 'secondary';
   }
 
   onMounted(async () => {

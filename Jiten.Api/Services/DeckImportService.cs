@@ -21,6 +21,9 @@ public class ImportPreviewResponse
     public List<string> Unmatched { get; set; } = new();
     public int TotalLines { get; set; }
     public string PreviewToken { get; set; } = "";
+
+    /// <summary>Set when the text was longer than this many characters and the rest was ignored.</summary>
+    public int? TruncatedAt { get; set; }
 }
 
 public class ImportMatchedWord
@@ -116,16 +119,18 @@ public partial class DeckImportService(
         if (parseFullText && ext is ".epub" or ".srt" or ".ass" or ".ssa" or ".mokuro")
         {
             var fullText = await ExtractTextFromMedia(fileStream, ext);
+            if (string.IsNullOrWhiteSpace(fullText)) throw new ImportFileException(NoTextMessage);
             return await FullTextParseAndStore(fullText);
         }
 
+        var content = await ImportTextDecoder.DecodeAsync(fileStream);
         var texts = ext switch
         {
-            ".txt" => await ParseTxt(fileStream),
-            ".csv" => await ParseCsv(fileStream, ','),
-            ".tsv" => await ParseCsv(fileStream, '\t'),
-            _ => await ParseTxt(fileStream)
+            ".csv" => await ParseCsv(content, ','),
+            ".tsv" => await ParseCsv(content, '\t'),
+            _ => ParseTxt(content)
         };
+        if (texts.Count == 0) throw new ImportFileException(NoWordsMessage);
 
         if (parseFullText)
         {
@@ -152,14 +157,16 @@ public partial class DeckImportService(
         var tempPath = Path.Combine(Path.GetTempPath(), $"jiten-import-{Guid.NewGuid():N}{ext}");
         try
         {
-            await using (var fileOut = File.Create(tempPath))
-                await fileStream.CopyToAsync(fileOut);
-
             if (ext == ".epub")
             {
+                await using (var fileOut = File.Create(tempPath))
+                    await fileStream.CopyToAsync(fileOut);
+
                 var extractor = new EbookExtractor();
                 return await extractor.ExtractTextFromEbook(tempPath);
             }
+
+            await File.WriteAllTextAsync(tempPath, await ImportTextDecoder.DecodeAsync(fileStream));
 
             if (ext == ".mokuro")
             {
@@ -167,8 +174,14 @@ public partial class DeckImportService(
                 return await extractor.Extract(tempPath, false);
             }
 
-            var subExtractor = new SubtitleExtractor();
-            return await subExtractor.Extract(tempPath);
+            try
+            {
+                return await new SubtitleExtractor().Extract(tempPath);
+            }
+            catch (Exception ex) when (ex is ArgumentException or FormatException)
+            {
+                throw new ImportFileException(UnreadableSubtitlesMessage, ex);
+            }
         }
         finally
         {
@@ -192,15 +205,20 @@ public partial class DeckImportService(
         }
     }
 
-    private const int MaxFullTextChars = 250_000;
+    internal const int MaxFullTextChars = 250_000;
+    private const string NoTextMessage = "No text found in this file. It may be damaged or contain only images.";
+    private const string NoWordsMessage = "No words found in this file.";
+    private const string UnreadableSubtitlesMessage = "Could not read the subtitles in this file. It may be damaged or in a different format.";
+
+    internal static (string Text, int? TruncatedAt) LimitFullText(string fullText) =>
+        fullText.Length > MaxFullTextChars ? (fullText[..MaxFullTextChars], MaxFullTextChars) : (fullText, null);
 
     private async Task<ImportPreviewResponse> FullTextParseAndStore(string fullText)
     {
         if (string.IsNullOrWhiteSpace(fullText))
             return new ImportPreviewResponse { TotalLines = 0, PreviewToken = await StoreEmpty() };
 
-        if (fullText.Length > MaxFullTextChars)
-            fullText = fullText[..MaxFullTextChars];
+        (fullText, var truncatedAt) = LimitFullText(fullText);
 
         var deck = await Parser.Parser.ParseTextToDeck(contextFactory, fullText, storeRawText: false, predictDifficulty: false);
 
@@ -223,7 +241,10 @@ public partial class DeckImportService(
         var db = redis.GetDatabase();
         await db.StringSetAsync($"import-preview:{previewToken}", JsonSerializer.Serialize(matched), PreviewTtl);
 
-        return new ImportPreviewResponse { Matched = matched, Unmatched = [], TotalLines = matched.Count, PreviewToken = previewToken };
+        return new ImportPreviewResponse
+               {
+                   Matched = matched, Unmatched = [], TotalLines = matched.Count, PreviewToken = previewToken, TruncatedAt = truncatedAt
+               };
     }
 
     private async Task SetDictionaryReadings(List<ImportMatchedWord> matched)
@@ -569,19 +590,17 @@ public partial class DeckImportService(
         return new(deckId, null);
     }
 
-    private static async Task<List<string>> ParseTxt(Stream stream)
+    private static List<string> ParseTxt(string content)
     {
-        using var reader = new StreamReader(stream, Encoding.UTF8);
-        var content = await reader.ReadToEndAsync();
         return content.Split(['\r', '\n'])
                       .Select(line => line.Trim())
                       .Where(line => line.Length > 0)
                       .ToList();
     }
 
-    private static async Task<List<string>> ParseCsv(Stream stream, char delimiter)
+    private static async Task<List<string>> ParseCsv(string content, char delimiter)
     {
-        using var reader = new StreamReader(stream, Encoding.UTF8);
+        using var reader = new StringReader(content);
         var config = new CsvConfiguration(CultureInfo.InvariantCulture)
                      {
                          Delimiter = delimiter.ToString(), HasHeaderRecord = false, BadDataFound = null, MissingFieldFound = null

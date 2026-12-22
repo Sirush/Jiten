@@ -19,7 +19,7 @@ public static class SentenceFurigana
             if (token.Position + token.Length > text.Length) continue;
 
             var surface = text.AsSpan(token.Position, token.Length);
-            if (!ContainsKanji(surface)) continue;
+            if (!JapaneseTextHelper.ContainsKanji(surface)) continue;
 
             var trailing = text.AsSpan(token.Position + token.Length);
             var aligned = forms.TryGetValue((token.WordId, token.ReadingIndex), out var own)
@@ -86,7 +86,7 @@ public static class SentenceFurigana
                 continue;
             }
 
-            if (s >= surface.Length || !KanaEqual(surface[s], rubyText[i])) break;
+            if (s >= surface.Length || !JapaneseTextHelper.KanaEqual(surface[s], rubyText[i])) break;
             s++;
             i++;
         }
@@ -127,12 +127,12 @@ public static class SentenceFurigana
         foreach (var c in surfaceTail)
         {
             if (n == following.Length) break;
-            following[n++] = ToHiragana(c);
+            following[n++] = JapaneseTextHelper.KatakanaToHiragana(c);
         }
         foreach (var c in trailing)
         {
             if (n == following.Length) break;
-            following[n++] = ToHiragana(c);
+            following[n++] = JapaneseTextHelper.KatakanaToHiragana(c);
         }
 
         ReadOnlySpan<char> next = following[..n];
@@ -140,15 +140,4 @@ public static class SentenceFurigana
             if (next.StartsWith(prefix, StringComparison.Ordinal)) return reading;
         return null;
     }
-
-    private static bool ContainsKanji(ReadOnlySpan<char> surface)
-    {
-        foreach (var c in surface)
-            if (JapaneseTextHelper.IsKanji(c)) return true;
-        return false;
-    }
-
-    private static char ToHiragana(char c) => c is >= 'ァ' and <= 'ヶ' ? (char)(c - 0x60) : c;
-
-    private static bool KanaEqual(char a, char b) => a == b || ToHiragana(a) == ToHiragana(b);
 }

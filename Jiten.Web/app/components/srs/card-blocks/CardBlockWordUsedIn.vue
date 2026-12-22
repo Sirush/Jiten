@@ -8,7 +8,7 @@
   const props = defineProps<{ block: CardLayoutBlock; side: 'front' | 'back' }>();
   const opts = computed(() => resolveOptions<WordUsedInBlockOptions>(wordUsedInDefaults, props.block.options));
 
-  const { card, wordData, isPreview, sample } = useCardContext();
+  const { card, wordData, isPreview, sample, compact } = useCardContext();
   const convertToRuby = useConvertToRuby();
 </script>
 
@@ -28,7 +28,7 @@
     </CardBlockSpoiler>
   </div>
   <template v-else-if="card && wordData?.usedInTotal">
-    <h3 v-if="opts.spoiler && !opts.hideHeading" class="text-gray-500 dark:text-gray-300 font-noto-sans text-sm mt-4">
+    <h3 v-if="opts.spoiler && !opts.hideHeading" class="text-gray-500 dark:text-gray-300 font-noto-sans text-sm" :class="{ 'mt-4': !compact }">
       Used in {{ wordData.usedInTotal }} word{{ wordData.usedInTotal === 1 ? '' : 's' }}
     </h3>
     <CardBlockSpoiler :enabled="opts.spoiler">
@@ -41,6 +41,7 @@
         :highlight="wordData.mainReading.text"
         :collapsed-count="2"
         :hide-heading="opts.hideHeading || opts.spoiler"
+        :dense="compact"
       />
     </CardBlockSpoiler>
   </template>

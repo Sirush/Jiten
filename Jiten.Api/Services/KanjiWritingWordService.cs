@@ -12,7 +12,7 @@ namespace Jiten.Api.Services;
 
 public interface IKanjiWritingWordService
 {
-    /// <summary>A page of words to write whole, from the current user's learned words or from a media deck; only words whose kanji all have stroke data. One seed keeps a random order stable, so its pages never overlap.</summary>
+    /// <summary>A page of words to write whole, from the current user's learned words or from a media deck; only words whose kanji are all in the kanji dictionary. One seed keeps a random order stable, so its pages never overlap.</summary>
     Task<KanjiWritingWordPageDto> GetWords(int? deckId, int count, bool byFrequency, bool includeUnknown, int seed, int offset);
 
     /// <summary>Short sentences holding the form, none of which shows a blanked kanji outside the word; sentences of the deck come first.</summary>
@@ -169,13 +169,13 @@ public class KanjiWritingWordService(
         }
 
         var characters = drafts.SelectMany(d => d.Kanji).Select(k => k.Character).Distinct().ToList();
-        var drawable = (await context.KanjiStrokes.AsNoTracking()
-                                     .Where(k => characters.Contains(k.Character))
-                                     .Select(k => k.Character)
-                                     .ToListAsync())
+        var known = (await context.Kanjis.AsNoTracking()
+                                  .Where(k => characters.Contains(k.Character))
+                                  .Select(k => k.Character)
+                                  .ToListAsync())
             .ToHashSet();
 
-        var items = drafts.Where(d => d.Kanji.All(k => drawable.Contains(k.Character))).ToList();
+        var items = drafts.Where(d => d.Kanji.All(k => known.Contains(k.Character))).ToList();
         var glosses = await WordFormHelper.LoadFirstGlosses(context, items.Select(i => i.WordId).Distinct().ToList());
         foreach (var item in items)
             item.Gloss = glosses.GetValueOrDefault(item.WordId);

@@ -172,3 +172,23 @@ export function getMediaTypeGroupText(group: MediaTypeGroup): string {
       return 'Unknown';
   }
 }
+
+export function getMediaTypePrefix(mediaType?: MediaType): string {
+  switch (mediaType) {
+    case MediaType.Anime:
+    case MediaType.Drama:
+    case MediaType.Movie:
+    case MediaType.Audio:
+      return 'Ep';
+    case MediaType.Novel:
+    case MediaType.NonFiction:
+    case MediaType.WebNovel:
+    case MediaType.Manga:
+      return 'Vol';
+    case MediaType.VisualNovel:
+    case MediaType.VideoGame:
+      return 'Part';
+    default:
+      return '#';
+  }
+}

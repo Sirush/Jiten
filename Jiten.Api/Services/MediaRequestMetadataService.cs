@@ -7,6 +7,7 @@ using Jiten.Core.WebNovel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using MetadataProviderHelper = Jiten.Core.MetadataProviderHelper;
+using Jiten.Core.Utils;
 
 namespace Jiten.Api.Services;
 
@@ -245,12 +246,5 @@ public class MediaRequestMetadataService(JitenDbContext context, IBackgroundJobC
     private static bool SameTitle(string? a, string? b) =>
         a != null && b != null && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-    private static string? CleanTitle(string? title)
-    {
-        var trimmed = title?.Trim();
-        if (string.IsNullOrEmpty(trimmed))
-            return null;
-
-        return trimmed.Length > MaxTitleLength ? trimmed[..MaxTitleLength] : trimmed;
-    }
+    private static string? CleanTitle(string? title) => title.NullIfBlank()?.Truncate(MaxTitleLength);
 }

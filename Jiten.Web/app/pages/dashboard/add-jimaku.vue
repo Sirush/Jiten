@@ -6,6 +6,8 @@
   import { useToast } from 'primevue/usetoast';
   import InputText from 'primevue/inputtext';
   import InputGroup from 'primevue/inputgroup';
+  import { formatFileSize } from '~/utils/formatBytes';
+  import { naturalCompare } from '~/utils/naturalCompare';
 
   useHead({
     title: 'Add Media from Jimaku',
@@ -52,8 +54,6 @@
   const { $api } = useNuxtApp();
 
   const selectedCount = computed(() => files.value.filter((f) => f.selected).length);
-
-  const naturalCompare = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 
   const fetchId = async (id: number) => {
     currentId.value = id;
@@ -253,12 +253,6 @@
     cancelTitleEdit();
   };
 
-  const formatSize = (bytes: number) => {
-    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-    if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${bytes} B`;
-  };
-
   const isArchive = (name: string) => /\.(zip|rar|7z)$/i.test(name);
 </script>
 
@@ -438,7 +432,7 @@
                 </button>
               </template>
 
-              <span class="shrink-0 text-xs text-surface-400 dark:text-surface-400 tabular-nums hidden sm:inline">{{ formatSize(file.size) }}</span>
+              <span class="shrink-0 text-xs text-surface-400 dark:text-surface-400 tabular-nums hidden sm:inline">{{ formatFileSize(file.size) }}</span>
               <Button
                 icon="pi pi-pencil"
                 text

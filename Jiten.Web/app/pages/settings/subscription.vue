@@ -298,7 +298,7 @@
 
         <p v-if="!isPlus" class="mt-3 flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
           <i class="pi pi-exclamation-triangle mt-0.5 shrink-0" />
-          <span>Without active Jiten+ you can view and delete your existing card media, but can't add or replace media. Resubscribe to upload again.</span>
+          <span>Existing card media can still be viewed, downloaded, and deleted. Adding or replacing media needs an active Jiten+.</span>
         </p>
         <p v-else-if="overQuota" class="mt-3 flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
           <i class="pi pi-exclamation-triangle mt-0.5 shrink-0" />

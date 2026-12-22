@@ -184,6 +184,29 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task Prompts_KanjiWithoutStrokes_AreReturnedOnlyWhenAskedFor()
+    {
+        await Seed(db =>
+        {
+            db.Kanjis.AddRange(Kanji("瘦", ["get thin"], strokeCount: 15), Kanji("細", ["slender"], strokeCount: 11));
+            db.KanjiStrokes.Add(Strokes("細"));
+            AddWord(db, 7031, "瘦せる", "瘦[や]せる", "to lose weight", 700, "瘦");
+        });
+
+        (await Prompts("瘦細")).Select(p => p.GetProperty("character").GetString()).Should().Equal("細");
+
+        var all = (await _client.GetFromJsonAsync<JsonElement>(
+            $"/api/kanji/writing/prompts?includeWithoutStrokes=true&characters={Uri.EscapeDataString("瘦細a")}")).EnumerateArray().ToList();
+
+        all.Select(p => p.GetProperty("character").GetString()).Should().Equal("瘦", "細");
+        all[0].GetProperty("reference").ValueKind.Should().Be(JsonValueKind.Null);
+        all[0].GetProperty("strokeCount").GetInt32().Should().Be(15);
+        all[0].GetProperty("exampleWord").GetProperty("wordId").GetInt32().Should().Be(7031);
+        all[0].GetProperty("confusables").GetArrayLength().Should().Be(0);
+        all[1].GetProperty("strokeCount").GetInt32().Should().Be(2, "the count matches the model that is shown");
+    }
+
+    [Fact]
     public async Task Prompts_ListLookAlikes_CuratedFirstThenByComponentsAndStrokeCount()
     {
         await Seed(db =>
@@ -241,7 +264,7 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task KnownKanji_RequiresAuth_AndReturnsKnownKanjiWithStrokeDataInLearningOrder()
+    public async Task KnownKanji_RequiresAuth_AndReturnsKnownKanjiInLearningOrder()
     {
         await Seed(db =>
         {
@@ -270,7 +293,7 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
         var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/kanji/writing/known").WithUser(TestUsers.UserA));
         var known = await response.Content.ReadFromJsonAsync<List<string>>();
 
-        known.Should().Equal(["林", "森"], "桜 has no stroke data and 杉 is only known through the grid");
+        known.Should().Equal(["桜", "林", "森"], "桜 counts without stroke data and 杉 is only known through the grid");
     }
 
     private static ExampleSentence Sentence(int deckId, string text, int wordId, string surface)
@@ -333,7 +356,7 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Words_Known_RequireAuth_AndReturnLearnedWordsWhoseKanjiAllHaveStrokes()
+    public async Task Words_Known_RequireAuth_AndReturnLearnedWordsWithKanji()
     {
         await Seed(db =>
         {
@@ -353,7 +376,7 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
         var (words, nextOffset) = await GetWordPage("/api/kanji/writing/words?count=50&order=frequency");
 
         nextOffset.Should().BeNull();
-        words.Select(w => w.GetProperty("wordId").GetInt32()).Should().Equal(7201, 7202);
+        words.Select(w => w.GetProperty("wordId").GetInt32()).Should().Equal([7201, 7202, 7204], "檸 can be written without stroke data");
         var school = words[0];
         school.GetProperty("text").GetString().Should().Be("学校");
         school.GetProperty("reading").GetString().Should().Be("がっこう");
@@ -366,8 +389,8 @@ public class KanjiWritingTests(JitenWebApplicationFactory factory)
         first.Select(w => w.GetProperty("wordId").GetInt32()).Should().Equal(7201);
         afterFirst.Should().NotBeNull();
 
-        var (second, afterSecond) = await GetWordPage($"/api/kanji/writing/words?count=1&order=frequency&offset={afterFirst}");
-        second.Select(w => w.GetProperty("wordId").GetInt32()).Should().Equal(7202);
+        var (second, afterSecond) = await GetWordPage($"/api/kanji/writing/words?count=2&order=frequency&offset={afterFirst}");
+        second.Select(w => w.GetProperty("wordId").GetInt32()).Should().Equal(7202, 7204);
         afterSecond.Should().BeNull();
     }
 

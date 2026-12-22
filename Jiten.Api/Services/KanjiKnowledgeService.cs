@@ -14,6 +14,9 @@ public interface IKanjiKnowledgeService
     /// <summary>Kanji whose own kanji card is in review or mastered; the kanji grid score never counts.</summary>
     Task<FrozenSet<string>> GetKnownKanji(string userId);
 
+    /// <summary>Kanji whose own kanji card is learned by the rule the words-known count uses, so a reviewed card still in learning or suspended counts.</summary>
+    Task<FrozenSet<string>> GetLearnedKanji(string userId);
+
     /// <summary>Every kanji the user has a kanji card for, in any state.</summary>
     Task<FrozenSet<string>> GetTrackedKanji(string userId);
 
@@ -44,12 +47,14 @@ public class KanjiKnowledgeService(
 
     private sealed record Part<T>(T Value, DateTimeOffset Expires);
 
-    private sealed record KanjiCardKnowledge(FrozenSet<string> Tracked, FrozenSet<string> Known, FrozenSet<string> PassedYoung,
+    private sealed record KanjiCardKnowledge(FrozenSet<string> Tracked, FrozenSet<string> Known, FrozenSet<string> Learned, FrozenSet<string> PassedYoung,
                                              FrozenSet<string> PassedMature);
 
     private static bool OutOfStudy(FsrsState state) => state is FsrsState.Mastered or FsrsState.Blacklisted or FsrsState.Suspended;
 
     public async Task<FrozenSet<string>> GetKnownKanji(string userId) => (await GetKanjiCardKnowledge(userId)).Value.Known;
+
+    public async Task<FrozenSet<string>> GetLearnedKanji(string userId) => (await GetKanjiCardKnowledge(userId)).Value.Learned;
 
     public async Task<FrozenSet<string>> GetTrackedKanji(string userId) => (await GetKanjiCardKnowledge(userId)).Value.Tracked;
 
@@ -81,6 +86,8 @@ public class KanjiKnowledgeService(
 
         var part = new Part<KanjiCardKnowledge>(new KanjiCardKnowledge(cards.Select(c => c.Character).ToFrozenSet(StringComparer.Ordinal),
                                                                        cards.Where(c => CountsAsKnown(c.State)).Select(c => c.Character).ToFrozenSet(StringComparer.Ordinal),
+                                                                       cards.Where(c => KnownWordRules.IsLearned(KnownWordRules.CardTier(c.State, c.Due, c.LastReview)))
+                                                                            .Select(c => c.Character).ToFrozenSet(StringComparer.Ordinal),
                                                                        cards.Where(c => OutOfStudy(c.State) || c.State == FsrsState.Review)
                                                                             .Select(c => c.Character).ToFrozenSet(StringComparer.Ordinal),
                                                                        cards.Where(c => OutOfStudy(c.State)

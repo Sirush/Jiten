@@ -130,10 +130,13 @@
     { label: 'Kanji practice', hint: 'Practice writing kanji from memory', icon: 'material-symbols:draw-outline', route: '/kanji-practice' },
     { label: 'Transcribe', hint: 'Japanese subtitles for audio and video files', icon: 'material-symbols:subtitles-outline', route: '/transcribe' },
     ...(auth.isAuthenticated
-      ? [{ label: 'Kanji grid', hint: 'A coloured grid of your kanji knowledge', icon: 'material-symbols:grid-view-outline', route: '/kanji-grid' }]
+      ? [
+          { label: 'Kanji grid', hint: 'A coloured grid of your kanji knowledge', icon: 'material-symbols:grid-view-outline', route: '/kanji-grid' },
+          { label: 'Immersion plans', hint: 'What to read or watch next, in order', icon: 'material-symbols:explore-outline', route: '/jiten-plus/immersion-plan' },
+        ]
       : []),
   ]);
-  const isToolsSection = computed(() => toolsMenuItems.value.some((item) => route.path.startsWith(item.route)));
+  const isToolsSection = computed(() => !route.path.startsWith('/jiten-plus') && toolsMenuItems.value.some((item) => route.path.startsWith(item.route)));
   const { open: openToolsMenu, scheduleClose: scheduleToolsMenuClose, cancelClose: cancelToolsMenuClose } = hoverMenu(toolsMenu);
   const { open: openUserMenu, scheduleClose: scheduleUserMenuClose, cancelClose: cancelUserMenuClose } = hoverMenu(userMenu);
 

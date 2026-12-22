@@ -724,7 +724,7 @@ public class DifficultyVoteController(
         MediaType = deck.MediaType
     };
 
-    private static DeckSummaryDto MapDeckSummary(int deckId, string title, string? romajiTitle, string? englishTitle, string coverName, float difficulty, MediaType mediaType) => new()
+    internal static DeckSummaryDto MapDeckSummary(int deckId, string title, string? romajiTitle, string? englishTitle, string coverName, float difficulty, MediaType mediaType) => new()
     {
         Id = deckId,
         Title = title,

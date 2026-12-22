@@ -6,7 +6,10 @@ public class KanjiWritingPromptDto
     public List<string> Meanings { get; set; } = [];
     public List<string> OnReadings { get; set; } = [];
     public List<string> KunReadings { get; set; } = [];
-    public KanjiWritingReferenceDto Reference { get; set; } = new();
+    public int StrokeCount { get; set; }
+
+    /// <summary>Null for a kanji without KanjiVG data, which only the learner can grade.</summary>
+    public KanjiWritingReferenceDto? Reference { get; set; }
     public List<KanjiWritingVariantDto> Variants { get; set; } = [];
 
     /// <summary>Look-alike kanji the drawing is tested against, so that 玉 written without its dot is read as 王.</summary>

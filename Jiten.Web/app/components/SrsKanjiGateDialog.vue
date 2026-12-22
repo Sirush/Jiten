@@ -1,44 +1,20 @@
 <script setup lang="ts">
-  import type { KanjiGateEntryDto, KanjiGateListDto } from '~/types';
+  import type { KanjiGateListDto } from '~/types';
   import { SRS_TIER_CLASSES } from '~/utils/kanjiSrsControl';
   import { pluralise } from '~/utils/pluralise';
+  import { useLockedWordsGate } from '~/composables/useLockedWordsGate';
 
   const visible = defineModel<boolean>('visible', { default: false });
 
   const kanjiApi = useKanjiSrsApi();
 
-  const list = ref<KanjiGateListDto | null>(null);
-  const loadState = ref<'idle' | 'loading' | 'loaded' | 'failed'>('idle');
-  let requestId = 0;
-
-  const load = async () => {
-    const id = ++requestId;
-    loadState.value = 'loading';
-    try {
-      const result = await kanjiApi.getKanjiGate();
-      if (id !== requestId) return;
-      list.value = result;
-      loadState.value = 'loaded';
-    } catch {
-      if (id !== requestId) return;
-      loadState.value = 'failed';
-    }
-  };
-
-  watch(visible, (open) => {
-    if (open) void load();
-  });
+  const { list, loadState, load, moreWords } = useLockedWordsGate<KanjiGateListDto>(visible, () => kanjiApi.getKanjiGate());
 
   const summary = computed(() => {
     if (!list.value) return '';
     const { lockedWords, totalKanji } = list.value;
     return `${lockedWords} new ${pluralise(lockedWords, 'word is', 'words are')} locked behind ${totalKanji} kanji.`;
   });
-
-  function moreWords(entry: KanjiGateEntryDto): string {
-    const more = entry.wordCount - entry.words.length;
-    return more > 0 ? `and ${more} more` : '';
-  }
 </script>
 
 <template>

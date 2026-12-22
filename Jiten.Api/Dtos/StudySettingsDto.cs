@@ -119,7 +119,8 @@ public enum KanjiDrawMode
 {
     Strict,
     Permissive,
-    Paper
+    Paper,
+    SelfGraded
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<KanjiDrawPrompt>))]

@@ -1,4 +1,4 @@
-import { drawCoverImage, fitCanvasText, type ExportPalette } from '~/utils/imageExport';
+import { drawCoverImage, fitCanvasText, setCanvasLetterSpacing, type ExportPalette } from '~/utils/imageExport';
 
 export interface CommunityListShareCardOptions {
   palette: ExportPalette;
@@ -40,18 +40,15 @@ export function drawCommunityListShareCard(options: CommunityListShareCardOption
   ctx.scale(SCALE, SCALE);
   ctx.textBaseline = 'alphabetic';
   ctx.imageSmoothingQuality = 'high';
-  const letterSpacing = (v: number) => {
-    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${v}px`;
-  };
 
   ctx.fillStyle = pal.bg;
   ctx.fillRect(0, 0, W, H);
 
   ctx.font = `700 11px ${FONT}`;
   ctx.fillStyle = pal.brand;
-  letterSpacing(1.5);
+  setCanvasLetterSpacing(ctx, 1.5);
   ctx.fillText('COMMUNITY LIST', PAD, PAD + 8);
-  letterSpacing(0);
+  setCanvasLetterSpacing(ctx, 0);
 
   const brand = 'jiten.moe';
   ctx.font = `800 15px ${FONT}`;

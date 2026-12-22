@@ -17,6 +17,7 @@ public class FrequencyListJob(
     IDbContextFactory<UserDbContext> userContextFactory,
     ICdnService cdn,
     IBackgroundJobClient backgroundJobs,
+    IJitenPlusService jitenPlusService,
     IConfiguration configuration,
     ILogger<FrequencyListJob> logger)
 {
@@ -140,16 +141,24 @@ public class FrequencyListJob(
     /// <summary>
     /// Enqueued at the end of ComputationJob.RecomputeFrequencies: regenerate every saved list that opted
     /// into auto-update, one enqueue per list, so custom lists refresh together with the official ones.
+    /// Owners below Full are skipped but keep the flag, so auto-update resumes when they resubscribe.
     /// </summary>
     [Queue("default")]
     public async Task RegenerateAutoUpdateLists()
     {
         await using var userContext = await userContextFactory.CreateDbContextAsync();
 
-        var ids = await userContext.UserFrequencyLists
-                                   .Where(f => f.IsSaved && f.AutoUpdate)
-                                   .Select(f => f.Id)
-                                   .ToListAsync();
+        var candidates = await userContext.UserFrequencyLists
+                                          .Where(f => f.IsSaved && f.AutoUpdate)
+                                          .Select(f => new { f.Id, f.UserId })
+                                          .ToListAsync();
+
+        var ids = new List<long>();
+        foreach (var owned in candidates.GroupBy(f => f.UserId))
+        {
+            if (await jitenPlusService.GetTierAsync(owned.Key) >= JitenPlusTier.Full)
+                ids.AddRange(owned.Select(f => f.Id));
+        }
 
         foreach (var id in ids)
         {
@@ -163,7 +172,8 @@ public class FrequencyListJob(
             }
         }
 
-        logger.LogInformation("FrequencyListJob: enqueued {Count} auto-update regenerations", ids.Count);
+        logger.LogInformation("FrequencyListJob: enqueued {Count} auto-update regenerations, skipped {Skipped} without Full",
+                              ids.Count, candidates.Count - ids.Count);
     }
 
     /// <summary>

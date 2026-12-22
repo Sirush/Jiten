@@ -1,15 +1,17 @@
 <script setup lang="ts">
-  import type { CardLayoutBlock, CardMediaDto, ExampleSentenceBlockOptions, StudyCardDto, Word } from '~/types';
+  import type { CardBlockType, CardLayoutBlock, CardMediaDto, ExampleSentenceBlockOptions, StudyCardDto, Word } from '~/types';
   import { useSrsStore } from '~/stores/srsStore';
   import { stripRubyMarkup } from '~/utils/stripRubyMarkup';
-  import { resolveCardLayout } from '~/utils/cardLayout';
+  import { DETAIL_BLOCKS, detailsFollowAnswer, layoutHasBlock, resolveCardLayout } from '~/utils/cardLayout';
   import { CARD_NOTE_PLACEHOLDER } from '~/utils/cardNote';
   import { buildCardAudioPlan, resolveSentenceAudioSource } from '~/utils/cardAudioPlan';
   import { isTtsMuted } from '~/utils/ttsVolume';
   import { cardBlockRegistry } from '~/components/srs/card-blocks/cardBlockRegistry';
   import { exampleSentenceDefaults, resolveOptions } from '~/components/srs/card-blocks/cardBlockOptions';
-  import type { StudyCardHandle } from '~/utils/studyCard';
+  import type { StudyCardHandle, StudyCardMenuItem } from '~/utils/studyCard';
+  import { COMPACT_FILL_CLASS, studyCardFrameClass, studyFrontClass } from '~/utils/studyScreen';
   import { provideCardContext, type CardContext } from '~/components/srs/card-blocks/useCardContext';
+  import { buildMarkedText } from '~/utils/parseCustomSentence';
 
   const wordRankLabel = useWordRankLabel();
 
@@ -27,6 +29,7 @@
     writeInMode?: 'srs' | 'reading' | 'meaning' | null;
     // After reveal, tint the headword reading green/red to echo whether the typed reading was correct.
     writeInOutcome?: 'correct' | 'wrong' | null;
+    compact?: boolean;
   }>();
 
   const emit = defineEmits<{
@@ -55,11 +58,8 @@
     () => layout.value.front.find((b) => b.type === 'frequencyRank') ?? layout.value.back.find((b) => b.type === 'frequencyRank')
   );
   const rankLabel = computed(() => wordRankLabel(props.card.frequencyRank, !!props.card.deckOccurrences?.length));
-  const showFrequencyRankChrome = computed(() => {
-    const blk = frequencyRankBlock.value;
-    if (!blk) return false;
-    return (blk.options?.onlyAfterFlip ?? true) ? props.isFlipped : true;
-  });
+  const rankAfterFlip = computed(() => frequencyRankBlock.value?.options?.onlyAfterFlip ?? true);
+  const showFrequencyRankChrome = computed(() => !!frequencyRankBlock.value && (!rankAfterFlip.value || props.isFlipped));
 
   // A front block is collapsed to a placeholder chip while its tested dimension is being typed in a
   // write-in card: reading-revealing blocks during reading input, meaning-revealing blocks during
@@ -104,6 +104,86 @@
 
   onUnmounted(() => abortController?.abort());
 
+  const splitsAnswer = computed(() => !!props.compact && detailsFollowAnswer(layout.value));
+
+  function sideBlockHasContent(type: CardBlockType): boolean {
+    switch (type) {
+      case 'pitchAccent':
+        return !!(wordData.value?.pitchAccents ?? props.card.pitchAccents)?.length;
+      case 'kanjiBreakdown':
+        return /[㐀-鿿豈-﫿]/.test(props.card.wordTextPlain);
+      case 'wordComposition':
+        return !!wordData.value?.composedOf?.length;
+      default:
+        return !!wordData.value?.usedInTotal;
+    }
+  }
+
+  const sideBlocks = computed(() => (splitsAnswer.value ? backBlocks.value.filter((b) => DETAIL_BLOCKS.includes(b.type) && sideBlockHasContent(b.type)) : []));
+  const footBlocks = computed(() => (splitsAnswer.value ? backBlocks.value.filter((b) => b.type === 'deckOccurrences') : []));
+  const mainBlocks = computed(() =>
+    splitsAnswer.value ? backBlocks.value.filter((b) => b.type !== 'deckOccurrences' && !DETAIL_BLOCKS.includes(b.type)) : backBlocks.value
+  );
+
+  /** In a compact custom arrangement, neighbouring detail blocks share a row without leaving their place. */
+  const mainSections = computed(() => {
+    if (!props.compact || splitsAnswer.value) return [{ key: 'main', details: false, blocks: mainBlocks.value }];
+    const sections: { key: string; details: boolean; blocks: CardLayoutBlock[] }[] = [];
+    for (const block of mainBlocks.value) {
+      const details = DETAIL_BLOCKS.includes(block.type);
+      if (details && !sideBlockHasContent(block.type)) continue;
+      const last = sections.at(-1);
+      if (last?.details === details) last.blocks.push(block);
+      else sections.push({ key: block.id, details, blocks: [block] });
+    }
+    return sections;
+  });
+
+  function sideBlockClass(type: CardBlockType, inColumn: boolean): string {
+    if (type === 'pitchAccent') return 'max-w-full flex-none';
+    if (type === 'kanjiBreakdown') return inColumn ? 'min-w-0 flex-1 basis-36 lg:flex-none' : 'min-w-0 flex-1 basis-36';
+    return inColumn ? 'min-w-0 basis-full lg:basis-auto' : 'min-w-0 basis-full';
+  }
+
+  const addCustomMeaning = shallowRef<(() => void) | null>(null);
+  const editMeanings = shallowRef<(() => void) | null>(null);
+
+  const editItems = computed<StudyCardMenuItem[]>(() => {
+    if (!authStore.isAuthenticated) return [];
+    const items: StudyCardMenuItem[] = [];
+    if (layoutHasBlock(layout.value, 'cardNote')) {
+      items.push({
+        key: 'note',
+        label: props.card.cardNote ? 'Edit note…' : 'Add note…',
+        icon: 'material-symbols:sticky-note-2-outline',
+        run: () => (showCardNoteEditor.value = true),
+      });
+    }
+    if (canEditMedia.value) {
+      items.push({
+        key: 'media',
+        label: hasCardMedia.value ? 'Edit image or audio…' : 'Add image or audio…',
+        icon: 'material-symbols:add-photo-alternate-outline',
+        run: () => (showMediaEditor.value = true),
+      });
+    }
+    if (addCustomMeaning.value) {
+      items.push({ key: 'meaning', label: 'Add custom meaning…', icon: 'material-symbols:edit-outline', run: addCustomMeaning.value });
+    }
+    if (editMeanings.value) {
+      items.push({ key: 'shown-meanings', label: 'Edit shown meanings…', icon: 'material-symbols:visibility-outline', run: editMeanings.value });
+    }
+    return items;
+  });
+
+  const linkItems = computed<StudyCardMenuItem[]>(() => {
+    const page = `/vocabulary/${props.card.wordId}/${props.card.readingIndex}`;
+    return [
+      { key: 'page', label: 'Open vocabulary page', icon: 'material-symbols:open-in-new', to: page },
+      { key: 'history', label: 'Review history', icon: 'material-symbols:history', to: `${page}/reviews` },
+    ];
+  });
+
   const dictCycler = ref<((direction: 1 | -1) => void) | null>(null);
   function registerDictCycler(fn: ((direction: 1 | -1) => void) | null) {
     dictCycler.value = fn;
@@ -111,6 +191,12 @@
   // Dictionary cycling is driven by the study page's rebindable keybinds (dictPrev/dictNext); the
   // definitions block registers its cycler here so this delegation survives the block extraction.
   defineExpose<StudyCardHandle>({
+    get editItems() {
+      return editItems.value;
+    },
+    get linkItems() {
+      return linkItems.value;
+    },
     cycleDictionary: (direction) => dictCycler.value?.(direction),
     replayAudio: () => startAutoAudio(props.isFlipped ? 'flip' : 'front', true),
     unfinishedAnswer: () => null,
@@ -137,16 +223,6 @@
   const exampleIsCustom = computed(() => !!cardExample.value?.isCustom);
   // Custom examples encode a negated UserExampleSentenceId in sentenceId (see BuildCustomStudyExample).
   const exampleUserSentenceId = computed(() => (cardExample.value?.isCustom ? -cardExample.value.sentenceId : null));
-
-  function buildMarkedText(ex: NonNullable<typeof cardExample.value>): string {
-    if (ex.isCustom && ex.customText) return ex.customText;
-    const { text, wordPosition, wordLength } = ex;
-    if (wordPosition < 0 || wordLength <= 0 || wordPosition >= text.length) return text;
-    const before = text.substring(0, wordPosition);
-    const word = text.substring(wordPosition, wordPosition + wordLength);
-    const after = text.substring(wordPosition + wordLength);
-    return `${before}**${word}**${after}`;
-  }
 
   function buildSource(ex: NonNullable<typeof cardExample.value>): string {
     if (ex.isCustom) return ex.customSource ?? '';
@@ -356,19 +432,13 @@
 
   const droppedFile = ref<File | null>(null);
 
-  function onCardDragOver(e: DragEvent) {
-    if (!authStore.isAuthenticated || !canEditMedia.value) return;
-    if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
-  }
-
-  function onCardDrop(e: DragEvent) {
-    if (!authStore.isAuthenticated || !canEditMedia.value) return;
-    const file = e.dataTransfer?.files?.[0];
-    if (!file) return;
-    e.preventDefault();
-    droppedFile.value = file;
-    showMediaEditor.value = true;
-  }
+  const { dragOver: fileDragOver } = useWindowFileDrop({
+    enabled: () => authStore.isAuthenticated && canEditMedia.value && !showMediaEditor.value,
+    onFile: (file) => {
+      droppedFile.value = file;
+      showMediaEditor.value = true;
+    },
+  });
 
   watch(showMediaEditor, (open) => {
     if (!open) droppedFile.value = null;
@@ -426,6 +496,7 @@
     isFlipped: toRef(props, 'isFlipped'),
     isPreview: false,
     sample: null,
+    compact: computed(() => !!props.compact),
     wordData,
     wordLoading,
     wordLoadFailed,
@@ -459,17 +530,21 @@
     exampleRevealed,
     revealExample,
     registerDictCycler,
+    registerAddCustomMeaning: (fn) => {
+      addCustomMeaning.value = fn;
+    },
+    registerEditMeanings: (fn) => {
+      editMeanings.value = fn;
+    },
   };
   provideCardContext(context);
 </script>
 
 <template>
-  <div class="w-full mx-auto">
+  <div class="w-full mx-auto" :class="compact && COMPACT_FILL_CLASS">
     <div
-      class="relative bg-surface-0 dark:bg-transparent rounded-2xl shadow-lg dark:shadow-none border border-surface-200 dark:border-surface-700 p-6 md:p-8"
-      :class="{ isolate: showBackgroundImage }"
-      @dragover="onCardDragOver"
-      @drop="onCardDrop"
+      class="relative bg-surface-0 dark:bg-transparent"
+      :class="[studyCardFrameClass(!!compact), compact && COMPACT_FILL_CLASS, { isolate: showBackgroundImage }]"
     >
       <SrsCardBackgroundImage
         v-if="showBackgroundImage"
@@ -484,10 +559,17 @@
       <!-- Screen-reader announcement when the answer is revealed -->
       <div class="sr-only" role="status" aria-live="polite">{{ answerAnnouncement }}</div>
 
-      <div :class="showBackgroundImage ? 'background-top-area relative z-40' : undefined">
+      <div :class="[{ 'background-top-area relative z-40': showBackgroundImage }, compact && !isFlipped && COMPACT_FILL_CLASS]">
         <!-- Top bar: frequency rank + menu -->
-        <div class="relative z-40 flex justify-end items-center gap-2 min-h-[1.25rem]">
-          <div v-if="showFrequencyRankChrome && rankLabel" class="text-xs text-gray-400" :class="showBackgroundImage ? 'dark:!text-white' : undefined">
+        <div
+          class="z-40 flex items-center justify-end gap-2"
+          :class="!compact ? 'relative min-h-[1.25rem]' : showBackgroundImage ? 'absolute right-2 top-2' : 'md:absolute md:right-5 md:top-3'"
+        >
+          <div
+            v-if="showFrequencyRankChrome && rankLabel"
+            class="text-xs"
+            :class="[compact ? ['text-surface-600 dark:text-surface-400', { 'max-md:hidden': rankAfterFlip }] : 'text-gray-400', { 'dark:!text-white': showBackgroundImage }]"
+          >
             {{ rankLabel }}
           </div>
           <button
@@ -501,32 +583,16 @@
           >
             <i class="pi pi-image text-sm" />
           </button>
-          <SrsCardOptionsMenu v-slot="{ close }" :card-key="cardKey" :background-image="showBackgroundImage">
-            <NuxtLink
-              :to="`/vocabulary/${card.wordId}/${card.readingIndex}`"
-              target="_blank"
-              class="flex items-center gap-2 px-3 py-2 text-sm hover:bg-surface-100 dark:hover:bg-surface-700 transition-colors"
-              @click="close"
-            >
-              <i class="pi pi-external-link text-xs" />
-              Open vocabulary page
-            </NuxtLink>
-            <NuxtLink
-              :to="`/vocabulary/${card.wordId}/${card.readingIndex}/reviews`"
-              target="_blank"
-              class="flex items-center gap-2 px-3 py-2 text-sm hover:bg-surface-100 dark:hover:bg-surface-700 transition-colors"
-              @click="close"
-            >
-              <i class="pi pi-history text-xs" />
-              Review history
-            </NuxtLink>
+          <SrsCardOptionsMenu v-if="!compact" v-slot="{ close }" :card-key="cardKey" :background-image="showBackgroundImage">
+            <SrsCardMenuItems :items="editItems" @select="close" />
+            <SrsCardMenuItems :items="linkItems" @select="close" />
           </SrsCardOptionsMenu>
         </div>
 
         <!-- Front (always visible) -->
         <div
           class="relative z-30 flex flex-col items-center"
-          :class="{ 'cursor-pointer': !isFlipped && !inputPhase, 'min-h-[50vh]': !isFlipped }"
+          :class="[{ 'cursor-pointer': !isFlipped && !inputPhase }, !isFlipped && studyFrontClass(!!compact)]"
           :role="!isFlipped && !inputPhase ? 'button' : undefined"
           :tabindex="!isFlipped && !inputPhase ? 0 : undefined"
           :aria-label="!isFlipped && !inputPhase ? 'Reveal answer' : undefined"
@@ -547,7 +613,7 @@
             </div>
           </template>
 
-          <SrsRevealHint v-if="!isFlipped && !inputPhase" />
+          <SrsRevealHint v-if="!isFlipped && !inputPhase" :key="cardKey" :class="{ 'max-md:my-auto': compact }" />
         </div>
       </div>
 
@@ -559,14 +625,49 @@
           role="region"
           aria-label="Answer"
           tabindex="-1"
-          class="relative z-30 mt-6 pt-6 border-t border-surface-200 dark:border-surface-700 focus:outline-none"
-          :class="showBackgroundImage ? 'background-answer-area' : undefined"
+          class="relative z-30 border-t border-surface-200 dark:border-surface-700 focus:outline-none"
+          :class="[compact ? 'mt-3 pt-2.5' : 'mt-6 pt-6', { 'background-answer-area': showBackgroundImage }]"
         >
-          <template v-for="block in backBlocks" :key="block.id">
-            <component :is="cardBlockRegistry[block.type].component" :block="block" side="back" />
-          </template>
+          <div :class="{ 'lg:grid lg:grid-cols-[minmax(0,1fr)_13.75rem] lg:gap-x-10': sideBlocks.length }">
+            <div class="min-w-0">
+              <div
+                v-if="compact && rankAfterFlip && showFrequencyRankChrome && rankLabel"
+                class="float-right ml-3 text-xs leading-5 text-surface-600 dark:text-surface-400 md:hidden"
+                :class="{ 'dark:!text-white': showBackgroundImage }"
+              >
+                {{ rankLabel }}
+              </div>
+              <template v-for="section in mainSections" :key="section.key">
+                <div v-if="section.details" class="mt-4 flex flex-wrap gap-x-6 gap-y-4 first:mt-0">
+                  <div v-for="block in section.blocks" :key="block.id" :class="sideBlockClass(block.type, false)">
+                    <component :is="cardBlockRegistry[block.type].component" :block="block" side="back" />
+                  </div>
+                </div>
+                <template v-else>
+                  <component :is="cardBlockRegistry[block.type].component" v-for="block in section.blocks" :key="block.id" :block="block" side="back" />
+                </template>
+              </template>
+            </div>
+            <div v-if="sideBlocks.length" class="mt-4 flex flex-wrap gap-x-6 gap-y-4 lg:mt-0 lg:flex-col lg:flex-nowrap">
+              <div v-for="block in sideBlocks" :key="block.id" :class="sideBlockClass(block.type, true)">
+                <component :is="cardBlockRegistry[block.type].component" :block="block" side="back" />
+              </div>
+            </div>
+          </div>
+          <component :is="cardBlockRegistry[block.type].component" v-for="block in footBlocks" :key="block.id" :block="block" side="back" />
         </div>
       </Transition>
+
+      <div
+        v-if="fileDragOver"
+        class="pointer-events-none absolute inset-0 z-40 border-2 border-dashed border-primary-500 bg-primary-50/90 dark:bg-surface-900/90"
+        :class="compact ? 'md:rounded-xl' : 'rounded-2xl'"
+      >
+        <div class="sticky top-0 flex flex-col items-center gap-2 px-4 pt-16 text-center text-primary-700 dark:text-primary-200">
+          <i class="pi pi-cloud-upload !text-3xl" aria-hidden="true" />
+          <span class="text-lg font-medium">Drop an image or audio clip to add it to this card</span>
+        </div>
+      </div>
     </div>
 
     <SrsCardNoteDialog

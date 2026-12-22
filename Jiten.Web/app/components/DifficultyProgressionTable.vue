@@ -1,8 +1,8 @@
 <script setup lang="ts">
   import { computed } from 'vue';
-  import type { ProgressionSegmentDto } from '~/types';
-  import { MediaType } from '~/types';
+  import type { MediaType, ProgressionSegmentDto } from '~/types';
   import { peakColour, formatDifficultyValue } from '~/utils/difficultyColours';
+  import { getMediaTypePrefix } from '~/utils/mediaTypeMapper';
 
   const { textClass: getDifficultyTextClass } = useDifficultyColours();
 
@@ -14,26 +14,6 @@
     isParentDeck?: boolean;
     usePercentage?: boolean;
   }>();
-
-  const getMediaTypePrefix = (mediaType?: MediaType): string => {
-    switch (mediaType) {
-      case MediaType.Anime:
-      case MediaType.Drama:
-      case MediaType.Movie:
-      case MediaType.Audio:
-        return 'Ep';
-      case MediaType.Novel:
-      case MediaType.NonFiction:
-      case MediaType.WebNovel:
-      case MediaType.Manga:
-        return 'Vol';
-      case MediaType.VisualNovel:
-      case MediaType.VideoGame:
-        return 'Part';
-      default:
-        return '#';
-    }
-  };
 
   const tableRows = computed(() => {
     const sorted = [...props.progression].sort((a, b) => a.segment - b.segment);

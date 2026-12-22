@@ -23,6 +23,53 @@ public static class ReviewRollupHelper
             ? DateOnly.FromDateTime(reviewUtc)
             : DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(reviewUtc, DateTimeKind.Utc), timezone));
 
+    /// <summary>A day with no review yet does not break the current streak: it then counts from yesterday.</summary>
+    public static (int currentStreak, int longestStreak) ComputeStreaks(List<DateTime> sortedDatesDesc, DateTime today)
+    {
+        if (sortedDatesDesc.Count == 0)
+            return (0, 0);
+
+        var currentStreak = 0;
+        var checkDate = today;
+
+        if (sortedDatesDesc[0].Date != today)
+        {
+            if (sortedDatesDesc[0].Date == today.AddDays(-1))
+                checkDate = today.AddDays(-1);
+            else
+                goto longestOnly;
+        }
+
+        foreach (var date in sortedDatesDesc)
+        {
+            if (date.Date == checkDate)
+            {
+                currentStreak++;
+                checkDate = checkDate.AddDays(-1);
+            }
+            else if (date.Date < checkDate)
+                break;
+        }
+
+        longestOnly:
+
+        var longest = 0;
+        var streak = 1;
+        for (var i = 1; i < sortedDatesDesc.Count; i++)
+        {
+            if (sortedDatesDesc[i - 1].Date.AddDays(-1) == sortedDatesDesc[i].Date)
+                streak++;
+            else
+            {
+                longest = Math.Max(longest, streak);
+                streak = 1;
+            }
+        }
+        longest = Math.Max(longest, streak);
+
+        return (currentStreak, Math.Max(longest, currentStreak));
+    }
+
     /// <summary>
     /// Adds a signed delta to one day's counters, creating the row if needed. Negative deltas floor at zero,
     /// so a decrement can never leave a day reporting a negative count.

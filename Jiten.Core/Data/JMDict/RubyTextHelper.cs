@@ -5,7 +5,7 @@ namespace Jiten.Core.Data.JMDict;
 
 public static class RubyTextHelper
 {
-    private const string BaseCharPattern = @"(?:[㐀-䶿一-鿿豈-﫿０-ｚ々〆〇〻ヵヶ]|[\uD840-\uD8BF][\uDC00-\uDFFF])";
+    private const string BaseCharPattern = @"(?:[㐀-䶿一-鿿\uF900-﫿０-ｚ々〆〇〻ヵヶ]|[\uD840-\uD8BF][\uDC00-\uDFFF])";
 
     /// <summary>The text a reading covers: kanji plus any kana written before the bracket (候ふ[そうろう]), or one counter kana or symbol (カ[か]月). Must match RUBY_BASE in rubyMarkup.ts.</summary>
     public const string BasePattern = $@"(?:{BaseCharPattern}+[぀-ヿ]*|[カケ\u0370-\u03FF\u2E80-\u2EFF\u337B-\u337E㋿○◎△〃〒〼＆ℓ⌀])";
@@ -15,7 +15,7 @@ public static class RubyTextHelper
         ['は'] = 'わ', ['ひ'] = 'い', ['ふ'] = 'う', ['へ'] = 'え', ['ほ'] = 'お', ['ゐ'] = 'い', ['ゑ'] = 'え'
     };
 
-    private static bool IsBaseChar(char ch) => ch is not ('[' or ']') && (!IsKana(ch) || ch is 'ヵ' or 'ヶ');
+    private static bool IsBaseChar(char ch) => ch is not ('[' or ']') && (!JapaneseTextHelper.IsKana(ch) || ch is 'ヵ' or 'ヶ');
 
     /// <summary>Index of the bracket closing off the ruby base that starts at <paramref name="start"/>, or -1 when none starts there.</summary>
     public static int FindBaseEnd(string rubyText, int start)
@@ -24,7 +24,7 @@ public static class RubyTextHelper
         while (end < rubyText.Length && IsBaseChar(rubyText[end])) end++;
 
         if (end > start)
-            while (end < rubyText.Length && IsKana(rubyText[end])) end++;
+            while (end < rubyText.Length && JapaneseTextHelper.IsKana(rubyText[end])) end++;
         else if (end < rubyText.Length && rubyText[end] is 'カ' or 'ケ')
             end++;
 
@@ -39,15 +39,6 @@ public static class RubyTextHelper
         return start == 0 ? textBeforeBracket.Length : start;
     }
 
-    private static bool IsKana(char ch)
-        => ch is >= '぀' and <= 'ゟ' || ch is >= '゠' and <= 'ヿ';
-
-    private static char ToHiragana(char ch)
-        => ch is >= 'ァ' and <= 'ヶ' ? (char)(ch - 0x60) : ch;
-
-    private static bool KanaEqual(char a, char b)
-        => ToHiragana(a) == ToHiragana(b);
-
     public static string? GuessRubyText(string kanjiText, string kanaText)
     {
         var chars = kanjiText.ToCharArray();
@@ -55,14 +46,14 @@ public static class RubyTextHelper
 
         int prefixKana = 0;
         while (prefixKana < chars.Length && prefixKana < kana.Length
-               && IsKana(chars[prefixKana]) && KanaEqual(chars[prefixKana], kana[prefixKana]))
+               && JapaneseTextHelper.IsKana(chars[prefixKana]) && JapaneseTextHelper.KanaEqual(chars[prefixKana], kana[prefixKana]))
             prefixKana++;
 
         int suffixKana = 0;
         while (suffixKana < chars.Length - prefixKana
                && suffixKana < kana.Length - prefixKana
-               && IsKana(chars[chars.Length - 1 - suffixKana])
-               && KanaEqual(chars[chars.Length - 1 - suffixKana], kana[kana.Length - 1 - suffixKana]))
+               && JapaneseTextHelper.IsKana(chars[chars.Length - 1 - suffixKana])
+               && JapaneseTextHelper.KanaEqual(chars[chars.Length - 1 - suffixKana], kana[kana.Length - 1 - suffixKana]))
             suffixKana++;
 
         var midKanji = chars.AsSpan(prefixKana, chars.Length - prefixKana - suffixKana);
@@ -74,10 +65,10 @@ public static class RubyTextHelper
         int i = 0;
         while (i < midKanji.Length)
         {
-            if (!IsKana(midKanji[i]))
+            if (!JapaneseTextHelper.IsKana(midKanji[i]))
             {
                 int start = i;
-                while (i < midKanji.Length && !IsKana(midKanji[i])) i++;
+                while (i < midKanji.Length && !JapaneseTextHelper.IsKana(midKanji[i])) i++;
                 kanjiRuns.Add((start, i));
             }
             else
@@ -88,7 +79,7 @@ public static class RubyTextHelper
 
         if (kanjiRuns.Count == 0) return null;
 
-        if (kanjiRuns.Count == 1 && !midKanji.ToArray().Any(IsKana))
+        if (kanjiRuns.Count == 1 && !midKanji.ToArray().Any(JapaneseTextHelper.IsKana))
         {
             var prefix = new string(chars, 0, prefixKana);
             var suffix = suffixKana > 0 ? new string(chars, chars.Length - suffixKana, suffixKana) : "";
@@ -100,21 +91,21 @@ public static class RubyTextHelper
         var kanaSegments = new List<string>();
         for (int j = 0; j < midKanji.Length; j++)
         {
-            if (IsKana(midKanji[j]))
+            if (JapaneseTextHelper.IsKana(midKanji[j]))
             {
-                if (kanaSegments.Count == 0 || !IsKana(midKanji[j - 1]))
+                if (kanaSegments.Count == 0 || !JapaneseTextHelper.IsKana(midKanji[j - 1]))
                     kanaSegments.Add("");
                 kanaSegments[^1] += midKanji[j];
             }
         }
 
-        var midKanaStr = new string(midKana.ToArray().Select(ToHiragana).ToArray());
+        var midKanaStr = new string(midKana.ToArray().Select(JapaneseTextHelper.KatakanaToHiragana).ToArray());
         var parts = new List<string>();
         var remaining = midKanaStr;
         bool valid = true;
         foreach (var sep in kanaSegments)
         {
-            var normalizedSep = new string(sep.Select(ToHiragana).ToArray());
+            var normalizedSep = new string(sep.Select(JapaneseTextHelper.KatakanaToHiragana).ToArray());
             int idx = remaining.IndexOf(normalizedSep, StringComparison.Ordinal);
             if (idx == -1) { valid = false; break; }
             parts.Add(remaining[..idx]);
@@ -130,7 +121,7 @@ public static class RubyTextHelper
         int runIdx = 0;
         for (int j = 0; j < midKanji.Length; j++)
         {
-            if (!IsKana(midKanji[j]))
+            if (!JapaneseTextHelper.IsKana(midKanji[j]))
             {
                 if (runIdx < kanjiRuns.Count && j == kanjiRuns[runIdx].Start)
                 {
@@ -153,14 +144,14 @@ public static class RubyTextHelper
     /// <summary>Ruby for a pre-reform spelling whose okurigana is not read as written: 候ふ with そうろう gives 候ふ[そうろう].</summary>
     public static string? GuessHistoricalRubyText(string kanjiText, string kanaText)
     {
-        if (!kanjiText.Skip(1).Any(HistoricalKana.ContainsKey) || !kanaText.All(IsKana)) return null;
+        if (!kanjiText.Skip(1).Any(HistoricalKana.ContainsKey) || !kanaText.All(JapaneseTextHelper.IsKana)) return null;
 
         var runs = new List<(int Start, int End)>();
         var pattern = new StringBuilder("^");
         for (var i = 0; i < kanjiText.Length;)
         {
             var start = i;
-            while (i < kanjiText.Length && !IsKana(kanjiText[i])) i++;
+            while (i < kanjiText.Length && !JapaneseTextHelper.IsKana(kanjiText[i])) i++;
             if (i > start)
             {
                 runs.Add((start, i));
@@ -168,13 +159,13 @@ public static class RubyTextHelper
                 continue;
             }
 
-            var kana = ToHiragana(kanjiText[i++]);
+            var kana = JapaneseTextHelper.KatakanaToHiragana(kanjiText[i++]);
             pattern.Append('[').Append(kana);
             if (runs.Count > 0 && HistoricalKana.TryGetValue(kana, out var modern)) pattern.Append(modern);
             pattern.Append(']');
         }
 
-        var reading = new string(kanaText.Select(ToHiragana).ToArray());
+        var reading = new string(kanaText.Select(JapaneseTextHelper.KatakanaToHiragana).ToArray());
         var match = Regex.Match(reading, pattern.Append('$').ToString());
         if (runs.Count == 0 || !match.Success) return null;
 
@@ -188,7 +179,7 @@ public static class RubyTextHelper
 
             var covered = 0;
             for (var k = 0; k < kanaEnd - end; k++)
-                if (ToHiragana(kanjiText[end + k]) != reading[readingEnd + k]) covered = k + 1;
+                if (JapaneseTextHelper.KatakanaToHiragana(kanjiText[end + k]) != reading[readingEnd + k]) covered = k + 1;
 
             sb.Append(kanjiText, start, end - start + covered)
               .Append('[').Append(reading, group.Index, group.Length + covered).Append(']')
@@ -210,7 +201,7 @@ public static class RubyTextHelper
             var baseEnd = FindBaseEnd(rubyText, i);
             if (baseEnd < 0)
             {
-                if (!IsKana(rubyText[i])) return null;
+                if (!JapaneseTextHelper.IsKana(rubyText[i])) return null;
                 sb.Append(rubyText[i++]);
                 continue;
             }

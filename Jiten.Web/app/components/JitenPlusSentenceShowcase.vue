@@ -2,6 +2,7 @@
   import { formatNumber } from '~/utils/formatNumber';
   import { MediaType, type SentenceProjectionPoint } from '~/types';
   import { sentenceRubyHtml } from '~/utils/sentenceRuby';
+  import { toggled } from '~/utils/toggled';
 
   const store = useJitenStore();
 
@@ -19,9 +20,7 @@
   const known = ref(new Set<string>());
 
   function toggleKnown(key: string) {
-    const next = new Set(known.value);
-    if (!next.delete(key)) next.add(key);
-    known.value = next;
+    known.value = toggled(known.value, key);
   }
 
   const counts = computed(() => {

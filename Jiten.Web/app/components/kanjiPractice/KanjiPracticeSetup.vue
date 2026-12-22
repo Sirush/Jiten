@@ -41,6 +41,7 @@
   const modeOptions: { label: string; value: PracticeMode; note: string }[] = [
     { label: 'Strict', value: 'strict', note: 'Draw a stroke and get immediate feedback. Must follow the standard order and direction.' },
     { label: 'Permissive', value: 'permissive', note: 'Draw the whole kanji, then get feedback on each stroke.' },
+    { label: 'Self-graded', value: 'selfGraded', note: 'Draw the whole kanji, then grade it yourself against the model. Always used for kanji without stroke data.' },
     { label: 'Paper', value: 'paper', note: 'Get the prompt and write it on paper, then fully self-assess.' },
   ];
   const promptOptions = computed<{ label: string; value: PromptKind; note: string }[]>(() => [

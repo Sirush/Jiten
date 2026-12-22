@@ -7,8 +7,8 @@ import type { WritingMode } from './tolerance';
 export type WritingOutcome = 'perfect' | 'pass' | 'fail';
 export type PromptKind = 'sentence' | 'word' | 'meaning';
 export type PracticeOrder = 'random' | 'source';
-/** Paper is graded by the learner, so it has no tolerance column of its own. */
-export type PracticeMode = WritingMode | 'paper';
+/** Self-graded and paper kanji are graded by the learner, so they have no tolerance column of their own. */
+export type PracticeMode = WritingMode | 'selfGraded' | 'paper';
 export type LearnStep = 'meet' | 'watch' | 'trace' | 'write';
 
 export const FULL_LEARN_STEPS: LearnStep[] = ['meet', 'watch', 'trace', 'write'];
@@ -71,6 +71,10 @@ export interface BoxResult {
   confusable: string | null;
   /** Set when the finished shape was graded; null for a stroke-by-stroke attempt or a revealed answer. */
   shape: ShapeNotes | null;
+  /** Written but not graded yet: `outcome` means nothing until the learner has compared the drawing with the model. */
+  ungraded: boolean;
+  /** How many strokes the kanji has, for a drawing the learner grades; null for one that was checked. */
+  expectedStrokes: number | null;
   /** Null when the kanji was not written stroke by stroke, or in a form that does not line up with the model. */
   stumbles: Stumbles | null;
   ink: Stroke[];
@@ -85,7 +89,7 @@ export interface ItemResult {
 
 const OUTCOME_RANK: Record<WritingOutcome, number> = { perfect: 0, pass: 1, fail: 2 };
 
-const KANJI = /[㐀-䶿一-鿿豈-﫿\u{20000}-\u{323af}]/u;
+const KANJI = /[㐀-䶿一-鿿\uF900-﫿\u{20000}-\u{323af}]/u;
 
 export function kanjiItem(prompt: KanjiWritingPrompt, promptKind: PromptKind): WritingItem {
   const word = promptKind === 'meaning' ? null : prompt.exampleWord;
@@ -119,7 +123,26 @@ export function firstAttempts(results: ItemResult[]): ItemResult[] {
 
 /** A result with nothing to note; `details` holds what the attempt adds. */
 export function boxResult(character: string, outcome: WritingOutcome, details: Partial<Omit<BoxResult, 'character' | 'outcome'>> = {}): BoxResult {
-  return { character, outcome, mistakes: 0, hintsUsed: 0, revealed: false, alternative: null, confusable: null, shape: null, stumbles: null, ink: [], ...details };
+  return {
+    character,
+    outcome,
+    mistakes: 0,
+    hintsUsed: 0,
+    revealed: false,
+    alternative: null,
+    confusable: null,
+    shape: null,
+    ungraded: false,
+    expectedStrokes: null,
+    stumbles: null,
+    ink: [],
+    ...details,
+  };
+}
+
+/** The learner's verdict on the drawings that wait for one; a drawing already checked keeps its own outcome. */
+export function selfGraded(boxes: BoxResult[], passed: boolean): BoxResult[] {
+  return boxes.map((box) => (box.ungraded ? { ...box, ungraded: false, outcome: passed ? 'pass' : 'fail' } : box));
 }
 
 export function kanjiToLearn(item: WritingItem, learned: ReadonlySet<string>): string[] {

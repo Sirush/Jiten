@@ -125,8 +125,6 @@ public class DbFeatureExtractor
     public async Task<ExtractedFeatures> ProcessFileAsync(MLInputData mlInput,
                                                           Func<IDbContextFactory<JitenDbContext>, string, bool, bool, MediaType, Task<Deck>> parseFunction)
     {
-        var features = new ExtractedFeatures { Filename = mlInput.OriginalFileName, DifficultyRating = mlInput.DifficultyScore };
-
         string content;
         try
         {
@@ -137,41 +135,7 @@ public class DbFeatureExtractor
             throw new Exception($"Failed to read text file: {mlInput.TextFilePath}", ex);
         }
 
-        var deck = await parseFunction(_contextFactory, content, false, false, MediaType.Novel);
-
-        if (deck == null || deck.CharacterCount == 0 || deck.WordCount == 0)
-            throw new Exception($"Received empty deck: {mlInput.TextFilePath}");
-
-        deck.MediaType = (MediaType)mlInput.MediaType;
-
-        List<DeckWord> deckWords = new List<DeckWord>();
-        features.CharacterCount = deck.CharacterCount;
-        features.WordCount = deck.WordCount;
-        features.UniqueWordCount = deck.UniqueWordCount;
-        features.UniqueWordOnceCount = deck.UniqueWordUsedOnceCount;
-        features.UniqueKanjiCount = deck.UniqueKanjiCount;
-        features.UniqueKanjiOnceCount = deck.UniqueKanjiUsedOnceCount;
-
-        if (deck.MediaType is MediaType.Manga or MediaType.Anime or MediaType.Movie or MediaType.Drama or MediaType.Audio or MediaType.YouTube)
-            deck.SentenceCount = 0;
-
-        features.SentenceCount = deck.SentenceCount;
-        features.AverageSentenceLength = deck.AverageSentenceLength;
-        features.DialoguePercentage = deck.DialoguePercentage;
-        features.Ttr = features.UniqueWordCount / features.WordCount;
-
-        deckWords = deck.DeckWords.ToList();
-
-        MLHelper.ExtractCharacterCounts(content, features);
-        await using (var context = await _contextFactory.CreateDbContextAsync())
-        {
-            await MLHelper.ExtractFrequencyStats(context, deckWords, features);
-        }
-        MLHelper.ExtractConjugationStats(deckWords, features);
-        MLHelper.ExtractReadabilityScore(deckWords, features);
-        MLHelper.ExtractSemanticComplexity(deckWords, features);
-
-        return features;
+        return await MLHelper.ExtractFeatures(_contextFactory, mlInput, content, parseFunction);
     }
     
     private static async Task SaveResults(string outputPath, bool isFinalSave)
@@ -183,105 +147,7 @@ public class DbFeatureExtractor
 
         try
         {
-            var recordsForCsv = new List<dynamic>();
-            foreach (var feature in featuresToSave)
-            {
-                var record = new System.Dynamic.ExpandoObject() as IDictionary<string, Object>;
-                record["Filename"] = feature.Filename;
-                record["DifficultyRating"] = feature.DifficultyRating;
-
-                record["CharacterCount"] = feature.CharacterCount;
-                record["WordCount"] = feature.WordCount;
-                record["UniqueWordCount"] = feature.UniqueWordCount;
-                record["UniqueWordOnceCount"] = feature.UniqueWordOnceCount;
-                record["UniqueKanjiCount"] = feature.UniqueKanjiCount;
-                record["UniqueKanjiOnceCount"] = feature.UniqueKanjiOnceCount;
-                record["SentenceCount"] = feature.SentenceCount;
-                record["Ttr"] = feature.Ttr;
-                record["AverageSentenceLength"] = feature.AverageSentenceLength;
-                // record["LogSentenceLength"] = feature.LogSentenceLength;
-                record["DialoguePercentage"] = feature.DialoguePercentage;
-
-                record["TotalCount"] = feature.TotalCount;
-                record["KanjiCount"] = feature.KanjiCount;
-                record["HiraganaCount"] = feature.HiraganaCount;
-                record["KatakanaCount"] = feature.KatakanaCount;
-                record["OtherCount"] = feature.OtherCount;
-                record["KanjiRatio"] = feature.KanjiRatio;
-                record["HiraganaRatio"] = feature.HiraganaRatio;
-                record["KatakanaRatio"] = feature.KatakanaRatio;
-                record["OtherRatio"] = feature.OtherRatio;
-                // record["KanjiToKanaRatio"] = feature.KanjiToKanaRatio;
-
-                record["KangoPercentage"] = feature.KangoPercentage;
-                record["WagoPercentage"] = feature.WagoPercentage;
-                record["GairaigoPercentage"] = feature.GairaigoPercentage;
-                record["VerbPercentage"] = feature.VerbPercentage;
-                record["ParticlePercentage"] = feature.ParticlePercentage;
-                record["AvgWordPerSentence"] = feature.AvgWordPerSentence;
-                record["ReadabilityScore"] = feature.ReadabilityScore;
-                
-                record["LogicalConnectorRatio"] = feature.LogicalConnectorRatio;
-                record["ModalMarkerRatio"] = feature.ModalMarkerRatio;
-                record["RelativeClauseMarkerRatio"] = feature.RelativeClauseMarkerRatio;
-                record["MetaphorMarkerRatio"] = feature.MetaphorMarkerRatio;
-
-                record["AvgLogFreqRank"] = feature.AvgLogFreqRank;
-                // record["AvgFreqRank"] = feature.AvgFreqRank;
-                // record["MedianLogFreqank"] = feature.MedianLogFreqRank;
-                record["StdLogFreqRank"] = feature.StdLogFreqRank;
-                record["MinFreqRank"] = feature.MinFreqRank;
-                // record["MaxFreqRank"] = feature.MaxFreqRank;
-                record["AvgLogObsFreq"] = feature.AvgLogObsFreq;
-                // record["MedianLogObsFreq"] = feature.MedianLogObsFreq;
-                record["StdLogObsFreq"] = feature.StdLogObsFreq;
-                // record["MinObsFreq"] = feature.MinObsFreq;
-                // record["MaxObsFreq"] = feature.MaxObsFreq;
-                record["LowFreqRankPerc"] = feature.LowFreqRankPerc;
-                record["LowFreqObsPerc"] = feature.LowFreqObsPerc;
-                record["AvgReadingFreqRank"] = feature.AvgReadingFreqRank;
-                record["MedianReadingFreqRank"] = feature.MedianReadingFreqRank;
-                record["AvgReadingObsFreq"] = feature.AvgReadingObsFreq;
-                record["MedianReadingObsFreq"] = feature.MedianReadingObsFreq;
-                record["AvgReadingFreqPerc"] = feature.AvgReadingFreqPerc;
-                // record["MedianReadingFreqPerc"] = feature.MedianReadingFreqPerc;
-                record["AvgCustomScorePerWord"] = feature.AvgCustomScorePerWord;
-                // record["MedianCustomWordScore"] = feature.MedianCustomWordScore;
-                record["StdCustomWordScore"] = feature.StdCustomWordScore;
-                // record["MaxCustomWordScore"] = feature.MaxCustomWordScore;
-                record["PercCustomScoreAboveSoftcapStart"] = feature.PercCustomScoreAboveSoftcapStart;
-
-                record["TotalConjugations"] = feature.TotalConjugations;
-                foreach (var kvp in feature.ConjugationCategoryCounts)
-                {
-                    record[kvp.Key] = kvp.Value;
-                }
-
-                foreach (var kvp in feature.ConjugationCategoryRatios)
-                {
-                    record[kvp.Key] = kvp.Value;
-                }
-
-                record["RatioConjugations"] = feature.RatioConjugations;
-
-                foreach (var kvp in feature.PosCategoryCounts)
-                {
-                    record[kvp.Key] = kvp.Value;
-                }
-
-                foreach (var kvp in feature.PosCategoryRatios)
-                {
-                    record[kvp.Key] = kvp.Value;
-                }
-
-                recordsForCsv.Add(record);
-            }
-
-
-            using var writer = new StreamWriter(outputPath, append: false, Encoding.UTF8); // Overwrite mode
-            using var csv = new CsvWriter(writer, CultureInfo.InvariantCulture);
-            await csv.WriteRecordsAsync(recordsForCsv);
-            await writer.FlushAsync();
+            await MLHelper.WriteFeaturesCsv(featuresToSave, outputPath);
 
             _lastSaveCount = featuresToSave.Count; // Update based on what was actually attempted to save
             Console.WriteLine($"Successfully saved {featuresToSave.Count} rows to {outputPath}.");

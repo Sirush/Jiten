@@ -1,7 +1,10 @@
 using System.Net;
+using System.Net.Http.Json;
 using FluentAssertions;
 using Jiten.Core;
+using Jiten.Core.Data;
 using Jiten.Core.Data.FSRS;
+using Jiten.Core.Data.JMDict;
 using Jiten.Parser.Tests.Integration.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,6 +24,7 @@ public class QuickActionUndoTests(JitenWebApplicationFactory factory)
         await userDb.FsrsReviewLogs.ExecuteDeleteAsync();
         await userDb.FsrsCards.ExecuteDeleteAsync();
         await userDb.FsrsCardArchives.ExecuteDeleteAsync();
+        await userDb.UserWordSetStates.ExecuteDeleteAsync();
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -107,5 +111,46 @@ public class QuickActionUndoTests(JitenWebApplicationFactory factory)
         (await FindCard(3))!.State.Should().Be(FsrsState.Review);
         (await FindCard(4)).Should().BeNull();
         (await FindCard(5)).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("blacklist", WordSetStateType.Blacklisted, false)]
+    [InlineData("blacklist", WordSetStateType.Blacklisted, true)]
+    [InlineData("neverForget", WordSetStateType.Mastered, false)]
+    [InlineData("neverForget", WordSetStateType.Mastered, true)]
+    public async Task UndoingAQuickAction_OnAWordSetMember_OverridesTheSet(string action, WordSetStateType setState, bool hasCard)
+    {
+        await SubscribeToSet(setState, 6, 7);
+        if (hasCard)
+            (await SetState(6, $"{action}-add")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await SetState(6, $"{action}-remove")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await FindCard(6))!.State.Should().Be(FsrsState.Learning);
+        (await GetKnownState(6)).Should().Equal(KnownState.Due);
+        (await GetKnownState(7)).Should().Equal(KnownWordRules.WordSetTier(setState));
+    }
+
+    private async Task SubscribeToSet(WordSetStateType state, params int[] wordIds)
+    {
+        const int setId = 9401;
+        using var scope = factory.Services.CreateScope();
+        var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+        if (!await jitenDb.WordSets.AnyAsync(s => s.SetId == setId))
+        {
+            jitenDb.WordSets.Add(new WordSet { SetId = setId, Slug = "quick-action-undo", Name = "Quick action undo", WordCount = wordIds.Length });
+            jitenDb.WordSetMembers.AddRange(wordIds.Select((w, i) => new WordSetMember { SetId = setId, WordId = w, ReadingIndex = 0, Position = i }));
+            await jitenDb.SaveChangesAsync();
+        }
+
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        userDb.UserWordSetStates.Add(new UserWordSetState { UserId = TestUsers.UserA, SetId = setId, State = state });
+        await userDb.SaveChangesAsync();
+    }
+
+    private async Task<List<KnownState>?> GetKnownState(int wordId)
+    {
+        var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, $"/api/vocabulary/{wordId}/0/known-state").WithUser(TestUsers.UserA));
+        return await response.Content.ReadFromJsonAsync<List<KnownState>>();
     }
 }

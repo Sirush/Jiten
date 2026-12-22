@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Jiten.Core.Utils;
 
 namespace Jiten.Core.Data.FSRS;
 
@@ -64,12 +65,7 @@ public sealed record CardBatchDetails
                ListStatus = ListStatus is { } status && Enum.IsDefined(status) ? status : null
            };
 
-    private static string? NormaliseName(string? name)
-    {
-        var trimmed = name?.Trim();
-        if (string.IsNullOrEmpty(trimmed)) return null;
-        return trimmed.Length > MaxNameLength ? trimmed[..MaxNameLength] : trimmed;
-    }
+    private static string? NormaliseName(string? name) => name.NullIfBlank()?.Truncate(MaxNameLength);
 }
 
 /// <summary>Append-only, never renumber (persisted inside <see cref="CardBatch.Details"/>).</summary>
