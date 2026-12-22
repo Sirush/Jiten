@@ -1460,11 +1460,6 @@ public partial class SrsController(
 
                 break;
 
-            case "neverForget-remove":
-                if (card != null && card.State == FsrsState.Mastered)
-                    await ReleaseCard(card);
-                break;
-
             case "blacklist-add":
                 if (card == null)
                 {
@@ -1479,34 +1474,21 @@ public partial class SrsController(
 
                 break;
 
+            case "neverForget-remove":
             case "blacklist-remove":
-                if (card != null && card.State == FsrsState.Blacklisted)
+            {
+                var held = HeldStateOf(request.State);
+                var leftWithoutCard = card == null || (card.State == held && await ReleaseCard(card));
+                if (leftWithoutCard && await IsHeldByWordSet(request.WordId, request.ReadingIndex, held))
                 {
-                    await ReleaseCard(card);
+                    // Create FsrsCard to override the set, which applies to any word without a card
+                    card = new FsrsCard(userId, request.WordId, request.ReadingIndex,
+                                        state: FsrsState.Learning) { Source = CardSource.ManualSingle };
+                    await userContext.FsrsCards.AddAsync(card);
                 }
-                else if (card == null)
-                {
-                    // Check if blacklisted via WordSet (two queries — separate DbContexts)
-                    var blacklistedSetIds = await userContext.UserWordSetStates
-                        .Where(uwss => uwss.UserId == userId && uwss.State == WordSetStateType.Blacklisted)
-                        .Select(uwss => uwss.SetId)
-                        .ToListAsync();
 
-                    var isSetBlacklisted = blacklistedSetIds.Count > 0 &&
-                        await context.WordSetMembers
-                            .AnyAsync(wsm => blacklistedSetIds.Contains(wsm.SetId) &&
-                                             wsm.WordId == request.WordId &&
-                                             wsm.ReadingIndex == request.ReadingIndex);
-
-                    if (isSetBlacklisted)
-                    {
-                        // Create FsrsCard to override set blacklist
-                        card = new FsrsCard(userId, request.WordId, request.ReadingIndex,
-                                            state: FsrsState.Learning) { Source = CardSource.ManualSingle };
-                        await userContext.FsrsCards.AddAsync(card);
-                    }
-                }
                 break;
+            }
 
             case "suspend-add":
                 if (card == null)
@@ -1568,6 +1550,10 @@ public partial class SrsController(
         var hasReviews = await userContext.FsrsReviewLogs.AnyAsync(l => l.CardId == card.CardId);
         return ReleaseCard(card, hasReviews);
     }
+
+    private async Task<bool> IsHeldByWordSet(int wordId, byte readingIndex, FsrsState held)
+        => (await currentUserService.GetWordSets()).TryGetState((wordId, readingIndex), out var setState)
+           && held == (setState == WordSetStateType.Mastered ? FsrsState.Mastered : FsrsState.Blacklisted);
 
     private static FsrsState HeldStateOf(string action)
         => action.StartsWith("neverForget", StringComparison.Ordinal) ? FsrsState.Mastered
