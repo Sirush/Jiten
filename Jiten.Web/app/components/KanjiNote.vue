@@ -9,6 +9,8 @@
     editable?: boolean;
     hideKeyword?: boolean;
     hideCardNote?: boolean;
+    /** The page offers adding a note elsewhere, through the exposed `add`. */
+    hideAddPrompt?: boolean;
     dictionaryMeaning?: string | null;
   }>();
 
@@ -40,6 +42,7 @@
   const shownKeyword = computed(() => (props.hideKeyword ? null : (note.value?.keyword ?? null)));
   const shownCardNote = computed(() => (props.hideCardNote ? null : (note.value?.cardNote ?? null)));
   const shownText = computed(() => note.value?.text ?? null);
+  const hasShownNote = computed(() => !!(shownKeyword.value || shownCardNote.value || shownText.value));
 
   const canSave = computed(() => {
     const keyword = keywordDraft.value.trim();
@@ -110,11 +113,14 @@
       confirmingDelete.value = false;
     }
   }
+
+  const canAdd = computed(() => !!props.editable && authStore.isAuthenticated && loaded.value && !editing.value && !hasShownNote.value);
+  defineExpose({ canAdd, add: startEditing });
 </script>
 
 <template>
   <ClientOnly>
-    <div v-if="authStore.isAuthenticated && loaded">
+    <div v-if="authStore.isAuthenticated && loaded && (editing || hasShownNote || (editable && !hideAddPrompt))">
       <form
         v-if="editing"
         class="flex w-full flex-col gap-3 rounded-xl border border-primary-300 bg-surface-0 p-3 text-left shadow-sm dark:border-primary-700 dark:bg-surface-900"
@@ -201,7 +207,7 @@
 
       <template v-else>
         <div
-          v-if="shownKeyword || shownCardNote || shownText"
+          v-if="hasShownNote"
           class="flex items-start gap-2 rounded-r border-l-4 border-primary-500 bg-primary-50 py-2 pl-3 pr-2 text-left dark:bg-primary-950/40"
         >
           <div class="flex min-w-0 flex-1 flex-col gap-1.5">

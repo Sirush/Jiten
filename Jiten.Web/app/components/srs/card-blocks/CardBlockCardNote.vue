@@ -8,7 +8,7 @@
   const props = defineProps<{ block: CardLayoutBlock; side: 'front' | 'back' }>();
   const opts = computed(() => resolveOptions<CardNoteBlockOptions>(cardNoteDefaults, props.block.options));
 
-  const { card, isPreview, sample, openCardNoteEditor } = useCardContext();
+  const { card, isPreview, sample, compact, openCardNoteEditor } = useCardContext();
 
   const note = computed(() => (isPreview ? sample!.cardNote : card.value?.cardNote));
   const sizeClass = computed(() => (opts.value.size === 'small' ? 'text-sm' : opts.value.size === 'large' ? 'text-lg' : 'text-base'));
@@ -16,6 +16,6 @@
 
 <template>
   <CardBlockSpoiler :enabled="opts.spoiler && !!note" class="w-full">
-    <SrsCardNote :note="note" :editable="!isPreview" :class="note ? sizeClass : undefined" @edit="openCardNoteEditor" />
+    <SrsCardNote :note="note" :editable="!isPreview" :class="[note ? sizeClass : undefined, { '!mt-1': compact }]" @edit="openCardNoteEditor" />
   </CardBlockSpoiler>
 </template>

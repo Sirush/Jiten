@@ -34,7 +34,7 @@
   </button>
   <div
     v-if="open"
-    class="absolute right-4 top-10 z-10 bg-surface-0 dark:bg-surface-800 border border-surface-200 dark:border-surface-700 rounded-lg shadow-lg py-1 min-w-[160px]"
+    class="absolute right-4 top-10 z-10 bg-surface-0 dark:bg-surface-800 border border-surface-200 dark:border-surface-700 rounded-lg shadow-lg p-1 min-w-[210px]"
     @pointerdown.stop
   >
     <slot :close="close" />

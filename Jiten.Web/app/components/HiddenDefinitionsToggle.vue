@@ -2,6 +2,8 @@
   const props = defineProps<{
     wordId: number;
     hiddenBehaviour?: 'gray' | 'hide';
+    /** Editing starts elsewhere, so the button waits until some meanings are hidden. */
+    onlyWhenHidden?: boolean;
   }>();
 
   const authStore = useAuthStore();
@@ -28,7 +30,7 @@
 
 <template>
   <ClientOnly>
-    <div v-if="authStore.isAuthenticated" class="flex flex-wrap items-center gap-2">
+    <div v-if="authStore.isAuthenticated && (!onlyWhenHidden || editing || hiddenCount > 0)" class="flex flex-wrap items-center gap-2">
       <button
         class="text-xs text-surface-400 hover:text-primary-500 transition-colors inline-flex items-center gap-1 cursor-pointer"
         :title="editing ? 'Finish choosing meanings' : 'Choose which meanings are shown for this word'"

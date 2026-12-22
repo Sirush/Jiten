@@ -97,6 +97,7 @@ export function createSampleCardContext(settings: ComputedRef<StudySettingsDto>,
     isFlipped,
     isPreview: true,
     sample: SAMPLE_CARD,
+    compact: ref(false),
     wordData: ref(null),
     wordLoading: ref(false),
     wordLoadFailed: ref(false),
@@ -130,5 +131,7 @@ export function createSampleCardContext(settings: ComputedRef<StudySettingsDto>,
       exampleRevealed.value = true;
     },
     registerDictCycler: () => {},
+    registerAddCustomMeaning: () => {},
+    registerEditMeanings: () => {},
   };
 }

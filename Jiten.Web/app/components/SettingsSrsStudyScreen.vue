@@ -20,6 +20,8 @@
 </script>
 
 <template>
+  <SettingsSrsStudyLayout />
+
   <SettingsSrsSection title="Grading" :inline="inline" keywords="study session ui interface screen">
     <div :class="gridClass">
       <SettingsRow :class="spanClass" label="Grading buttons" :choices="gradingOptions" :choice="form.gradingButtons" keywords="two four">

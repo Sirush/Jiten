@@ -7,7 +7,7 @@
   const props = defineProps<{ block: CardLayoutBlock; side: 'front' | 'back' }>();
   const opts = computed(() => resolveOptions<WordCompositionBlockOptions>(wordCompositionDefaults, props.block.options));
 
-  const { wordData, isPreview, sample } = useCardContext();
+  const { wordData, isPreview, sample, compact } = useCardContext();
   const convertToRuby = useConvertToRuby();
 </script>
 
@@ -28,9 +28,9 @@
     </CardBlockSpoiler>
   </div>
   <template v-else-if="wordData?.composedOf?.length">
-    <h3 v-if="opts.spoiler && !opts.hideHeading" class="text-gray-500 dark:text-gray-300 font-noto-sans text-sm mt-2">Composed of</h3>
+    <h3 v-if="opts.spoiler && !opts.hideHeading" class="text-gray-500 dark:text-gray-300 font-noto-sans text-sm" :class="{ 'mt-2': !compact }">Composed of</h3>
     <CardBlockSpoiler :enabled="opts.spoiler">
-      <WordComposition :components="wordData.composedOf" :hide-heading="opts.hideHeading || opts.spoiler" />
+      <WordComposition :components="wordData.composedOf" :hide-heading="opts.hideHeading || opts.spoiler" :dense="compact" />
     </CardBlockSpoiler>
   </template>
 </template>

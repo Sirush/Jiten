@@ -6,10 +6,10 @@
   const props = defineProps<{ block: CardLayoutBlock; side: 'front' | 'back' }>();
   const opts = computed(() => resolveOptions<CardImageBlockOptions>(cardImageDefaults, props.block.options));
 
-  const { cardImage, cardImageUrl, imageBlurred, imageBesideLayout, hasCardMedia, canEditCardMedia, openMediaEditor, onImageError, revealImage } =
+  const { isPreview, cardImage, cardImageUrl, imageBlurred, imageBesideLayout, hasCardMedia, canEditCardMedia, openMediaEditor, onImageError, revealImage } =
     useCardContext();
 
-  const showEditButton = computed(() => opts.value.showEditButton && canEditCardMedia.value);
+  const showEditButton = computed(() => opts.value.showEditButton && canEditCardMedia.value && (hasCardMedia.value || isPreview));
 </script>
 
 <template>
@@ -33,7 +33,7 @@
       @click="openMediaEditor"
     >
       <i class="pi pi-image text-sm" />
-      {{ hasCardMedia ? 'Edit card media' : 'Add image or audio' }}
+      Edit card media
     </button>
   </div>
 </template>

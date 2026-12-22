@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildLayoutFromLegacySettings,
+  detailsFollowAnswer,
   getCardImageBlock,
   getCardImagePosition,
   getHeadwordFurigana,
@@ -484,5 +485,22 @@ describe('resolveCardLayout precedence', () => {
     const resolved = resolveCardLayout(settings({ cardLayout: empty, showPitchAccent: true }));
     expect(resolved.front).toHaveLength(0);
     expect(resolved.back).toHaveLength(0);
+  });
+});
+
+describe('detailsFollowAnswer', () => {
+  const back = (...order: CardBlockType[]): CardLayout => ({ version: 1, front: [], back: order.map((type) => ({ id: type, type })) });
+
+  it('accepts the standard layout and one with a moved image', () => {
+    const all = { showPitchAccent: true, showKanjiBreakdown: true, showWordComposition: true, showWordUsedIn: true, showFrequencyRank: true };
+    expect(detailsFollowAnswer(buildLayoutFromLegacySettings(settings(all)))).toBe(true);
+    expect(detailsFollowAnswer(back('definitions', 'cardImage', 'kanjiBreakdown', 'pitchAccent', 'deckOccurrences', 'frequencyRank'))).toBe(true);
+    expect(detailsFollowAnswer(back('definitions'))).toBe(true);
+  });
+
+  it('refuses a layout whose order a side column would change', () => {
+    expect(detailsFollowAnswer(back('pitchAccent', 'definitions'))).toBe(false);
+    expect(detailsFollowAnswer(back('definitions', 'pitchAccent', 'divider', 'kanjiBreakdown'))).toBe(false);
+    expect(detailsFollowAnswer(back('definitions', 'deckOccurrences', 'pitchAccent', 'exampleSentence'))).toBe(false);
   });
 });

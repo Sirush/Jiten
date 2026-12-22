@@ -7,7 +7,7 @@
   const props = defineProps<{ block: CardLayoutBlock; side: 'front' | 'back' }>();
   const opts = computed(() => resolveOptions<KanjiBreakdownBlockOptions>(kanjiBreakdownDefaults, props.block.options));
 
-  const { card, isPreview, sample } = useCardContext();
+  const { card, isPreview, sample, compact } = useCardContext();
 
   // The breakdown child fetches its own data and self-hides for kanji-less words; the hoisted
   // (unblurred) heading approximates that gate with a script check on the word text.
@@ -35,13 +35,16 @@
     </CardBlockSpoiler>
   </div>
   <template v-else-if="card">
-    <h3 v-if="opts.spoiler && !opts.hideHeading && wordHasKanji" class="text-gray-500 dark:text-gray-300 font-noto-sans text-sm mt-2">Kanji breakdown</h3>
+    <h3 v-if="opts.spoiler && !opts.hideHeading && wordHasKanji" class="text-gray-500 dark:text-gray-300 font-noto-sans text-sm" :class="{ 'mt-2': !compact }">
+      Kanji breakdown
+    </h3>
     <CardBlockSpoiler :enabled="opts.spoiler">
       <KanjiBreakdown
         :key="`${card.wordId}-${card.readingIndex}`"
         :word-id="card.wordId"
         :reading-index="card.readingIndex"
         :hide-heading="opts.hideHeading || opts.spoiler"
+        :dense="compact"
       />
     </CardBlockSpoiler>
   </template>

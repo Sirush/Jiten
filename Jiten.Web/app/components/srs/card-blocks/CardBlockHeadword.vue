@@ -3,6 +3,7 @@
   import { headwordDefaults, resolveOptions } from './cardBlockOptions';
   import { useCardContext } from './useCardContext';
   import { pitchColourClasses } from '~/utils/pitchAccent';
+  import { compactHeadwordSize } from '~/utils/studyScreen';
 
   const props = defineProps<{ block: CardLayoutBlock; side: 'front' | 'back' }>();
   const opts = computed(() => resolveOptions<HeadwordBlockOptions>(headwordDefaults, props.block.options));
@@ -12,6 +13,7 @@
     isFlipped,
     isPreview,
     sample,
+    compact,
     wordData,
     writeInFrontFurigana,
     writeInOutcome,
@@ -31,7 +33,22 @@
   const convertToRuby = useConvertToRuby();
   const jitenStore = useJitenStore();
 
+  const COMPACT_SIZES = {
+    small: { phone: 32, wideClass: 'md:text-4xl' },
+    default: { phone: 40, wideClass: 'md:text-5xl' },
+    large: { phone: 48, wideClass: 'md:text-6xl' },
+  } as const;
+  const compactSize = computed(() => COMPACT_SIZES[opts.value.size === 'small' || opts.value.size === 'large' ? opts.value.size : 'default']);
+  const audioButtonCount = computed(() => (showAudioButton.value && card.value ? 1 : 0) + (cardAudio.value ? 1 : 0));
+  const wordLength = computed(() => Array.from(frontPlain.value).length);
+  /** Longer words share the row with the audio buttons; shorter ones stay centred with the buttons hanging off their side. */
+  const audioInline = computed(() => audioBelow.value || wordLength.value > 5);
+  const compactStyle = computed(() =>
+    compact.value ? { '--compact-word-size': compactHeadwordSize(wordLength.value, compactSize.value.phone, audioButtonCount.value) } : undefined
+  );
+
   const sizeClass = computed(() => {
+    if (compact.value) return ['compact-word', compactSize.value.wideClass];
     switch (opts.value.size) {
       case 'small':
         return 'text-3xl md:text-4xl';
@@ -70,7 +87,9 @@
     const btns = audioButtonsRef.value;
     const column = wrap?.parentElement?.parentElement;
     if (!wrap || !btns || !column) return;
-    audioBelow.value = wrap.offsetWidth + btns.offsetWidth + 14 > column.clientWidth;
+    const sides = compact.value ? 2 : 1;
+    const wordWidth = compact.value ? (wrap.firstElementChild as HTMLElement).offsetWidth : wrap.offsetWidth;
+    audioBelow.value = wordWidth + sides * btns.offsetWidth + 14 > column.clientWidth + (compact.value ? 24 : 0);
   }
 
   let audioObserver: ResizeObserver | null = null;
@@ -109,9 +128,13 @@
 
 <template>
   <!-- Plain text before flip, ruby text after flip. -->
-  <div class="mb-2 flex items-center justify-center gap-4 md:grid md:grid-cols-[1fr_auto_1fr]">
+  <div class="flex items-center justify-center gap-4 md:grid md:grid-cols-[1fr_auto_1fr]" :class="{ 'mb-2': !compact }" :style="compactStyle">
     <div class="hidden md:block" aria-hidden="true" />
-    <div ref="headwordWrapRef" class="relative flex flex-col items-center" :class="showBackgroundImage ? 'background-headword dark:text-white' : undefined">
+    <div
+      ref="headwordWrapRef"
+      class="relative flex items-center"
+      :class="[{ 'flex-col': !compact }, showBackgroundImage ? 'background-headword dark:text-white' : undefined]"
+    >
       <div v-if="showRubyOnFront" class="text-center font-noto-sans head-word" :class="sizeClass" lang="ja" v-html="frontRubyHtml" />
       <div v-else-if="!isFlipped" class="text-center font-noto-sans" :class="sizeClass" lang="ja">
         {{ frontPlain }}
@@ -127,26 +150,26 @@
         v-if="(showAudioButton && card) || cardAudio"
         ref="audioButtonsRef"
         class="flex items-center md:hidden"
-        :class="audioBelow ? 'mt-1' : 'absolute left-full top-1/2 -translate-y-1/2 ml-1.5'"
+        :class="(compact ? audioInline : audioBelow) ? (compact ? 'ml-1 shrink-0' : 'mt-1') : 'absolute left-full top-1/2 -translate-y-1/2 ml-1.5'"
       >
         <TtsButton
           v-if="showAudioButton && card"
           :text="headWordTtsText"
           :word-id="card.wordId"
           :reading-index="card.readingIndex"
-          size="lg"
-          class="p-1.5"
+          :size="compact ? 'md' : 'lg'"
+          :class="compact ? 'h-11 w-9' : 'p-1.5'"
           @click.stop
         />
         <button
           v-if="cardAudio"
           type="button"
-          class="inline-flex items-center justify-center p-1.5 text-surface-400 hover:text-primary-500 transition-colors cursor-pointer"
-          :class="{ '!text-primary-500': customAudioPlaying }"
+          class="inline-flex items-center justify-center text-surface-400 hover:text-primary-500 transition-colors cursor-pointer"
+          :class="[compact ? 'h-11 w-9' : 'p-1.5', { '!text-primary-500': customAudioPlaying }]"
           title="Play custom audio"
           @click.stop="playCustomAudio"
         >
-          <i class="pi pi-play-circle !text-3xl" />
+          <i class="pi pi-play-circle" :class="compact ? 'text-base' : '!text-3xl'" />
         </button>
       </div>
     </div>
@@ -176,6 +199,16 @@
 </template>
 
 <style scoped>
+  .compact-word {
+    line-height: 1.15;
+  }
+
+  @media (max-width: 767.98px) {
+    .compact-word {
+      font-size: var(--compact-word-size);
+    }
+  }
+
   .head-word :deep(rt) {
     font-size: calc(0.35em * var(--jiten-furigana-scale, 1)) !important;
     font-weight: 700;

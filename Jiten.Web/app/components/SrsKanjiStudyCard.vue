@@ -5,7 +5,8 @@
   import { useSrsStore } from '~/stores/srsStore';
   import { useKanjiNoteStore } from '~/stores/kanjiNoteStore';
   import { KANJI_CARD_NOTE_PLACEHOLDER } from '~/utils/cardNote';
-  import { kanjiCardKey, kanjiPageLink, type StudyCardHandle } from '~/utils/studyCard';
+  import { kanjiCardKey, kanjiPageLink, type StudyCardHandle, type StudyCardMenuItem } from '~/utils/studyCard';
+  import { COMPACT_FILL_CLASS, studyCardFrameClass, studyFrontClass } from '~/utils/studyScreen';
   import type { KanjiScale } from '~/data/kanjiGroupings';
   import { type KanjiScaleBadge, kanjiScaleBadge } from '~/utils/kanjiScaleBadge';
   import type { WritingKanji } from '~/utils/kanjiWriting/reference';
@@ -40,6 +41,7 @@
     shake: boolean;
     message: string | null;
     disabled: boolean;
+    compact?: boolean;
   }>();
 
   const emit = defineEmits<{
@@ -140,10 +142,27 @@
     { immediate: true }
   );
 
-  function openHistory(closeMenu: () => void) {
-    closeMenu();
-    historyVisible.value = true;
-  }
+  const kanjiNoteRef = ref<{ canAdd: boolean; add: () => void } | null>(null);
+
+  const editItems = computed<StudyCardMenuItem[]>(() => {
+    if (props.drawPhase) return [];
+    const items: StudyCardMenuItem[] = [
+      {
+        key: 'note',
+        label: cardNote.value ? 'Edit note…' : 'Add note…',
+        icon: 'material-symbols:sticky-note-2-outline',
+        run: () => (showCardNoteEditor.value = true),
+      },
+    ];
+    if (kanjiNoteRef.value?.canAdd) {
+      items.push({ key: 'mnemonic', label: 'Add keyword or mnemonic…', icon: 'material-symbols:edit-outline', run: () => kanjiNoteRef.value?.add() });
+    }
+    return items;
+  });
+  const linkItems = computed<StudyCardMenuItem[]>(() => [
+    { key: 'page', label: 'Open kanji page', icon: 'material-symbols:open-in-new', to: kanjiPageLink(props.card.character) },
+    { key: 'history', label: 'Review history', icon: 'material-symbols:history', run: () => (historyVisible.value = true) },
+  ]);
 
   const badges = computed(() => {
     const k = kanji.value;
@@ -236,6 +255,12 @@
   }
 
   defineExpose<StudyCardHandle>({
+    get editItems() {
+      return editItems.value;
+    },
+    get linkItems() {
+      return linkItems.value;
+    },
     replayAudio: () => {
       if (props.drawPhase && props.drawSentence?.canReroll) emit('rerollSentence');
       else void playPromptAudio(true);
@@ -247,45 +272,31 @@
 </script>
 
 <template>
-  <div class="w-full mx-auto">
+  <div class="w-full mx-auto" :class="compact && COMPACT_FILL_CLASS">
     <div
-      class="relative bg-surface-0 dark:bg-transparent rounded-2xl shadow-lg dark:shadow-none border border-surface-200 dark:border-surface-700 md:p-8"
-      :class="drawPhase ? 'p-4' : 'p-6'"
+      class="relative bg-surface-0 dark:bg-transparent"
+      :class="[studyCardFrameClass(!!compact), compact && COMPACT_FILL_CLASS, { 'max-md:!p-4': drawPhase && !compact }]"
     >
       <div class="sr-only" role="status" aria-live="polite">{{ answerAnnouncement }}</div>
 
-      <div class="relative z-40 flex justify-end items-center gap-2 min-h-[1.25rem]" :class="{ '-mb-7': drawPhase }">
+      <div v-if="!compact" class="relative z-40 flex justify-end items-center gap-2 min-h-[1.25rem]" :class="{ '-mb-7': drawPhase }">
         <SrsCardOptionsMenu v-slot="{ close }" :card-key="cardKey">
-          <NuxtLink
-            :to="kanjiPageLink(card.character)"
-            target="_blank"
-            class="flex items-center gap-2 px-3 py-2 text-sm hover:bg-surface-100 dark:hover:bg-surface-700 transition-colors"
-            @click="close"
-          >
-            <i class="pi pi-external-link text-xs" />
-            Open kanji page
-          </NuxtLink>
-          <button
-            type="button"
-            class="flex w-full items-center gap-2 px-3 py-2 text-sm text-left hover:bg-surface-100 dark:hover:bg-surface-700 transition-colors cursor-pointer"
-            @click.stop="openHistory(close)"
-          >
-            <i class="pi pi-history text-xs" />
-            Review history
-          </button>
+          <SrsCardMenuItems :items="editItems" @select="close" />
+          <SrsCardMenuItems :items="linkItems" @select="close" />
         </SrsCardOptionsMenu>
       </div>
 
       <div
         class="relative z-30 flex flex-col items-center"
-        :class="{ 'cursor-pointer': canTapToReveal, 'min-h-[50vh]': !isFlipped && !drawPhase }"
+        :class="[{ 'cursor-pointer': canTapToReveal }, !isFlipped && !drawPhase && studyFrontClass(!!compact)]"
         :role="canTapToReveal ? 'button' : undefined"
         :tabindex="canTapToReveal ? 0 : undefined"
         :aria-label="canTapToReveal ? 'Reveal answer' : undefined"
         @click="canTapToReveal && emit('flip')"
       >
         <SrsCardStatusLine
-          :class="drawPhase ? 'mb-2' : 'mb-4'"
+          :class="compact ? 'mb-1' : drawPhase ? 'mb-2' : 'mb-4'"
+          :compact="compact"
           :again="srsStore.againCardKeys.has(cardKey)"
           :learning="srsStore.learningCardKeys.has(cardKey)"
           :is-new="card.isNewCard"
@@ -301,7 +312,7 @@
           :draw-sentence="drawSentence"
           @reroll="emit('rerollSentence')"
         />
-        <div v-else class="mb-2 text-center font-noto-sans text-8xl md:text-9xl leading-tight" lang="ja">{{ card.character }}</div>
+        <div v-else class="text-center font-noto-sans" :class="compact ? 'text-7xl leading-tight md:text-8xl' : 'mb-2 text-8xl leading-tight md:text-9xl'" lang="ja">{{ card.character }}</div>
 
         <SrsCardNote :note="cardNote" :editable="!drawPhase" @edit="showCardNoteEditor = true" />
 
@@ -330,7 +341,7 @@
           <slot v-else name="input" />
         </div>
 
-        <SrsRevealHint v-if="canTapToReveal" />
+        <SrsRevealHint v-if="canTapToReveal" :class="{ 'max-md:my-auto': compact }" />
       </div>
 
       <Transition name="srs-reveal">
@@ -340,7 +351,8 @@
           role="region"
           aria-label="Answer"
           tabindex="-1"
-          class="relative z-30 mt-6 pt-6 border-t border-surface-200 dark:border-surface-700 focus:outline-none"
+          class="relative z-30 border-t border-surface-200 dark:border-surface-700 focus:outline-none"
+          :class="compact ? 'mt-3 pt-3' : 'mt-6 pt-6'"
         >
           <p
             v-if="typedAnswer"
@@ -356,6 +368,8 @@
           </p>
 
           <KanjiNote
+            ref="kanjiNoteRef"
+            hide-add-prompt
             class="mt-4"
             :character="card.character"
             :dictionary-meaning="kanji.meanings[0]"
@@ -423,8 +437,8 @@
 
           <div
             v-if="hasDetails || showStrokeOrder"
-            class="mt-6 grid gap-6"
-            :class="hasDetails && showStrokeOrder ? 'sm:grid-cols-[minmax(0,1fr)_auto]' : undefined"
+            class="grid"
+            :class="[compact ? 'mt-4 gap-4' : 'mt-6 gap-6', hasDetails && showStrokeOrder ? 'sm:grid-cols-[minmax(0,1fr)_auto]' : undefined]"
           >
             <div v-if="hasDetails" class="min-w-0 flex flex-col gap-5">
               <div v-if="showReadings" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -492,7 +506,7 @@
             </div>
           </div>
 
-          <div v-if="showKnownWords" class="mt-6">
+          <div v-if="showKnownWords" :class="compact ? 'mt-4' : 'mt-6'">
             <h3 class="text-gray-500 dark:text-gray-300 font-noto-sans text-sm mb-2">Words you know</h3>
             <div class="flex flex-col gap-3">
               <div v-for="group in knownWordGroups" :key="group.reading" class="min-w-0">
@@ -509,7 +523,7 @@
             </div>
           </div>
 
-          <div v-if="commonWords.length" class="mt-6">
+          <div v-if="commonWords.length" :class="compact ? 'mt-4' : 'mt-6'">
             <h3 class="text-gray-500 dark:text-gray-300 font-noto-sans text-sm mb-2">Common words</h3>
             <KanjiWordRow v-for="word in commonWords" :key="`${word.wordId}-${word.readingIndex}`" :word="word" compact new-tab />
           </div>

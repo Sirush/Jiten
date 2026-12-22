@@ -66,7 +66,8 @@
   const loading = ref(false);
   const uploading = ref(false);
   const deletingKind = ref<CardMediaKind | null>(null);
-  const dragOver = ref(false);
+  /** Only compact mode listens on the whole page; its drop panel exists only while a file is being dragged. */
+  const { dragOver, reset: resetDrag } = useWindowFileDrop({ enabled: () => props.compact && canUpload.value, onFile: (file) => stageFile(file) });
 
   // Staged file awaiting the "Upload as image/audio?" confirmation. `converting` covers the HEIC/AVIF to
   // JPEG step, which the server requires because it never decodes those formats.
@@ -241,8 +242,7 @@
 
   function onDrop(e: DragEvent) {
     e.preventDefault();
-    dragOver.value = false;
-    windowDragDepth = 0;
+    resetDrag();
     const file = e.dataTransfer?.files?.[0];
     if (file) stageFile(file);
   }
@@ -312,60 +312,13 @@
     { immediate: true }
   );
 
-  // In compact mode the visible drop target only exists while a file drag is in flight, so drag
-  // state is tracked at the window level. Enter/leave fire per element and bubble, hence the depth
-  // counter; it only reaches zero when the drag leaves the window entirely.
-  let windowDragDepth = 0;
-
-  function isFileDrag(e: DragEvent): boolean {
-    return !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
-  }
-
-  function onWindowDragEnter(e: DragEvent) {
-    if (!canUpload.value || !isFileDrag(e)) return;
-    windowDragDepth++;
-    dragOver.value = true;
-  }
-
-  function onWindowDragOver(e: DragEvent) {
-    if (dragOver.value && isFileDrag(e)) e.preventDefault();
-  }
-
-  function onWindowDragLeave() {
-    if (!dragOver.value) return;
-    windowDragDepth = Math.max(0, windowDragDepth - 1);
-    if (windowDragDepth === 0) dragOver.value = false;
-  }
-
-  function onWindowDrop(e: DragEvent) {
-    windowDragDepth = 0;
-    if (!dragOver.value) return;
-    dragOver.value = false;
-    if (!isFileDrag(e)) return;
-    e.preventDefault();
-    const file = e.dataTransfer?.files?.[0];
-    if (file) stageFile(file);
-  }
-
   onMounted(() => {
     // Desktop already pastes via Ctrl+V, and its browsers gate clipboard.read() behind prompts or deny it outright.
     showPasteButton.value = typeof navigator.clipboard?.read === 'function' && window.matchMedia('(pointer: coarse)').matches;
     window.addEventListener('paste', onPaste);
-    if (props.compact) {
-      window.addEventListener('dragenter', onWindowDragEnter);
-      window.addEventListener('dragover', onWindowDragOver);
-      window.addEventListener('dragleave', onWindowDragLeave);
-      window.addEventListener('drop', onWindowDrop);
-    }
   });
   onUnmounted(() => {
     window.removeEventListener('paste', onPaste);
-    if (props.compact) {
-      window.removeEventListener('dragenter', onWindowDragEnter);
-      window.removeEventListener('dragover', onWindowDragOver);
-      window.removeEventListener('dragleave', onWindowDragLeave);
-      window.removeEventListener('drop', onWindowDrop);
-    }
     clearPending();
     stopPreview();
   });

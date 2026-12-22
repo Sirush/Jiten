@@ -272,6 +272,19 @@ export function setCardImageOption(layout: CardLayout, key: 'layout' | 'blur', v
   return { version: 1, front: layout.front.map(map), back: layout.back.map(map) };
 }
 
+/** Supporting blocks that can sit in a column beside the answer. */
+export const DETAIL_BLOCKS: readonly CardBlockType[] = ['pitchAccent', 'kanjiBreakdown', 'wordComposition', 'wordUsedIn'];
+
+/** Whether the details can move into a side column and still be read in the order the layout gives. */
+export function detailsFollowAnswer(layout: CardLayout): boolean {
+  const order = layout.back.map((b) => b.type).filter((t) => t !== 'frequencyRank');
+  const first = order.findIndex((t) => DETAIL_BLOCKS.includes(t));
+  if (first === -1) return true;
+  const rest = order.slice(first);
+  const footer = rest.at(-1) === 'deckOccurrences' ? rest.slice(0, -1) : rest;
+  return footer.every((t) => DETAIL_BLOCKS.includes(t));
+}
+
 export function hasCustomArrangement(layout: CardLayout): boolean {
   const all = [...layout.front, ...layout.back];
   if (all.some((b) => b.type === 'divider')) return true;

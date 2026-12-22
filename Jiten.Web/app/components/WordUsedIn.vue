@@ -12,6 +12,7 @@
     highlight?: string;
     collapsedCount?: number;
     hideHeading?: boolean;
+    dense?: boolean;
   }>();
 
   const convertToRuby = useConvertToRuby();
@@ -53,7 +54,12 @@
     }
     if (!range) return convertToRuby(furigana);
     const marked = convertToRuby(markRubyRange(furigana, range[0], range[1]));
-    return applyRubyMarks(marked, 'underline decoration-primary-500 decoration-2 underline-offset-4');
+    return applyRubyMarks(
+      marked,
+      props.dense
+        ? 'underline decoration-primary-400 dark:decoration-primary-600 decoration-1 underline-offset-4'
+        : 'underline decoration-primary-500 decoration-2 underline-offset-4'
+    );
   }
 
   const collapsedCount = props.collapsedCount ?? 4;
@@ -92,21 +98,39 @@
 </script>
 
 <template>
-  <div v-if="total > 0" class="mt-4">
-    <h3 v-if="!hideHeading" class="text-gray-500 dark:text-gray-300 font-noto-sans text-sm mb-2">Used in {{ total }} word{{ total === 1 ? '' : 's' }}</h3>
-    <div class="flex flex-wrap gap-x-6 gap-y-3 transition-opacity" :class="{ 'opacity-60': loading }">
+  <div v-if="total > 0" :class="dense ? '@container' : 'mt-4'">
+    <h3 v-if="!hideHeading" class="text-gray-500 dark:text-gray-300 font-noto-sans text-sm" :class="dense ? 'mb-1' : 'mb-2'">
+      Used in {{ total }} word{{ total === 1 ? '' : 's' }}
+    </h3>
+    <div
+      class="flex flex-wrap transition-opacity"
+      :class="[dense ? 'gap-x-5 gap-y-1.5 @max-[16rem]:flex-col @max-[16rem]:gap-y-2.5' : 'gap-x-6 gap-y-3', { 'opacity-60': loading }]"
+    >
       <div
         v-for="component in visibleItems"
         :key="`${component.wordId}-${component.readingIndex}`"
-        class="flex items-start gap-3 py-1 border-b border-surface-200/60 dark:border-surface-700/60 basis-[22rem] grow shrink-0 max-w-full"
+        class="flex max-w-full"
+        :class="
+          dense
+            ? 'flex-wrap items-baseline gap-x-2 @max-[16rem]:flex-col'
+            : 'items-start gap-3 py-1 border-b border-surface-200/60 dark:border-surface-700/60 basis-[22rem] grow shrink-0'
+        "
       >
         <NuxtLink
           :to="`/vocabulary/${component.wordId}/${component.readingIndex}`"
-          class="text-lg font-medium hover:text-primary-600 dark:hover:text-primary-400 transition-colors !no-underline hover:!no-underline self-end"
+          class="font-medium transition-colors !no-underline hover:!no-underline"
+          :class="
+            dense
+              ? 'text-base leading-snug !text-surface-900 hover:!text-blue-600 dark:!text-surface-0 dark:hover:!text-blue-400'
+              : 'text-lg self-end hover:text-primary-600 dark:hover:text-primary-400'
+          "
         >
           <span lang="ja" v-html="renderParent(component)" />
         </NuxtLink>
-        <div class="flex-1 min-w-0 flex flex-col">
+        <span v-if="dense" class="min-w-0 text-[0.8125rem] leading-snug text-surface-600 line-clamp-2 dark:text-surface-300">{{
+          component.mainDefinition
+        }}</span>
+        <div v-else class="flex-1 min-w-0 flex flex-col">
           <span v-if="wordRankLabel(component.frequencyRank)" class="text-[10px] text-surface-500 dark:text-surface-400 leading-none self-end">
             {{ wordRankLabel(component.frequencyRank) }}
           </span>
@@ -120,7 +144,8 @@
     <button
       v-if="!expanded && remaining > 0"
       type="button"
-      class="mt-3 text-sm text-primary-600 dark:text-primary-400 hover:underline disabled:opacity-60"
+      class="text-sm text-primary-600 dark:text-primary-400 hover:underline disabled:opacity-60"
+      :class="dense ? 'mt-1 max-md:min-h-11' : 'mt-3'"
       :disabled="loading"
       @click="expand"
     >
@@ -130,7 +155,8 @@
     <button
       v-if="expanded && total > collapsedCount"
       type="button"
-      class="mt-3 text-sm text-primary-600 dark:text-primary-400 hover:underline"
+      class="text-sm text-primary-600 dark:text-primary-400 hover:underline"
+      :class="dense ? 'mt-1 max-md:min-h-11' : 'mt-3'"
       @click="expanded = false"
     >
       View less
