@@ -35,6 +35,26 @@
   );
   const isKanjiDeck = computed(() => props.deck.deckType === StudyDeckType.KanjiDynamic);
 
+  const wordProgressColours = {
+    learningBar: 'bg-purple-500/30 dark:bg-purple-400/25',
+    youngBar: 'bg-purple-500/60 dark:bg-purple-300/50',
+    matureBar: 'bg-purple-600',
+    barLabel: 'bg-black/25',
+    matureText: 'text-purple-800 dark:text-purple-400',
+    youngText: 'text-purple-700 dark:text-purple-300',
+    learningText: 'text-purple-600 dark:text-purple-200',
+  };
+  const kanjiProgressColours: typeof wordProgressColours = {
+    learningBar: 'bg-teal-500/30 dark:bg-teal-400/20',
+    youngBar: 'bg-teal-500/60 dark:bg-teal-400/30',
+    matureBar: 'bg-teal-600 dark:bg-teal-500',
+    barLabel: 'bg-black/40',
+    matureText: 'text-teal-900 dark:text-teal-400',
+    youngText: 'text-teal-800 dark:text-teal-300',
+    learningText: 'text-teal-700 dark:text-teal-200',
+  };
+  const progressColours = computed(() => (isKanjiDeck.value ? kanjiProgressColours : wordProgressColours));
+
   const kanjiMediaCover = computed(() => {
     const source = isKanjiDeck.value ? props.deck.kanjiSourceDecks?.[0] : undefined;
     const url = getCoverUrl(source?.coverName ?? undefined);
@@ -210,24 +230,30 @@
           <Tooltip :content="`${maturePct(deck)}% mature<br>${knownPct(deck)}% known (young + mature)`" placement="top">
             <div class="relative w-full bg-surface-200 dark:bg-surface-700 rounded-lg h-6 overflow-hidden">
               <div
-                class="absolute bg-purple-500/30 dark:bg-purple-400/25 h-6 rounded-lg transition-all duration-700"
+                class="absolute h-6 rounded-lg transition-all duration-700"
+                :class="progressColours.learningBar"
                 :style="{ width: combinedPct(deck) + '%' }"
               />
               <div
-                class="absolute bg-purple-500/60 dark:bg-purple-300/50 h-6 rounded-lg transition-all duration-700"
+                class="absolute h-6 rounded-lg transition-all duration-700"
+                :class="progressColours.youngBar"
                 :style="{ width: knownPct(deck) + '%' }"
               />
-              <div class="absolute bg-purple-600 h-6 rounded-lg transition-all duration-700" :style="{ width: maturePct(deck) + '%' }" />
+              <div
+                class="absolute h-6 rounded-lg transition-all duration-700"
+                :class="progressColours.matureBar"
+                :style="{ width: maturePct(deck) + '%' }"
+              />
               <span class="absolute inset-0 flex items-center justify-between px-2 z-10 pointer-events-none">
-                <span class="text-xs font-bold text-white bg-black/25 rounded px-1 py-0.5 leading-none">{{ maturePct(deck) }}% mature</span>
-                <span class="text-[10px] font-semibold text-white/90 bg-black/25 rounded px-1 py-0.5 leading-none">{{ knownPct(deck) }}% known</span>
+                <span class="text-xs font-bold text-white rounded px-1 py-0.5 leading-none" :class="progressColours.barLabel">{{ maturePct(deck) }}% mature</span>
+                <span class="text-[10px] font-semibold text-white/90 rounded px-1 py-0.5 leading-none" :class="progressColours.barLabel">{{ knownPct(deck) }}% known</span>
               </span>
             </div>
           </Tooltip>
           <div class="flex gap-3 mt-1 text-xs text-gray-500 dark:text-gray-400 flex-wrap">
-            <span class="text-purple-800 dark:text-purple-400">{{ deck.matureCount + deck.masteredCount }} mature</span>
-            <span class="text-purple-700 dark:text-purple-300">{{ deck.youngCount }} young</span>
-            <span class="text-purple-600 dark:text-purple-200">{{ deck.learningCount }} learning</span>
+            <span :class="progressColours.matureText">{{ deck.matureCount + deck.masteredCount }} mature</span>
+            <span :class="progressColours.youngText">{{ deck.youngCount }} young</span>
+            <span :class="progressColours.learningText">{{ deck.learningCount }} learning</span>
             <span>{{ deck.unseenCount }} unknown</span>
             <span v-if="deck.suspendedCount > 0" class="text-amber-500">{{ deck.suspendedCount }} suspended</span>
             <span v-if="deck.blacklistedCount > 0" class="text-gray-500 dark:text-gray-400">{{ deck.blacklistedCount }} blacklisted</span>
