@@ -238,12 +238,14 @@ public partial class UserController
     private async Task<List<ProfileMilestoneDto>> BuildMilestonesAsync(ProfileContext access, ProfileSnapshotDto snapshot, ProfileCacheBatch cache,
                                                                        StudyActivity? study)
     {
+        var kanjiLearned = access.Shows(ProfileField.KanjiKnown) ? (await kanjiKnowledge.GetLearnedKanji(access.UserId)).Count : 0;
         var milestones = new List<ProfileMilestoneDto?>
                          {
                              snapshot.Characters is { } characters ? BuildMilestone("characters", characters, CharacterMilestones) : null,
                              snapshot.TitlesFinished is { } titles ? BuildMilestone("titles", titles, TitleMilestones) : null,
                              snapshot.WordsKnown is { } words ? BuildMilestone("words", words, WordMilestones) : null,
                              snapshot.KanjiKnown is { } kanji ? BuildMilestone("kanji", kanji, KanjiMilestones) : null,
+                             kanjiLearned > 0 ? BuildMilestone("kanjiLearned", kanjiLearned, KanjiMilestones) : null,
                              study != null ? BuildMilestone("reviews", study.AllReviews, ReviewMilestones) : null,
                              study != null ? BuildMilestone("streak", study.Heatmap.LongestStreak, StreakMilestones) : null,
                              study != null ? BuildMilestone("studyDays", study.Heatmap.TotalReviewDays, StudyDayMilestones) : null,

@@ -55,6 +55,7 @@ public partial class UserController(
     IKnownWordAmountService knownWordAmounts,
     ICardChangeNotifier cardChanges,
     IKanjiDeckResolver kanjiDeckResolver,
+    IKanjiKnowledgeService kanjiKnowledge,
     ILogger<UserController> logger) : ControllerBase
 {
     private const int MaxAnkiTxtBytes = 50 * 1024 * 1024;

@@ -1084,7 +1084,7 @@ export interface ProfileWordSense {
 export type MilestoneTier = 'ema' | 'zeni' | 'ichibu' | 'koban' | 'jade' | 'crystal' | 'lacquer' | 'shimenawa';
 
 export interface ProfileMilestone {
-  kind: 'characters' | 'titles' | 'words' | 'kanji' | 'reviews' | 'streak' | 'studyDays' | 'votes';
+  kind: 'characters' | 'titles' | 'words' | 'kanji' | 'kanjiLearned' | 'reviews' | 'streak' | 'studyDays' | 'votes';
   value: number;
   /** Null before the first tier. */
   tier: MilestoneTier | null;

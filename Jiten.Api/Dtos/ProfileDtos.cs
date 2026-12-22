@@ -99,7 +99,7 @@ public record ProfileWordSenseDto(int Index, string Meaning);
 
 public class ProfileMilestoneDto
 {
-    /// <summary>characters, titles, words, kanji, reviews, streak (longest, in days), studyDays or votes (difficulty votes cast).</summary>
+    /// <summary>characters, titles, words, kanji (from the kanji grid), kanjiLearned (kanji cards reviewed or mastered, absent at zero), reviews, streak (longest, in days), studyDays or votes (difficulty votes cast).</summary>
     public string Kind { get; set; } = "";
 
     public long Value { get; set; }
