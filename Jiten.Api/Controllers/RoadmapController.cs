@@ -96,6 +96,8 @@ public class RoadmapController(
         int? YearFrom, int? YearTo,
         double? ShowsDifficultyMin, double? ShowsDifficultyMax,
         double? NovelsDifficultyMin, double? NovelsDifficultyMax,
+        double? MaxHoursPerTitle,
+        List<int>? ReadingSpeeds,
         double? ComprehensionFloor,
         double? ComfortTarget,
         double? GoalComprehensionTarget,
@@ -275,7 +277,9 @@ public class RoadmapController(
     /// <summary>Plans store the difficulty from when they were built; votes since then only reach the reader through this.</summary>
     private async Task FillAdjustedDifficultiesAsync(RoadmapPayload payload)
     {
-        var deckIds = payload.Steps.Select(s => s.DeckId).Distinct().ToList();
+        var deckIds = payload.Steps.Select(s => s.DeckId).ToHashSet();
+        if (payload.Goal is not null)
+            deckIds.Add(payload.Goal.DeckId);
         if (deckIds.Count == 0)
             return;
 
@@ -290,11 +294,12 @@ public class RoadmapController(
                                       })
                                       .ToDictionaryAsync(d => d.DeckId);
 
+        double? Adjusted(int deckId) => difficulties.TryGetValue(deckId, out var d) && d.Base >= 0 ? d.Base + (double)d.Adjustment : null;
+
         foreach (var step in payload.Steps)
-        {
-            if (difficulties.TryGetValue(step.DeckId, out var d) && d.Base >= 0)
-                step.AdjustedDifficulty = d.Base + (double)d.Adjustment;
-        }
+            step.AdjustedDifficulty = Adjusted(step.DeckId);
+        if (payload.Goal is not null)
+            payload.Goal.AdjustedDifficulty = Adjusted(payload.Goal.DeckId);
     }
 
     private async Task FillMissingLengthsAsync(RoadmapPayload payload)
@@ -436,6 +441,7 @@ public class RoadmapController(
 
     // ---- Regenerate ---------------------------------------------------------
 
+    /// <summary>Rebuilds every step from the current settings and known words. Skipped titles stay skipped.</summary>
     [HttpPost("{id:long}/regenerate")]
     [JitenPlus]
     public async Task<IResult> Regenerate(long id)
@@ -453,6 +459,10 @@ public class RoadmapController(
 
         if (CheckGenerationBudget(userId) is { } limited)
             return limited;
+
+        var definition = roadmap.Definition;
+        definition.PinnedDeckIds = new List<int>();
+        roadmap.Definition = definition;
 
         return await QueueGenerationAsync(roadmap);
     }
@@ -599,6 +609,8 @@ public class RoadmapController(
                 showsDifficultyMax = definition.ShowsDifficultyMax,
                 novelsDifficultyMin = definition.NovelsDifficultyMin,
                 novelsDifficultyMax = definition.NovelsDifficultyMax,
+                maxHoursPerTitle = definition.MaxHoursPerTitle,
+                readingSpeeds = definition.ReadingSpeeds,
                 comprehensionFloor = definition.ComprehensionFloor,
                 comfortTarget = definition.ComfortTarget,
                 goalComprehensionTarget = definition.GoalComprehensionTarget,
@@ -643,6 +655,11 @@ public class RoadmapController(
         definition.NovelsDifficultyMin = Clamp(dto.NovelsDifficultyMin, 0, 5);
         definition.NovelsDifficultyMax = Clamp(dto.NovelsDifficultyMax, 0, 5);
 
+        definition.MaxHoursPerTitle = Clamp(dto.MaxHoursPerTitle, 1, 10000);
+        definition.ReadingSpeeds = dto.ReadingSpeeds?.Count == RoadmapLength.SpeedBands
+            ? dto.ReadingSpeeds.Select(s => Math.Clamp(s, 100, 100_000)).ToList()
+            : null;
+
         definition.ComprehensionFloor = Math.Clamp(dto.ComprehensionFloor ?? 0.80, 0.50, 0.99);
 
         // Comfort target can never sit below the floor.
@@ -662,10 +679,12 @@ public class RoadmapController(
             ? RoadmapPreference.Volume
             : RoadmapPreference.Efficiency;
 
-        definition.CandidateMode = string.Equals(dto.CandidateMode, "catalogwide", StringComparison.OrdinalIgnoreCase)
-                                   || string.Equals(dto.CandidateMode, "catalog-wide", StringComparison.OrdinalIgnoreCase)
-            ? RoadmapCandidateMode.CatalogWide
-            : RoadmapCandidateMode.Seeded;
+        definition.CandidateMode = dto.CandidateMode?.ToLowerInvariant() switch
+        {
+            "catalogwide" or "catalog-wide" => RoadmapCandidateMode.CatalogWide,
+            "listonly" => RoadmapCandidateMode.ListOnly,
+            _ => RoadmapCandidateMode.Seeded
+        };
 
         definition.IncludeAdultOnly = dto.IncludeAdultOnly ?? false;
         definition.AdultOnlyExclusive = definition.IncludeAdultOnly && (dto.AdultOnlyExclusive ?? false);

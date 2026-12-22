@@ -553,29 +553,18 @@ public class DeckVectorService
     }
 
     /// <summary>
-    /// Finds decks similar to a <i>set</i> of decks (e.g. everything a user has completed) by scoring against
-    /// the set's centroid. Members of the set are excluded from the results. Vectors are L2-normalized, so the
-    /// centroid of a coherent set stays meaningful; a set spanning unrelated genres yields a flat centroid and
-    /// correspondingly weak similarities, which is the honest outcome rather than a failure.
-    ///
-    /// When <paramref name="allowed"/> is supplied, only decks in that set are scored. This keeps the ranking
-    /// filter-aware: taking a global top-N and intersecting it with a narrow filter afterwards can collapse to
-    /// a handful of decks, whereas ranking within the filter returns up to <paramref name="limit"/> of it.
+    /// Cosine of every deck in <paramref name="candidates"/> that has a vector against the centroid of a <i>set</i> of
+    /// decks (e.g. everything a user has completed). Empty when no deck of the set has a vector. A set spanning
+    /// unrelated genres yields a flat centroid and correspondingly weak similarities.
     /// </summary>
-    public List<(int DeckId, float Similarity)> FindSimilarToSet(IReadOnlyCollection<int> deckIds, int limit,
-                                                                 IReadOnlySet<int>? allowed = null)
+    public Dictionary<int, float> ScoreAgainstSet(IReadOnlyCollection<int> deckIds, IReadOnlyCollection<int> candidates)
     {
-        if (deckIds.Count == 0 || limit <= 0)
-            return [];
-
-        var members = deckIds as HashSet<int> ?? deckIds.ToHashSet();
-
+        var vectors = _vectors;
         float[]? centroid = null;
-        var counted = 0;
 
-        foreach (var deckId in members)
+        foreach (var deckId in deckIds)
         {
-            if (!_vectors.TryGetValue(deckId, out var vector))
+            if (!vectors.TryGetValue(deckId, out var vector))
                 continue;
 
             centroid ??= new float[vector.Length];
@@ -584,19 +573,19 @@ public class DeckVectorService
 
             for (var i = 0; i < vector.Length; i++)
                 centroid[i] += vector[i];
-            counted++;
         }
 
-        if (centroid is null || counted == 0)
+        if (centroid is null || !L2Normalize(centroid))
             return [];
 
-        for (var i = 0; i < centroid.Length; i++)
-            centroid[i] /= counted;
+        var scores = new Dictionary<int, float>(candidates.Count);
+        foreach (var deckId in candidates)
+        {
+            if (vectors.TryGetValue(deckId, out var vector) && vector.Length == centroid.Length)
+                scores[deckId] = Cosine(centroid, vector);
+        }
 
-        if (!L2Normalize(centroid))
-            return [];
-
-        return TopK(centroid, limit, members.Contains, allowed is null ? null : allowed.Contains);
+        return scores;
     }
 
     /// <summary>

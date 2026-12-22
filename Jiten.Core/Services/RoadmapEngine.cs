@@ -25,7 +25,11 @@ public sealed class RoadmapCandidate
 
     public RoadmapWord[] Words { get; init; } = [];
 
-    public float[]? Vector { get; init; }
+    /// <summary>From <see cref="RoadmapTaste.Score"/>.</summary>
+    public double Taste { get; init; } = RoadmapTaste.Neutral;
+
+    /// <summary>Which of the reader's tastes it fits, an index into <see cref="RoadmapEngine.RoadmapInput.ReadPerTaste"/>; -1 when unknown.</summary>
+    public int TasteGroup { get; init; } = -1;
 }
 
 public sealed class RoadmapEngineResult
@@ -38,13 +42,10 @@ public sealed class RoadmapEngineResult
 
     /// <summary>
     /// Goal mode: the plan reached the most it can from other titles, but that ceiling sits below the target
-    /// because some of the goal's words appear only in the goal itself. Distinct from <see cref="GoalReached"/>
+    /// because some of the goal's words are not taught by any candidate title. Distinct from <see cref="GoalReached"/>
     /// (hit the target) and from a plain shortfall (more titles would still help).
     /// </summary>
     public bool GoalCeilingReached { get; set; }
-
-    /// <summary>Goal words that appear in no candidate title, so they can only be learned by reading the goal.</summary>
-    public int GoalUnreachableWords { get; set; }
 
     /// <summary>
     /// Goal mode: the fewest words that would take the user from today's known set to the target, learning the
@@ -162,32 +163,6 @@ public static class RoadmapEngine
         return needed;
     }
 
-    public static double CosineSimilarity(float[]? a, float[]? b)
-    {
-        if (a is null || b is null || a.Length == 0 || a.Length != b.Length)
-            return 0;
-
-        double dot = 0, na = 0, nb = 0;
-        for (var i = 0; i < a.Length; i++)
-        {
-            dot += a[i] * b[i];
-            na += (double)a[i] * a[i];
-            nb += (double)b[i] * b[i];
-        }
-
-        if (na <= 0 || nb <= 0)
-            return 0;
-
-        return dot / (Math.Sqrt(na) * Math.Sqrt(nb));
-    }
-
-    /// <summary>
-    /// Bounds the taste multiplier. exp(λ·cos) is unbounded in λ, and an unclamped large λ lets semantic
-    /// similarity overwhelm the acquisition score entirely, degrading the roadmap into a "more like this"
-    /// list that ignores vocabulary.
-    /// </summary>
-    private const double MaxSimilarityMultiplier = 3.0;
-
     /// <summary>
     /// Weight applied to a title sitting exactly on the comprehension floor, rising linearly to 1 at the
     /// comfort target. The justification is not only comfort — acquisition per exposure falls as
@@ -219,16 +194,6 @@ public static class RoadmapEngine
         return FloorComfortWeight + (1.0 - FloorComfortWeight) * position;
     }
 
-    private static double SimilarityMultiplier(RoadmapCandidate deck, float[]? centroid, double lambda)
-    {
-        if (Math.Abs(lambda) < 1e-9 || centroid is null || deck.Vector is null)
-            return 1.0;
-
-        var cos = CosineSimilarity(deck.Vector, centroid);
-        var raw = Math.Exp(lambda * cos);
-        return Math.Clamp(raw, 1.0 / MaxSimilarityMultiplier, MaxSimilarityMultiplier);
-    }
-
     public sealed class RoadmapInput
     {
         public required RoadmapDefinition Settings { get; init; }
@@ -244,8 +209,11 @@ public static class RoadmapEngine
         /// <summary>Decks the user already finished — satisfy prerequisites, and are never suggested.</summary>
         public IReadOnlySet<int> CompletedDeckIds { get; init; } = new HashSet<int>();
 
-        /// <summary>Vectors of the decks the user has read or is reading, used to seed the taste centroid.</summary>
-        public IReadOnlyList<float[]> SeedVectors { get; init; } = [];
+        /// <summary>Decks the user is in the middle of, dropped or ignored: never suggested, and their sequels wait too.</summary>
+        public IReadOnlySet<int> UnavailableDeckIds { get; init; } = new HashSet<int>();
+
+        /// <summary>Titles read per separate taste. Picks are shared between them only when the plan draws on titles like the ones read; the other sources promise no such mix.</summary>
+        public IReadOnlyList<int> ReadPerTaste { get; init; } = [];
 
         /// <summary>Goal-mode target. Its <see cref="RoadmapCandidate.Words"/> weight the scoring.</summary>
         public RoadmapCandidate? Goal { get; init; }
@@ -258,25 +226,17 @@ public static class RoadmapEngine
 
         var known = new HashSet<long>(input.KnownWords);
         var consumed = new HashSet<int>();
+        var balance = new RoadmapTasteBalance(settings.CandidateMode == RoadmapCandidateMode.Seeded ? input.ReadPerTaste : [], settings.ContentSimilarity);
 
-        // Taste reference: the mean of what the user already read, drifting as the route is built so
-        // "similar"/"different" is measured against the route so far, not only against their history.
-        var tasteVectors = new List<float[]>(input.SeedVectors);
-        var centroid = BuildCentroid(tasteVectors);
-
-        // Fold a chosen deck into the running state: its acquired words become known, it is marked consumed,
-        // and its vector drifts the taste centroid the subsequent picks are scored against.
+        // Fold a chosen deck into the running state: its acquired words become known, it is marked consumed
+        // and it counts towards the taste it answers to.
         void ConsumeDeck(RoadmapCandidate deck, List<RoadmapWord> acquired)
         {
             foreach (var word in acquired)
                 known.Add(word.Key);
 
             consumed.Add(deck.DeckId);
-            if (deck.Vector is not null)
-            {
-                tasteVectors.Add(deck.Vector);
-                centroid = BuildCentroid(tasteVectors);
-            }
+            balance.Pick(deck.TasteGroup);
         }
 
         var goalWeights = BuildGoalWeights(input.Goal);
@@ -313,12 +273,13 @@ public static class RoadmapEngine
         }
 
         // Only prerequisites the plan can account for may block a deck: schedulable candidates, decks the
-        // user swapped away (rejecting a prequel must not promote its sequel), and the goal itself — its own
+        // user swapped away, dropped or has not finished (none of which may promote the sequel), and the goal itself — its own
         // sequels are the maximal-overlap decks under goal weighting and would otherwise be scheduled before
         // it. A prequel outside all of these (filtered out, or absent from the catalogue) must not deadlock
         // its sequel forever.
         var blockingPrereqs = remaining.Select(c => c.DeckId).ToHashSet();
         blockingPrereqs.UnionWith(excluded);
+        blockingPrereqs.UnionWith(input.UnavailableDeckIds);
         if (input.Goal is not null)
             blockingPrereqs.Add(input.Goal.DeckId);
 
@@ -368,6 +329,7 @@ public static class RoadmapEngine
             List<RoadmapWord>? bestAcquired = null;
             double bestScore = double.NegativeInfinity;
             double bestCoverage = 0;
+            var goalTokensMissing = input.Goal is null ? 0 : (goalTarget - Coverage(input.Goal, known)) * input.Goal.WordCount;
 
             foreach (var deck in remaining)
             {
@@ -385,8 +347,9 @@ public static class RoadmapEngine
                 if (acquired.Count == 0)
                     continue;
 
-                var score = ScoreDeck(deck, acquired, input.FrequencyRanks, goalWeights, settings)
-                            * SimilarityMultiplier(deck, centroid, settings.ContentSimilarity)
+                var score = ScoreDeck(deck, acquired, input.FrequencyRanks, goalWeights, goalTokensMissing, settings)
+                            * RoadmapTaste.Weight(deck.Taste, settings.ContentSimilarity)
+                            * balance.Weight(deck.TasteGroup)
                             * ComfortWeight(coverage, settings);
 
                 // Only goal mode can score zero (a deck teaching nothing the goal uses); an all-zero field
@@ -405,7 +368,7 @@ public static class RoadmapEngine
 
             if (best is null || bestAcquired is null)
             {
-                result.Drill = BuildDrill(remaining, consumed, known, settings.ComprehensionFloor, input, blockingPrereqs);
+                result.Drill = BuildDrill(remaining, consumed, known, settings, goalWeights, input, blockingPrereqs);
                 break;
             }
 
@@ -432,16 +395,15 @@ public static class RoadmapEngine
             result.GoalWordsRemaining = GapToReadable(input.Goal, known, goalTarget).Count;
 
             // If the plan fell short of the target but has learned everything the candidate titles can teach
-            // toward the goal, the remaining gap is words that live only in the goal itself. Report that as a
+            // toward the goal, the remaining gap is words none of them repeat enough. Report that as a
             // ceiling — chasing more titles cannot cross it — rather than a plain shortfall, and drop the
             // stepping-stone drill, which is noise once the goal has topped out.
             if (!result.GoalReached)
             {
-                var (ceiling, unreachableWords) = GoalCeiling(input.Goal, known, remaining, settings.AcquisitionThreshold);
-                if (finalCoverage >= ceiling - 1e-6)
+                var offerable = WithoutBlocked(remaining, input, consumed, blockingPrereqs);
+                if (finalCoverage >= GoalCeiling(input.Goal, known, offerable, settings.AcquisitionThreshold) - 1e-6)
                 {
                     result.GoalCeilingReached = true;
-                    result.GoalUnreachableWords = unreachableWords;
                     result.Drill = null;
                 }
             }
@@ -450,15 +412,30 @@ public static class RoadmapEngine
         return result;
     }
 
-    /// <summary>
-    /// The most of a goal a plan could ever cover, and how many of its words are unreachable. A goal word is
-    /// reachable if it is already known or appears in some candidate title at the acquisition threshold; the
-    /// rest occur only in the goal, so no other title can teach them.
-    /// </summary>
-    private static (double Ceiling, int UnreachableWords) GoalCeiling(
-        RoadmapCandidate goal, HashSet<long> known, IReadOnlyList<RoadmapCandidate> candidates, int threshold)
+    /// <summary>Drops the titles no plan can get to, because a title they follow is barred or is itself behind a barred one.</summary>
+    private static List<RoadmapCandidate> WithoutBlocked(IReadOnlyList<RoadmapCandidate> candidates, RoadmapInput input,
+                                                         HashSet<int> consumed, HashSet<int> blocking)
     {
-        var teachable = new HashSet<long>();
+        var offerable = candidates.Select(c => c.DeckId).ToHashSet();
+
+        bool Blocked(int deckId) => input.Prerequisites.GetValueOrDefault(deckId, [])
+                                         .Any(p => blocking.Contains(p) && !offerable.Contains(p) && !consumed.Contains(p)
+                                                   && !input.CompletedDeckIds.Contains(p));
+
+        while (offerable.RemoveWhere(Blocked) > 0)
+        {
+        }
+
+        return candidates.Where(c => offerable.Contains(c.DeckId)).ToList();
+    }
+
+    /// <summary>
+    /// The most of a goal a plan could ever cover. A goal word is reachable if it is already known or appears
+    /// in some candidate title at the acquisition threshold.
+    /// </summary>
+    private static double GoalCeiling(RoadmapCandidate goal, HashSet<long> known, IReadOnlyList<RoadmapCandidate> candidates, int threshold)
+    {
+        var reachable = new HashSet<long>(known);
         foreach (var deck in candidates)
         {
             foreach (var word in deck.Words)
@@ -466,29 +443,20 @@ public static class RoadmapEngine
                 // Words are sorted by descending occurrence, so the first sub-threshold word ends this deck.
                 if (word.Occurrences < threshold)
                     break;
-                teachable.Add(word.Key);
+                reachable.Add(word.Key);
             }
         }
 
-        long reachableOccurrences = 0;
-        var unreachable = 0;
-        foreach (var word in goal.Words)
-        {
-            if (known.Contains(word.Key) || teachable.Contains(word.Key))
-                reachableOccurrences += word.Occurrences;
-            else
-                unreachable++;
-        }
-
-        var ceiling = goal.WordCount > 0 ? (double)reachableOccurrences / goal.WordCount : 0.0;
-        return (ceiling, unreachable);
+        return Coverage(goal, reachable);
     }
 
+    /// <param name="goalTokensMissing">Goal mode: what is left to the target. Teaching more than that is worth nothing extra, or the last step would go to a long title that overshoots.</param>
     private static double ScoreDeck(
         RoadmapCandidate deck,
         List<RoadmapWord> acquired,
         IReadOnlyDictionary<long, int> ranks,
         IReadOnlyDictionary<long, int>? goalWeights,
+        double goalTokensMissing,
         RoadmapDefinition settings)
     {
         double gross = 0;
@@ -513,7 +481,10 @@ public static class RoadmapEngine
             gross += WordValue(ranks.GetValueOrDefault(word.Key, 0));
         }
 
-        return gross / EffortCost(deck, settings);
+        if (goalWeights is not null)
+            gross = Math.Min(gross, goalTokensMissing);
+
+        return gross / EffortCost(deck.LengthHours > 0 ? deck.LengthHours : deck.WordCount * FallbackHoursPerToken, settings.Preference);
     }
 
     /// <summary>Reading hours assumed for a deck with no length data, per token.</summary>
@@ -535,14 +506,8 @@ public static class RoadmapEngine
     /// What the efficiency preference divides yield by: hours of the user's life, not tokens. Token count is
     /// only a stand-in for length, and it prices a two-hour film like a pamphlet.
     /// </summary>
-    private static double EffortCost(RoadmapCandidate deck, RoadmapDefinition settings)
-    {
-        if (settings.Preference != RoadmapPreference.Efficiency)
-            return 1.0;
-
-        var hours = deck.LengthHours > 0 ? deck.LengthHours : deck.WordCount * FallbackHoursPerToken;
-        return PerTitleCommitmentHours + hours;
-    }
+    public static double EffortCost(double hours, RoadmapPreference preference) =>
+        preference == RoadmapPreference.Efficiency ? PerTitleCommitmentHours + hours : 1.0;
 
     private static int CountGoalWords(IReadOnlyList<RoadmapWord> acquired, IReadOnlyDictionary<long, int>? goalWeights)
     {
@@ -591,7 +556,8 @@ public static class RoadmapEngine
         IReadOnlyList<RoadmapCandidate> remaining,
         HashSet<int> consumed,
         HashSet<long> known,
-        double floor,
+        RoadmapDefinition settings,
+        IReadOnlyDictionary<long, int>? goalWeights,
         RoadmapInput input,
         HashSet<int> blocking)
     {
@@ -606,7 +572,11 @@ public static class RoadmapEngine
             if (!PrerequisitesSatisfied(deck.DeckId, input, consumed, blocking))
                 continue;
 
-            var gap = GapToReadable(deck, known, floor);
+            // Unlocking a title that teaches nothing the goal uses would not move the plan on.
+            if (goalWeights is not null && CountGoalWords(AcquisitionSet(deck, known, settings.AcquisitionThreshold), goalWeights) == 0)
+                continue;
+
+            var gap = GapToReadable(deck, known, settings.ComprehensionFloor);
             if (gap.Count == 0 || gap.Count >= fewestWords)
                 continue;
 
@@ -615,32 +585,5 @@ public static class RoadmapEngine
         }
 
         return best;
-    }
-
-    private static float[]? BuildCentroid(IReadOnlyList<float[]> vectors)
-    {
-        if (vectors.Count == 0)
-            return null;
-
-        var dim = vectors[0].Length;
-        var centroid = new float[dim];
-        var counted = 0;
-
-        foreach (var vector in vectors)
-        {
-            if (vector.Length != dim)
-                continue;
-            for (var i = 0; i < dim; i++)
-                centroid[i] += vector[i];
-            counted++;
-        }
-
-        if (counted == 0)
-            return null;
-
-        for (var i = 0; i < dim; i++)
-            centroid[i] /= counted;
-
-        return centroid;
     }
 }

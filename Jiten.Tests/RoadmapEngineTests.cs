@@ -30,7 +30,7 @@ public class RoadmapEngineTests
         WordCount = deck.WordCount,
         LengthHours = hours,
         Words = deck.Words,
-        Vector = deck.Vector
+        Taste = deck.Taste
     };
 
     private static RoadmapDefinition Settings(Action<RoadmapDefinition>? tweak = null)
@@ -421,6 +421,25 @@ public class RoadmapEngineTests
         result.Steps[0].DeckId.Should().Be(2);
     }
 
+    [Fact]
+    public void Build_PrequelTheUserCannotBeOffered_StillBlocksItsSequel()
+    {
+        // Dropped, ignored or half-read: none of them means the user is ready for what comes next.
+        var sequel = Deck(2, (10, 90), (30, 10));
+
+        var result = RoadmapEngine.Build(new RoadmapEngine.RoadmapInput
+        {
+            Settings = Settings(s => s.Steps = 1),
+            Candidates = [sequel],
+            KnownWords = [K(10)],
+            FrequencyRanks = new Dictionary<long, int>(),
+            Prerequisites = new Dictionary<int, int[]> { [2] = [1] },
+            UnavailableDeckIds = new HashSet<int> { 1 }
+        });
+
+        result.Steps.Should().BeEmpty();
+    }
+
     // ---- Goal mode ----------------------------------------------------------
 
     [Fact]
@@ -534,10 +553,54 @@ public class RoadmapEngineTests
 
         result.GoalReached.Should().BeFalse();
         result.GoalCeilingReached.Should().BeTrue();
-        result.GoalUnreachableWords.Should().Be(1);
+        result.GoalWordsRemaining.Should().Be(1);
         result.GoalCoverageFinal.Should().BeApproximately(0.90, 1e-9);
         result.Drill.Should().BeNull("a stepping-stone drill is noise once the goal has topped out");
         result.Steps.Should().ContainSingle().Which.DeckId.Should().Be(10);
+    }
+
+    [Fact]
+    public void Build_GoalMode_ReportsCeiling_WhenOnlyBlockedSequelsTeachTheRest()
+    {
+        var goal = Deck(99, (1, 80), (50, 10), (60, 10));
+        var teachesGoalWord = Deck(10, (1, 90), (50, 10));
+        var goalsSequel = Deck(20, (1, 90), (60, 10));
+        var sequelOfThatSequel = Deck(21, (1, 90), (60, 10));
+        var prerequisites = new Dictionary<int, int[]> { [20] = [99], [21] = [20] };
+        var settings = Settings(s => s.GoalComprehensionTarget = 0.95);
+
+        var result = RoadmapEngine.Build(Input(settings, [teachesGoalWord, goalsSequel, sequelOfThatSequel], [K(1)], goal: goal, prerequisites: prerequisites));
+
+        result.Steps.Should().ContainSingle().Which.DeckId.Should().Be(10);
+        result.GoalCeilingReached.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Build_GoalMode_FinishesWithAShortTitle_RatherThanALongOneThatOvershoots()
+    {
+        var goal = Deck(99, (1, 85), (50, 5), (51, 5), (52, 5));
+        var shortTitle = Timed(Deck(10, (1, 95), (50, 5)), 2);
+        var longTitle = Timed(Deck(11, (1, 285), (50, 5), (51, 5), (52, 5)), 9);
+        var settings = Settings(s => s.Preference = RoadmapPreference.Efficiency);
+
+        var result = RoadmapEngine.Build(Input(settings, [longTitle, shortTitle], [K(1)], goal: goal));
+
+        result.GoalReached.Should().BeTrue();
+        result.Steps.Should().ContainSingle().Which.DeckId.Should().Be(10);
+    }
+
+    [Fact]
+    public void Build_GoalMode_DrillsTowardsATitleThatHelpsTheGoal_NotTheCheapestOne()
+    {
+        var goal = Deck(99, (1, 50), (50, 50));
+        var cheapButUseless = Deck(10, (1, 85), (70, 15));
+        var helps = Deck(11, (1, 60), (71, 15), (72, 15), (50, 10));
+
+        var result = RoadmapEngine.Build(Input(Settings(), [cheapButUseless, helps], [K(1)], goal: goal));
+        var withoutGoal = RoadmapEngine.Build(Input(Settings(), [cheapButUseless, helps], [K(1)]));
+
+        result.Drill!.DeckId.Should().Be(11);
+        withoutGoal.Drill!.DeckId.Should().Be(10);
     }
 
     [Fact]
@@ -662,24 +725,21 @@ public class RoadmapEngineTests
 
         var similar = new RoadmapCandidate
         {
-            DeckId = 1, WordCount = 100, Vector = [1f, 0f],
+            DeckId = 1, WordCount = 100, Taste = 0.95,
             Words = [new RoadmapWord(K(10), 90), new RoadmapWord(K(20), 10)]
         };
         var different = new RoadmapCandidate
         {
-            DeckId = 2, WordCount = 100, Vector = [0f, 1f],
+            DeckId = 2, WordCount = 100, Taste = 0.05,
             Words = [new RoadmapWord(K(10), 90), new RoadmapWord(K(30), 10)]
         };
-
-        var seed = new List<float[]> { new[] { 1f, 0f } };
 
         var towardSimilar = RoadmapEngine.Build(new RoadmapEngine.RoadmapInput
         {
             Settings = Settings(s => { s.Steps = 1; s.ContentSimilarity = 2.0; }),
             Candidates = [similar, different],
             KnownWords = known,
-            FrequencyRanks = new Dictionary<long, int>(),
-            SeedVectors = seed
+            FrequencyRanks = new Dictionary<long, int>()
         });
 
         var towardDifferent = RoadmapEngine.Build(new RoadmapEngine.RoadmapInput
@@ -687,8 +747,7 @@ public class RoadmapEngineTests
             Settings = Settings(s => { s.Steps = 1; s.ContentSimilarity = -2.0; }),
             Candidates = [similar, different],
             KnownWords = known,
-            FrequencyRanks = new Dictionary<long, int>(),
-            SeedVectors = seed
+            FrequencyRanks = new Dictionary<long, int>()
         });
 
         towardSimilar.Steps[0].DeckId.Should().Be(1);
@@ -696,41 +755,42 @@ public class RoadmapEngineTests
     }
 
     [Fact]
-    public void Build_SimilarityMultiplierIsClamped_SoVocabularyStillDrivesSelection()
+    public void Build_TasteTipsACloseCall_ButNotAMuchRicherTitle()
     {
-        // An unclamped exp(λ·cos) would let taste overwhelm the acquisition score entirely.
-        var known = new HashSet<long> { K(10) };
-
-        var similarButEmpty = new RoadmapCandidate
+        RoadmapCandidate Teaching(int id, double taste, int words) => new()
         {
-            DeckId = 1, WordCount = 100, Vector = [1f, 0f],
-            Words = [new RoadmapWord(K(10), 95), new RoadmapWord(K(20), 5)]
+            DeckId = id, WordCount = 9000 + words * 10, Taste = taste,
+            Words = [new RoadmapWord(K(10), 9000), .. Enumerable.Range(0, words).Select(w => new RoadmapWord(K(id * 1000 + w), 10))]
         };
-        var differentButRich = new RoadmapCandidate
-        {
-            DeckId = 2, WordCount = 100, Vector = [0f, 1f],
-            Words =
-            [
-                new RoadmapWord(K(10), 90), new RoadmapWord(K(30), 3), new RoadmapWord(K(31), 3),
-                new RoadmapWord(K(32), 2), new RoadmapWord(K(33), 2)
-            ]
-        };
+        int FirstPick(int liked, int other) =>
+            RoadmapEngine.Build(Input(Settings(s => { s.Steps = 1; s.ContentSimilarity = 1.5; }), [Teaching(1, 0.9, liked), Teaching(2, 0.5, other)], [K(10)]))
+                         .Steps[0].DeckId;
 
-        var result = RoadmapEngine.Build(new RoadmapEngine.RoadmapInput
+        FirstPick(liked: 10, other: 15).Should().Be(1);
+        FirstPick(liked: 10, other: 60).Should().Be(2);
+    }
+
+    [Fact]
+    public void Build_WithTwoTastes_AlternatesBetweenThem_EvenWhenOneTeachesMore()
+    {
+        RoadmapCandidate Teaching(int id, int group, int words) => new()
         {
-            Settings = Settings(s =>
-            {
-                s.Steps = 1;
-                s.AcquisitionThreshold = 2;
-                s.ContentSimilarity = 3.0;
-            }),
-            Candidates = [similarButEmpty, differentButRich],
-            KnownWords = known,
+            DeckId = id, WordCount = 9000 + words * 10, Taste = 0.95, TasteGroup = group,
+            Words = [new RoadmapWord(K(10), 9000), .. Enumerable.Range(0, words).Select(w => new RoadmapWord(K(id * 1000 + w), 10))]
+        };
+        List<int> Picks(IReadOnlyList<int> readPerTaste, RoadmapCandidateMode mode = RoadmapCandidateMode.Seeded) => RoadmapEngine.Build(new RoadmapEngine.RoadmapInput
+        {
+            Settings = Settings(s => { s.Steps = 4; s.ContentSimilarity = 1.5; s.CandidateMode = mode; }),
+            Candidates = [Teaching(1, 0, 20), Teaching(2, 0, 19), Teaching(3, 0, 18), Teaching(4, 0, 17), Teaching(5, 1, 12), Teaching(6, 1, 11)],
+            KnownWords = [K(10)],
             FrequencyRanks = new Dictionary<long, int>(),
-            SeedVectors = [[1f, 0f]]
-        });
+            ReadPerTaste = readPerTaste
+        }).Steps.Select(s => s.DeckId).ToList();
 
-        result.Steps[0].DeckId.Should().Be(2, "four new words at max clamp still beat one");
+        Picks([6, 6]).Should().Equal(1, 5, 2, 6);
+        Picks([]).Should().Equal(1, 2, 3, 4);
+        Picks([6, 6], RoadmapCandidateMode.CatalogWide).Should().Equal(1, 2, 3, 4);
+        Picks([6, 6], RoadmapCandidateMode.ListOnly).Should().Equal(1, 2, 3, 4);
     }
 
     [Fact]
@@ -850,15 +910,6 @@ public class RoadmapEngineTests
 
         roadmap.Definition.GoalSteps.Should().Be(RoadmapDefinition.MaxGoalSteps);
         roadmap.Definition.Steps.Should().Be(5);
-    }
-
-    [Fact]
-    public void CosineSimilarity_HandlesNullAndMismatchedVectors()
-    {
-        RoadmapEngine.CosineSimilarity(null, [1f, 0f]).Should().Be(0);
-        RoadmapEngine.CosineSimilarity([1f, 0f], null).Should().Be(0);
-        RoadmapEngine.CosineSimilarity([1f, 0f], [1f, 0f, 0f]).Should().Be(0);
-        RoadmapEngine.CosineSimilarity([1f, 0f], [1f, 0f]).Should().BeApproximately(1.0, 1e-6);
     }
 }
 

@@ -710,54 +710,27 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task Generation_SeededMode_TreatsOngoingTitlesAsTaste()
+    public async Task Candidates_SharingTheGenresOfAnOngoingTitle_FitTasteBetter()
     {
-        await MakeFull(TestUsers.UserA);
         await GiveKnownVocabulary(TestUsers.UserA);
         await SetDeckStatus(TestUsers.UserA, _deckIds["teaches1"], DeckStatus.Ongoing);
 
-        static byte[] Vec(params float[] floats)
-        {
-            var bytes = new byte[floats.Length * sizeof(float)];
-            Buffer.BlockCopy(floats, 0, bytes, 0, bytes.Length);
-            return bytes;
-        }
+        using var scope = factory.Services.CreateScope();
+        var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+        jitenDb.DeckGenres.AddRange(
+            new DeckGenre { DeckId = _deckIds["teaches1"], Genre = Genre.Romance },
+            new DeckGenre { DeckId = _deckIds["teaches2"], Genre = Genre.Romance },
+            new DeckGenre { DeckId = _deckIds["teaches3"], Genre = Genre.Horror });
+        await jitenDb.SaveChangesAsync();
+        var loader = scope.ServiceProvider.GetRequiredService<IRoadmapDataLoader>();
+        var known = await loader.LoadKnownWordsAsync(TestUsers.UserA, includeLearningWords: true);
 
-        // Only teaches1 (Ongoing seed) and teaches2 share embeddings; teaches3/novel have none.
-        // If Ongoing were ignored as a taste seed, seeded mode would fall back to the full filtered catalogue
-        // (scheduling teaches3/novel too). With Ongoing honoured, only teaches2 enters the candidate pool.
-        var vectors = factory.Services.GetRequiredService<DeckVectorService>();
-        using (var scope = factory.Services.CreateScope())
-        {
-            var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
-            await jitenDb.DeckEmbeddings.ExecuteDeleteAsync();
-            await jitenDb.DeckEmbeddingSpaces.ExecuteDeleteAsync();
-            jitenDb.DeckEmbeddingSpaces.Add(new DeckEmbeddingSpace { Id = 1, Dimension = 2, Mean = Vec(0f, 0f) });
-            jitenDb.DeckEmbeddings.AddRange(
-                new DeckEmbedding { DeckId = _deckIds["teaches1"], Vector = Vec(1f, 0f) },
-                new DeckEmbedding { DeckId = _deckIds["teaches2"], Vector = Vec(1f, 0f) });
-            await jitenDb.SaveChangesAsync();
-        }
+        var set = await loader.LoadCandidatesAsync(TestUsers.UserA, new RoadmapDefinition(), null, 1500, known);
 
-        await vectors.LoadFromDbAsync();
-
-        try
-        {
-            var id = await CreateOk(TestUsers.UserA, new { candidateMode = "seeded", steps = 10 });
-            await RunGeneration(id);
-
-            var roadmap = await GetRoadmap(id, TestUsers.UserA);
-            roadmap.GetProperty("candidateCount").GetInt32().Should().Be(1);
-            StepDeckIds(roadmap).Should().Equal(_deckIds["teaches2"]);
-        }
-        finally
-        {
-            using var cleanupScope = factory.Services.CreateScope();
-            var jitenDb = cleanupScope.ServiceProvider.GetRequiredService<JitenDbContext>();
-            await jitenDb.DeckEmbeddings.ExecuteDeleteAsync();
-            await vectors.LoadFromDbAsync();
-            await jitenDb.DeckEmbeddingSpaces.ExecuteDeleteAsync();
-        }
+        var taste = set.Candidates.ToDictionary(c => c.DeckId, c => c.Taste);
+        taste.Should().NotContainKey(_deckIds["teaches1"]);
+        taste[_deckIds["teaches2"]].Should().Be(1);
+        taste[_deckIds["teaches3"]].Should().BeLessThan(1);
     }
 
     [Fact]
@@ -818,6 +791,21 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task GoalMode_WithNoTitleToOffer_StillSaysTheGoalIsReady()
+    {
+        await MakeFull(TestUsers.UserA);
+        await GiveKnownVocabulary(TestUsers.UserA);
+
+        var id = await CreateOk(TestUsers.UserA, new { candidateMode = "listonly", goalComprehensionTarget = 0.5 }, mode: "goal", goalDeckId: _deckIds["teaches1"]);
+        await RunGeneration(id);
+
+        var roadmap = await GetRoadmap(id, TestUsers.UserA);
+        roadmap.GetProperty("status").GetString().Should().Be("ready");
+        roadmap.GetProperty("payload").GetProperty("goalReached").GetBoolean().Should().BeTrue();
+        roadmap.GetProperty("payload").GetProperty("goal").GetProperty("adjustedDifficulty").GetDouble().Should().BeApproximately(2.0, 1e-6);
+    }
+
+    [Fact]
     public async Task GoalMode_UnreachableGoal_ReportsRemainingWordsInsteadOfAFakePath()
     {
         await MakeFull(TestUsers.UserA);
@@ -829,6 +817,45 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
         var payload = (await GetRoadmap(id, TestUsers.UserA)).GetProperty("payload");
         payload.GetProperty("goalReached").GetBoolean().Should().BeFalse();
         payload.GetProperty("goalWordsRemaining").GetInt32().Should().BeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task GoalMode_WithMoreTitlesThanTheCap_LoadsTheOnesTeachingTheGoalsWords()
+    {
+        await GiveKnownVocabulary(TestUsers.UserA);
+
+        using var scope = factory.Services.CreateScope();
+        var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+        await AddDeck(jitenDb, "goal", MediaType.Anime, 3.0f, [11, 12, 20]);
+        var loader = scope.ServiceProvider.GetRequiredService<IRoadmapDataLoader>();
+        var known = await loader.LoadKnownWordsAsync(TestUsers.UserA, includeLearningWords: true);
+        var definition = new RoadmapDefinition { CandidateMode = RoadmapCandidateMode.CatalogWide };
+
+        var set = await loader.LoadCandidatesAsync(TestUsers.UserA, definition, _deckIds["goal"], 2, known);
+
+        set.Goal!.DeckId.Should().Be(_deckIds["goal"]);
+        set.Candidates.Select(c => c.DeckId).Should().BeEquivalentTo([_deckIds["teaches2"], _deckIds["novel"]]);
+    }
+
+    [Fact]
+    public async Task GoalMode_RankingTitles_IgnoresKnownFormsOfTheGoalsMissingWords()
+    {
+        await GiveKnownVocabulary(TestUsers.UserA, 11, 12);
+
+        using var scope = factory.Services.CreateScope();
+        var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+        await AddDeck(jitenDb, "goal", MediaType.Anime, 3.0f, [10, 11, 12]);
+        jitenDb.DeckWords.AddRange(
+            new DeckWord { DeckId = _deckIds["goal"], WordId = 11, ReadingIndex = 1, Occurrences = 1 },
+            new DeckWord { DeckId = _deckIds["goal"], WordId = 12, ReadingIndex = 1, Occurrences = 1 });
+        await jitenDb.SaveChangesAsync();
+        var loader = scope.ServiceProvider.GetRequiredService<IRoadmapDataLoader>();
+        var known = await loader.LoadKnownWordsAsync(TestUsers.UserA, includeLearningWords: true);
+        var definition = new RoadmapDefinition { CandidateMode = RoadmapCandidateMode.CatalogWide };
+
+        var set = await loader.LoadCandidatesAsync(TestUsers.UserA, definition, _deckIds["goal"], 1, known);
+
+        set.Candidates.Select(c => c.DeckId).Should().Equal(_deckIds["teaches1"]);
     }
 
     // ---- Prerequisite ordering ----------------------------------------------
@@ -866,6 +893,168 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
         steps.IndexOf(_deckIds["teaches1"]).Should()
              .BeLessThan(steps.IndexOf(_deckIds["teaches3"]),
                          "the prequel must come first even though the sequel scores higher");
+    }
+
+    [Theory]
+    [InlineData(DeckStatus.Dropped)]
+    [InlineData(DeckStatus.Ongoing)]
+    public async Task Generation_DoesNotOfferTheSequel_OfATitleTheUserDroppedOrIsStillOn(DeckStatus status)
+    {
+        await MakeFull(TestUsers.UserA);
+        await GiveKnownVocabulary(TestUsers.UserA);
+        await SetDeckStatus(TestUsers.UserA, _deckIds["teaches1"], status);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            jitenDb.DeckRelationships.Add(new DeckRelationship
+            {
+                SourceDeckId = _deckIds["teaches3"],
+                TargetDeckId = _deckIds["teaches1"],
+                RelationshipType = DeckRelationshipType.Sequel
+            });
+            await jitenDb.SaveChangesAsync();
+        }
+
+        var id = await CreateOk(TestUsers.UserA, new { mediaTypes = new[] { (int)MediaType.Anime } });
+        await RunGeneration(id);
+
+        StepDeckIds(await GetRoadmap(id, TestUsers.UserA)).Should().Equal(_deckIds["teaches2"]);
+    }
+
+    private async Task AddSequels(params (string Sequel, string Prequel)[] pairs)
+    {
+        using var scope = factory.Services.CreateScope();
+        var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+        jitenDb.DeckRelationships.AddRange(pairs.Select(p => new DeckRelationship
+        {
+            SourceDeckId = _deckIds[p.Sequel], TargetDeckId = _deckIds[p.Prequel], RelationshipType = DeckRelationshipType.Sequel
+        }));
+        await jitenDb.SaveChangesAsync();
+    }
+
+    [Theory]
+    [InlineData(DeckStatus.Dropped, false)]
+    [InlineData(DeckStatus.Completed, true)]
+    public async Task Generation_FollowsASeriesPastATitleTheFiltersLeaveOut(DeckStatus firstTitle, bool offered)
+    {
+        await MakeFull(TestUsers.UserA);
+        await GiveKnownVocabulary(TestUsers.UserA);
+        await AddSequels(("teaches3", "novel"), ("novel", "teaches1"));
+        await SetDeckStatus(TestUsers.UserA, _deckIds["teaches1"], firstTitle);
+
+        var id = await CreateOk(TestUsers.UserA, new { mediaTypes = new[] { (int)MediaType.Anime } });
+        await RunGeneration(id);
+
+        StepDeckIds(await GetRoadmap(id, TestUsers.UserA)).Contains(_deckIds["teaches3"]).Should().Be(offered);
+    }
+
+    [Fact]
+    public async Task Candidates_BringAlongThePrequelTheCapLeftOut()
+    {
+        // A pool of one goes to the easiest title, "teaches1".
+        await AddSequels(("teaches1", "teaches3"));
+
+        using var scope = factory.Services.CreateScope();
+        var loader = scope.ServiceProvider.GetRequiredService<IRoadmapDataLoader>();
+        var set = await loader.LoadCandidatesAsync(TestUsers.UserA, new RoadmapDefinition { CandidateMode = RoadmapCandidateMode.CatalogWide }, null, 1, []);
+
+        set.Candidates.Select(c => c.DeckId).Should().BeEquivalentTo([_deckIds["teaches1"], _deckIds["teaches3"]]);
+        set.Prerequisites[_deckIds["teaches1"]].Should().Equal(_deckIds["teaches3"]);
+    }
+
+    [Fact]
+    public async Task Candidates_FromAListWithNoHistory_AreNotRankedAgainstThatList()
+    {
+        await SetDeckStatus(TestUsers.UserA, _deckIds["teaches1"], DeckStatus.Planning);
+        await SetDeckStatus(TestUsers.UserA, _deckIds["teaches2"], DeckStatus.Planning);
+        await SetDeckStatus(TestUsers.UserA, _deckIds["novel"], DeckStatus.Planning);
+
+        using var scope = factory.Services.CreateScope();
+        var loader = scope.ServiceProvider.GetRequiredService<IRoadmapDataLoader>();
+        var definition = new RoadmapDefinition { CandidateMode = RoadmapCandidateMode.ListOnly, ContentSimilarity = 1.5 };
+        var set = await loader.LoadCandidatesAsync(TestUsers.UserA, definition, null, 100, []);
+
+        set.Candidates.Should().HaveCount(3).And.OnlyContain(c => c.Taste == RoadmapTaste.Neutral);
+    }
+
+    // ---- Source and length --------------------------------------------------
+
+    [Fact]
+    public async Task Generation_ListOnly_UsesPlannedTitlesOnly()
+    {
+        await MakeFull(TestUsers.UserA);
+        await GiveKnownVocabulary(TestUsers.UserA);
+        await SetDeckStatus(TestUsers.UserA, _deckIds["teaches1"], DeckStatus.Planning);
+        await SetDeckStatus(TestUsers.UserA, _deckIds["teaches2"], DeckStatus.Completed);
+
+        var id = await CreateOk(TestUsers.UserA, new { candidateMode = "listonly" });
+        await RunGeneration(id);
+
+        var roadmap = await GetRoadmap(id, TestUsers.UserA);
+        StepDeckIds(roadmap).Should().Equal(_deckIds["teaches1"]);
+        roadmap.GetProperty("definition").GetProperty("candidateMode").GetString().Should().Be("listonly");
+    }
+
+    [Fact]
+    public async Task Generation_ListOnly_WithNothingPlanned_FailsWithAReason()
+    {
+        await MakeFull(TestUsers.UserA);
+        await GiveKnownVocabulary(TestUsers.UserA);
+
+        var id = await CreateOk(TestUsers.UserA, new { candidateMode = "listonly" });
+        await RunGeneration(id);
+
+        var roadmap = await GetRoadmap(id, TestUsers.UserA);
+        roadmap.GetProperty("status").GetString().Should().Be("failed");
+        roadmap.GetProperty("failureReason").GetString().Should().Contain("Planning");
+    }
+
+    [Fact]
+    public async Task MaxHoursPerTitle_DropsTitlesTooLongAtTheUsersOwnSpeed_InPlanAndPreview()
+    {
+        await MakeFull(TestUsers.UserA);
+        await GiveKnownVocabulary(TestUsers.UserA);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            // 30 hours at the slow speed below, 10 at the default one.
+            (await jitenDb.Decks.SingleAsync(d => d.DeckId == _deckIds["novel"])).CharacterCount = 150_000;
+            (await jitenDb.Decks.SingleAsync(d => d.DeckId == _deckIds["teaches3"])).SpeechDuration = 25L * 3_600_000;
+            await jitenDb.SaveChangesAsync();
+        }
+
+        var slow = new { steps = 10, maxHoursPerTitle = 20, readingSpeeds = new[] { 5000, 5000, 5000, 5000, 5000, 5000 } };
+        var id = await CreateOk(TestUsers.UserA, slow);
+        await RunGeneration(id);
+
+        StepDeckIds(await GetRoadmap(id, TestUsers.UserA)).Should().BeEquivalentTo([_deckIds["teaches1"], _deckIds["teaches2"]]);
+
+        var limited = await Preview(TestUsers.UserA, slow);
+        var unlimited = await Preview(TestUsers.UserA);
+        limited.GetProperty("matchingFilters").GetInt32().Should().Be(unlimited.GetProperty("matchingFilters").GetInt32() - 2);
+    }
+
+    [Fact]
+    public async Task Regenerate_AfterASwap_RebuildsEarlierSteps_ButKeepsTheSkip()
+    {
+        await MakeFull(TestUsers.UserA);
+        await GiveKnownVocabulary(TestUsers.UserA);
+
+        var id = await CreateOk(TestUsers.UserA, new { mediaTypes = new[] { (int)MediaType.Anime } });
+        await RunGeneration(id);
+        var skipped = StepDeckIds(await GetRoadmap(id, TestUsers.UserA))[1];
+
+        await _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, $"/api/roadmaps/{id}/steps/2/swap").WithUser(TestUsers.UserA));
+        await RunGeneration(id);
+        var response = await _client.SendAsync(
+                           new HttpRequestMessage(HttpMethod.Post, $"/api/roadmaps/{id}/regenerate").WithUser(TestUsers.UserA));
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var definition = (await GetRoadmap(id, TestUsers.UserA)).GetProperty("definition");
+        definition.GetProperty("pinnedDeckIds").GetArrayLength().Should().Be(0);
+        definition.GetProperty("excludedDeckIds").EnumerateArray().Select(e => e.GetInt32()).Should().Equal(skipped);
     }
 
     // ---- Swap ---------------------------------------------------------------

@@ -12,7 +12,10 @@ public enum RoadmapMode
 public enum RoadmapCandidateMode
 {
     Seeded = 0,
-    CatalogWide = 1
+    CatalogWide = 1,
+
+    /// <summary>Only titles the user marked Planning.</summary>
+    ListOnly = 2
 }
 
 /// <summary>Tie-break above the floor: Efficiency divides the acquisition score by deck length, Volume doesn't.</summary>
@@ -100,6 +103,13 @@ public class RoadmapDefinition
     public double? NovelsDifficultyMin { get; set; }
     public double? NovelsDifficultyMax { get; set; }
 
+    /// <summary>Longest title to suggest, in hours; null for no limit. The goal is exempt.</summary>
+    public double? MaxHoursPerTitle { get; set; }
+
+    /// <summary>Characters per hour per difficulty band, as the user's display settings had them when the limit was set, so
+    /// <see cref="MaxHoursPerTitle"/> means the hours the page shows. Null falls back to the default speed.</summary>
+    public List<int>? ReadingSpeeds { get; set; }
+
     /// <summary>Hard minimum: below this share of a deck's running text, a title is never suggested.</summary>
     public double ComprehensionFloor { get; set; } = 0.80;
 
@@ -165,11 +175,8 @@ public class RoadmapPayload
 
     public bool GoalReached { get; set; }
 
-    /// <summary>Goal mode: topped out below target because the remaining words appear only in the goal itself.</summary>
+    /// <summary>Goal mode: topped out below target because no candidate title teaches the remaining words.</summary>
     public bool GoalCeilingReached { get; set; }
-
-    /// <summary>Goal words reachable only by reading the goal itself (relevant when <see cref="GoalCeilingReached"/>).</summary>
-    public int GoalUnreachableWords { get; set; }
 
     /// <summary>Projected coverage of the goal deck after the final step, in goal mode.</summary>
     public double? GoalCoverageFinal { get; set; }
@@ -203,6 +210,10 @@ public class RoadmapGoalDto
     public string? CoverName { get; set; }
     public int MediaType { get; set; }
     public double Difficulty { get; set; }
+
+    /// <summary>Current difficulty with community votes applied; filled when the plan is read, never stored.</summary>
+    public double? AdjustedDifficulty { get; set; }
+
     public int WordCount { get; set; }
 
     /// <summary>Projected coverage of the goal after the last step, 0-1.</summary>
@@ -277,6 +288,8 @@ public class RoadmapDrillDto
 {
     public int DeckId { get; set; }
     public string Title { get; set; } = string.Empty;
+    public string? RomajiTitle { get; set; }
+    public string? EnglishTitle { get; set; }
     public double Coverage { get; set; }
 
     /// <summary>How many unknown words must be learned before <see cref="DeckId"/> clears the floor.</summary>
