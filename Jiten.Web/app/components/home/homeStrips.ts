@@ -1,6 +1,7 @@
 import type { Component } from 'vue';
 import HomeReaderCard from './HomeReaderCard.vue';
 import HomeMpvCard from './HomeMpvCard.vue';
+import HomeAnkiCard from './HomeAnkiCard.vue';
 
 export interface HomeStripEntry {
   id: string;
@@ -14,4 +15,5 @@ export interface HomeStripEntry {
 export const homeStrips: HomeStripEntry[] = [
   { id: 'reader', component: HomeReaderCard },
   { id: 'mpv', component: HomeMpvCard },
+  { id: 'anki', component: HomeAnkiCard },
 ];
