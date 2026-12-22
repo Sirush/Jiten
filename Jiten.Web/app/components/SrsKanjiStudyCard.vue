@@ -341,7 +341,7 @@
           <slot v-else name="input" />
         </div>
 
-        <SrsRevealHint v-if="canTapToReveal" :class="{ 'max-md:my-auto': compact }" />
+        <SrsRevealHint v-if="canTapToReveal" :key="cardKey" :class="{ 'max-md:my-auto': compact }" />
       </div>
 
       <Transition name="srs-reveal">

@@ -613,7 +613,7 @@
             </div>
           </template>
 
-          <SrsRevealHint v-if="!isFlipped && !inputPhase" :class="{ 'max-md:my-auto': compact }" />
+          <SrsRevealHint v-if="!isFlipped && !inputPhase" :key="cardKey" :class="{ 'max-md:my-auto': compact }" />
         </div>
       </div>
 
