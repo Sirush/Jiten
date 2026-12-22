@@ -9,6 +9,7 @@
     CardMediaSort,
   } from '~/types';
   import { clipFailureToast, logClipFailure, playCustomAudio, type PlaybackHandle } from '~/utils/customAudioPlayback';
+  import { cardMediaFileName, fetchCardMedia } from '~/utils/cardMediaDownload';
   import { formatBytes } from '~/utils/formatBytes';
   import { formatDateShort } from '~/utils/dateFormat';
   import { debounce } from 'perfect-debounce';
@@ -32,6 +33,7 @@
   const sort = ref<CardMediaSort>('size');
   const selected = ref<Set<string>>(new Set());
   const deletingKey = ref<string | null>(null);
+  const downloadingKey = ref<string | null>(null);
   const deletingAll = ref(false);
   const deletingSelected = ref(false);
 
@@ -173,6 +175,35 @@
     handle.finished.then(() => {
       if (playback === handle) stopAudio();
     });
+  }
+
+  async function downloadFile(item: CardMediaManageItem, kind: CardMediaKind) {
+    if (downloadingKey.value) return;
+    const key = fileKey(item, kind);
+    downloadingKey.value = key;
+    try {
+      let url = item[kind]?.url;
+      if (!url) return;
+      let fetched = await fetchCardMedia(url);
+      if (!fetched.ok && fetched.expired) {
+        await load();
+        url = items.value.find((i) => rowKey(i) === rowKey(item))?.[kind]?.url;
+        if (!url) return;
+        fetched = await fetchCardMedia(url);
+      }
+      if (!fetched.ok) {
+        toast.add({ severity: 'error', summary: `Could not download the ${kind}`, detail: 'Please try again.', life: 4000 });
+        return;
+      }
+      const objectUrl = URL.createObjectURL(fetched.blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = cardMediaFileName(item.wordText, item.wordId, url);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } finally {
+      downloadingKey.value = null;
+    }
   }
 
   function confirmDeleteFile(item: CardMediaManageItem, kind: CardMediaKind) {
@@ -388,54 +419,48 @@
           >
             {{ item.wordText || `Word #${item.wordId}` }}
           </NuxtLink>
-          <div class="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-surface-500 dark:text-surface-400">
-            <span v-if="item.image" class="inline-flex items-center gap-1">
-              <i class="pi pi-image" />
-              {{ formatBytes(item.image.fileSizeBytes) }} · {{ formatDateShort(item.image.createdAt) }}
-            </span>
-            <span v-if="item.audio" class="inline-flex items-center gap-1">
-              <i class="pi pi-volume-up" />
-              {{ formatBytes(item.audio.fileSizeBytes) }} · {{ formatDateShort(item.audio.createdAt) }}
-            </span>
+          <div class="mt-0.5 grid grid-cols-1 gap-x-4 sm:grid-cols-2">
+            <div v-for="kind in filesOf(item)" :key="kind" class="flex min-w-0 flex-wrap items-center gap-x-2">
+              <span class="inline-flex items-center gap-1 text-xs tabular-nums text-surface-500 dark:text-surface-400">
+                <i :class="kind === 'image' ? 'pi pi-image' : 'pi pi-volume-up'" />
+                {{ formatBytes(item[kind]!.fileSizeBytes) }} · {{ formatDateShort(item[kind]!.createdAt) }}
+              </span>
+              <span class="flex items-center">
+                <Button
+                  v-if="kind === 'audio'"
+                  v-tooltip.top="playingUrl === item.audio!.url ? 'Stop' : 'Play audio'"
+                  :icon="playingUrl === item.audio!.url ? 'pi pi-stop' : 'pi pi-play'"
+                  text
+                  rounded
+                  size="small"
+                  :aria-label="playingUrl === item.audio!.url ? 'Stop audio' : 'Play audio'"
+                  @click="toggleAudio(item.audio!.url)"
+                />
+                <Button
+                  v-tooltip.top="`Download ${kind}`"
+                  icon="pi pi-download"
+                  severity="secondary"
+                  text
+                  rounded
+                  size="small"
+                  :aria-label="`Download ${kind}`"
+                  :loading="downloadingKey === fileKey(item, kind)"
+                  @click="downloadFile(item, kind)"
+                />
+                <Button
+                  v-tooltip.top="`Delete ${kind}`"
+                  icon="pi pi-trash"
+                  severity="danger"
+                  text
+                  rounded
+                  size="small"
+                  :aria-label="`Delete ${kind}`"
+                  :loading="deletingKey === fileKey(item, kind)"
+                  @click="confirmDeleteFile(item, kind)"
+                />
+              </span>
+            </div>
           </div>
-        </div>
-
-        <!-- Actions -->
-        <div class="flex items-center gap-0.5 shrink-0">
-          <Button
-            v-if="item.audio"
-            v-tooltip.top="playingUrl === item.audio.url ? 'Stop' : 'Play audio'"
-            :icon="playingUrl === item.audio.url ? 'pi pi-stop' : 'pi pi-play'"
-            text
-            rounded
-            size="small"
-            :aria-label="playingUrl === item.audio.url ? 'Stop audio' : 'Play audio'"
-            @click="toggleAudio(item.audio.url)"
-          />
-          <Button
-            v-if="item.image"
-            v-tooltip.top="'Delete image'"
-            icon="pi pi-trash"
-            severity="danger"
-            text
-            rounded
-            size="small"
-            aria-label="Delete image"
-            :loading="deletingKey === fileKey(item, 'image')"
-            @click="confirmDeleteFile(item, 'image')"
-          />
-          <Button
-            v-if="item.audio"
-            v-tooltip.top="'Delete audio'"
-            icon="pi pi-trash"
-            severity="danger"
-            text
-            rounded
-            size="small"
-            aria-label="Delete audio"
-            :loading="deletingKey === fileKey(item, 'audio')"
-            @click="confirmDeleteFile(item, 'audio')"
-          />
         </div>
       </div>
     </div>

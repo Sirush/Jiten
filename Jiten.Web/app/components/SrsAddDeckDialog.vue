@@ -491,7 +491,7 @@
       const lists = await $api<SavedFrequencyList[]>('frequency-lists');
       savedFrequencyLists.value = (lists ?? []).filter((list) => list.isSaved);
     } catch {
-      // Custom lists are Jiten+ only; without them the selector offers global and media types alone.
+      // Without the custom lists the selector offers global and media types alone.
       savedFrequencyLists.value = [];
     }
   }

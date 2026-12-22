@@ -175,6 +175,8 @@ export const useSrsStore = defineStore('srs', () => {
   const studyDecks = ref<StudyDeckDto[]>([]);
   const overviewVersion = ref<number>(0);
   const hiddenStudyDeckCount = ref<number>(0);
+  /** Moves once the server holds a changed deck list, so totals computed there can be refetched. */
+  const studyDecksRevision = ref(0);
   const sessionId = ref<string | null>(null);
   const currentBatch = ref<StudyBatchCard[]>([]);
   /** The mode of the running session, from its first batch; later batches ask for the same one. */
@@ -421,6 +423,7 @@ export const useSrsStore = defineStore('srs', () => {
         hiddenStudyDeckCount.value = hiddenDeckCount;
         fetchError.value = null;
         studyDecksFetchedThisLoad = true;
+        studyDecksRevision.value++;
 
         const owner = studyDecksCacheOwner();
         if (owner) writeStudyDecksCache(owner, { version: version ?? UNVERIFIED_VERSION, savedAt: Date.now(), decks, hiddenDeckCount });
@@ -842,6 +845,7 @@ export const useSrsStore = defineStore('srs', () => {
     if (!deck) return;
     deck.isActive = !deck.isActive;
     await reorderStudyDecks([...studyDecks.value]);
+    studyDecksRevision.value++;
     await fetchDueSummary();
     invalidateSession();
   }
@@ -1971,6 +1975,7 @@ export const useSrsStore = defineStore('srs', () => {
 
   return {
     studyDecks,
+    studyDecksRevision,
     activeDecks,
     studyDeckUsage,
     inactiveDecks,

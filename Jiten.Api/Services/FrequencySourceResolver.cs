@@ -73,8 +73,8 @@ public class FrequencySourceResolver(
 
     public static void Invalidate(IMemoryCache cache, string userId) => cache.Remove(CacheKey(userId));
 
-    /// <summary>The stored source is only a hint: a deleted, un-saved, or not-yet-packed list silently means global,
-    /// which is also how a lapsed Jiten Plus subscription degrades.</summary>
+    /// <summary>The stored source is only a hint: a deleted, un-saved, or not-yet-packed list silently means global.
+    /// A saved list keeps working after Jiten Plus lapses.</summary>
     private async Task<FrequencyScope> Load(string userId)
     {
         var settingsJson = await userContext.UserFsrsSettings

@@ -16,6 +16,7 @@
   import DataTable from 'primevue/datatable';
   import Column from 'primevue/column';
   import Dialog from 'primevue/dialog';
+  import Message from 'primevue/message';
   import ProgressSpinner from 'primevue/progressspinner';
   import { useToast } from 'primevue/usetoast';
   import { useConfirm } from 'primevue/useconfirm';
@@ -36,7 +37,8 @@
   const config = useRuntimeConfig();
   const toast = useToast();
   const confirm = useConfirm();
-  const { isPlus, isFull, isTrial } = useJitenPlus();
+  const { isPlus, isFull, isTrial, loading: planLoading, fetched: planFetched } = useJitenPlus();
+  const planPending = computed(() => !planFetched.value && planLoading.value);
   const localiseTitle = useLocaliseTitle();
 
   // ---- Builder state ------------------------------------------------------
@@ -308,7 +310,6 @@
   }
 
   async function loadLists() {
-    if (!isPlus.value) return;
     listsLoading.value = true;
     try {
       lists.value = await $api<FrequencyListDto[]>('frequency-lists');
@@ -553,12 +554,11 @@
   }
 
   onMounted(() => {
+    loadLists();
     watch(
       isPlus,
       (plus) => {
-        if (!plus) return;
-        loadLists();
-        runPreview(); // baseline facet counts for the whole catalogue
+        if (plus) runPreview(); // baseline facet counts for the whole catalogue
       },
       { immediate: true }
     );
@@ -576,7 +576,7 @@
     </div>
 
     <!-- Not entitled: upgrade prompt -->
-    <Card v-if="!isPlus" class="mb-4">
+    <Card v-if="!isPlus && !planPending && hasLoadedLists && !lists.length" class="mb-4">
       <template #content>
         <div class="text-center py-6">
           <Icon name="material-symbols-light:workspace-premium-outline" size="2.5em" class="text-primary mb-2" />
@@ -589,7 +589,12 @@
       </template>
     </Card>
 
-    <template v-else>
+    <template v-if="isPlus || lists.length">
+      <Message v-if="!isPlus && !planPending" severity="secondary" :closable="false" class="mb-4">
+        Jiten+ has lapsed. Existing lists can still be downloaded, shared, studied, and deleted. Creating, editing, regenerating, and auto-updating lists need an
+        active <NuxtLink to="/jiten-plus" class="underline font-medium">Jiten+</NuxtLink>.
+      </Message>
+
       <div v-if="isTrial" class="mb-4 rounded-md border border-primary-200 dark:border-primary-800 bg-primary-50 dark:bg-primary-950 p-3 text-sm">
         Generated files are kept for 48 hours — after that a list expires, but its filters stay so you can regenerate it in one click.
         <NuxtLink to="/jiten-plus" class="underline font-medium">Jiten+ Full</NuxtLink>
@@ -597,7 +602,7 @@
       </div>
 
       <!-- Builder -->
-      <div ref="builderEl" class="scroll-mt-4">
+      <div v-if="isPlus" ref="builderEl" class="scroll-mt-4">
         <Card class="mb-4" :class="editingId !== null ? 'ring-2 ring-primary' : ''">
           <template #title>
             <div class="flex flex-wrap items-center gap-2">
@@ -840,14 +845,15 @@
                 <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-surface-500 dark:text-surface-400">
                   <span>{{ formatNumber(list.deckCount) }} decks</span>
                   <span>{{ formatNumber(list.wordCount) }} words</span>
-                  <span v-if="list.status === 'expired'">regenerate to rebuild</span>
-                  <span v-else-if="!list.isSaved">temporary</span>
+                  <span v-if="list.status === 'expired' && isPlus">regenerate to rebuild</span>
+                  <span v-else-if="!list.isSaved && list.status !== 'expired'">temporary</span>
                 </div>
                 <div class="flex flex-wrap gap-2 pt-1">
                   <Button label="Yomitan" icon="pi pi-download" size="small" outlined :disabled="list.status !== 'ready'" @click="download(list, 'zip')" />
                   <Button label="CSV" icon="pi pi-file" size="small" outlined :disabled="list.status !== 'ready'" @click="download(list, 'csv')" />
-                  <Button label="Regenerate" icon="pi pi-sync" size="small" outlined :loading="busyId === list.id" @click="regenerate(list)" />
+                  <Button v-if="isPlus" label="Regenerate" icon="pi pi-sync" size="small" outlined :loading="busyId === list.id" @click="regenerate(list)" />
                   <Button
+                    v-if="isPlus"
                     label="Edit"
                     icon="pi pi-pencil"
                     size="small"
@@ -857,8 +863,9 @@
                   />
                   <Button v-if="!list.isSaved && isFull" label="Keep saved" icon="pi pi-bookmark" size="small" outlined @click="save(list)" />
                   <Button v-if="list.isSaved" label="Study" icon="pi pi-graduation-cap" size="small" outlined @click="study(list)" />
-                  <template v-if="list.isSaved && isFull">
+                  <template v-if="list.isSaved">
                     <Button
+                      v-if="isFull"
                       :label="list.autoUpdate ? 'Auto-update on' : 'Auto-update off'"
                       icon="pi pi-clock"
                       size="small"
@@ -879,8 +886,8 @@
                 <Column header="Status">
                   <template #body="{ data }">
                     <Tag :value="data.status" :severity="statusSeverity(data.status)" />
-                    <span v-if="data.status === 'expired'" class="ml-2 text-xs text-surface-400">regenerate to rebuild</span>
-                    <span v-else-if="!data.isSaved" class="ml-2 text-xs text-surface-400">temporary</span>
+                    <span v-if="data.status === 'expired' && isPlus" class="ml-2 text-xs text-surface-400">regenerate to rebuild</span>
+                    <span v-else-if="!data.isSaved && data.status !== 'expired'" class="ml-2 text-xs text-surface-400">temporary</span>
                   </template>
                 </Column>
                 <Column header="Decks">
@@ -898,10 +905,10 @@
                       <Tooltip content="Download CSV">
                         <Button icon="pi pi-file" text size="small" :disabled="data.status !== 'ready'" @click="download(data, 'csv')" />
                       </Tooltip>
-                      <Tooltip content="Regenerate">
+                      <Tooltip v-if="isPlus" content="Regenerate">
                         <Button icon="pi pi-sync" text size="small" :loading="busyId === data.id" @click="regenerate(data)" />
                       </Tooltip>
-                      <Tooltip content="Edit name and filters">
+                      <Tooltip v-if="isPlus" content="Edit name and filters">
                         <Button icon="pi pi-pencil" text size="small" :severity="editingId === data.id ? 'success' : undefined" @click="loadDefinition(data)" />
                       </Tooltip>
                       <Tooltip v-if="!data.isSaved && isFull" content="Keep saved">
@@ -910,8 +917,8 @@
                       <Tooltip v-if="data.isSaved" content="Study this list">
                         <Button icon="pi pi-graduation-cap" text size="small" @click="study(data)" />
                       </Tooltip>
-                      <template v-if="data.isSaved && isFull">
-                        <Tooltip :content="data.autoUpdate ? 'Auto-update on' : 'Auto-update off'">
+                      <template v-if="data.isSaved">
+                        <Tooltip v-if="isFull" :content="data.autoUpdate ? 'Auto-update on' : 'Auto-update off'">
                           <Button icon="pi pi-clock" text size="small" :severity="data.autoUpdate ? 'success' : 'secondary'" @click="toggleAutoUpdate(data)" />
                         </Tooltip>
                         <Tooltip content="Share link">
