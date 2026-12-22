@@ -25,6 +25,7 @@ import type {
 import { FsrsRating, FsrsState, StudyDeckType } from '~/types';
 import { DEFAULT_KEYBINDS } from '~/composables/useStudyKeyboard';
 import { DEFAULT_STUDY_SETTINGS } from '~/utils/defaultStudySettings';
+import { readFileForUpload } from '~/utils/readFileForUpload';
 import { useAuthStore } from '~/stores/authStore';
 import { useSrsCardTypeStore } from '~/stores/srsCardTypeStore';
 import { CARD_TYPES, cardRefOnly, type CardRef } from '~/utils/cardTypes';
@@ -707,6 +708,7 @@ export const useSrsStore = defineStore('srs', () => {
   }
 
   async function importPreview(file: File, parseFullText = false) {
+    file = await readFileForUpload(file);
     if (file.name.endsWith('.epub')) {
       const { stripEpubImages } = await import('~/utils/epubStripper');
       file = await stripEpubImages(file);
