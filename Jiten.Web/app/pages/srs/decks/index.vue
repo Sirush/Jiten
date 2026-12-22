@@ -706,9 +706,12 @@
 
       <!-- Active Decks -->
       <div v-if="srsStore.activeDecks.length > 0">
-        <h3 v-if="srsStore.inactiveDecks.length > 0" class="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-2">
-          Active Decks
-        </h3>
+        <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 mb-2">
+          <h3 v-if="srsStore.inactiveDecks.length > 0" class="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+            Active Decks
+          </h3>
+          <SrsUnknownWordsTotal :ready="overviewSettled" />
+        </div>
         <div ref="activeDeckListRef" class="flex flex-col gap-3">
           <SrsStudyDeckRow
             v-for="(deck, index) in srsStore.activeDecks"

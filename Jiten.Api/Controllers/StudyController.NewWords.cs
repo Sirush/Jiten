@@ -475,6 +475,31 @@ public partial class StudyController
     private Task<HashSet<long>> NewWordCandidateKeys(List<UserStudyDeck> studyDecks, HashSet<long>? studyDeckBaseKeys)
         => studyDeckReviewScope.GetNewWordCandidateKeys(studyDecks, studyDeckBaseKeys);
 
+    [HttpGet("study-decks/unknown-words")]
+    [SwaggerOperation(Summary = "Count the unknown words across the active study decks",
+                      Description = "Counts each word once, even when several decks contain it. Deck filters apply; kanji decks are left out.")]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IResult> GetUnknownWordTotal()
+    {
+        var userId = currentUserService.UserId;
+        if (userId == null) return Results.Unauthorized();
+
+        var settings = await LoadStudySettings(userId);
+        var decks = await LoadActiveStudyDecks(userId, settings);
+        var kanaFilteredLists = decks.Where(sd => sd.DeckType.HasMaterialisedWords() && sd.ExcludeKana).ToList();
+
+        var keys = await NewWordCandidateKeys(decks.Except(kanaFilteredLists).ToList(), null);
+        if (kanaFilteredLists.Count > 0)
+        {
+            var listKeys = await deckWordResolver.GetStaticDeckWordKeys(kanaFilteredLists.Select(sd => sd.UserStudyDeckId).ToList());
+            listKeys.ExceptWith(await WordFormHelper.GetKanaFormKeys(context, listKeys.Select(k => WordFormHelper.DecodeWordKey(k).WordId).Distinct()));
+            keys.UnionWith(listKeys);
+        }
+
+        var tracked = await LoadTrackedWords(userId, settings);
+        return Results.Ok(new { unknownWords = keys.Count(k => !tracked.Has(k)) });
+    }
+
     [HttpGet("component-gate")]
     [SwaggerOperation(Summary = "List the component words that lock new words",
                       Description = "Only when the component gate is on. Components come in the order their words would be studied, each with up to three of the words waiting for it. A component in state 'learning' is already tracked below the gate's tier; one in state 'new' has no card and is added to the new words. The list stops at 300 components; totalComponents counts all of them.")]
