@@ -5,6 +5,7 @@ using Jiten.Core.Data.Providers;
 using Jiten.Core.Data.WebNovel;
 using Jiten.Core.WebNovel;
 using Microsoft.EntityFrameworkCore;
+using Jiten.Core.Utils;
 
 namespace Jiten.Api.Jobs;
 
@@ -198,7 +199,7 @@ public class WebNovelImportJob(
                     EpisodeNumber = episode.Number,
                     SourceEpisodeId = referenceByNumber[episode.Number].SourceEpisodeId,
                     ChildDeckId = childDeckId,
-                    Title = Truncate(episode.Title, 500),
+                    Title = episode.Title.Truncate(500),
                     SourceUpdatedAt = referenceByNumber[episode.Number].UpdatedAt,
                     CharCount = episode.CharCount
                 });
@@ -207,7 +208,4 @@ public class WebNovelImportJob(
 
         await context.SaveChangesAsync();
     }
-
-    internal static string Truncate(string value, int maxLength) =>
-        value.Length <= maxLength ? value : value[..maxLength];
 }

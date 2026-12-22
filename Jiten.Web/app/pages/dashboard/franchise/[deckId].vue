@@ -57,6 +57,7 @@
     type BuilderState,
     type SeriesDialogRequest,
   } from '~/utils/franchiseBuilder';
+  import { useFranchiseRenameToggle } from '~/composables/useFranchiseRename';
 
   definePageMeta({ middleware: ['auth-admin'] });
 
@@ -117,14 +118,7 @@
   );
   useHead({ title: computed(() => `${pageTitle.value} - Franchise builder - Jiten`) });
 
-  const renaming = ref(false);
-  const renameButton = ref<{ $el?: HTMLElement } | null>(null);
-
-  async function stopRename() {
-    renaming.value = false;
-    await nextTick();
-    renameButton.value?.$el?.focus();
-  }
+  const { renaming, renameButton, stopRename } = useFranchiseRenameToggle();
 
   const franchiseTitles = computed<MediaGroupTitles>(() => ({
     originalTitle: franchise.value?.originalTitle ?? '',

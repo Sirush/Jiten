@@ -309,7 +309,7 @@ Top 20 unresolved components:
         report.UnresolvedComponents[key] = report.UnresolvedComponents.GetValueOrDefault(key) + 1;
     }
 
-    private static async Task FlushBatch(JitenDbContext context, List<JmDictWordComposition> pending)
+    internal static async Task FlushBatch(JitenDbContext context, List<JmDictWordComposition> pending)
     {
         const int subBatch = 5_000;
         for (int i = 0; i < pending.Count; i += subBatch)

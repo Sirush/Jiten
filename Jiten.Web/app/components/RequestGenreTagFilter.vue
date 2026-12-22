@@ -5,6 +5,7 @@
   import { getAllGenres } from '~/utils/genreMapper';
   import type { TagState } from '~/components/TriStateTag.vue';
   import type { TagCloudEntry } from '~/components/MediaListTagCloud.vue';
+  import { useIsBelowMd } from '~/composables/useIsBelowMd';
 
   const props = withDefaults(
     defineProps<{
@@ -24,18 +25,7 @@
 
   const popover = ref();
   const drawerOpen = ref(false);
-  const isMobile = ref(false);
-  let breakpoint: MediaQueryList | null = null;
-  const syncBreakpoint = (event: MediaQueryListEvent | MediaQueryList) => {
-    isMobile.value = !event.matches;
-  };
-
-  onMounted(() => {
-    breakpoint = window.matchMedia('(min-width: 768px)');
-    syncBreakpoint(breakpoint);
-    breakpoint.addEventListener('change', syncBreakpoint);
-  });
-  onBeforeUnmount(() => breakpoint?.removeEventListener('change', syncBreakpoint));
+  const isMobile = useIsBelowMd();
 
   const { data: availableTags } = useApiFetch<Tag[]>('media-deck/tags', { server: false, lazy: true });
 

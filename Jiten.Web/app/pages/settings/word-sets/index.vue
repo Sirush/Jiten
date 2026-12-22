@@ -4,6 +4,7 @@
   import { WordSetStateType } from '~/types';
   import { autoLinkUrls } from '~/utils/autoLinkUrls';
   import { formatDateShort } from '~/utils/dateFormat';
+  import { getWordSetStateLabel, getWordSetStateSeverity } from '~/utils/wordSetState';
 
   definePageMeta({
     middleware: ['auth'],
@@ -91,14 +92,6 @@
     }
   }
 
-  function getStateLabel(state: WordSetStateType): string {
-    return state === WordSetStateType.Blacklisted ? 'Blacklisted' : 'Mastered';
-  }
-
-  function getStateSeverity(state: WordSetStateType): 'secondary' | 'success' {
-    return state === WordSetStateType.Blacklisted ? 'secondary' : 'success';
-  }
-
   function formatDate(dateString: string): string {
     return formatDateShort(dateString);
   }
@@ -142,7 +135,7 @@
               <div class="p-5 pb-0">
                 <div class="flex items-start justify-between gap-2">
                   <span class="text-xl font-semibold">{{ sub.name }}</span>
-                  <Tag :value="getStateLabel(sub.state)" :severity="getStateSeverity(sub.state)" />
+                  <Tag :value="getWordSetStateLabel(sub.state)" :severity="getWordSetStateSeverity(sub.state)" />
                 </div>
                 <p class="text-muted-color mt-1">{{ formatNumber(sub.wordCount) }} words &middot; {{ formatNumber(sub.formCount) }} forms</p>
               </div>

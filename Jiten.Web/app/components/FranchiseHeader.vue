@@ -6,6 +6,7 @@
   import { useJitenStore } from '~/stores/jitenStore';
   import { franchiseEntryCountLabel, franchiseFirstNode, franchiseYearRange } from '~/utils/franchiseLayout';
   import { mediaGroupKindWord, type ScopeChip } from '~/utils/mediaGroup';
+  import { useFranchiseRenameToggle } from '~/composables/useFranchiseRename';
 
   const props = defineProps<{
     franchise: Franchise & { franchiseId: number };
@@ -38,8 +39,7 @@
   const scopeWord = computed(() => mediaGroupKindWord(props.activeChip?.scope?.kind).toLowerCase());
   const hasChipRow = computed(() => props.chips.length > 1 || new Set(props.scopedNodes.map((n) => n.mediaType)).size > 1);
 
-  const renaming = ref(false);
-  const renameButton = ref<{ $el?: HTMLElement } | null>(null);
+  const { renaming, renameButton, stopRename } = useFranchiseRenameToggle();
 
   const storedTitles = computed<MediaGroupTitles>(() => {
     const f = props.franchise;
@@ -47,12 +47,6 @@
       ? { originalTitle: f.originalTitle, romajiTitle: f.romajiTitle, englishTitle: f.englishTitle }
       : { originalTitle: props.name, romajiTitle: null, englishTitle: null };
   });
-
-  async function stopRename() {
-    renaming.value = false;
-    await nextTick();
-    renameButton.value?.$el?.focus();
-  }
 
   async function onRenamed() {
     emit('renamed');

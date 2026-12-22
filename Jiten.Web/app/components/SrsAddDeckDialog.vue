@@ -19,6 +19,7 @@
   import { useSrsStore } from '~/stores/srsStore';
   import { useToast } from 'primevue/usetoast';
   import { debounce } from 'perfect-debounce';
+  import { toggled } from '~/utils/toggled';
 
   type Mode = 'manual' | 'target' | 'occurrence';
 
@@ -523,10 +524,7 @@
   const importIncludedCount = computed(() => importMatched.value.length - importExcludedWordIds.value.size);
 
   function toggleImportExclude(wordId: number) {
-    const s = new Set(importExcludedWordIds.value);
-    if (s.has(wordId)) s.delete(wordId);
-    else s.add(wordId);
-    importExcludedWordIds.value = s;
+    importExcludedWordIds.value = toggled(importExcludedWordIds.value, wordId);
   }
 
   const importIsFullTextOnly = computed(() => (importFile.value ? isFullTextOnlyFile(importFile.value.name) : false));

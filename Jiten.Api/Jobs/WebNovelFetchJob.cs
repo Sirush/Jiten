@@ -4,6 +4,7 @@ using Jiten.Core.Data;
 using Jiten.Core.Data.WebNovel;
 using Jiten.Core.WebNovel;
 using Microsoft.EntityFrameworkCore;
+using Jiten.Core.Utils;
 
 namespace Jiten.Api.Jobs;
 
@@ -135,7 +136,7 @@ public class WebNovelFetchJob(
                 return;
 
             tracked.ConsecutiveFailures++;
-            tracked.LastError = WebNovelImportJob.Truncate(ex.Message, 1000);
+            tracked.LastError = ex.Message.Truncate(1000);
             tracked.NextCheckAt = WebNovelSchedule.NextCheckAfterFailure(tracked.ConsecutiveFailures);
             await context.SaveChangesAsync();
 
@@ -203,7 +204,7 @@ public class WebNovelFetchJob(
             var text = await source.GetEpisodeTextAsync(tracked.SourceId, reference);
             texts.Add(text);
 
-            chapter.Title = WebNovelImportJob.Truncate(reference.Title, 500);
+            chapter.Title = reference.Title.Truncate(500);
             chapter.SourceUpdatedAt = reference.UpdatedAt;
             chapter.CharCount = SubdeckChunker.CountCharacters(text);
         }
@@ -317,7 +318,7 @@ public class WebNovelFetchJob(
                     EpisodeNumber = episode.Number,
                     SourceEpisodeId = referenceByEpisode[episode.Number].SourceEpisodeId,
                     ChildDeckId = childDeckId,
-                    Title = WebNovelImportJob.Truncate(episode.Title, 500),
+                    Title = episode.Title.Truncate(500),
                     SourceUpdatedAt = referenceByEpisode[episode.Number].UpdatedAt,
                     CharCount = episode.CharCount
                 });

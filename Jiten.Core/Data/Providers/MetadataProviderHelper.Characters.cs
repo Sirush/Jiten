@@ -101,8 +101,8 @@ public static partial class MetadataProviderHelper
 
         for (int i = 1; i < cleaned.Length; i++)
         {
-            bool prevIsKanji = IsKanjiChar(cleaned[i - 1]);
-            bool currIsKanji = IsKanjiChar(cleaned[i]);
+            bool prevIsKanji = JapaneseTextHelper.IsKanji(cleaned[i - 1]);
+            bool currIsKanji = JapaneseTextHelper.IsKanji(cleaned[i]);
             bool prevIsKana = JapaneseTextHelper.IsKana(cleaned[i - 1]);
             bool currIsKana = JapaneseTextHelper.IsKana(cleaned[i]);
 
@@ -164,7 +164,7 @@ public static partial class MetadataProviderHelper
     {
         int len = 0;
         foreach (var c in text)
-            len += IsKanjiChar(c) ? 2 : 1;
+            len += JapaneseTextHelper.IsKanji(c) ? 2 : 1;
         return len;
     }
 
@@ -173,7 +173,7 @@ public static partial class MetadataProviderHelper
         var cleaned = name.Replace(" ", "").Replace("　", "");
         if (cleaned.Length < 2) return null;
 
-        if (cleaned.All(IsKanjiChar))
+        if (cleaned.All(JapaneseTextHelper.IsKanji))
         {
             if (cleaned.Length >= 3)
                 return (cleaned[..2], cleaned[2..]);
@@ -181,6 +181,4 @@ public static partial class MetadataProviderHelper
 
         return null;
     }
-
-    private static bool IsKanjiChar(char c) => JapaneseTextHelper.IsKanji(c);
 }

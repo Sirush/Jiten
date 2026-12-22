@@ -1,7 +1,7 @@
 <script setup lang="ts">
   import type { RequestActivityLogDto } from '~/types/types';
   import { getRequestActionText, getRequestActionIcon, getRequestActionSeverity } from '~/utils/requestActionMapper';
-  import { formatDateShort } from '~/utils/dateFormat';
+  import { formatTimeAgoOrDate } from '~/utils/relativeTime';
 
   const props = defineProps<{
     requestId: number;
@@ -19,20 +19,6 @@
     activityLog.value = await fetchActivityLog(props.requestId);
     loaded.value = true;
     isLoading.value = false;
-  }
-
-  function formatTimeAgo(dateString: string): string {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffMins = Math.floor(diffMs / 60000);
-    if (diffMins < 1) return 'just now';
-    if (diffMins < 60) return `${diffMins}m ago`;
-    const diffHours = Math.floor(diffMins / 60);
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays < 30) return `${diffDays}d ago`;
-    return formatDateShort(date);
   }
 
   defineExpose({ load });
@@ -61,7 +47,7 @@
           <div class="flex items-center gap-2 flex-wrap">
             <Tag :value="getRequestActionText(item.action)" :severity="getRequestActionSeverity(item.action)" class="text-xs" />
             <span class="text-muted-color text-xs font-mono" :title="item.userId">{{ item.userName || item.userId.slice(0, 8) }}</span>
-            <span class="text-muted-color text-xs">{{ formatTimeAgo(item.createdAt) }}</span>
+            <span class="text-muted-color text-xs">{{ formatTimeAgoOrDate(item.createdAt) }}</span>
           </div>
           <span v-if="item.detail" class="text-muted-color text-xs truncate max-w-xs">{{ item.detail }}</span>
         </div>

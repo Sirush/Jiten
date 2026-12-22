@@ -5,6 +5,7 @@ import { buildRangeChips, MEDIA_RANGE_SPECS, type MediaRangeKey } from '~/utils/
 import { capturePresetQuery } from '~/utils/mediaFilterPresets';
 import { getMediaTypePluralText } from '~/utils/mediaTypeMapper';
 import type { RangeBounds } from '~/utils/rangeFilters';
+import { joinList } from '~/utils/joinList';
 
 export type MediaListMeta = { title: string; summary: string; description: string };
 
@@ -35,8 +36,6 @@ const parseBound = (raw: string | undefined): number | null => {
 };
 
 const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 3).trimEnd()}...`);
-
-const joinList = (items: string[]) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
 
 const sortPhrase = (query: Record<string, string>): { label: string; direction: string } | null => {
   const key = query.sortBy;

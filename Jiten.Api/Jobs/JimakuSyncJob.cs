@@ -7,6 +7,7 @@ using Jiten.Core.Data.Providers;
 using Jiten.Core.Jimaku;
 using Jiten.Parser;
 using Microsoft.EntityFrameworkCore;
+using Jiten.Core.Utils;
 
 namespace Jiten.Api.Jobs;
 
@@ -288,7 +289,7 @@ public partial class JimakuSyncJob(
                 }
                 catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
                 {
-                    downloadError = Truncate($"Could not download '{file.FileName}': {ex.Message}", 1000);
+                    downloadError = $"Could not download '{file.FileName}': {ex.Message}".Truncate(1000);
                     logger.LogWarning(ex, "JimakuSync: download of {FileName} failed for deck {DeckId}", file.FileName, source.DeckId);
                     continue;
                 }
@@ -305,7 +306,7 @@ public partial class JimakuSyncJob(
                 catch (Exception ex)
                 {
                     file.Status = JimakuFileStatus.Held;
-                    file.HoldReason = Truncate($"{ErrorPrefix} the subtitle file could not be read ({ex.Message})", 500);
+                    file.HoldReason = $"{ErrorPrefix} the subtitle file could not be read ({ex.Message})".Truncate(500);
                     continue;
                 }
 
@@ -490,7 +491,7 @@ public partial class JimakuSyncJob(
                 return;
 
             source.ConsecutiveFailures++;
-            source.LastError = Truncate(ex.Message, 1000);
+            source.LastError = ex.Message.Truncate(1000);
             source.LastCheckedAt = DateTimeOffset.UtcNow;
             source.NextCheckAt = JimakuSchedule.NextCheckAfterFailure(source.ConsecutiveFailures);
             await context.SaveChangesAsync();
@@ -519,6 +520,4 @@ public partial class JimakuSyncJob(
             logger.LogWarning(ex, "JimakuSync: could not clean up {Directory}", path);
         }
     }
-
-    private static string Truncate(string value, int maxLength) => value.Length <= maxLength ? value : value[..maxLength];
 }

@@ -31,10 +31,8 @@ namespace Jiten.Api.Controllers;
 public partial class StudyController(
     JitenDbContext context,
     IDbContextFactory<JitenDbContext> contextFactory,
-    IDbContextFactory<UserDbContext> userContextFactory,
     UserDbContext userContext,
     ICurrentUserService currentUserService,
-    IHttpContextAccessor httpContextAccessor,
     IDeckWordResolver deckWordResolver,
     IStudyDeckReviewScope studyDeckReviewScope,
     IStudyDeckWordSources wordSources,
@@ -197,12 +195,12 @@ public partial class StudyController(
                                    .Distinct()
                                    .ToList();
             var rankTasks = scopes
-                .Select(scope => CountWithFactoryContext((ctx, uCtx, us) => new DeckWordResolver(ctx, uCtx, us, wordFormCache, memoryCache)
+                .Select(scope => studyDeckReviewScope.CountWithFactoryContext((ctx, uCtx, us) => new DeckWordResolver(ctx, uCtx, us, wordFormCache, memoryCache)
                     .GetFrequencyRanks(cardRankWordIds, scope), precomputeGate))
                 .ToList();
 
             var kanaTask = studyDecks.Any(sd => sd.DeckType == StudyDeckType.GlobalDynamic && sd.ExcludeKana)
-                ? CountWithFactoryContext((ctx, _, _) => WordFormHelper.GetKanaFormKeys(ctx, cardRankWordIds), precomputeGate)
+                ? studyDeckReviewScope.CountWithFactoryContext((ctx, _, _) => WordFormHelper.GetKanaFormKeys(ctx, cardRankWordIds), precomputeGate)
                 : null;
 
             var posFilters = studyDecks
@@ -211,7 +209,7 @@ public partial class StudyController(
                 .Distinct()
                 .ToList();
             var posTasks = posFilters
-                .Select(pf => CountWithFactoryContext((ctx, _, _) => GetPosMatchedWordIds(ctx, pf, cardStateMap, extraWordIds), precomputeGate))
+                .Select(pf => studyDeckReviewScope.CountWithFactoryContext((ctx, _, _) => GetPosMatchedWordIds(ctx, pf, cardStateMap, extraWordIds), precomputeGate))
                 .ToList();
 
             cardFreqRanksByScope = new Dictionary<FrequencyScope, Dictionary<(int, byte), int>>();
@@ -276,7 +274,7 @@ public partial class StudyController(
                 if ((DeckDownloadType)sd.DownloadType == DeckDownloadType.TargetCoverage && sd.TargetPercentage.HasValue)
                 {
                     mediaDeckCountTasks.Add((sd.UserStudyDeckId,
-                        CountWithFactoryContext((ctx, uCtx, us) => new DeckWordResolver(ctx, uCtx, us, wordFormCache, memoryCache)
+                        studyDeckReviewScope.CountWithFactoryContext((ctx, uCtx, us) => new DeckWordResolver(ctx, uCtx, us, wordFormCache, memoryCache)
                             .CountTargetCoverageWords(source, sd.TargetPercentage.Value, sd.ExcludeKana, sd.PosFilter, sd.StartFromKnown),
                             deckQueryGate)));
                 }
@@ -285,7 +283,7 @@ public partial class StudyController(
                     var request = DeckWordResolveRequest.ForStudyDeck(sd, source);
                     globalFrequencyKeysByRange.TryGetValue((sd.MinFrequency, sd.MaxFrequency), out var frequencyKeys);
                     mediaDeckCountTasks.Add((sd.UserStudyDeckId,
-                        CountWithFactoryContext((ctx, uCtx, us) => new DeckWordResolver(ctx, uCtx, us, wordFormCache, memoryCache)
+                        studyDeckReviewScope.CountWithFactoryContext((ctx, uCtx, us) => new DeckWordResolver(ctx, uCtx, us, wordFormCache, memoryCache)
                             .CountDeckWords(request, sd.ExcludeKana, frequencyKeys),
                             deckQueryGate)));
                 }
@@ -293,13 +291,13 @@ public partial class StudyController(
             else if (sd.DeckType == StudyDeckType.GlobalDynamic)
             {
                 resolvedDecks.Add((sd, null));
-                var countTask = CountWithFactoryContext<(int, bool)>((ctx, uCtx, us) => new DeckWordResolver(ctx, uCtx, us, wordFormCache, memoryCache)
+                var countTask = studyDeckReviewScope.CountWithFactoryContext<(int, bool)>((ctx, uCtx, us) => new DeckWordResolver(ctx, uCtx, us, wordFormCache, memoryCache)
                     .CountGlobalDynamicWords(sd.MinGlobalFrequency, sd.MaxGlobalFrequency, sd.PosFilter, sd.ExcludeKana,
                              scope: FrequencyScope.From(sd)),
                     deckQueryGate);
                 var setTask = wordSets.IsEmpty
                     ? null
-                    : CountWithFactoryContext(async (ctx, uCtx, us) =>
+                    : studyDeckReviewScope.CountWithFactoryContext(async (ctx, uCtx, us) =>
                     {
                         var resolver = new DeckWordResolver(ctx, uCtx, us, wordFormCache, memoryCache);
                         var scope = FrequencyScope.From(sd);
@@ -2981,10 +2979,10 @@ public partial class StudyController(
         DateTime forecastBase, bucket0End, bucket1End, bucket2End;
         if (dayBoundary)
         {
-            forecastBase = LocalDayStartUtc(now, settings.Timezone, 1);
-            bucket0End = LocalDayStartUtc(now, settings.Timezone, 2);
-            bucket1End = LocalDayStartUtc(now, settings.Timezone, 3);
-            bucket2End = LocalDayStartUtc(now, settings.Timezone, 4);
+            forecastBase = FsrsSettingsHelper.LocalDayStartUtc(now, settings.Timezone, 1);
+            bucket0End = FsrsSettingsHelper.LocalDayStartUtc(now, settings.Timezone, 2);
+            bucket1End = FsrsSettingsHelper.LocalDayStartUtc(now, settings.Timezone, 3);
+            bucket2End = FsrsSettingsHelper.LocalDayStartUtc(now, settings.Timezone, 4);
         }
         else
         {
@@ -3408,7 +3406,7 @@ public partial class StudyController(
         }
 
         var totalReviewDays = allDates.Count;
-        var (currentStreak, longestStreak) = ComputeStreaks(allDates, today);
+        var (currentStreak, longestStreak) = ReviewRollupHelper.ComputeStreaks(allDates, today);
 
         return Results.Ok(new
         {
@@ -3441,7 +3439,7 @@ public partial class StudyController(
               .OrderByDescending(d => d)
               .ToList();
 
-        var (currentStreak, longestStreak) = ComputeStreaks(recentDates, today);
+        var (currentStreak, longestStreak) = ReviewRollupHelper.ComputeStreaks(recentDates, today);
 
         return Results.Ok(new
         {
@@ -3751,52 +3749,6 @@ public partial class StudyController(
         return values.Count % 2 == 1 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
     }
 
-    private static (int currentStreak, int longestStreak) ComputeStreaks(List<DateTime> sortedDatesDesc, DateTime today)
-    {
-        if (sortedDatesDesc.Count == 0)
-            return (0, 0);
-
-        var currentStreak = 0;
-        var checkDate = today;
-
-        if (sortedDatesDesc[0].Date != today)
-        {
-            if (sortedDatesDesc[0].Date == today.AddDays(-1))
-                checkDate = today.AddDays(-1);
-            else
-                goto longestOnly;
-        }
-
-        foreach (var date in sortedDatesDesc)
-        {
-            if (date.Date == checkDate)
-            {
-                currentStreak++;
-                checkDate = checkDate.AddDays(-1);
-            }
-            else if (date.Date < checkDate)
-                break;
-        }
-
-        longestOnly:
-
-        var longest = 0;
-        var streak = 1;
-        for (var i = 1; i < sortedDatesDesc.Count; i++)
-        {
-            if (sortedDatesDesc[i - 1].Date.AddDays(-1) == sortedDatesDesc[i].Date)
-                streak++;
-            else
-            {
-                longest = Math.Max(longest, streak);
-                streak = 1;
-            }
-        }
-        longest = Math.Max(longest, streak);
-
-        return (currentStreak, Math.Max(longest, currentStreak));
-    }
-
     private static List<DateTime> StudyDatesFrom(List<UserReviewDaily> rollup)
         => rollup.Select(d => d.LocalDate.ToDateTime(TimeOnly.MinValue))
                  .OrderByDescending(d => d)
@@ -3804,9 +3756,6 @@ public partial class StudyController(
 
     private static (DateTime dayStart, double offsetHours) ResolveTimezone(DateTime utcNow, string? timezone)
         => (FsrsSettingsHelper.LocalDayStartUtc(utcNow, timezone), FsrsSettingsHelper.ResolveOffsetHours(utcNow, timezone));
-
-    private static DateTime LocalDayStartUtc(DateTime utcNow, string? timezone, int daysOffset)
-        => FsrsSettingsHelper.LocalDayStartUtc(utcNow, timezone, daysOffset);
 
     private static DateTime GetDueCutoff(DateTime utcNow, StudySettingsDto settings)
         => SrsDueWindow.ReviewCutoff(utcNow, settings);
@@ -4281,24 +4230,6 @@ public partial class StudyController(
             CustomSource = custom.Source,
             CustomText = custom.Text
         };
-    }
-
-    private async Task<T> CountWithFactoryContext<T>(Func<JitenDbContext, UserDbContext, ICurrentUserService, Task<T>> query,
-                                                     SemaphoreSlim gate)
-    {
-        await gate.WaitAsync();
-        try
-        {
-            await using var ctx = await contextFactory.CreateDbContextAsync();
-            await using var uCtx = await userContextFactory.CreateDbContextAsync();
-            var userService = new CurrentUserService(httpContextAccessor, ctx, uCtx, wordFormCache, derivationCache,
-                                                     memoryCache, wordSetCache);
-            return await query(ctx, uCtx, userService);
-        }
-        finally
-        {
-            gate.Release();
-        }
     }
 
     private Task<Dictionary<(int Min, int Max), HashSet<long>>> LoadGlobalFrequencyRanges(List<UserStudyDeck> studyDecks)

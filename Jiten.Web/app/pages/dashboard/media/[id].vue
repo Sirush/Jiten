@@ -39,6 +39,8 @@
   import SplitButton from 'primevue/splitbutton';
   import Paginator from 'primevue/paginator';
   import CoverImageField from '~/components/dashboard/CoverImageField.vue';
+  import { naturalCompare } from '~/utils/naturalCompare';
+  import { markTitleEdited, subdecksSortedByTitle } from '~/utils/subdeckNumbering';
 
   const route = useRoute();
   const mediaId = route.params.id;
@@ -269,9 +271,6 @@
     }
   }
 
-  // Numeric-aware sort so "ep2" comes before "ep10" regardless of drop order
-  const naturalCompare = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
-
   function sortFilesNaturally(files: File[]): File[] {
     return [...files].sort((a, b) => naturalCompare(a.name, b.name));
   }
@@ -309,10 +308,7 @@
   }
 
   function sortSubdecksByTitle() {
-    subdecks.value = subdecks.value
-      .map((sd, i) => ({ sd, i }))
-      .sort((a, b) => naturalCompare(a.sd.originalTitle, b.sd.originalTitle) || a.i - b.i)
-      .map((x) => x.sd);
+    subdecks.value = subdecksSortedByTitle(subdecks.value);
   }
 
   const autoNameItems = [
@@ -323,11 +319,6 @@
     { label: 'Sort by detected number', icon: 'pi pi-sort-amount-down', command: sortSubdecksByDetected },
     { label: 'Sort by title', icon: 'pi pi-sort-alpha-down', command: sortSubdecksByTitle },
   ];
-
-  function markTitleEdited(subdeck: { titleEdited?: boolean; autoDetected?: boolean }) {
-    subdeck.titleEdited = true;
-    subdeck.autoDetected = false;
-  }
 
   function appendFilesAsSubdecks(files: File[]) {
     ensureParentTextRow();

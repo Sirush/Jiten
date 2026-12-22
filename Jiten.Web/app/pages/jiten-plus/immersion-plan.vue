@@ -32,6 +32,7 @@
   import { coverUrl } from '~/utils/coverImage';
   import type { TagState } from '~/components/TriStateTag.vue';
   import DifficultyDisplay from '~/components/DifficultyDisplay.vue';
+  import { idsInTagState } from '~/utils/tags';
 
   const wordRankLabel = useWordRankLabel();
 
@@ -291,22 +292,16 @@
 
   // ---- Build & submit -----------------------------------------------------
 
-  function toIdList(states: Record<number, TagState>, wanted: TagState): number[] {
-    return Object.entries(states)
-      .filter(([, s]) => s === wanted)
-      .map(([id]) => Number(id));
-  }
-
   function buildDefinition() {
     const [showsMin, showsMax] = showsDifficulty.value;
     const [novelsMin, novelsMax] = novelsDifficulty.value;
 
     return {
       mediaTypes: mediaTypes.value,
-      genresInclude: toIdList(genreStates, 'include'),
-      genresExclude: toIdList(genreStates, 'exclude'),
-      tagsInclude: toIdList(tagStates, 'include'),
-      tagsExclude: toIdList(tagStates, 'exclude'),
+      genresInclude: idsInTagState(genreStates, 'include'),
+      genresExclude: idsInTagState(genreStates, 'exclude'),
+      tagsInclude: idsInTagState(tagStates, 'include'),
+      tagsExclude: idsInTagState(tagStates, 'exclude'),
       yearFrom: null,
       yearTo: null,
       showsDifficultyMin: showsMin > 0 ? showsMin : null,

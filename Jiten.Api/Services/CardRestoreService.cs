@@ -177,8 +177,8 @@ public static class CardRestoreService
 
             card.CreatedAt = row.CardCreatedAt;
 
-            var known = card.ReviewLogs.Select(l => CardArchiveService.TruncateToSecond(l.ReviewDateTime))
-                            .Concat((pendingReviewTimes?.Invoke(card) ?? []).Select(CardArchiveService.TruncateToSecond))
+            var known = card.ReviewLogs.Select(l => ReviewLogPacker.TruncateToSecond(l.ReviewDateTime))
+                            .Concat((pendingReviewTimes?.Invoke(card) ?? []).Select(ReviewLogPacker.TruncateToSecond))
                             .ToHashSet();
 
             foreach (var review in CardArchiveService.DistinctBySecond(reviews, known))
@@ -238,7 +238,7 @@ public static class CardRestoreService
         UserDbContext ctx, FsrsCard card, List<PackedReview> reviews,
         FsrsScheduler scheduler, FsrsScheduler replayScheduler)
     {
-        var known = card.ReviewLogs.Select(l => CardArchiveService.TruncateToSecond(l.ReviewDateTime)).ToHashSet();
+        var known = card.ReviewLogs.Select(l => ReviewLogPacker.TruncateToSecond(l.ReviewDateTime)).ToHashSet();
         var added = new List<FsrsReviewLog>();
 
         foreach (var review in CardArchiveService.DistinctBySecond(reviews, known))

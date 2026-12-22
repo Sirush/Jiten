@@ -43,7 +43,7 @@ public class DifficultyRankingController(
         var deckMap = deckRows.ToDictionary(
             d => d.DeckId,
             d => new DeckMeta(
-                MapDeckSummary(d.DeckId, d.OriginalTitle, d.RomajiTitle, d.EnglishTitle, d.CoverName, d.Difficulty, d.MediaType),
+                DifficultyVoteController.MapDeckSummary(d.DeckId, d.OriginalTitle, d.RomajiTitle, d.EnglishTitle, d.CoverName, d.Difficulty, d.MediaType),
                 MediaTypeGroups.GetGroup(d.MediaType)));
 
         var groupFilter = group.HasValue ? new HashSet<MediaTypeGroup> { group.Value } : null;
@@ -364,15 +364,4 @@ public class DifficultyRankingController(
 
         await context.SaveChangesAsync();
     }
-
-    private static DeckSummaryDto MapDeckSummary(int deckId, string title, string? romajiTitle, string? englishTitle, string coverName, float difficulty, MediaType mediaType) => new()
-    {
-        Id = deckId,
-        Title = title,
-        RomajiTitle = romajiTitle,
-        EnglishTitle = englishTitle,
-        CoverUrl = coverName,
-        Difficulty = difficulty,
-        MediaType = mediaType
-    };
 }

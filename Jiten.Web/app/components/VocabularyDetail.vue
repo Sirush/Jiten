@@ -19,6 +19,7 @@
   import Button from 'primevue/button';
   import Select from 'primevue/select';
   import { useJitenStore } from '~/stores/jitenStore';
+  import { isRateLimited } from '~/utils/isRateLimited';
 
   const props = defineProps({
     wordId: {
@@ -322,11 +323,6 @@
     loadCustomSentences();
     loadExampleSentences();
   });
-
-  function isRateLimited(e: unknown) {
-    const err = e as { status?: number; statusCode?: number } | null;
-    return (err?.status ?? err?.statusCode) === 429;
-  }
 
   async function loadExampleSentences() {
     const seq = ++exampleSentenceSeq;

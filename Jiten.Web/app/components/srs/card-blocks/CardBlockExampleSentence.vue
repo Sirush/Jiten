@@ -8,6 +8,7 @@
   import { useToast } from 'primevue/usetoast';
   import { exampleSentenceDefaults, resolveOptions } from './cardBlockOptions';
   import { useCardContext } from './useCardContext';
+  import { buildMarkedText } from '~/utils/parseCustomSentence';
 
   const props = defineProps<{ block: CardLayoutBlock; side: 'front' | 'back' }>();
   const opts = computed(() => resolveOptions<ExampleSentenceBlockOptions>(exampleSentenceDefaults, props.block.options));
@@ -81,16 +82,6 @@
   const exampleIsCustom = computed(() => !!cardExample.value?.isCustom);
   // Custom examples encode a negated UserExampleSentenceId in sentenceId (see BuildCustomStudyExample).
   const exampleUserSentenceId = computed(() => (cardExample.value?.isCustom ? -cardExample.value.sentenceId : null));
-
-  function buildMarkedText(ex: NonNullable<typeof cardExample.value>): string {
-    if (ex.isCustom && ex.customText) return ex.customText;
-    const { text, wordPosition, wordLength } = ex;
-    if (wordPosition < 0 || wordLength <= 0 || wordPosition >= text.length) return text;
-    const before = text.substring(0, wordPosition);
-    const word = text.substring(wordPosition, wordPosition + wordLength);
-    const after = text.substring(wordPosition + wordLength);
-    return `${before}**${word}**${after}`;
-  }
 
   function buildSource(ex: NonNullable<typeof cardExample.value>): string {
     if (ex.isCustom) return ex.customSource ?? '';

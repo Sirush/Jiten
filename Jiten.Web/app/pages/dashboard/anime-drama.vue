@@ -10,6 +10,7 @@
   import Tag from 'primevue/tag';
   import { useToast } from 'primevue/usetoast';
   import { formatDateTime, formatDayMonthTime } from '~/utils/dateFormat';
+  import { naturalCompare } from '~/utils/naturalCompare';
 
   useHead({
     title: 'Anime & Drama Tracking',
@@ -399,7 +400,6 @@
     previewTimer = setTimeout(loadPreview, 350);
   });
 
-  const naturalCompare = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
   const previewFiles = computed(() => [...(preview.value?.files ?? [])].sort((a, b) => naturalCompare(a.name, b.name)));
   const matchedFiles = computed(() => previewFiles.value.filter((f) => f.matched));
   const toIngest = computed(() => matchedFiles.value.filter((f) => f.status === 'Queued').length);

@@ -137,7 +137,7 @@ public class RubyExtractCommands
         var kanaByWord = forms
             .Where(f => f.FormType == JmDictFormType.KanaForm)
             .GroupBy(f => f.WordId)
-            .ToDictionary(g => g.Key, g => g.Select(f => ToHiragana(f.Text)).ToHashSet());
+            .ToDictionary(g => g.Key, g => g.Select(f => JapaneseTextHelper.KatakanaToHiragana(f.Text)).ToHashSet());
 
         var result = new Dictionary<string, HashSet<string>>();
         var nameSet = new HashSet<string>();
@@ -193,9 +193,9 @@ public class RubyExtractCommands
                 if (string.IsNullOrWhiteSpace(baseText) || string.IsNullOrWhiteSpace(reading))
                     continue;
 
-                if (!HasKanji(baseText)) continue;
+                if (!JapaneseTextHelper.ContainsKanji(baseText)) continue;
 
-                var normalizedReading = ToHiragana(reading.Trim());
+                var normalizedReading = JapaneseTextHelper.KatakanaToHiragana(reading.Trim());
                 var normalizedBase = baseText.Trim();
 
                 if (normalizedReading.Length == 0) continue;
@@ -256,7 +256,7 @@ public class RubyExtractCommands
             totalChars += plainText.Length;
             foreach (var c in plainText)
             {
-                if (IsKanji(c)) totalKanjiChars++;
+                if (JapaneseTextHelper.IsKanji(c)) totalKanjiChars++;
             }
 
             if (chapterSpans.Count > 0)
@@ -649,32 +649,7 @@ public class RubyExtractCommands
         }
     }
 
-    private static bool IsKanji(char c) =>
-        (c >= '一' && c <= '鿿') ||
-        (c >= '㐀' && c <= '䶿') ||
-        (c >= '豈' && c <= '﫿');
-
-    private static bool HasKanji(string s)
-    {
-        foreach (var c in s)
-            if (IsKanji(c)) return true;
-        return false;
-    }
-
     private static bool IsHiragana(char c) => c >= 'ぁ' && c <= 'ん';
-
-    private static string ToHiragana(string s)
-    {
-        var sb = new StringBuilder(s.Length);
-        foreach (var c in s)
-        {
-            if (c >= 'ァ' && c <= 'ヶ')
-                sb.Append((char)(c - 0x60));
-            else
-                sb.Append(c);
-        }
-        return sb.ToString();
-    }
 
     private static (string? dictBase, string? dictReading) TryDeconjugateMatch(
         Dictionary<string, HashSet<string>> jmdictMap,

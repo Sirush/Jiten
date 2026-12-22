@@ -955,14 +955,14 @@ public class DeckVectorService
         await context.SaveChangesAsync();
     }
 
-    private static byte[] FloatsToBytes(float[] floats)
+    internal static byte[] FloatsToBytes(float[] floats)
     {
         var bytes = new byte[floats.Length * sizeof(float)];
         Buffer.BlockCopy(floats, 0, bytes, 0, bytes.Length);
         return bytes;
     }
 
-    private static float[] BytesToFloats(byte[] bytes)
+    internal static float[] BytesToFloats(byte[] bytes)
     {
         var floats = new float[bytes.Length / sizeof(float)];
         Buffer.BlockCopy(bytes, 0, floats, 0, floats.Length * sizeof(float));

@@ -26,6 +26,8 @@
   import { getAllGenres } from '~/utils/genreMapper';
   import { extractApiError } from '~/utils/toast';
   import type { TagState } from '~/components/TriStateTag.vue';
+  import { usageColor } from '~/utils/usageColor';
+  import { idsInTagState } from '~/utils/tags';
 
   definePageMeta({ middleware: ['auth'] });
   useHead({ title: 'Custom Frequency Lists' });
@@ -107,22 +109,16 @@
     return previewCount.value !== null && c != null ? `${name} (${formatNumber(c)})` : name;
   }
 
-  function toIdList(states: Record<number, TagState>, wanted: TagState): number[] {
-    return Object.entries(states)
-      .filter(([, s]) => s === wanted)
-      .map(([id]) => Number(id));
-  }
-
   function buildDefinition() {
     const [difMin, difMax] = difficultyRange.value;
     return {
       mediaTypes: mediaTypes.value,
       yearFrom: yearFrom.value,
       yearTo: yearTo.value,
-      genresInclude: toIdList(genreStates, 'include'),
-      genresExclude: toIdList(genreStates, 'exclude'),
-      tagsInclude: toIdList(tagStates, 'include'),
-      tagsExclude: toIdList(tagStates, 'exclude'),
+      genresInclude: idsInTagState(genreStates, 'include'),
+      genresExclude: idsInTagState(genreStates, 'exclude'),
+      tagsInclude: idsInTagState(tagStates, 'include'),
+      tagsExclude: idsInTagState(tagStates, 'exclude'),
       difficultyMin: difMin > 0 ? difMin : null,
       difficultyMax: difMax < 5 ? difMax : null,
       deckIds: pickedDecks.value.map((d) => d.deckId),
@@ -291,13 +287,6 @@
   const maxAutoUpdateLists = 3;
   const savedListsUsage = computed(() => lists.value.filter((l) => l.isSaved).length);
   const autoUpdateUsage = computed(() => lists.value.filter((l) => l.autoUpdate).length);
-
-  function usageColor(current: number, max: number) {
-    const ratio = current / max;
-    if (ratio >= 0.95) return 'text-red-500 dark:text-red-400';
-    if (ratio >= 0.8) return 'text-yellow-500 dark:text-yellow-400';
-    return 'text-gray-500 dark:text-gray-400';
-  }
 
   function resetBuilder() {
     editingId.value = null;

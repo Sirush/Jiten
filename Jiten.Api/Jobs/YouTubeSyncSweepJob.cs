@@ -5,6 +5,7 @@ using Jiten.Core.Data.YouTube;
 using Jiten.Core.YouTube;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Jiten.Core.Utils;
 
 namespace Jiten.Api.Jobs;
 
@@ -104,7 +105,7 @@ public class YouTubeSyncSweepJob(
         catch (Exception ex)
         {
             source.ConsecutiveFailures++;
-            source.LastError = YouTubeDrainService.Truncate(ex.Message, 1000);
+            source.LastError = ex.Message.Truncate(1000);
             source.NextCheckAt = YouTubeSchedule.NextCheckAfterFailure(source.ConsecutiveFailures);
             logger.LogWarning(ex, "YouTubeSweep: feed check failed for {DeckId}", source.DeckId);
         }

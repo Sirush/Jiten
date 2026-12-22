@@ -10,7 +10,8 @@
   import { showErrorToast, showSuccessToast } from '~/utils/toast';
   import { useOlderPages } from '~/composables/useOlderPages';
   import { avatarCharacter } from '~/utils/profileAppearance';
-  import { editStatus, joinList, lookedRightText, revertSummary } from '~/utils/metadataEdits';
+  import { editStatus, lookedRightText, revertSummary } from '~/utils/metadataEdits';
+  import { joinList } from '~/utils/joinList';
 
   definePageMeta({
     middleware: ['auth'],

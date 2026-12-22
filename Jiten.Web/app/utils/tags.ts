@@ -57,3 +57,9 @@ export function splitTagMatch(name: string, query: string): TagNameSegments {
   if (index < 0) return { before: name, match: '', after: '' };
   return { before: name.slice(0, index), match: name.slice(index, index + needle.length), after: name.slice(index + needle.length) };
 }
+
+export function idsInTagState<S extends string>(states: Record<number, S>, wanted: S): number[] {
+  return Object.entries(states)
+    .filter(([, s]) => s === wanted)
+    .map(([id]) => Number(id));
+}

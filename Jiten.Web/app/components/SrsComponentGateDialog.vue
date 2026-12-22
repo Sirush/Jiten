@@ -1,44 +1,20 @@
 <script setup lang="ts">
-  import type { ComponentGateEntryDto, ComponentGateListDto } from '~/types';
+  import type { ComponentGateListDto } from '~/types';
   import { SRS_TIER_CLASSES } from '~/utils/kanjiSrsControl';
   import { pluralise } from '~/utils/pluralise';
+  import { useLockedWordsGate } from '~/composables/useLockedWordsGate';
 
   const visible = defineModel<boolean>('visible', { default: false });
 
   const kanjiApi = useKanjiSrsApi();
 
-  const list = ref<ComponentGateListDto | null>(null);
-  const loadState = ref<'idle' | 'loading' | 'loaded' | 'failed'>('idle');
-  let requestId = 0;
-
-  const load = async () => {
-    const id = ++requestId;
-    loadState.value = 'loading';
-    try {
-      const result = await kanjiApi.getComponentGate();
-      if (id !== requestId) return;
-      list.value = result;
-      loadState.value = 'loaded';
-    } catch {
-      if (id !== requestId) return;
-      loadState.value = 'failed';
-    }
-  };
-
-  watch(visible, (open) => {
-    if (open) void load();
-  });
+  const { list, loadState, load, moreWords } = useLockedWordsGate<ComponentGateListDto>(visible, () => kanjiApi.getComponentGate());
 
   const summary = computed(() => {
     if (!list.value) return '';
     const { lockedWords, totalComponents } = list.value;
     return `${lockedWords} new ${pluralise(lockedWords, 'word is', 'words are')} locked behind ${totalComponents} component ${pluralise(totalComponents, 'word', 'words')}.`;
   });
-
-  function moreWords(entry: ComponentGateEntryDto): string {
-    const more = entry.wordCount - entry.words.length;
-    return more > 0 ? `and ${more} more` : '';
-  }
 </script>
 
 <template>

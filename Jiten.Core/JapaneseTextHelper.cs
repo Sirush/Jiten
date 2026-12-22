@@ -95,10 +95,22 @@ public static class JapaneseTextHelper
 
         if (!hasKatakana) return s;
 
-        var buffer = new StringBuilder(s.Length);
-        foreach (var c in s)
-            buffer.Append(c is >= 'ァ' and <= 'ヶ' ? (char)(c - 0x60) : c);
-        return buffer.ToString();
+        return string.Create(s.Length, s, static (span, src) =>
+        {
+            for (int i = 0; i < src.Length; i++)
+                span[i] = KatakanaToHiragana(src[i]);
+        });
+    }
+
+    public static char KatakanaToHiragana(char c) => c is >= 'ァ' and <= 'ヶ' ? (char)(c - 0x60) : c;
+
+    public static bool KanaEqual(char a, char b) => KatakanaToHiragana(a) == KatakanaToHiragana(b);
+
+    public static bool ContainsKanji(ReadOnlySpan<char> text)
+    {
+        foreach (var c in text)
+            if (IsKanji(c)) return true;
+        return false;
     }
 
     /// <summary>

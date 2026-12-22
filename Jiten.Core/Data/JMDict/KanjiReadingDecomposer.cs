@@ -51,7 +51,7 @@ public class KanjiReadingDecomposer
         return dotIndex >= 0 ? clean[..dotIndex] : clean;
     }
 
-    public static string OnReadingAsHiragana(string onReading) => KatakanaToHiragana(CleanReading(onReading));
+    public static string OnReadingAsHiragana(string onReading) => JapaneseTextHelper.KatakanaToHiragana(CleanReading(onReading));
 
     /// <summary>Maps each base reading (on readings in hiragana, kun stems) and its rendaku, handakuten and geminated forms to the base; a form that is itself a base reading stays its own.</summary>
     public static Dictionary<string, string> ReadingBases(IEnumerable<string> onReadings, IEnumerable<string> kunReadings)
@@ -100,7 +100,7 @@ public class KanjiReadingDecomposer
                 var baseStr = pendingBase.ToString();
                 int runEnd = RubyTextHelper.BaseKanaStart(baseStr);
                 int k = runEnd;
-                while (k > 0 && IsKanjiChar(baseStr[k - 1])) k--;
+                while (k > 0 && JapaneseTextHelper.IsKanji(baseStr[k - 1])) k--;
                 var kanjiRun = baseStr[k..runEnd];
                 reading = reading[..Math.Max(0, reading.Length - (baseStr.Length - runEnd))];
 
@@ -148,8 +148,8 @@ public class KanjiReadingDecomposer
 
     private static string NormalizeReading(string reading)
     {
-        var hira = KatakanaToHiragana(reading);
-        return new string(hira.Where(IsKana).ToArray());
+        var hira = JapaneseTextHelper.KatakanaToHiragana(reading);
+        return new string(hira.Where(JapaneseTextHelper.IsKana).ToArray());
     }
 
     public List<(string KanjiChar, string Reading)>? Decompose(string kanjiText, string kanaReading)
@@ -160,20 +160,20 @@ public class KanjiReadingDecomposer
         // Expand 々 to preceding kanji
         kanjiText = ExpandRepeatMarker(kanjiText);
 
-        var kana = KatakanaToHiragana(kanaReading);
+        var kana = JapaneseTextHelper.KatakanaToHiragana(kanaReading);
 
         // Strip matching prefix/suffix kana
         int prefixLen = 0;
         while (prefixLen < kanjiText.Length && prefixLen < kana.Length
-               && IsKana(kanjiText[prefixLen])
-               && KanaEqual(kanjiText[prefixLen], kana[prefixLen]))
+               && JapaneseTextHelper.IsKana(kanjiText[prefixLen])
+               && JapaneseTextHelper.KanaEqual(kanjiText[prefixLen], kana[prefixLen]))
             prefixLen++;
 
         int suffixLen = 0;
         while (suffixLen < kanjiText.Length - prefixLen
                && suffixLen < kana.Length - prefixLen
-               && IsKana(kanjiText[kanjiText.Length - 1 - suffixLen])
-               && KanaEqual(kanjiText[kanjiText.Length - 1 - suffixLen], kana[kana.Length - 1 - suffixLen]))
+               && JapaneseTextHelper.IsKana(kanjiText[kanjiText.Length - 1 - suffixLen])
+               && JapaneseTextHelper.KanaEqual(kanjiText[kanjiText.Length - 1 - suffixLen], kana[kana.Length - 1 - suffixLen]))
             suffixLen++;
 
         var midKanji = kanjiText.AsSpan(prefixLen, kanjiText.Length - prefixLen - suffixLen);
@@ -207,7 +207,7 @@ public class KanjiReadingDecomposer
 
             if (run.Length == 1)
             {
-                var cleanedReading = new string(reading.Where(IsKana).ToArray());
+                var cleanedReading = new string(reading.Where(JapaneseTextHelper.IsKana).ToArray());
                 if (cleanedReading.Length == 0)
                     return null;
                 results.Add((run, cleanedReading));
@@ -259,16 +259,16 @@ public class KanjiReadingDecomposer
         int i = 0;
         while (i < text.Length)
         {
-            if (IsKanjiChar(text[i]))
+            if (JapaneseTextHelper.IsKanji(text[i]))
             {
                 int start = i;
-                while (i < text.Length && IsKanjiChar(text[i])) i++;
+                while (i < text.Length && JapaneseTextHelper.IsKanji(text[i])) i++;
                 segments.Add(new Segment(text[start..i].ToString(), true));
             }
             else
             {
                 int start = i;
-                while (i < text.Length && !IsKanjiChar(text[i])) i++;
+                while (i < text.Length && !JapaneseTextHelper.IsKanji(text[i])) i++;
                 segments.Add(new Segment(text[start..i].ToString(), false));
             }
         }
@@ -281,11 +281,11 @@ public class KanjiReadingDecomposer
             return [reading];
 
         var parts = new List<string>();
-        var remaining = KatakanaToHiragana(reading);
+        var remaining = JapaneseTextHelper.KatakanaToHiragana(reading);
 
         foreach (var anchor in anchors)
         {
-            var normalizedAnchor = KatakanaToHiragana(anchor);
+            var normalizedAnchor = JapaneseTextHelper.KatakanaToHiragana(anchor);
             int idx = remaining.IndexOf(normalizedAnchor, StringComparison.Ordinal);
             if (idx == -1)
                 return null;
@@ -305,7 +305,7 @@ public class KanjiReadingDecomposer
         var chars = text.ToCharArray();
         for (int i = 1; i < chars.Length; i++)
         {
-            if (chars[i] == '々' && IsKanjiChar(chars[i - 1]))
+            if (chars[i] == '々' && JapaneseTextHelper.IsKanji(chars[i - 1]))
                 chars[i] = chars[i - 1];
         }
         return new string(chars);
@@ -351,19 +351,9 @@ public class KanjiReadingDecomposer
 
     private static string CleanReading(string reading)
     {
-        var cleaned = new string(reading.Where(c => IsKana(c) || c == '.' || c is >= 'ァ' and <= 'ヶ').ToArray());
+        var cleaned = new string(reading.Where(c => JapaneseTextHelper.IsKana(c) || c == '.' || c is >= 'ァ' and <= 'ヶ').ToArray());
         return cleaned;
     }
-
-    private static string KatakanaToHiragana(string text) => JapaneseTextHelper.KatakanaToHiragana(text);
-
-    private static bool IsKana(char c) => JapaneseTextHelper.IsKana(c);
-
-    private static bool IsKanjiChar(char c) => JapaneseTextHelper.IsKanji(c);
-
-    private static char ToHiragana(char c) => c is >= 'ァ' and <= 'ヶ' ? (char)(c - 0x60) : c;
-
-    private static bool KanaEqual(char a, char b) => ToHiragana(a) == ToHiragana(b);
 
     private record Segment(string Text, bool IsKanji);
 }

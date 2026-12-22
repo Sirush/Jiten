@@ -23,18 +23,6 @@ public partial class NameDiscoveryCommands(CliContext context)
     private const int ReaderSliceChars = 80_000;
     private const int MinCharsForReaderSlice = 90_000;
 
-    [GeneratedRegex(@"^\[[^\]]+\]\s*")]
-    private static partial Regex AuthorPrefixRegex();
-
-    [GeneratedRegex(@"^(?:劇場版|映画|特別編|新約|創約|続・|真・|超・|OVA|OAD|SP)\s*", RegexOptions.IgnoreCase)]
-    private static partial Regex MediaPrefixRegex();
-
-    [GeneratedRegex(@"[\s　]*(?:[0-9０-９一二三四五六七八九十]+巻?|第?[0-9０-９]+期|Season\s*\d+|Part\s*\d+|S\d+|II|III|IV|V|VI|Ⅱ|Ⅲ|Ⅳ|上|中|下|\([^)]*\)|（[^）]*）|【[^】]*】|\[[^\]]*\])+$", RegexOptions.IgnoreCase)]
-    private static partial Regex VolumeSuffixRegex();
-
-    [GeneratedRegex(@"[\s　・：:―\-~～!！?？「」『』]+")]
-    private static partial Regex TitlePunctRegex();
-
     public Task BuildFranchiseDfCacheCommand(string outPath, string? prodFranchisesCsv = null) =>
         FranchiseSpanDfCache.BuildAndSaveAsync(context.ContextFactory, outPath,
                                                extraFranchiseMembers: ReadFranchiseMembersCsv(prodFranchisesCsv),
@@ -329,7 +317,7 @@ public partial class NameDiscoveryCommands(CliContext context)
         var byTitleRoot = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var (pid, meta) in parents)
         {
-            string norm = NormalizeTitleRoot(meta.Title);
+            string norm = FranchiseSpanDfCache.NormalizeTitleRoot(meta.Title);
             if (norm.Length < 4) continue;
             if (byTitleRoot.TryGetValue(norm, out int existing))
                 Union(existing, pid);
@@ -360,17 +348,6 @@ public partial class NameDiscoveryCommands(CliContext context)
         }
 
         return members;
-    }
-
-    private static string NormalizeTitleRoot(string title)
-    {
-        if (string.IsNullOrWhiteSpace(title)) return "";
-        string t = title.Normalize(NormalizationForm.FormKC).Trim();
-        t = AuthorPrefixRegex().Replace(t, "");
-        t = MediaPrefixRegex().Replace(t, "");
-        t = VolumeSuffixRegex().Replace(t, "").Trim();
-        t = TitlePunctRegex().Replace(t, "").ToLowerInvariant();
-        return t.Length > 14 ? t[..14] : t;
     }
 
     private async Task<Dictionary<int, HashSet<string>>> LoadCuratedNamesAsync(string? csvPath)

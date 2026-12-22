@@ -23,6 +23,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using WanaKanaShaapu;
+using Jiten.Core.Utils;
 
 namespace Jiten.Api.Controllers;
 
@@ -559,8 +560,8 @@ public partial class UserController(
 
     private static int ReviewCountAfterAnkiMerge(FsrsCard card, IReadOnlyList<PackedReview> incoming)
     {
-        var knownReviewTimes = card.ReviewLogs.Select(l => TruncateToSecond(l.ReviewDateTime)).ToHashSet();
-        return card.ReviewLogs.Count + incoming.Count(r => knownReviewTimes.Add(TruncateToSecond(r.ReviewDateTime)));
+        var knownReviewTimes = card.ReviewLogs.Select(l => ReviewLogPacker.TruncateToSecond(l.ReviewDateTime)).ToHashSet();
+        return card.ReviewLogs.Count + incoming.Count(r => knownReviewTimes.Add(ReviewLogPacker.TruncateToSecond(r.ReviewDateTime)));
     }
 
     private static FsrsRating? MapJpdbGrade(string grade) => grade switch
@@ -571,9 +572,6 @@ public partial class UserController(
         "easy" or "known" => FsrsRating.Easy,
         _ => null
     };
-
-    /// <summary>Second precision is the resolution shared by Anki exports and Jiten's own logs.</summary>
-    private static DateTime TruncateToSecond(DateTime value) => new(value.Ticks - value.Ticks % TimeSpan.TicksPerSecond, value.Kind);
 
     /// <summary>FSRS-7 cannot read Anki's FSRS-6/SM-2 stability, so it replays the history or bridges from the interval; lapses stay as the import set them.</summary>
     private static void AdoptAnkiMemoryState(FsrsCard card, List<FsrsReviewLog> logs, FsrsScheduler scheduler)
@@ -1176,8 +1174,8 @@ public partial class UserController(
 
         foreach (var dto in section)
         {
-            var text = NullIfBlank(dto.Text);
-            var cardNote = NullIfBlank(dto.CardNote);
+            var text = dto.Text.NullIfBlank();
+            var cardNote = dto.CardNote.NullIfBlank();
 
             if ((text == null && cardNote == null) || text?.Length > UserCustomMeaning.TextMaxLength
                                                    || cardNote?.Length > UserCustomMeaning.CardNoteMaxLength)
@@ -2059,10 +2057,10 @@ public partial class UserController(
 
                 // Jiten's own history is kept and Anki's merged into it. A review already stored for the
                 // same second is that same review re-imported, so repeating an import adds nothing.
-                var knownReviewTimes = card.ReviewLogs.Select(l => TruncateToSecond(l.ReviewDateTime)).ToHashSet();
+                var knownReviewTimes = card.ReviewLogs.Select(l => ReviewLogPacker.TruncateToSecond(l.ReviewDateTime)).ToHashSet();
                 liveTimesByCard[card] = knownReviewTimes;
                 var statelessLogsByTime = card.ReviewLogs.Where(l => l.State == null)
-                                              .GroupBy(l => TruncateToSecond(l.ReviewDateTime))
+                                              .GroupBy(l => ReviewLogPacker.TruncateToSecond(l.ReviewDateTime))
                                               .ToDictionary(g => g.Key, g => g.First());
                 var mergedLogs = new List<FsrsReviewLog>();
                 var statesFilled = false;
@@ -2073,7 +2071,7 @@ public partial class UserController(
                     if (log.Rating is < FsrsRating.Again or > FsrsRating.Easy)
                         continue;
 
-                    var reviewSecond = TruncateToSecond(log.ReviewDateTime);
+                    var reviewSecond = ReviewLogPacker.TruncateToSecond(log.ReviewDateTime);
                     if (!knownReviewTimes.Add(reviewSecond))
                     {
                         if (log.State != null && statelessLogsByTime.Remove(reviewSecond, out var stateless))
@@ -3814,7 +3812,7 @@ public partial class UserController(
         var allReviewDates = allDays.Where(d => d.ReviewCount > 0).Select(d => d.Date.ToDateTime(TimeOnly.MinValue)).OrderByDescending(d => d).ToList();
 
         var today = DateTime.UtcNow.AddHours(offsetHours).Date;
-        var (currentStreak, longestStreak) = ComputeStreaks(allReviewDates, today);
+        var (currentStreak, longestStreak) = ReviewRollupHelper.ComputeStreaks(allReviewDates, today);
 
         return new StudyActivity(new StudyHeatmapResponse
                                  {
@@ -3844,55 +3842,6 @@ public partial class UserController(
                                 Date = g.Key, ReviewCount = g.Count(), CorrectCount = g.Count(r => r.Rating != FsrsRating.Again)
                             })
                .ToList();
-    }
-
-    private static (int currentStreak, int longestStreak) ComputeStreaks(List<DateTime> sortedDatesDesc, DateTime today)
-    {
-        if (sortedDatesDesc.Count == 0)
-            return (0, 0);
-
-        // Current streak: count consecutive days from today/yesterday backwards
-        var currentStreak = 0;
-        var checkDate = today;
-
-        // Allow grace period — if no review today, start from yesterday
-        if (sortedDatesDesc[0].Date != today)
-        {
-            if (sortedDatesDesc[0].Date == today.AddDays(-1))
-                checkDate = today.AddDays(-1);
-            else
-                goto longestOnly;
-        }
-
-        foreach (var date in sortedDatesDesc)
-        {
-            if (date.Date == checkDate)
-            {
-                currentStreak++;
-                checkDate = checkDate.AddDays(-1);
-            }
-            else if (date.Date < checkDate)
-                break;
-        }
-
-        longestOnly:
-
-        // Longest streak: walk all dates
-        var longest = 0;
-        var streak = 1;
-        for (var i = 1; i < sortedDatesDesc.Count; i++)
-        {
-            if (sortedDatesDesc[i - 1].Date.AddDays(-1) == sortedDatesDesc[i].Date)
-                streak++;
-            else
-            {
-                longest = Math.Max(longest, streak);
-                streak = 1;
-            }
-        }
-        longest = Math.Max(longest, streak);
-
-        return (currentStreak, Math.Max(longest, currentStreak));
     }
 
     #endregion
@@ -4298,8 +4247,6 @@ public partial class UserController(
 
     #region Custom Meanings
 
-    private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-
     [HttpGet("custom-meanings/{wordId}")]
     [EnableRateLimiting("srs")]
     public async Task<IResult> GetCustomMeaning(int wordId)
@@ -4323,8 +4270,8 @@ public partial class UserController(
         var userId = userService.UserId;
         if (userId == null) return Results.Unauthorized();
 
-        var text = NullIfBlank(request.Text);
-        var cardNote = NullIfBlank(request.CardNote);
+        var text = request.Text.NullIfBlank();
+        var cardNote = request.CardNote.NullIfBlank();
         if (text == null && request.CardNote == null) return Results.BadRequest("Meaning must not be empty.");
         if (text?.Length > UserCustomMeaning.TextMaxLength)
             return Results.BadRequest($"Meaning must be {UserCustomMeaning.TextMaxLength} characters or fewer.");

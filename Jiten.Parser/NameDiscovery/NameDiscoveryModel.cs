@@ -38,10 +38,6 @@ public sealed class NameDiscoveryModel
     /// <summary>Null when the file is absent or unreadable: every deck parse reads this, so a bad file must not fail them.</summary>
     public static NameDiscoveryModel? Default => DefaultInstance.Value;
 
-    private const byte MissingNone = 0;
-    private const byte MissingZero = 1;
-    private const byte MissingNaN = 2;
-
     public static readonly string[] FeatureNames =
     [
         "candidate_class",
@@ -84,17 +80,7 @@ public sealed class NameDiscoveryModel
         "log_burst_ratio",
     ];
 
-    private readonly int[] _treeRoots;
-    private readonly int[] _feature;
-    private readonly double[] _threshold;
-    private readonly int[] _left;
-    private readonly int[] _right;
-    private readonly byte[] _missing;
-    private readonly bool[] _defaultLeft;
-    private readonly int[] _bitsOffset;
-    private readonly int[] _bitsLength;
-    private readonly ulong[] _categoryBits;
-    private readonly double[] _leafValues;
+    private readonly LightGbmForest _forest;
 
     private readonly float[] _wsdLinearW;
     private readonly float _wsdLinearB;
@@ -103,24 +89,14 @@ public sealed class NameDiscoveryModel
     private readonly double[] _thresholds;
 
     private NameDiscoveryModel(
-        Builder b,
+        LightGbmForest forest,
         float[] wsdLinearW,
         float wsdLinearB,
         float[] wsdPosCentroid,
         float[] wsdNegCentroid,
         double[] thresholds)
     {
-        _treeRoots = b.TreeRoots.ToArray();
-        _feature = b.Feature.ToArray();
-        _threshold = b.Threshold.ToArray();
-        _left = b.Left.ToArray();
-        _right = b.Right.ToArray();
-        _missing = b.Missing.ToArray();
-        _defaultLeft = b.DefaultLeft.ToArray();
-        _bitsOffset = b.BitsOffset.ToArray();
-        _bitsLength = b.BitsLength.ToArray();
-        _categoryBits = b.CategoryBits.ToArray();
-        _leafValues = b.LeafValues.ToArray();
+        _forest = forest;
         _wsdLinearW = wsdLinearW;
         _wsdLinearB = wsdLinearB;
         _wsdPosCentroid = wsdPosCentroid;
@@ -141,61 +117,12 @@ public sealed class NameDiscoveryModel
         return (logit, hSim, nSim);
     }
 
-    public double Predict(ReadOnlySpan<double> features)
-    {
-        double sum = 0;
-        for (int t = 0; t < _treeRoots.Length; t++)
-        {
-            int current = _treeRoots[t];
-            while (current >= 0)
-            {
-                current = _bitsLength[current] != 0
-                    ? CategoricalDecision(current, features[_feature[current]])
-                    : NumericalDecision(current, features[_feature[current]]);
-            }
-            sum += _leafValues[~current];
-        }
-        return 1.0 / (1.0 + Math.Exp(-sum));
-    }
+    public double Predict(ReadOnlySpan<double> features) => _forest.Predict(features);
 
     public bool IsPredictedName(NameCandidateClass cls, ReadOnlySpan<double> features, out double probability)
     {
         probability = Predict(features);
         return probability >= GetThreshold(cls);
-    }
-
-    private int NumericalDecision(int node, double value)
-    {
-        byte missing = _missing[node];
-        if (missing != MissingNaN && double.IsNaN(value))
-            value = 0;
-
-        if ((missing == MissingZero && Math.Abs(value) <= 1e-35) || (missing == MissingNaN && double.IsNaN(value)))
-            return _defaultLeft[node] ? _left[node] : _right[node];
-
-        return value <= _threshold[node] ? _left[node] : _right[node];
-    }
-
-    private int CategoricalDecision(int node, double value)
-    {
-        int category;
-        if (double.IsNaN(value))
-        {
-            if (_missing[node] == MissingNaN)
-                return _right[node];
-            category = 0;
-        }
-        else
-        {
-            category = (int)value;
-            if (category < 0)
-                return _right[node];
-        }
-
-        int word = category / 64;
-        return word < _bitsLength[node] && (_categoryBits[_bitsOffset[node] + word] & (1UL << (category % 64))) != 0
-            ? _left[node]
-            : _right[node];
     }
 
     public static NameDiscoveryModel Load(string path)
@@ -220,77 +147,13 @@ public sealed class NameDiscoveryModel
                     thresholds[c] = v.GetDouble();
         }
 
-        var builder = new Builder();
         var treesEl = root.TryGetProperty("lgbm_dump", out var dumpEl)
             ? dumpEl.GetProperty("tree_info")
             : root.GetProperty("trees");
 
-        foreach (var tree in treesEl.EnumerateArray())
-            builder.TreeRoots.Add(builder.Add(tree.GetProperty("tree_structure")));
-
-        return new NameDiscoveryModel(builder, wsdW, wsdB, wsdPos, wsdNeg, thresholds);
+        return new NameDiscoveryModel(LightGbmForest.Load(treesEl), wsdW, wsdB, wsdPos, wsdNeg, thresholds);
     }
 
     private static float[] ReadFloatArray(JsonElement el) =>
         el.EnumerateArray().Select(e => e.GetSingle()).ToArray();
-
-    private sealed class Builder
-    {
-        public readonly List<int> TreeRoots = [];
-        public readonly List<int> Feature = [];
-        public readonly List<double> Threshold = [];
-        public readonly List<int> Left = [];
-        public readonly List<int> Right = [];
-        public readonly List<byte> Missing = [];
-        public readonly List<bool> DefaultLeft = [];
-        public readonly List<int> BitsOffset = [];
-        public readonly List<int> BitsLength = [];
-        public readonly List<ulong> CategoryBits = [];
-        public readonly List<double> LeafValues = [];
-
-        public int Add(JsonElement element)
-        {
-            if (element.TryGetProperty("leaf_value", out var leafValue))
-            {
-                LeafValues.Add(leafValue.GetDouble());
-                return ~(LeafValues.Count - 1);
-            }
-
-            int index = Feature.Count;
-            Feature.Add(element.GetProperty("split_feature").GetInt32());
-            DefaultLeft.Add(element.GetProperty("default_left").GetBoolean());
-            Missing.Add(element.GetProperty("missing_type").GetString() switch
-            {
-                "Zero" => MissingZero,
-                "NaN" => MissingNaN,
-                _ => MissingNone
-            });
-
-            var thresholdElement = element.GetProperty("threshold");
-            if (element.GetProperty("decision_type").GetString() == "==")
-            {
-                var categories = thresholdElement.GetString()!.Split("||").Select(c => int.Parse(c, CultureInfo.InvariantCulture)).ToArray();
-                var bits = new ulong[categories.Max() / 64 + 1];
-                foreach (var c in categories)
-                    bits[c / 64] |= 1UL << (c % 64);
-
-                BitsOffset.Add(CategoryBits.Count);
-                BitsLength.Add(bits.Length);
-                CategoryBits.AddRange(bits);
-                Threshold.Add(0);
-            }
-            else
-            {
-                BitsOffset.Add(0);
-                BitsLength.Add(0);
-                Threshold.Add(thresholdElement.GetDouble());
-            }
-
-            Left.Add(0);
-            Right.Add(0);
-            Left[index] = Add(element.GetProperty("left_child"));
-            Right[index] = Add(element.GetProperty("right_child"));
-            return index;
-        }
-    }
 }

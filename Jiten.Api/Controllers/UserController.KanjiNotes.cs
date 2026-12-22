@@ -5,6 +5,7 @@ using Jiten.Core.Data.FSRS;
 using Jiten.Core.Data.User;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Jiten.Core.Utils;
 
 namespace Jiten.Api.Controllers;
 
@@ -64,10 +65,10 @@ public partial class UserController
         if (!IsSingleCharacter(character)) return Results.BadRequest("Not a single kanji.");
 
         var keyword = CleanKanjiKeyword(request.Keyword);
-        var text = NullIfBlank(request.Text);
+        var text = request.Text.NullIfBlank();
         if (keyword?.Length > UserKanjiNote.KeywordMaxLength)
             return Results.BadRequest($"Keyword must be {UserKanjiNote.KeywordMaxLength} characters or fewer.");
-        var cardNote = NullIfBlank(request.CardNote);
+        var cardNote = request.CardNote.NullIfBlank();
         if (cardNote?.Length > UserKanjiNote.CardNoteMaxLength)
             return Results.BadRequest($"Card note must be {UserKanjiNote.CardNoteMaxLength} characters or fewer.");
         if (text?.Length > UserKanjiNote.TextMaxLength)
@@ -137,8 +138,8 @@ public partial class UserController
         foreach (var dto in section)
         {
             var keyword = CleanKanjiKeyword(dto.Keyword);
-            var text = NullIfBlank(dto.Text);
-            var cardNote = NullIfBlank(dto.CardNote);
+            var text = dto.Text.NullIfBlank();
+            var cardNote = dto.CardNote.NullIfBlank();
 
             if ((keyword == null && text == null && cardNote == null) || cardNote?.Length > UserKanjiNote.CardNoteMaxLength || keyword?.Length > UserKanjiNote.KeywordMaxLength
                                                   || text?.Length > UserKanjiNote.TextMaxLength || !known.Contains(dto.Character))

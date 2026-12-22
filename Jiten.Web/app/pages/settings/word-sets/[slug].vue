@@ -6,6 +6,7 @@
   import { debounce } from 'perfect-debounce';
   import { parseStringArray, toBooleanOrNull } from '~/utils/queryParams';
   import { useSrsStore } from '~/stores/srsStore';
+  import { getWordSetStateLabel, getWordSetStateSeverity } from '~/utils/wordSetState';
 
   definePageMeta({
     middleware: ['auth'],
@@ -194,14 +195,6 @@
     }
   }
 
-  function getStateLabel(state: WordSetStateType): string {
-    return state === WordSetStateType.Blacklisted ? 'Blacklisted' : 'Mastered';
-  }
-
-  function getStateSeverity(state: WordSetStateType): string {
-    return state === WordSetStateType.Blacklisted ? 'secondary' : 'success';
-  }
-
   useHead(() => ({
     title: wordSet.value ? `${wordSet.value.name} - Word Sets - Jiten` : 'Word Set - Jiten',
   }));
@@ -248,8 +241,8 @@
             </div>
             <Tag
               v-if="isSubscribed(wordSet.setId)"
-              :value="getStateLabel(getSubscriptionState(wordSet.setId)!)"
-              :severity="getStateSeverity(getSubscriptionState(wordSet.setId)!)"
+              :value="getWordSetStateLabel(getSubscriptionState(wordSet.setId)!)"
+              :severity="getWordSetStateSeverity(getSubscriptionState(wordSet.setId)!)"
             />
           </div>
         </template>

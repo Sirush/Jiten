@@ -89,7 +89,7 @@ public static class UserDicAuditor
             if (sentence.Length < 2)
                 return;
 
-            if (!_seen.Add(Fnv1A64(sentence)))
+            if (!_seen.Add(MarginMiner.Session.Fnv1A64(sentence)))
             {
                 DuplicatesSkipped++;
                 return;
@@ -186,17 +186,6 @@ public static class UserDicAuditor
                 sb.Append(tokens[i].Text);
             }
             return sb.ToString();
-        }
-
-        private static ulong Fnv1A64(string s)
-        {
-            ulong hash = 14695981039346656037UL;
-            foreach (char c in s)
-            {
-                hash ^= c;
-                hash *= 1099511628211UL;
-            }
-            return hash;
         }
     }
 }

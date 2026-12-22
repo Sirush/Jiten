@@ -9,6 +9,7 @@
   import { countActiveFilters, MEDIA_RANGE_SPECS, readRangeBounds, type MediaRangeKey, type MediaRangeRefs } from '~/utils/mediaFilterRanges';
   import type { RangeBounds } from '~/utils/rangeFilters';
   import type { MediaStatusToken } from '~/utils/mediaStatusFilter';
+  import { useIsBelowMd } from '~/composables/useIsBelowMd';
 
   const props = withDefaults(
     defineProps<{
@@ -104,18 +105,7 @@
   const expandedKey = ref<MediaRangeKey | null>(null);
 
   // Popover and Drawer are teleported overlays, so the split cannot be a CSS-only one.
-  const isMobile = ref(false);
-  let breakpoint: MediaQueryList | null = null;
-  const syncBreakpoint = (event: MediaQueryListEvent | MediaQueryList) => {
-    isMobile.value = !event.matches;
-  };
-
-  onMounted(() => {
-    breakpoint = window.matchMedia('(min-width: 768px)');
-    syncBreakpoint(breakpoint);
-    breakpoint.addEventListener('change', syncBreakpoint);
-  });
-  onBeforeUnmount(() => breakpoint?.removeEventListener('change', syncBreakpoint));
+  const isMobile = useIsBelowMd();
 
   const { data: availableTags } = useApiFetch<Tag[]>('media-deck/tags', {
     server: true,

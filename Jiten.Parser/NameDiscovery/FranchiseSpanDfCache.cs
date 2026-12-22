@@ -450,7 +450,7 @@ public sealed partial class FranchiseSpanDfCache
         return span;
     }
 
-    private static string NormalizeTitleRoot(string title)
+    public static string NormalizeTitleRoot(string title)
     {
         if (string.IsNullOrWhiteSpace(title)) return "";
         string t = title.Normalize(NormalizationForm.FormKC).Trim();

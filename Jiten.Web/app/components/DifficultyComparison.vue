@@ -2,8 +2,9 @@
   import { useToast } from 'primevue/usetoast';
   import { useConfirm } from 'primevue/useconfirm';
   import type { DeckSummaryDto } from '~/types/types';
-  import { ComparisonOutcome, TitleLanguage } from '~/types';
+  import { ComparisonOutcome } from '~/types';
   import { getMediaTypeText } from '~/utils/mediaTypeMapper';
+  import { useLocaliseSummaryTitle } from '~/composables/useLocaliseTitle';
 
   const props = defineProps<{
     deckA: DeckSummaryDto;
@@ -11,13 +12,7 @@
     voteTimestamps: number[];
   }>();
 
-  const jitenStore = useJitenStore();
-
-  function deckTitle(deck: DeckSummaryDto): string {
-    if (jitenStore.titleLanguage === TitleLanguage.English) return deck.englishTitle ?? deck.romajiTitle ?? deck.title;
-    if (jitenStore.titleLanguage === TitleLanguage.Romaji) return deck.romajiTitle ?? deck.title;
-    return deck.title;
-  }
+  const deckTitle = useLocaliseSummaryTitle();
 
   const emit = defineEmits<{
     voted: [];

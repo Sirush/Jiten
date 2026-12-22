@@ -3,6 +3,7 @@
   import { useToast } from 'primevue/usetoast';
   import { debounce } from 'perfect-debounce';
   import type { DictionarySearchResult, DictionaryEntry } from '~/types';
+  import { toggled } from '~/utils/toggled';
 
   const wordRankLabel = useWordRankLabel();
 
@@ -117,10 +118,7 @@
   const pasteIncludedCount = computed(() => pasteMatched.value.length - pasteExcludedWordIds.value.size);
 
   function togglePasteExclude(wordId: number) {
-    const s = new Set(pasteExcludedWordIds.value);
-    if (s.has(wordId)) s.delete(wordId);
-    else s.add(wordId);
-    pasteExcludedWordIds.value = s;
+    pasteExcludedWordIds.value = toggled(pasteExcludedWordIds.value, wordId);
   }
 
   async function previewPasteList() {
@@ -188,10 +186,7 @@
   const fileIncludedCount = computed(() => fileMatched.value.length - fileExcludedWordIds.value.size);
 
   function toggleFileExclude(wordId: number) {
-    const s = new Set(fileExcludedWordIds.value);
-    if (s.has(wordId)) s.delete(wordId);
-    else s.add(wordId);
-    fileExcludedWordIds.value = s;
+    fileExcludedWordIds.value = toggled(fileExcludedWordIds.value, wordId);
   }
 
   const fileIsFullTextOnly = computed(() => (importFile.value ? isFullTextOnlyFile(importFile.value.name) : false));

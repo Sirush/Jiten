@@ -12,6 +12,7 @@
   import ProgressSpinner from 'primevue/progressspinner';
   import { useToast } from 'primevue/usetoast';
   import type { MissingFuriganaItem, MissingFuriganaPaginatedResponse, WordFormsResponse, WordFormSummary } from '~/types';
+  import { getFormTypeLabel, getFormTypeSeverity } from '~/utils/formTypeTag';
 
   useHead({ title: 'Furigana Issues - Jiten Admin' });
   definePageMeta({ middleware: ['auth-admin'] });
@@ -329,14 +330,6 @@
   const canAutoFillAny = computed(() =>
     editingForms.value.some((f) => f.formType === 0 && !editingRubyTexts.value[f.readingIndex]?.includes('[') && canAutoFill(f))
   );
-
-  function getFormTypeLabel(formType: number) {
-    return formType === 0 ? 'Kanji' : 'Kana';
-  }
-
-  function getFormTypeSeverity(formType: number): string {
-    return formType === 0 ? 'info' : 'secondary';
-  }
 
   onMounted(() => loadItems());
 </script>

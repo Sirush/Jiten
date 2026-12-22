@@ -2,7 +2,8 @@
   import { RequestAction } from '~/types';
   import type { RequestActivityLogDto, RequestUserSummaryDto } from '~/types/types';
   import { getRequestActionText, getRequestActionIcon, getRequestActionSeverity } from '~/utils/requestActionMapper';
-  import { formatDateShort } from '~/utils/dateFormat';
+  import { formatTimeAgoOrDate } from '~/utils/relativeTime';
+  import { formatFileSize } from '~/utils/formatBytes';
 
   useHead({
     title: 'Request Activity - Jiten Admin',
@@ -83,7 +84,7 @@
         case RequestAction.CommentEdited:
           return d.textPreview ?? '';
         case RequestAction.FileUploaded:
-          return d.fileName ? `${d.fileName} (${formatFileSize(d.fileSize)})` : '';
+          return d.fileName ? `${d.fileName} (${d.fileSize ? formatFileSize(d.fileSize) : ''})` : '';
         case RequestAction.FileDeletedByAdmin:
         case RequestAction.ContributionValidated:
         case RequestAction.ContributionRevoked:
@@ -100,27 +101,6 @@
     } catch {
       return detail;
     }
-  }
-
-  function formatFileSize(bytes: number | null): string {
-    if (!bytes) return '';
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / 1048576).toFixed(1)} MB`;
-  }
-
-  function formatTimeAgo(dateString: string): string {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffMins = Math.floor(diffMs / 60000);
-    if (diffMins < 1) return 'just now';
-    if (diffMins < 60) return `${diffMins}m ago`;
-    const diffHours = Math.floor(diffMins / 60);
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays < 30) return `${diffDays}d ago`;
-    return formatDateShort(date);
   }
 
   onMounted(() => loadActivityLog());
@@ -156,7 +136,7 @@
           <DataTable :value="activityLog" :loading="activityLoading" striped-rows class="shadow-md">
             <Column header="Time" style="width: 120px">
               <template #body="{ data }">
-                <span class="text-sm">{{ formatTimeAgo(data.createdAt) }}</span>
+                <span class="text-sm">{{ formatTimeAgoOrDate(data.createdAt) }}</span>
               </template>
             </Column>
             <Column header="Request" style="min-width: 200px">

@@ -89,7 +89,7 @@ export interface ItemResult {
 
 const OUTCOME_RANK: Record<WritingOutcome, number> = { perfect: 0, pass: 1, fail: 2 };
 
-const KANJI = /[㐀-䶿一-鿿豈-﫿\u{20000}-\u{323af}]/u;
+const KANJI = /[㐀-䶿一-鿿\uF900-﫿\u{20000}-\u{323af}]/u;
 
 export function kanjiItem(prompt: KanjiWritingPrompt, promptKind: PromptKind): WritingItem {
   const word = promptKind === 'meaning' ? null : prompt.exampleWord;

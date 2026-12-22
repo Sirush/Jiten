@@ -1,8 +1,9 @@
 <script setup lang="ts">
   import { useConfirm } from 'primevue/useconfirm';
   import type { ComparisonSuggestionDto, DeckSummaryDto, DifficultyVoteDto, VotingStatsDto } from '~/types/types';
-  import { TitleLanguage, areComparable } from '~/types';
+  import { areComparable } from '~/types';
   import type { AutoCompleteCompleteEvent } from 'primevue/autocomplete';
+  import { useLocaliseSummaryTitle } from '~/composables/useLocaliseTitle';
 
   definePageMeta({
     middleware: ['auth'],
@@ -12,7 +13,7 @@
 
   const confirm = useConfirm();
   const { fetchSuggestions, fetchStats, fetchMySkipped, deleteSkip, fetchUnratedDecks, fetchCompletedDecks, deleteRating } = useDifficultyVotes();
-  const jitenStore = useJitenStore();
+  const getDeckDisplayTitle = useLocaliseSummaryTitle();
 
   const suggestions = ref<ComparisonSuggestionDto[]>([]);
   const currentIndex = ref(0);
@@ -203,12 +204,6 @@
   const manualDeckB = ref<DeckSummaryDto | null>(null);
   const filteredDecksA = ref<DeckSummaryDto[]>([]);
   const filteredDecksB = ref<DeckSummaryDto[]>([]);
-
-  function getDeckDisplayTitle(deck: DeckSummaryDto): string {
-    if (jitenStore.titleLanguage === TitleLanguage.English) return deck.englishTitle ?? deck.romajiTitle ?? deck.title;
-    if (jitenStore.titleLanguage === TitleLanguage.Romaji) return deck.romajiTitle ?? deck.title;
-    return deck.title;
-  }
 
   function matchesDeck(deck: DeckSummaryDto, query: string): boolean {
     const q = query.toLowerCase();

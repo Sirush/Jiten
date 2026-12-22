@@ -13,6 +13,8 @@
   import { deckFeedsMode } from '~/utils/kanjiDeck';
   import { singleTypeModes, summaryForMode } from '~/utils/srsSessionMode';
   import { newCardsPausedText } from '~/utils/srsStudyEmpty';
+  import { heatmapQuartiles } from '~/utils/heatmapQuartiles';
+  import { usageColor } from '~/utils/usageColor';
 
   ChartJS.register(CategoryScale, LinearScale, BarElement, ChartTooltip);
 
@@ -169,13 +171,6 @@
     return `${base}<br>Jiten+ raises these to ${planLimits.value.plus.studyDecks} decks and ${compactWords(planLimits.value.plus.studyDeckWords)} words.`;
   });
 
-  function usageColor(current: number, max: number) {
-    const ratio = current / max;
-    if (ratio >= 0.95) return 'text-red-500 dark:text-red-400';
-    if (ratio >= 0.8) return 'text-yellow-500 dark:text-yellow-400';
-    return 'text-gray-500 dark:text-gray-400';
-  }
-
   const {
     dragIndex: activeDragIndex,
     dropIndex: activeDropIndex,
@@ -272,24 +267,7 @@
     return days;
   });
 
-  const miniThresholds = computed<[number, number, number]>(() => {
-    const counts = miniHeatmap.value
-      .map((d) => d.count)
-      .filter((c) => c > 0)
-      .sort((a, b) => a - b);
-    if (counts.length === 0) return [1, 2, 3];
-
-    const quantile = (q: number) => {
-      const pos = (counts.length - 1) * q;
-      const base = Math.floor(pos);
-      const rest = pos - base;
-      const lo = counts[base];
-      const hi = counts[base + 1] ?? lo;
-      return lo + (hi - lo) * rest;
-    };
-
-    return [quantile(0.25), quantile(0.5), quantile(0.75)];
-  });
+  const miniThresholds = computed<[number, number, number]>(() => heatmapQuartiles(miniHeatmap.value.map((d) => d.count)));
 
   const miniTooltip = ref({ visible: false, text: '', x: 0, y: 0 });
 

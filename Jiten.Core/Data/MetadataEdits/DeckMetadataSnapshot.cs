@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using Jiten.Core.Utils;
 
 namespace Jiten.Core.Data.MetadataEdits;
 
@@ -57,9 +58,9 @@ public sealed class DeckMetadataSnapshot
                                             IEnumerable<string> characterNames, SnapshotFranchise? franchise = null) => new()
     {
         OriginalTitle = originalTitle,
-        RomajiTitle = NullIfBlank(romajiTitle),
-        EnglishTitle = NullIfBlank(englishTitle),
-        Description = NullIfBlank(description),
+        RomajiTitle = romajiTitle.NullIfBlank(),
+        EnglishTitle = englishTitle.NullIfBlank(),
+        Description = description.NullIfBlank(),
         ReleaseDate = FormatDate(releaseDate),
         MediaType = mediaType,
         Aliases = aliases.Select(a => a.Trim()).Where(a => a.Length > 0).Distinct().Order(StringComparer.Ordinal).ToList(),
@@ -150,8 +151,6 @@ public sealed class DeckMetadataSnapshot
     public static JsonElement ToElement<T>(T value) => JsonSerializer.SerializeToElement(value, Json);
 
     public static string? FormatDate(DateOnly date) => date == default ? null : date.ToString("yyyy-MM-dd");
-
-    private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 }
 
 public static class DeckMetadataSnapshotQueries

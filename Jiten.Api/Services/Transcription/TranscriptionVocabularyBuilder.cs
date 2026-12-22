@@ -18,8 +18,6 @@ public sealed class TranscriptionVocabularyBuilder(
     private static string? ReadingOf(string rubyText) =>
         RubyTextHelper.KanaFromRubyText(rubyText) is { } kana ? JapaneseTextHelper.ToHiragana(kana, false) : null;
 
-    private static bool HasKanji(string text) => text.Any(JapaneseTextHelper.IsKanji);
-
     /// <summary>Never throws: a transcription without a vocabulary is still a transcription.</summary>
     public async Task<List<TranscriptionVocabularyEntry>> BuildAsync(string? title, string? channel, IReadOnlyList<string> terms, CancellationToken ct)
     {
@@ -41,7 +39,7 @@ public sealed class TranscriptionVocabularyBuilder(
                                 .ToListAsync(ct);
 
             var targets = keys.Select(k => forms.FirstOrDefault(f => f.WordId == k.WordId && f.ReadingIndex == k.ReadingIndex))
-                              .Where(f => f != null && f.Text.Length >= 2 && HasKanji(f.Text))
+                              .Where(f => f != null && f.Text.Length >= 2 && JapaneseTextHelper.ContainsKanji(f.Text))
                               .Select(f => new { f!.WordId, f.Text, Reading = ReadingOf(f.RubyText) })
                               .Where(f => f.Reading != null)
                               .DistinctBy(f => f.Text)
@@ -60,7 +58,7 @@ public sealed class TranscriptionVocabularyBuilder(
                                      select new { form.WordId, form.Text, form.RubyText, Rank = rank == null ? int.MaxValue : rank.FrequencyRank })
                 .ToListAsync(ct);
 
-            var byReading = sameReading.Where(f => HasKanji(f.Text))
+            var byReading = sameReading.Where(f => JapaneseTextHelper.ContainsKanji(f.Text))
                                        .Select(f => (Form: f, Reading: ReadingOf(f.RubyText)))
                                        .Where(f => f.Reading != null)
                                        .GroupBy(f => f.Reading!, f => f.Form)

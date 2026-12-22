@@ -114,7 +114,7 @@ public partial class SrsController(
         await ReviewRollupHelper.ApplyDeltaAsync(
             userContext, userId,
             ReviewRollupHelper.LocalDateOf(DateTime.SpecifyKind(lastLog.ReviewDateTime, DateTimeKind.Utc),
-                                           ResolveTimeZone(GetStudySettings(undoSettings).Timezone)),
+                                           FsrsSettingsHelper.ResolveTimeZone(GetStudySettings(undoSettings).Timezone)),
             cardType,
             reviewDelta: -1,
             correctDelta: lastLog.Rating != FsrsRating.Again ? -1 : 0,
@@ -366,7 +366,7 @@ public partial class SrsController(
 
         await ReviewRollupHelper.ApplyDeltaAsync(
             userContext, userId,
-            ReviewRollupHelper.LocalDateOf(reviewedAt, ResolveTimeZone(studySettings.Timezone)),
+            ReviewRollupHelper.LocalDateOf(reviewedAt, FsrsSettingsHelper.ResolveTimeZone(studySettings.Timezone)),
             cardType,
             reviewDelta: 1,
             correctDelta: rating != FsrsRating.Again ? 1 : 0,
@@ -597,7 +597,7 @@ public partial class SrsController(
         var processed = results.Count;
         await ReviewRollupHelper.ApplyDeltaAsync(
             userContext, userId,
-            ReviewRollupHelper.LocalDateOf(now, ResolveTimeZone(studySettings.Timezone)),
+            ReviewRollupHelper.LocalDateOf(now, FsrsSettingsHelper.ResolveTimeZone(studySettings.Timezone)),
             CardType.Word,
             reviewDelta: processed,
             correctDelta: deduped.Count(r => r.Value != FsrsRating.Again
@@ -814,7 +814,7 @@ public partial class SrsController(
 
         if (request.DesiredRetention.HasValue)
         {
-            if (!IsDesiredRetentionValid(request.DesiredRetention.Value))
+            if (!FsrsSettingsHelper.IsDesiredRetentionValid(request.DesiredRetention.Value))
             {
                 return Results.BadRequest("Desired retention must be between 0 and 1.");
             }
@@ -967,7 +967,7 @@ public partial class SrsController(
         if (userId == null)
             return Results.Unauthorized();
 
-        if (!IsDesiredRetentionValid(request.DesiredRetention))
+        if (!FsrsSettingsHelper.IsDesiredRetentionValid(request.DesiredRetention))
             return Results.BadRequest(new { error = "Desired retention must be between 0 and 1." });
 
         var settings = await FsrsSettingsHelper.FindParameterBlockAsync(userContext, userId, cardType);
@@ -1006,7 +1006,7 @@ public partial class SrsController(
     private static List<double>? ResolvePreviewRetentions(ReschedulePreviewRequest request, double currentRetention)
     {
         var requested = request.DesiredRetentions ?? [];
-        if (requested.Length > MaxPreviewRetentions || !requested.All(IsDesiredRetentionValid))
+        if (requested.Length > MaxPreviewRetentions || !requested.All(FsrsSettingsHelper.IsDesiredRetentionValid))
             return null;
 
         var retentions = new List<double> { currentRetention };
@@ -2508,14 +2508,9 @@ public partial class SrsController(
         return AreParametersDefault(parameters) && IsDesiredRetentionDefault(desiredRetention);
     }
 
-    private static bool IsDesiredRetentionValid(double desiredRetention) => FsrsSettingsHelper.IsDesiredRetentionValid(desiredRetention);
-
     private static double[] GetParameters(FsrsParameterBlock? settings) => FsrsSettingsHelper.GetParameters(settings);
 
     private static double GetDesiredRetention(FsrsParameterBlock? settings) => FsrsSettingsHelper.GetDesiredRetention(settings);
-
-    private static bool TryGetStoredParameters(FsrsParameterBlock? settings, out double[] parameters)
-        => FsrsSettingsHelper.TryGetStoredParameters(settings, out parameters);
 
     private static bool TryParseParametersCsv(string? csv, out double[] parameters, out FsrsVersion version, out string error)
     {
@@ -2577,17 +2572,11 @@ public partial class SrsController(
     {
         if (!studySettings.LoadBalancing) return null;
         return await FsrsLoadBalancerSeeder.SeedAsync(userContext, userId,
-                                                      ResolveOffsetHours(DateTime.UtcNow, studySettings.Timezone), cardType);
+                                                      FsrsSettingsHelper.ResolveOffsetHours(DateTime.UtcNow, studySettings.Timezone), cardType);
     }
 
     private static EasyDaysPolicy? BuildEasyDaysPolicy(StudySettingsDto studySettings)
         => FsrsSettingsHelper.BuildEasyDaysPolicy(studySettings, DateTime.UtcNow);
-
-    private static double ResolveOffsetHours(DateTime utcNow, string? timezone)
-        => FsrsSettingsHelper.ResolveOffsetHours(utcNow, timezone);
-
-    private static TimeZoneInfo? ResolveTimeZone(string? timezone)
-        => FsrsSettingsHelper.ResolveTimeZone(timezone);
 
 
     [HttpPost("reader-study-decks")]

@@ -130,7 +130,7 @@ public class YouTubeSpeechCommands(CliContext context)
                 }
 
                 var sb = new StringBuilder();
-                var group = Clean($"youtube/{video.Channel}");
+                var group = SpeechBoundaryCommands.Clean($"youtube/{video.Channel}");
                 int videoPositives = 0;
                 foreach (var lineBreak in set.Breaks)
                 {
@@ -143,11 +143,11 @@ public class YouTubeSpeechCommands(CliContext context)
                       .Append('\t').Append(label ? '1' : '0').Append("\t1");
 
                     foreach (var value in lineBreak.Categorical)
-                        sb.Append('\t').Append(Clean(value));
+                        sb.Append('\t').Append(SpeechBoundaryCommands.Clean(value));
                     foreach (var value in lineBreak.Numeric)
                         sb.Append('\t').Append(value.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-                    sb.Append('\t').Append(Clean(set.CleanedLines[lineBreak.PrevLine])).Append('\t').Append(Clean(set.CleanedLines[lineBreak.NextLine])).Append('\n');
+                    sb.Append('\t').Append(SpeechBoundaryCommands.Clean(set.CleanedLines[lineBreak.PrevLine])).Append('\t').Append(SpeechBoundaryCommands.Clean(set.CleanedLines[lineBreak.NextLine])).Append('\n');
                 }
 
                 lock (writeLock)
@@ -200,6 +200,4 @@ public class YouTubeSpeechCommands(CliContext context)
 
     private static bool IsTrusted(string rawText) =>
         YouTubeSpeechText.HasTrustedPunctuation(YouTubeSpeechText.Normalise(rawText).Split('\n').Select(SpeechLineCleaner.Clean).ToArray());
-
-    private static string Clean(string value) => value.Replace('\t', ' ').Replace('\n', ' ').Replace('\r', ' ');
 }

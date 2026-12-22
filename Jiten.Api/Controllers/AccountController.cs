@@ -339,48 +339,6 @@ public class AccountController : ControllerBase
             ? null
             : user.DisplayNameChangedAt.Value + DisplayNameChangeCooldown;
 
-    private async Task<bool> ValidateRecaptcha(string recaptchaToken)
-    {
-        var recaptchaSecret = _configuration["Google:RecapatchaSecret"];
-        if (string.IsNullOrWhiteSpace(recaptchaToken))
-        {
-            return false;
-        }
-
-        var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString();
-        using (var http = _httpClientFactory.CreateClient())
-        {
-            var form = new FormUrlEncodedContent([
-                new KeyValuePair<string, string>("secret", recaptchaSecret!),
-                new KeyValuePair<string, string>("response", recaptchaToken),
-                new KeyValuePair<string, string>("remoteip", remoteIp ?? string.Empty)
-            ]);
-
-            var verifyResponse = await http.PostAsync("https://www.google.com/recaptcha/api/siteverify", form);
-            if (!verifyResponse.IsSuccessStatusCode)
-            {
-                return false;
-            }
-
-            var verifyJson = await verifyResponse.Content.ReadAsStringAsync();
-            try
-            {
-                using var doc = JsonDocument.Parse(verifyJson);
-                var root = doc.RootElement;
-                if (!root.TryGetProperty("success", out var successProperty) || !successProperty.GetBoolean() ||
-                    root.TryGetProperty("score", out var scoreProperty) &&
-                    scoreProperty.ValueKind == JsonValueKind.Number &&
-                    scoreProperty.GetDouble() < 0.5)
-                {
-                    return false;
-                }
-            }
-            catch (JsonException)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    private Task<bool> ValidateRecaptcha(string recaptchaToken) =>
+        RecaptchaValidator.ValidateAsync(_configuration, _httpClientFactory, HttpContext.Connection.RemoteIpAddress?.ToString(), recaptchaToken);
 }

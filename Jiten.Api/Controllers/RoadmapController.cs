@@ -11,6 +11,7 @@ using Jiten.Core.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Jiten.Core.Utils;
 
 namespace Jiten.Api.Controllers;
 
@@ -618,14 +619,7 @@ public class RoadmapController(
         };
     }
 
-    private static string? SanitizeName(string? name)
-    {
-        if (string.IsNullOrWhiteSpace(name))
-            return null;
-
-        var trimmed = name.Trim();
-        return trimmed.Length > MAX_NAME_LENGTH ? trimmed[..MAX_NAME_LENGTH] : trimmed;
-    }
+    private static string? SanitizeName(string? name) => name.NullIfBlank()?.Truncate(MAX_NAME_LENGTH);
 
     private static RoadmapMode ParseMode(string? mode) =>
         string.Equals(mode, "goal", StringComparison.OrdinalIgnoreCase) ? RoadmapMode.Goal : RoadmapMode.Discovery;

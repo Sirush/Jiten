@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Jiten.Api.Dtos;
+using Jiten.Core.Utils;
 
 namespace Jiten.Api.Helpers;
 
@@ -78,12 +79,7 @@ public static partial class DisplayProfileSanitizer
 
     public static bool IsValidId(string? id) => id != null && ProfileIdRegex().IsMatch(id);
 
-    public static string? SanitizeName(string? name)
-    {
-        var trimmed = name?.Trim();
-        if (string.IsNullOrEmpty(trimmed)) return null;
-        return trimmed.Length > MaxNameLength ? trimmed[..MaxNameLength] : trimmed;
-    }
+    public static string? SanitizeName(string? name) => name.NullIfBlank()?.Truncate(MaxNameLength);
 
     public static Dictionary<string, JsonElement> SanitizeValues(Dictionary<string, JsonElement>? values)
     {

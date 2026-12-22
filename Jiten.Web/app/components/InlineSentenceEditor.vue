@@ -4,6 +4,7 @@
   import Textarea from 'primevue/textarea';
   import InputText from 'primevue/inputtext';
   import { useToast } from 'primevue/usetoast';
+  import { hasMarkers } from '~/utils/parseCustomSentence';
 
   const props = defineProps<{
     // Only needed for the create path (userSentenceId == null); unused when editing an existing custom sentence.
@@ -31,15 +32,11 @@
   const saving = ref(false);
   const deleting = ref(false);
 
-  function hasValidMarkers(t: string): boolean {
-    return /\*\*[^*]+\*\*/.test(t);
-  }
+  const markerHint = computed(() => (!text.value || hasMarkers(text.value) ? null : 'Mark words to highlight with **, e.g. **食べる**'));
 
-  const markerHint = computed(() => (!text.value || hasValidMarkers(text.value) ? null : 'Mark words to highlight with **, e.g. **食べる**'));
+  const previewHtml = computed(() => (hasMarkers(text.value) ? parseCustomSentenceHtml(text.value) : escapeHtml(text.value)));
 
-  const previewHtml = computed(() => (hasValidMarkers(text.value) ? parseCustomSentenceHtml(text.value) : escapeHtml(text.value)));
-
-  const canSave = computed(() => hasValidMarkers(text.value) && text.value.length <= 150 && !saving.value);
+  const canSave = computed(() => hasMarkers(text.value) && text.value.length <= 150 && !saving.value);
 
   async function save() {
     if (!canSave.value) return;
@@ -95,7 +92,7 @@
       <label class="text-xs text-surface-400 block mb-1">Source</label>
       <InputText v-model="source" class="w-full" :maxlength="150" placeholder="Naruto - Episode 1" />
     </div>
-    <div v-if="hasValidMarkers(text)" class="mb-3">
+    <div v-if="hasMarkers(text)" class="mb-3">
       <label class="text-xs text-surface-400 block mb-1">Preview</label>
       <blockquote class="border-l-4 border-yellow-500 pl-4 py-2 bg-gray-50 dark:bg-gray-900 rounded-r text-sm">
         <div lang="ja" v-html="previewHtml" />

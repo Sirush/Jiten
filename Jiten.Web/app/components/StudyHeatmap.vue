@@ -2,6 +2,7 @@
   import { formatNumber } from '~/utils/formatNumber';
   import type { StudyHeatmapResponse } from '~/types';
   import { MONTHS_SHORT, formatWeekdayDayMonth } from '~/utils/dateFormat';
+  import { heatmapQuartiles } from '~/utils/heatmapQuartiles';
 
   const props = withDefaults(
     defineProps<{
@@ -154,22 +155,7 @@
 
   const thresholds = computed<[number, number, number]>(() => {
     if (!heatmapData.value) return [1, 2, 3];
-    const counts = heatmapData.value.days
-      .map((d) => d.reviewCount)
-      .filter((c) => c > 0)
-      .sort((a, b) => a - b);
-    if (counts.length === 0) return [1, 2, 3];
-
-    const quantile = (q: number) => {
-      const pos = (counts.length - 1) * q;
-      const base = Math.floor(pos);
-      const rest = pos - base;
-      const lo = counts[base];
-      const hi = counts[base + 1] ?? lo;
-      return lo + (hi - lo) * rest;
-    };
-
-    return [quantile(0.25), quantile(0.5), quantile(0.75)];
+    return heatmapQuartiles(heatmapData.value.days.map((d) => d.reviewCount));
   });
 
   const gridWidth = computed(() => LABEL_WIDTH + weeks.value.length * cellStep.value);

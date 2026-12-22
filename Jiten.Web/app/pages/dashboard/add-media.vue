@@ -19,6 +19,9 @@
   import { getLinkLabel } from '~/utils/linkTypeMapper';
   import SearchDialog from '~/components/dashboard/SearchDialog.vue';
   import CoverImageField from '~/components/dashboard/CoverImageField.vue';
+  import { formatFileSize } from '~/utils/formatBytes';
+  import { naturalCompare } from '~/utils/naturalCompare';
+  import { markTitleEdited, subdecksSortedByTitle } from '~/utils/subdeckNumbering';
 
   useHead({
     title: 'Add Media - Admin Dashboard',
@@ -42,12 +45,6 @@
 
   const isPrefilling = ref(false);
   const importingUploadId = ref<number | null>(null);
-
-  function formatFileSize(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
 
   function showToast(severity: 'success' | 'info' | 'warn' | 'error', summary: string, detail: string = '') {
     toast.add({ severity, summary, detail, life: 3000 });
@@ -189,11 +186,6 @@
     { label: 'Reverse order', icon: 'pi pi-arrows-v', command: reverseSubdecks },
   ];
 
-  function markTitleEdited(subdeck: { titleEdited?: boolean; autoDetected?: boolean }) {
-    subdeck.titleEdited = true;
-    subdeck.autoDetected = false;
-  }
-
   onBeforeUnmount(() => {
     if (duplicateTimeout) clearTimeout(duplicateTimeout);
   });
@@ -289,7 +281,6 @@
     onReorder: moveSubdeckToIndex,
   });
 
-  const naturalCompare = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
   const subdeckDetectionNames = () => subdecks.value.map((sd) => sd.file?.name ?? sd.originalTitle);
 
   function sortSubdecksByDetected() {
@@ -310,10 +301,7 @@
   }
 
   function sortSubdecksByTitle() {
-    subdecks.value = subdecks.value
-      .map((sd, i) => ({ sd, i }))
-      .sort((a, b) => naturalCompare(a.sd.originalTitle, b.sd.originalTitle) || a.i - b.i)
-      .map((x) => x.sd);
+    subdecks.value = subdecksSortedByTitle(subdecks.value);
   }
 
   function reverseSubdecks() {

@@ -2,8 +2,9 @@
   import { useToast } from 'primevue/usetoast';
   import { useConfirm } from 'primevue/useconfirm';
   import type { DifficultyVoteDto, DifficultyRatingDto, BlacklistedDeckDto, DeckSummaryDto } from '~/types/types';
-  import { ComparisonOutcome, TitleLanguage } from '~/types';
+  import { ComparisonOutcome } from '~/types';
   import { formatDateShort } from '~/utils/dateFormat';
+  import { useLocaliseSummaryTitle } from '~/composables/useLocaliseTitle';
 
   definePageMeta({
     middleware: ['auth'],
@@ -14,13 +15,10 @@
   const toast = useToast();
   const confirm = useConfirm();
   const { fetchMyVotes, deleteVote, deleteSkip, submitRating, fetchBlockedDecks, unblockDeck } = useDifficultyVotes();
-  const jitenStore = useJitenStore();
+  const localiseSummaryTitle = useLocaliseSummaryTitle();
 
   function localizedTitle(item: { title?: string; deckTitle?: string; romajiTitle?: string; englishTitle?: string }): string {
-    const title = item.title ?? item.deckTitle ?? '';
-    if (jitenStore.titleLanguage === TitleLanguage.English) return item.englishTitle ?? item.romajiTitle ?? title;
-    if (jitenStore.titleLanguage === TitleLanguage.Romaji) return item.romajiTitle ?? title;
-    return title;
+    return localiseSummaryTitle({ title: item.title ?? item.deckTitle ?? '', romajiTitle: item.romajiTitle, englishTitle: item.englishTitle });
   }
 
   function deckTitle(deck: DeckSummaryDto): string {

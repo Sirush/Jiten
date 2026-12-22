@@ -215,7 +215,7 @@ internal static class WsdScorer
             string normDict = w.PartOfSpeech == PartOfSpeech.Numeral
                 ? NumToken
                 : (!string.IsNullOrEmpty(w.DictionaryForm) ? w.DictionaryForm : w.Text);
-            string rd = !string.IsNullOrEmpty(w.Reading) ? ToHiragana(w.Reading) : "";
+            string rd = !string.IsNullOrEmpty(w.Reading) ? JapaneseTextHelper.KatakanaToHiragana(w.Reading) : "";
             clean.Add(new WsdToken(w.Text, normDict, rd, w.PartOfSpeech));
         }
 
@@ -598,23 +598,6 @@ internal static class WsdScorer
         return FnvFeedUtf8(h, b);
     }
 
-    internal static string ToHiragana(string text)
-    {
-        bool needs = false;
-        foreach (var c in text)
-            if (c >= 'ァ' && c <= 'ヶ') { needs = true; break; }
-        if (!needs) return text;
-
-        return string.Create(text.Length, text, static (span, src) =>
-        {
-            for (int i = 0; i < src.Length; i++)
-            {
-                var c = src[i];
-                span[i] = (c >= 'ァ' && c <= 'ヶ') ? (char)(c - 0x60) : c;
-            }
-        });
-    }
-
     public static string? GetKanaReading(JmDictWord word, byte candidateReadingIndex)
     {
         if (word.Forms == null) return null;
@@ -635,11 +618,11 @@ internal static class WsdScorer
         }
 
         if (kanaFormCount == 0) return null;
-        if (kanaFormCount == 1) return ToHiragana(firstKanaForm!.Text);
+        if (kanaFormCount == 1) return JapaneseTextHelper.KatakanaToHiragana(firstKanaForm!.Text);
 
         if (candidateForm != null && candidateForm.FormType == JmDictFormType.KanaForm)
-            return ToHiragana(candidateForm.Text);
+            return JapaneseTextHelper.KatakanaToHiragana(candidateForm.Text);
 
-        return ToHiragana(firstKanaForm!.Text);
+        return JapaneseTextHelper.KatakanaToHiragana(firstKanaForm!.Text);
     }
 }

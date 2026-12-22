@@ -2,6 +2,7 @@ using Jiten.Core.Data;
 using Jiten.Core.Data.YouTube;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Jiten.Core.Utils;
 
 namespace Jiten.Core.YouTube;
 
@@ -74,7 +75,7 @@ public class YouTubeDrainService(
                 if (outcome.FetchFailed)
                 {
                     video.LastCheckedAt = DateTimeOffset.UtcNow;
-                    video.SkipReason = Truncate(outcome.SkipReason ?? "fetch-error", 500);
+                    video.SkipReason = (outcome.SkipReason ?? "fetch-error").Truncate(500);
                     await context.SaveChangesAsync(cancellationToken);
                     result.Skipped++;
                     logger?.LogWarning("YouTubeDrain: {VideoId} fetch failed: {Error}", video.VideoId, outcome.SkipReason);
@@ -102,7 +103,7 @@ public class YouTubeDrainService(
                 result.Blocked = true;
                 result.Error = batch.BlockedMessage;
                 source.ConsecutiveFailures++;
-                source.LastError = Truncate(batch.BlockedMessage, 1000);
+                source.LastError = batch.BlockedMessage.Truncate(1000);
                 source.NextCheckAt = YouTubeSchedule.NextCheckAfterFailure(source.ConsecutiveFailures);
                 await context.SaveChangesAsync(cancellationToken);
                 logger?.LogWarning("YouTubeDrain: source {DeckId} stopped, egress is bot-checked: {Error}", sourceDeckId, batch.BlockedMessage);
@@ -133,7 +134,7 @@ public class YouTubeDrainService(
         if (!outcome.Accepted)
         {
             video.Status = outcome.Status;
-            video.SkipReason = Truncate(outcome.SkipReason ?? "", 500);
+            video.SkipReason = (outcome.SkipReason ?? "").Truncate(500);
             await context.SaveChangesAsync(cancellationToken);
             return null;
         }
@@ -165,7 +166,7 @@ public class YouTubeDrainService(
         {
             ParentDeckId = source.DeckId,
             MediaType = MediaType.YouTube,
-            OriginalTitle = Truncate(info.Title, 500),
+            OriginalTitle = info.Title.Truncate(500),
             DeckOrder = deckOrder,
             RuntimeSeconds = info.DurationSeconds,
             SpeechDuration = durationMs,
@@ -215,7 +216,7 @@ public class YouTubeDrainService(
         if (info == null)
             return;
 
-        video.Title = Truncate(info.Title.Trim(), 500);
+        video.Title = info.Title.Trim().Truncate(500);
         video.UploadedAt = info.UploadedAt ?? video.UploadedAt;
         video.RuntimeSeconds = info.DurationSeconds ?? video.RuntimeSeconds;
         video.PlayableInEmbed = info.PlayableInEmbed;
@@ -233,6 +234,4 @@ public class YouTubeDrainService(
             // Staging leftovers are harmless
         }
     }
-
-    public static string Truncate(string value, int maxLength) => value.Length <= maxLength ? value : value[..maxLength];
 }

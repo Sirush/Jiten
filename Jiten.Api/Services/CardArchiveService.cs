@@ -298,11 +298,11 @@ public static class CardArchiveService
                 continue;
 
             var live = byKey[key];
-            var liveTimes = liveReviewTimes(live).Select(TruncateToSecond).ToHashSet();
+            var liveTimes = liveReviewTimes(live).Select(ReviewLogPacker.TruncateToSecond).ToHashSet();
             if (liveTimes.Count == 0)
                 continue;
 
-            var kept = reviews.Where(r => !liveTimes.Contains(TruncateToSecond(r.ReviewDateTime))).ToList();
+            var kept = reviews.Where(r => !liveTimes.Contains(ReviewLogPacker.TruncateToSecond(r.ReviewDateTime))).ToList();
             if (kept.Count == reviews.Count)
                 continue;
 
@@ -379,10 +379,6 @@ public static class CardArchiveService
         return result;
     }
 
-    /// <summary>Second precision is the resolution shared by Anki exports, the packed blob and Jiten's own logs.</summary>
-    public static DateTime TruncateToSecond(DateTime value)
-        => new(value.Ticks - value.Ticks % TimeSpan.TicksPerSecond, value.Kind);
-
     /// <summary>
     /// Drops reviews that collapse onto a timestamp already seen
     /// </summary>
@@ -390,7 +386,7 @@ public static class CardArchiveService
     {
         seen ??= [];
         foreach (var review in reviews)
-            if (seen.Add(TruncateToSecond(review.ReviewDateTime)))
+            if (seen.Add(ReviewLogPacker.TruncateToSecond(review.ReviewDateTime)))
                 yield return review;
     }
 }

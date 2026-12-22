@@ -8,6 +8,7 @@
   import { getGenreText } from '~/utils/genreMapper';
   import type { RequestFacets, BoostBalance, RequestGenreTagFilter } from '~/composables/useMediaRequests';
   import { formatDateOmitCurrentYear } from '~/utils/dateFormat';
+  import { formatTimeAgo } from '~/utils/relativeTime';
 
   definePageMeta({
     middleware: ['auth'],
@@ -293,21 +294,6 @@
     const diffDays = Math.floor((now.getTime() - date.getTime()) / 86400000);
     if (diffDays < 30) return `${diffDays || 1}d ago`;
     return formatDateOmitCurrentYear(date, now);
-  }
-
-  function formatTimeAgo(dateString: string): string {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffMins = Math.floor(diffMs / 60000);
-    if (diffMins < 1) return 'just now';
-    if (diffMins < 60) return `${diffMins}m ago`;
-    const diffHours = Math.floor(diffMins / 60);
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays < 30) return `${diffDays}d ago`;
-    const diffMonths = Math.floor(diffDays / 30);
-    return `${diffMonths}mo ago`;
   }
 
   function alternateTitles(request: MediaRequestDto): string | null {

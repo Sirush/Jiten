@@ -54,7 +54,7 @@ public class DescriptionSearchService(
                                 .ToListAsync();
         var vectors = new Dictionary<int, float[]>(rows.Count);
         foreach (var row in rows)
-            vectors[row.DeckId] = BytesToFloats(row.Vector);
+            vectors[row.DeckId] = DeckVectorService.BytesToFloats(row.Vector);
 
         _vectors = vectors;
         _foldedTexts = await BuildFoldedTextsAsync(context, vectors.Keys.ToList());
@@ -129,7 +129,7 @@ public class DescriptionSearchService(
                 context.DeckDescriptionEmbeddings.Add(new DeckDescriptionEmbedding
                 {
                     DeckId = batch[i].DeckId,
-                    Vector = FloatsToBytes(vectors[i]),
+                    Vector = DeckVectorService.FloatsToBytes(vectors[i]),
                     TextHash = batch[i].Hash,
                     Model = embedder.ModelName
                 });
@@ -249,19 +249,5 @@ public class DescriptionSearchService(
         for (var i = 0; i < a.Length; i++)
             sum += a[i] * b[i];
         return sum;
-    }
-
-    private static byte[] FloatsToBytes(float[] floats)
-    {
-        var bytes = new byte[floats.Length * sizeof(float)];
-        Buffer.BlockCopy(floats, 0, bytes, 0, bytes.Length);
-        return bytes;
-    }
-
-    private static float[] BytesToFloats(byte[] bytes)
-    {
-        var floats = new float[bytes.Length / sizeof(float)];
-        Buffer.BlockCopy(bytes, 0, floats, 0, floats.Length * sizeof(float));
-        return floats;
     }
 }

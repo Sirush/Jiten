@@ -3,6 +3,7 @@
   import { coverUrl } from '~/utils/coverImage';
   import { DECK_STATUS_DISPLAY_ORDER as STATUS_ORDER, getDeckStatusText } from '~/utils/deckStatusMapper';
   import { getMediaTypeText } from '~/utils/mediaTypeMapper';
+  import { toggled } from '~/utils/toggled';
 
   export interface OwnMediaListRow {
     deckId: number;
@@ -59,10 +60,7 @@
   const overCap = computed(() => selectableCount.value > props.remaining);
 
   function toggle(deckId: number) {
-    const next = new Set(selected.value);
-    if (next.has(deckId)) next.delete(deckId);
-    else next.add(deckId);
-    selected.value = next;
+    selected.value = toggled(selected.value, deckId);
   }
 
   function addSelected() {

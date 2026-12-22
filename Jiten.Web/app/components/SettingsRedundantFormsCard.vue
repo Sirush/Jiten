@@ -1,6 +1,7 @@
 ﻿<script setup lang="ts">
   import { formatNumber } from '~/utils/formatNumber';
   import type { FsrsState } from '~/types/enums';
+  import { toggled } from '~/utils/toggled';
 
   const wordRankLabel = useWordRankLabel();
 
@@ -37,9 +38,7 @@
   const allSelected = computed(() => forms.value.length > 0 && selectedKeys.value.size === forms.value.length);
 
   function toggle(key: string) {
-    const next = new Set(selectedKeys.value);
-    if (!next.delete(key)) next.add(key);
-    selectedKeys.value = next;
+    selectedKeys.value = toggled(selectedKeys.value, key);
   }
 
   function toggleAll() {
