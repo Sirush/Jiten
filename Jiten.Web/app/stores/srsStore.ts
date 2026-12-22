@@ -25,6 +25,7 @@ import type {
 import { FsrsRating, FsrsState, StudyDeckType } from '~/types';
 import { DEFAULT_KEYBINDS } from '~/composables/useStudyKeyboard';
 import { DEFAULT_STUDY_SETTINGS } from '~/utils/defaultStudySettings';
+import { assertImportFileSize } from '~/utils/importErrors';
 import { readFileForUpload } from '~/utils/readFileForUpload';
 import { useAuthStore } from '~/stores/authStore';
 import { useSrsCardTypeStore } from '~/stores/srsCardTypeStore';
@@ -708,15 +709,18 @@ export const useSrsStore = defineStore('srs', () => {
   }
 
   async function importPreview(file: File, parseFullText = false) {
+    const isEpub = file.name.toLowerCase().endsWith('.epub');
+    if (!isEpub) assertImportFileSize(file);
     file = await readFileForUpload(file);
-    if (file.name.endsWith('.epub')) {
+    if (isEpub) {
       const { stripEpubImages } = await import('~/utils/epubStripper');
       file = await stripEpubImages(file);
+      assertImportFileSize(file);
     }
     const formData = new FormData();
     formData.append('file', file);
     if (parseFullText) formData.append('parseFullText', 'true');
-    return await $api<{ matched: any[]; unmatched: string[]; totalLines: number; previewToken: string }>('srs/study-decks/import/preview', {
+    return await $api<{ matched: any[]; unmatched: string[]; totalLines: number; previewToken: string; truncatedAt: number | null }>('srs/study-decks/import/preview', {
       method: 'POST',
       body: formData,
     });
@@ -733,7 +737,7 @@ export const useSrsStore = defineStore('srs', () => {
   }
 
   async function importPreviewText(lines: string[], parseFullText = false) {
-    return await $api<{ matched: any[]; unmatched: string[]; totalLines: number; previewToken: string }>('srs/study-decks/import/preview-text', {
+    return await $api<{ matched: any[]; unmatched: string[]; totalLines: number; previewToken: string; truncatedAt: number | null }>('srs/study-decks/import/preview-text', {
       method: 'POST',
       body: { lines, parseFullText },
     });

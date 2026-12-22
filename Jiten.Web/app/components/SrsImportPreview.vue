@@ -1,4 +1,6 @@
 <script setup lang="ts">
+  import { formatNumber } from '~/utils/formatNumber';
+
   interface MatchedWord {
     wordId: number;
     readingIndex: number;
@@ -11,6 +13,7 @@
     matched: MatchedWord[];
     unmatched: string[];
     excludedWordIds: Set<number>;
+    truncatedAt?: number | null;
   }>();
 
   const emit = defineEmits<{
@@ -46,6 +49,10 @@
 </script>
 
 <template>
+  <Message v-if="truncatedAt" severity="warn" :closable="false" class="mb-3">
+    Only the first {{ formatNumber(truncatedAt) }} characters were read. Import the rest separately.
+  </Message>
+
   <div class="grid grid-cols-2 gap-2 sm:gap-4 mb-3 sm:mb-4">
     <div class="rounded-lg border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20 p-2 sm:p-3 text-center">
       <div class="text-xl sm:text-2xl font-bold text-green-600 dark:text-green-400">{{ includedCount }}</div>

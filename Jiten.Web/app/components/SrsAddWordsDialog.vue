@@ -3,6 +3,7 @@
   import { useToast } from 'primevue/usetoast';
   import { debounce } from 'perfect-debounce';
   import type { DictionarySearchResult, DictionaryEntry } from '~/types';
+  import { importErrorMessage } from '~/utils/importErrors';
   import { toggled } from '~/utils/toggled';
 
   const wordRankLabel = useWordRankLabel();
@@ -114,6 +115,7 @@
   const pasteMatched = ref<{ wordId: number; readingIndex: number; text: string; reading: string }[]>([]);
   const pasteUnmatched = ref<string[]>([]);
   const pasteTotalLines = ref(0);
+  const pasteTruncatedAt = ref<number | null>(null);
   const pasteExcludedWordIds = ref(new Set<number>());
   const pasteIncludedCount = computed(() => pasteMatched.value.length - pasteExcludedWordIds.value.size);
 
@@ -137,9 +139,10 @@
       pasteMatched.value = result.matched;
       pasteUnmatched.value = result.unmatched;
       pasteTotalLines.value = result.totalLines;
+      pasteTruncatedAt.value = result.truncatedAt;
       pasteStep.value = 'preview';
-    } catch (error: any) {
-      toast.add({ severity: 'error', summary: 'Preview failed', detail: String(error?.data || error?.message || 'Unknown error'), life: 5000 });
+    } catch (error) {
+      toast.add({ severity: 'error', summary: 'Preview failed', detail: importErrorMessage(error), life: 5000 });
     } finally {
       pasteUploading.value = false;
     }
@@ -153,8 +156,8 @@
       addedAny = true;
       toast.add({ severity: 'success', summary: `Added ${pasteIncludedCount.value} words`, life: 3000 });
       resetPaste();
-    } catch (error: any) {
-      toast.add({ severity: 'error', summary: 'Import failed', detail: String(error?.data || error?.message || 'Unknown error'), life: 5000 });
+    } catch (error) {
+      toast.add({ severity: 'error', summary: 'Import failed', detail: importErrorMessage(error), life: 5000 });
     } finally {
       pasteCommitting.value = false;
     }
@@ -168,6 +171,7 @@
     pasteMatched.value = [];
     pasteUnmatched.value = [];
     pasteTotalLines.value = 0;
+    pasteTruncatedAt.value = null;
     pasteExcludedWordIds.value = new Set();
   }
 
@@ -182,6 +186,7 @@
   const fileMatched = ref<{ wordId: number; readingIndex: number; text: string; reading: string }[]>([]);
   const fileUnmatched = ref<string[]>([]);
   const fileTotalLines = ref(0);
+  const fileTruncatedAt = ref<number | null>(null);
   const fileExcludedWordIds = ref(new Set<number>());
   const fileIncludedCount = computed(() => fileMatched.value.length - fileExcludedWordIds.value.size);
 
@@ -220,9 +225,10 @@
       fileMatched.value = result.matched;
       fileUnmatched.value = result.unmatched;
       fileTotalLines.value = result.totalLines;
+      fileTruncatedAt.value = result.truncatedAt;
       fileStep.value = 'preview';
-    } catch (error: any) {
-      toast.add({ severity: 'error', summary: 'Upload failed', detail: String(error?.data || error?.message || 'Unknown error'), life: 5000 });
+    } catch (error) {
+      toast.add({ severity: 'error', summary: 'Upload failed', detail: importErrorMessage(error), life: 5000 });
     } finally {
       fileUploading.value = false;
     }
@@ -236,8 +242,8 @@
       addedAny = true;
       toast.add({ severity: 'success', summary: `Added ${fileIncludedCount.value} words`, life: 3000 });
       resetFile();
-    } catch (error: any) {
-      toast.add({ severity: 'error', summary: 'Import failed', detail: String(error?.data || error?.message || 'Unknown error'), life: 5000 });
+    } catch (error) {
+      toast.add({ severity: 'error', summary: 'Import failed', detail: importErrorMessage(error), life: 5000 });
     } finally {
       fileCommitting.value = false;
     }
@@ -251,6 +257,7 @@
     fileMatched.value = [];
     fileUnmatched.value = [];
     fileTotalLines.value = 0;
+    fileTruncatedAt.value = null;
     fileExcludedWordIds.value = new Set();
   }
 
@@ -382,6 +389,7 @@
                 <SrsImportPreview
                   :matched="pasteMatched"
                   :unmatched="pasteUnmatched"
+                  :truncated-at="pasteTruncatedAt"
                   :excluded-word-ids="pasteExcludedWordIds"
                   @toggle-exclude="togglePasteExclude"
                 />
@@ -474,6 +482,7 @@
                 <SrsImportPreview
                   :matched="fileMatched"
                   :unmatched="fileUnmatched"
+                  :truncated-at="fileTruncatedAt"
                   :excluded-word-ids="fileExcludedWordIds"
                   @toggle-exclude="toggleFileExclude"
                 />

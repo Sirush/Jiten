@@ -1783,21 +1783,33 @@ public partial class StudyController(
         return Results.Ok(new PaginatedResponse<List<WordDto>>(vocabulary, totalCount, pageSize, offset));
     }
 
+    private const long MaxImportFileBytes = 50 * 1024 * 1024;
+
+    /// <summary>Leaves room for the multipart envelope, so a file near the limit gets the readable size error instead of a form binding failure.</summary>
+    private const long MaxImportRequestBytes = MaxImportFileBytes + 1024 * 1024;
+
     [HttpPost("study-decks/import/preview")]
     [EnableRateLimiting("import-export")]
     [SwaggerOperation(Summary = "Parse file and preview import matches")]
-    [RequestSizeLimit(50 * 1024 * 1024)]
+    [RequestSizeLimit(MaxImportRequestBytes)]
     public async Task<IResult> ImportPreview(IFormFile file, [FromForm] bool parseFullText = false)
     {
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
 
         if (file.Length == 0) return Results.BadRequest("File is empty.");
-        if (file.Length > 50 * 1024 * 1024) return Results.BadRequest("File exceeds 50 MB limit.");
+        if (file.Length > MaxImportFileBytes) return Results.BadRequest("File exceeds 50 MB limit.");
 
         await using var stream = file.OpenReadStream();
-        var result = await importService.ParseAndPreview(stream, file.FileName, parseFullText);
-        return Results.Ok(result);
+        try
+        {
+            return Results.Ok(await importService.ParseAndPreview(stream, file.FileName, parseFullText));
+        }
+        catch (ImportFileException ex)
+        {
+            logger.LogWarning(ex, "Import file rejected: Extension={Extension}, Size={Size}", Path.GetExtension(file.FileName), file.Length);
+            return Results.BadRequest(ex.Message);
+        }
     }
 
     [HttpPost("study-decks/import")]
