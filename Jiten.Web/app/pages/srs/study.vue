@@ -17,6 +17,7 @@
   import { layoutHasBlock, resolveCardLayout } from '~/utils/cardLayout';
   import { COMPACT_FILL_CLASS, STUDY_CARD_WIDTHS, STUDY_THEMES, isStudyTheme, studyCardFrameClass, studyCardWidthClass } from '~/utils/studyScreen';
   import { UNDO_TOAST_GROUP, showUndoToast } from '~/composables/useMediaListSync';
+  import { studyLookupFromClick } from '~/utils/studyLookup';
   import SrsStudyCardPlaceholder from '~/components/SrsStudyCardPlaceholder.vue';
 
   /** Word-only sessions never load the kanji card; until it lands a placeholder of the card holds its place. */
@@ -120,12 +121,35 @@
   const currentCardType = computed(() => studyCardType(srsStore.currentCard));
   const kanjiHistoryOpen = ref(false);
   const practiceKanji = shallowRef<WritingKanji | null>(null);
+  const lookup = useStudyLookup();
+  const lookupAsSheet = useIsBelowMd();
+  const lookupUsed = ref(false);
+
+  /** Kanji and word links open over the card. Before the answer is shown they act as the card itself, since the lookup would give it away. */
+  function handleCardLink(event: MouseEvent) {
+    const target = studyLookupFromClick(event);
+    if (!target) return;
+    event.preventDefault();
+    if (!srsStore.isFlipped) return;
+    event.stopPropagation();
+    cancelWriteInAuto();
+    lookupUsed.value = true;
+    lookup.open(target);
+  }
+
   const timerSuspended = computed(
-    () => showSettingsDialog.value || srsStore.isNoteEditorOpen || kanjiHistoryOpen.value || learnKanji.value !== null || practiceKanji.value !== null
+    () =>
+      lookup.current.value !== null ||
+      showSettingsDialog.value ||
+      srsStore.isNoteEditorOpen ||
+      kanjiHistoryOpen.value ||
+      learnKanji.value !== null ||
+      practiceKanji.value !== null
   );
 
   watch(cardKey, () => {
     practiceKanji.value = null;
+    lookup.close();
     const wasDismissing = swipe.isDismissing.value;
     swipe.resetInstant();
     if (wasDismissing) {
@@ -868,6 +892,7 @@
               'card-entering': cardEntering,
             }"
             :style="swipeStyle"
+            @click.capture="handleCardLink"
           >
             <!-- Green overlay (right swipe = Good) -->
             <div
@@ -1114,6 +1139,16 @@
       :practice="practiceKanji !== null"
       :with-writing="srsStore.kanjiReviewStyles.draw && srsStore.kanjiReviewStyles.drawMode !== 'Paper'"
       @done="handleKanjiLearned"
+    />
+
+    <LazySrsLookupDialog
+      v-if="lookupUsed"
+      :target="lookup.current.value"
+      :previous="lookup.previous.value"
+      :sheet="lookupAsSheet"
+      @open="lookup.open"
+      @back="lookup.back"
+      @close="lookup.close"
     />
 
     <Dialog v-model:visible="showSettingsDialog" header="Study Settings" :modal="true" class="w-full md:w-[36rem]" @after-hide="writeInInputRef?.focus()">

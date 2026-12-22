@@ -15,7 +15,7 @@
 
 <template>
   <template v-for="item in items" :key="item.key">
-    <NuxtLink v-if="item.to" :to="item.to" target="_blank" :class="itemClass" class="!text-inherit !no-underline" @click="emit('select')">
+    <NuxtLink v-if="item.to" :to="item.to" target="_blank" data-full-page :class="itemClass" class="!text-inherit !no-underline" @click="emit('select')">
       <Icon :name="item.icon" size="16" class="shrink-0" />
       {{ item.label }}
     </NuxtLink>
