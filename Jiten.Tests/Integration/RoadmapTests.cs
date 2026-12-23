@@ -14,6 +14,7 @@ using Jiten.Core.Services;
 using Jiten.Parser.Tests.Integration.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Jiten.Parser.Tests.Integration;
@@ -767,6 +768,23 @@ public class RoadmapTests(JitenWebApplicationFactory factory)
         steps.Should().Contain(_deckIds["teaches1"], "difficulty 2.0 is inside the shows band");
         steps.Should().Contain(_deckIds["novel"], "difficulty 4.5 is inside the separate novels band");
         steps.Should().NotContain(_deckIds["teaches3"], "difficulty 3.0 is outside the shows band");
+    }
+
+    [Fact]
+    public async Task Generation_WhenLoadingFails_MarksThePlanFailedAndFailsTheJob()
+    {
+        await MakeFull(TestUsers.UserA);
+        var id = await CreateOk(TestUsers.UserA);
+
+        using var scope = factory.Services.CreateScope();
+        var job = new RoadmapJob(scope.ServiceProvider.GetRequiredService<IDbContextFactory<UserDbContext>>(), null!,
+                                 NullLogger<RoadmapJob>.Instance);
+
+        await job.Invoking(j => j.Generate(id)).Should().ThrowAsync<NullReferenceException>();
+
+        var roadmap = await GetRoadmap(id, TestUsers.UserA);
+        roadmap.GetProperty("status").GetString().Should().Be("failed");
+        roadmap.GetProperty("failureReason").GetString().Should().NotBeNullOrEmpty();
     }
 
     // ---- Goal mode ----------------------------------------------------------

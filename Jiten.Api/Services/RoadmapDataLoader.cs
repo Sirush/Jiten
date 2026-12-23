@@ -356,18 +356,23 @@ public class RoadmapDataLoader(
 
     /// <summary>How much of the goal's text each title would teach. Known words are left out before the query, not after:
     /// they are the common ones, and make up nearly all of the rows.</summary>
-    private static async Task<Dictionary<int, long>> LoadGoalYieldAsync(JitenDbContext jiten, int goalDeckId, HashSet<long> known,
-                                                                        int threshold, CancellationToken ct)
+    private async Task<Dictionary<int, long>> LoadGoalYieldAsync(JitenDbContext jiten, int goalDeckId, HashSet<long> known,
+                                                                 int threshold, CancellationToken ct)
     {
         var goalWords = await jiten.DeckWords.AsNoTracking()
                                    .Where(w => w.DeckId == goalDeckId)
                                    .OrderByDescending(w => w.Occurrences)
-                                   .Select(w => new { w.WordId, w.ReadingIndex })
+                                   .Select(w => new { w.WordId, w.ReadingIndex, w.Occurrences })
                                    .ToListAsync(ct);
 
         var missing = goalWords.Where(w => !known.Contains(RoadmapEngine.PackKey(w.WordId, w.ReadingIndex)))
                                .Take(MaxGoalYieldWords)
                                .ToList();
+
+        if (jiten.Database.IsNpgsql())
+            return await WordParentDeckIndexService.SumWeightsByParentAsync(
+                       jiten, missing.Select(w => (w.WordId, w.ReadingIndex, w.Occurrences)).ToList(), threshold, logger, ct);
+
         var missingWords = missing.Select(w => w.WordId).Distinct().ToArray();
         var missingForms = missing.Select(w => RoadmapEngine.PackKey(w.WordId, w.ReadingIndex)).ToArray();
 

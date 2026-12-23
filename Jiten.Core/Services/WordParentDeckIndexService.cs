@@ -87,6 +87,68 @@ public static class WordParentDeckIndexService
         return new Freshness(fresh, StaleBounded: false, RebuildWanted: false);
     }
 
+    private sealed class DeckWeightRow
+    {
+        public int DeckId { get; set; }
+        public long Weight { get; set; }
+    }
+
+    /// <summary>Sums, per parent deck, the weight of each given form the deck uses at least <paramref name="minOccurrences"/> times. Forms must be distinct.</summary>
+    public static async Task<Dictionary<int, long>> SumWeightsByParentAsync(
+        DbContext db, IReadOnlyCollection<(int WordId, byte ReadingIndex, int Weight)> forms, int minOccurrences, ILogger logger,
+        CancellationToken ct = default)
+    {
+        if (forms.Count == 0)
+            return new Dictionary<int, long>();
+
+        var wordIds = forms.Select(f => f.WordId).ToArray();
+        var readingIndexes = forms.Select(f => (short)f.ReadingIndex).ToArray();
+        var weights = forms.Select(f => f.Weight).ToArray();
+
+        var freshness = await EnsureFreshAsync(db, logger);
+        var staleIds = await db.Database
+                               .SqlQueryRaw<int>($"""SELECT s."DeckId" AS "Value" FROM ({StaleParentsQuery}) s""",
+                                                 freshness.StaleCutoff, freshness.Build.DeckIds)
+                               .ToArrayAsync(ct);
+
+        var indexed = await db.Database.SqlQueryRaw<DeckWeightRow>("""
+            SELECT u.deck_id AS "DeckId", SUM(f.weight)::bigint AS "Weight"
+            FROM unnest({0}::int[], {1}::smallint[], {2}::int[]) AS f(word_id, reading_index, weight)
+            JOIN "jiten"."WordParentDeckIndex" w ON w."WordId" = f.word_id AND w."ReadingIndex" = f.reading_index
+            CROSS JOIN LATERAL unnest(w."DeckIds", w."Occurrences") AS u(deck_id, occ)
+            WHERE u.occ >= {3}
+            GROUP BY u.deck_id
+            """, wordIds, readingIndexes, weights, minOccurrences).ToListAsync(ct);
+
+        var totals = indexed.ToDictionary(r => r.DeckId, r => r.Weight);
+        if (staleIds.Length == 0)
+            return totals;
+
+        foreach (var deckId in staleIds)
+            totals.Remove(deckId);
+
+        foreach (var row in await SumWeightsFromDeckWordsAsync(db, staleIds, wordIds, readingIndexes, weights, minOccurrences, ct))
+            totals[row.DeckId] = row.Weight;
+
+        return totals;
+    }
+
+    /// <summary>MATERIALIZED keeps the read deck-first; the planner could otherwise start from the forms and walk every deck that uses them.</summary>
+    private static Task<List<DeckWeightRow>> SumWeightsFromDeckWordsAsync(DbContext db, int[] deckIds, int[] wordIds, short[] readingIndexes,
+                                                                          int[] weights, int minOccurrences, CancellationToken ct)
+        => db.Database.SqlQueryRaw<DeckWeightRow>("""
+            WITH deck_words AS MATERIALIZED (
+                SELECT dw."DeckId", dw."WordId", dw."ReadingIndex"
+                FROM "jiten"."DeckWords" dw
+                WHERE dw."DeckId" = ANY({0}) AND dw."Occurrences" >= {4}
+            )
+            SELECT dw."DeckId", SUM(f.weight)::bigint AS "Weight"
+            FROM deck_words dw
+            JOIN unnest({1}::int[], {2}::smallint[], {3}::int[]) AS f(word_id, reading_index, weight)
+              ON f.word_id = dw."WordId" AND f.reading_index = dw."ReadingIndex"
+            GROUP BY dw."DeckId"
+            """, deckIds, wordIds, readingIndexes, weights, minOccurrences).ToListAsync(ct);
+
     /// <summary>Rebuilds the index from DeckWords in one transaction, serialised on an advisory lock; a rebuild that landed after <paramref name="skipIfBuiltAfter"/> makes this one a no-op.</summary>
     public static async Task RebuildAsync(DbContext db, ILogger logger, DateTime? skipIfBuiltAfter = null)
     {
