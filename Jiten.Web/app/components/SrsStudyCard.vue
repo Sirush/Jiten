@@ -2,7 +2,7 @@
   import type { CardBlockType, CardLayoutBlock, CardMediaDto, ExampleSentenceBlockOptions, StudyCardDto, Word } from '~/types';
   import { useSrsStore } from '~/stores/srsStore';
   import { stripRubyMarkup } from '~/utils/stripRubyMarkup';
-  import { DETAIL_BLOCKS, detailsFollowAnswer, layoutHasBlock, resolveCardLayout } from '~/utils/cardLayout';
+  import { DETAIL_BLOCKS, layoutHasBlock, resolveCardLayout, splitAnswerColumns } from '~/utils/cardLayout';
   import { CARD_NOTE_PLACEHOLDER } from '~/utils/cardNote';
   import { buildCardAudioPlan, resolveSentenceAudioSource } from '~/utils/cardAudioPlan';
   import { isTtsMuted } from '~/utils/ttsVolume';
@@ -104,7 +104,17 @@
 
   onUnmounted(() => abortController?.abort());
 
-  const splitsAnswer = computed(() => !!props.compact && detailsFollowAnswer(layout.value));
+  const wideScreen = ref(false);
+  let wideQuery: MediaQueryList | null = null;
+  const updateWideScreen = () => (wideScreen.value = !!wideQuery?.matches);
+  onMounted(() => {
+    wideQuery = window.matchMedia('(min-width: 1024px)');
+    updateWideScreen();
+    wideQuery.addEventListener('change', updateWideScreen);
+  });
+  onUnmounted(() => wideQuery?.removeEventListener('change', updateWideScreen));
+
+  const splitsAnswer = computed(() => !!props.compact && wideScreen.value);
 
   function sideBlockHasContent(type: CardBlockType): boolean {
     switch (type) {
@@ -119,17 +129,14 @@
     }
   }
 
-  const sideBlocks = computed(() => (splitsAnswer.value ? backBlocks.value.filter((b) => DETAIL_BLOCKS.includes(b.type) && sideBlockHasContent(b.type)) : []));
-  const footBlocks = computed(() => (splitsAnswer.value ? backBlocks.value.filter((b) => b.type === 'deckOccurrences') : []));
-  const mainBlocks = computed(() =>
-    splitsAnswer.value ? backBlocks.value.filter((b) => b.type !== 'deckOccurrences' && !DETAIL_BLOCKS.includes(b.type)) : backBlocks.value
-  );
+  const columns = computed(() => (splitsAnswer.value ? splitAnswerColumns(backBlocks.value) : { main: backBlocks.value, side: [], foot: [] }));
+  const sideBlocks = computed(() => columns.value.side.filter((b) => sideBlockHasContent(b.type)));
 
-  /** In a compact custom arrangement, neighbouring detail blocks share a row without leaving their place. */
+  /** In compact mode, neighbouring detail blocks share a row without leaving their place. */
   const mainSections = computed(() => {
-    if (!props.compact || splitsAnswer.value) return [{ key: 'main', details: false, blocks: mainBlocks.value }];
+    if (!props.compact) return [{ key: 'main', details: false, blocks: columns.value.main }];
     const sections: { key: string; details: boolean; blocks: CardLayoutBlock[] }[] = [];
-    for (const block of mainBlocks.value) {
+    for (const block of columns.value.main) {
       const details = DETAIL_BLOCKS.includes(block.type);
       if (details && !sideBlockHasContent(block.type)) continue;
       const last = sections.at(-1);
@@ -139,10 +146,9 @@
     return sections;
   });
 
-  function sideBlockClass(type: CardBlockType, inColumn: boolean): string {
+  function detailBlockClass(type: CardBlockType): string {
     if (type === 'pitchAccent') return 'max-w-full flex-none';
-    if (type === 'kanjiBreakdown') return inColumn ? 'min-w-0 flex-1 basis-36 lg:flex-none' : 'min-w-0 flex-1 basis-36';
-    return inColumn ? 'min-w-0 basis-full lg:basis-auto' : 'min-w-0 basis-full';
+    return type === 'kanjiBreakdown' ? 'min-w-0 flex-1 basis-36' : 'min-w-0 basis-full';
   }
 
   const addCustomMeaning = shallowRef<(() => void) | null>(null);
@@ -628,7 +634,7 @@
           class="relative z-30 border-t border-surface-200 dark:border-surface-700 focus:outline-none"
           :class="[compact ? 'mt-3 pt-2.5' : 'mt-6 pt-6', { 'background-answer-area': showBackgroundImage }]"
         >
-          <div :class="{ 'lg:grid lg:grid-cols-[minmax(0,1fr)_13.75rem] lg:gap-x-10': sideBlocks.length }">
+          <div :class="{ 'grid grid-cols-[minmax(0,1fr)_13.75rem] gap-x-10': sideBlocks.length }">
             <div class="min-w-0">
               <div
                 v-if="compact && rankAfterFlip && showFrequencyRankChrome && rankLabel"
@@ -639,7 +645,7 @@
               </div>
               <template v-for="section in mainSections" :key="section.key">
                 <div v-if="section.details" class="mt-4 flex flex-wrap gap-x-6 gap-y-4 first:mt-0">
-                  <div v-for="block in section.blocks" :key="block.id" :class="sideBlockClass(block.type, false)">
+                  <div v-for="block in section.blocks" :key="block.id" :class="detailBlockClass(block.type)">
                     <component :is="cardBlockRegistry[block.type].component" :block="block" side="back" />
                   </div>
                 </div>
@@ -648,13 +654,13 @@
                 </template>
               </template>
             </div>
-            <div v-if="sideBlocks.length" class="mt-4 flex flex-wrap gap-x-6 gap-y-4 lg:mt-0 lg:flex-col lg:flex-nowrap">
-              <div v-for="block in sideBlocks" :key="block.id" :class="sideBlockClass(block.type, true)">
+            <div v-if="sideBlocks.length" class="flex min-w-0 flex-col gap-4">
+              <div v-for="block in sideBlocks" :key="block.id">
                 <component :is="cardBlockRegistry[block.type].component" :block="block" side="back" />
               </div>
             </div>
           </div>
-          <component :is="cardBlockRegistry[block.type].component" v-for="block in footBlocks" :key="block.id" :block="block" side="back" />
+          <component :is="cardBlockRegistry[block.type].component" v-for="block in columns.foot" :key="block.id" :block="block" side="back" />
         </div>
       </Transition>
 

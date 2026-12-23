@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildLayoutFromLegacySettings,
-  detailsFollowAnswer,
+  keepsDetailsInAnswer,
   getCardImageBlock,
   getCardImagePosition,
   getHeadwordFurigana,
@@ -14,6 +14,7 @@ import {
   setCardImageOption,
   setCardImagePosition,
   setHeadwordFurigana,
+  splitAnswerColumns,
   setSentenceBlur,
   setSentencePosition,
 } from '../app/utils/cardLayout';
@@ -488,19 +489,42 @@ describe('resolveCardLayout precedence', () => {
   });
 });
 
-describe('detailsFollowAnswer', () => {
-  const back = (...order: CardBlockType[]): CardLayout => ({ version: 1, front: [], back: order.map((type) => ({ id: type, type })) });
+describe('side column', () => {
+  const blocks = (...order: string[]): CardLayoutBlock[] =>
+    order.map((entry) => {
+      const type = entry.replace('!', '') as CardBlockType;
+      return entry.endsWith('!') ? { id: type, type, options: { besideAnswer: false } } : { id: type, type };
+    });
+  const split = (...order: string[]) => {
+    const { main, side, foot } = splitAnswerColumns(blocks(...order));
+    return [main, side, foot].map((list) => list.map((b) => b.type).join(' '));
+  };
 
-  it('accepts the standard layout and one with a moved image', () => {
-    const all = { showPitchAccent: true, showKanjiBreakdown: true, showWordComposition: true, showWordUsedIn: true, showFrequencyRank: true };
-    expect(detailsFollowAnswer(buildLayoutFromLegacySettings(settings(all)))).toBe(true);
-    expect(detailsFollowAnswer(back('definitions', 'cardImage', 'kanjiBreakdown', 'pitchAccent', 'deckOccurrences', 'frequencyRank'))).toBe(true);
-    expect(detailsFollowAnswer(back('definitions'))).toBe(true);
+  it('moves details to the side wherever they sit', () => {
+    expect(split('definitions', 'pitchAccent', 'kanjiBreakdown', 'deckOccurrences')).toEqual(['definitions', 'pitchAccent kanjiBreakdown', 'deckOccurrences']);
+    expect(split('pitchAccent', 'definitions', 'kanjiBreakdown', 'exampleSentence')).toEqual(['definitions exampleSentence', 'pitchAccent kanjiBreakdown', '']);
   });
 
-  it('refuses a layout whose order a side column would change', () => {
-    expect(detailsFollowAnswer(back('pitchAccent', 'definitions'))).toBe(false);
-    expect(detailsFollowAnswer(back('definitions', 'pitchAccent', 'divider', 'kanjiBreakdown'))).toBe(false);
-    expect(detailsFollowAnswer(back('definitions', 'deckOccurrences', 'pitchAccent', 'exampleSentence'))).toBe(false);
+  it('keeps blocks that opted out in their place', () => {
+    expect(split('pitchAccent!', 'definitions', 'kanjiBreakdown')).toEqual(['pitchAccent definitions', 'kanjiBreakdown', '']);
+    expect(split('definitions', 'pitchAccent!', 'deckOccurrences')).toEqual(['definitions pitchAccent deckOccurrences', '', '']);
+  });
+
+  it('drops dividers left with nothing to separate', () => {
+    expect(split('definitions', 'divider', 'pitchAccent', 'divider', 'exampleSentence')).toEqual(['definitions divider exampleSentence', 'pitchAccent', '']);
+    expect(split('pitchAccent', 'divider', 'definitions')).toEqual(['definitions', 'pitchAccent', '']);
+    expect(split('definitions', 'pitchAccent', 'divider', 'deckOccurrences')).toEqual(['definitions', 'pitchAccent', 'divider deckOccurrences']);
+  });
+
+  it('uses no column when it would leave the answer empty', () => {
+    expect(split('kanjiBreakdown', 'deckOccurrences')).toEqual(['kanjiBreakdown deckOccurrences', '', '']);
+    expect(split('kanjiBreakdown')).toEqual(['kanjiBreakdown', '', '']);
+  });
+
+  it('reports layouts that keep every detail in the answer', () => {
+    const layout = (...order: string[]): CardLayout => ({ version: 1, front: [], back: blocks(...order) });
+    expect(keepsDetailsInAnswer(layout('definitions', 'pitchAccent!', 'kanjiBreakdown!'))).toBe(true);
+    expect(keepsDetailsInAnswer(layout('definitions', 'pitchAccent!', 'kanjiBreakdown'))).toBe(false);
+    expect(keepsDetailsInAnswer(layout('definitions'))).toBe(false);
   });
 });

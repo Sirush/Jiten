@@ -64,7 +64,7 @@ describe('encode / decode round-trip', () => {
       [
         b('headword', { size: 'large' }),
         b('definitions', { size: 'small', spoiler: true, maxDefinitions: 3, hideCrossReferences: true }),
-        b('pitchAccent', { hideHeading: true, spoiler: true }),
+        b('pitchAccent', { hideHeading: true, spoiler: true, besideAnswer: false }),
         b('customMeaning', { size: 'small', spoiler: true }),
       ]
     );
@@ -72,7 +72,7 @@ describe('encode / decode round-trip', () => {
     expect(decoded!.layout.front[0]!.options).toEqual({ style: 'space', label: 'Notes' });
     expect(decoded!.layout.back[0]!.options).toEqual({ size: 'large' });
     expect(decoded!.layout.back[1]!.options).toEqual({ size: 'small', spoiler: true, maxDefinitions: 3, hideCrossReferences: true });
-    expect(decoded!.layout.back[2]!.options).toEqual({ hideHeading: true, spoiler: true });
+    expect(decoded!.layout.back[2]!.options).toEqual({ hideHeading: true, spoiler: true, besideAnswer: false });
     expect(decoded!.layout.back[3]!.options).toEqual({ size: 'small', spoiler: true });
   });
 });

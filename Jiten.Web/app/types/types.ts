@@ -3143,21 +3143,25 @@ export interface ConfusableReadingsBlockOptions {
 export interface PitchAccentBlockOptions {
   hideHeading: boolean;
   spoiler: boolean;
+  besideAnswer: boolean;
 }
 
 export interface KanjiBreakdownBlockOptions {
   hideHeading: boolean;
   spoiler: boolean;
+  besideAnswer: boolean;
 }
 
 export interface WordCompositionBlockOptions {
   hideHeading: boolean;
   spoiler: boolean;
+  besideAnswer: boolean;
 }
 
 export interface WordUsedInBlockOptions {
   hideHeading: boolean;
   spoiler: boolean;
+  besideAnswer: boolean;
 }
 
 export interface DeckOccurrencesBlockOptions {
