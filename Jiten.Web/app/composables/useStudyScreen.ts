@@ -1,5 +1,5 @@
 import { useSrsStore } from '~/stores/srsStore';
-import { detailsFollowAnswer, resolveCardLayout } from '~/utils/cardLayout';
+import { keepsDetailsInAnswer, resolveCardLayout } from '~/utils/cardLayout';
 import {
   LEGACY_COMPACT_BAR_KEY,
   STUDY_SCREEN_KEY,
@@ -45,7 +45,7 @@ export function useStudyScreen() {
     const result = defaultStudyScreen({
       width: window.innerWidth,
       height: window.innerHeight,
-      mixedCardLayout: !detailsFollowAnswer(resolveCardLayout(srsStore.studySettings)),
+      mixedCardLayout: keepsDetailsInAnswer(resolveCardLayout(srsStore.studySettings)),
       compactBar: readStored(LEGACY_COMPACT_BAR_KEY) === '1',
     });
     suggested.value = result.mode;

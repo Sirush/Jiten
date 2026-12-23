@@ -17,7 +17,7 @@ export interface StudyScreenState {
 export interface StudyScreenContext {
   width: number;
   height: number;
-  /** The card layout puts details between the parts of the answer, so short windows gain no side column. */
+  /** The card layout keeps every detail among the answer blocks, so short windows gain no side column. */
   mixedCardLayout: boolean;
   compactBar: boolean;
 }

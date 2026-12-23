@@ -59,8 +59,9 @@
         @keydown.enter.ctrl.prevent="save"
         @keydown.enter.meta.prevent="save"
       />
-      <div class="flex items-center justify-between gap-2">
-        <span class="text-xs tabular-nums text-surface-500 dark:text-surface-400">{{ draft.length }}/{{ CARD_NOTE_MAX_LENGTH }}</span>
+      <NoteFormattingHint class="text-surface-500 dark:text-surface-400" :length="draft.length" :max-length="CARD_NOTE_MAX_LENGTH" />
+      <NotePreview :text="draft" />
+      <div class="flex items-center justify-end gap-2">
         <div class="flex gap-2">
           <Button type="button" text size="small" label="Cancel" @click="visible = false" />
           <Button

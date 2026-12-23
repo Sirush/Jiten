@@ -4,6 +4,8 @@ export interface OptionControl {
   key: string;
   label: string;
   type: 'toggle' | 'select' | 'number' | 'text';
+  description?: string;
+  backOnly?: boolean;
   /** Select choices. */
   options?: { label: string; value: string }[];
   /** Number bounds; a null-able number field clears to the registry default when emptied. */
@@ -24,6 +26,13 @@ const SIZE_OPTIONS = [
 const sizeControl: OptionControl = { key: 'size', label: 'Text size', type: 'select', options: SIZE_OPTIONS };
 const spoilerControl: OptionControl = { key: 'spoiler', label: 'Blur until clicked', type: 'toggle' };
 const hideHeadingControl: OptionControl = { key: 'hideHeading', label: 'Hide heading', type: 'toggle' };
+const besideAnswerControl: OptionControl = {
+  key: 'besideAnswer',
+  label: 'Show on the right',
+  type: 'toggle',
+  description: 'In the compact layout on wide screens.',
+  backOnly: true,
+};
 
 /**
  * Editor controls for each block type's per-instance options, rendered in the block's options popover.
@@ -74,10 +83,10 @@ export const blockOptionsSchema: Partial<Record<CardBlockType, OptionControl[]>>
   cardNote: [sizeControl, spoilerControl],
   etymology: [spoilerControl],
   confusableReadings: [spoilerControl],
-  pitchAccent: [hideHeadingControl, spoilerControl],
-  kanjiBreakdown: [hideHeadingControl, spoilerControl],
-  wordComposition: [hideHeadingControl, spoilerControl],
-  wordUsedIn: [hideHeadingControl, spoilerControl],
+  pitchAccent: [hideHeadingControl, spoilerControl, besideAnswerControl],
+  kanjiBreakdown: [hideHeadingControl, spoilerControl, besideAnswerControl],
+  wordComposition: [hideHeadingControl, spoilerControl, besideAnswerControl],
+  wordUsedIn: [hideHeadingControl, spoilerControl, besideAnswerControl],
   deckOccurrences: [{ key: 'collapsed', label: 'Start collapsed', type: 'toggle' }],
   cardImage: [
     {

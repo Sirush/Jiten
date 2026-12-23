@@ -275,14 +275,41 @@ export function setCardImageOption(layout: CardLayout, key: 'layout' | 'blur', v
 /** Supporting blocks that can sit in a column beside the answer. */
 export const DETAIL_BLOCKS: readonly CardBlockType[] = ['pitchAccent', 'kanjiBreakdown', 'wordComposition', 'wordUsedIn'];
 
-/** Whether the details can move into a side column and still be read in the order the layout gives. */
-export function detailsFollowAnswer(layout: CardLayout): boolean {
-  const order = layout.back.map((b) => b.type).filter((t) => t !== 'frequencyRank');
-  const first = order.findIndex((t) => DETAIL_BLOCKS.includes(t));
-  if (first === -1) return true;
-  const rest = order.slice(first);
-  const footer = rest.at(-1) === 'deckOccurrences' ? rest.slice(0, -1) : rest;
-  return footer.every((t) => DETAIL_BLOCKS.includes(t));
+function sitsBesideAnswer(b: CardLayoutBlock): boolean {
+  return DETAIL_BLOCKS.includes(b.type) && (b.options?.besideAnswer ?? true);
+}
+
+/** Whether every detail block is set to stay among the answer blocks, leaving the side column empty. */
+export function keepsDetailsInAnswer(layout: CardLayout): boolean {
+  const details = layout.back.filter((b) => DETAIL_BLOCKS.includes(b.type));
+  return details.length > 0 && !details.some(sitsBesideAnswer);
+}
+
+export interface AnswerColumns {
+  main: CardLayoutBlock[];
+  side: CardLayoutBlock[];
+  /** Runs the full width below both columns. */
+  foot: CardLayoutBlock[];
+}
+
+/** Splits the back into the answer and its side column. Dividers whose whole section moved to the side are dropped. */
+export function splitAnswerColumns(back: CardLayoutBlock[]): AnswerColumns {
+  const side = back.filter(sitsBesideAnswer);
+  const sections: { divider?: CardLayoutBlock; blocks: CardLayoutBlock[]; moved: boolean }[] = [{ blocks: [], moved: false }];
+  for (const b of back) {
+    const section = sections.at(-1)!;
+    if (b.type === 'divider') sections.push({ divider: b, blocks: [], moved: false });
+    else if (sitsBesideAnswer(b)) section.moved = true;
+    else section.blocks.push(b);
+  }
+
+  const kept = sections.filter((s) => s.blocks.length || !s.moved);
+  const main = kept.flatMap((s) => (s.divider ? [s.divider, ...s.blocks] : s.blocks));
+  if (sections[0]!.moved && !sections[0]!.blocks.length && main[0]?.type === 'divider') main.shift();
+  const footLength = main.at(-1)?.type !== 'deckOccurrences' ? 0 : main.at(-2)?.type === 'divider' ? 2 : 1;
+  const foot = main.splice(main.length - footLength);
+  if (!side.length || main.every((b) => b.type === 'divider')) return { main: back, side: [], foot: [] };
+  return { main, side, foot };
 }
 
 export function hasCustomArrangement(layout: CardLayout): boolean {

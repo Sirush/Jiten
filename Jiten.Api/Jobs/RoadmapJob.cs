@@ -29,8 +29,9 @@ public class RoadmapJob(
     /// <summary>A run costs ~100 MB; the default Hangfire worker count is more than that can afford.</summary>
     private static readonly SemaphoreSlim ConcurrencyGate = new(2);
 
+    /// <summary>No automatic retry: the user sees the failure and can start a new run, which a delayed retry would overwrite.</summary>
     [Queue("default")]
-    [AutomaticRetry(Attempts = 1)]
+    [AutomaticRetry(Attempts = 0)]
     public async Task Generate(long roadmapId)
     {
         lock (GateLock)
@@ -155,6 +156,7 @@ public class RoadmapJob(
         {
             logger.LogError(ex, "RoadmapJob: roadmap {RoadmapId} failed", roadmapId);
             await FailAsync(userContext, roadmap, "Something went wrong while building this plan. Try again.");
+            throw;
         }
     }
 

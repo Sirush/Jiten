@@ -1,11 +1,13 @@
 <script setup lang="ts">
-  defineProps<{ note: string | null | undefined; editable: boolean }>();
+  const props = defineProps<{ note: string | null | undefined; editable: boolean }>();
   const emit = defineEmits<{ edit: [] }>();
+
+  const html = computed(() => parseCustomMeaningHtml(props.note ?? ''));
 </script>
 
 <template>
   <div v-if="note" class="relative mx-auto mt-3 w-fit max-w-full px-8 text-center text-surface-600 dark:text-surface-300">
-    <p class="whitespace-pre-line break-words">{{ note }}</p>
+    <div class="break-words [&_ul]:mx-auto [&_ul]:w-fit [&_ul]:text-left" v-html="html" />
     <button
       v-if="editable"
       type="button"

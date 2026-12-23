@@ -29,7 +29,7 @@
   }>();
 
   const def = computed(() => cardBlockRegistry[props.block.type]);
-  const schema = computed(() => blockOptionsSchema[props.block.type] ?? []);
+  const schema = computed(() => (blockOptionsSchema[props.block.type] ?? []).filter((control) => !control.backOnly || props.side === 'back'));
 
   const resolved = computed<Record<string, unknown>>(() => ({ ...def.value.defaultOptions, ...(props.block.options ?? {}) }));
 
@@ -147,7 +147,11 @@
           <p class="mb-1 text-xs font-semibold text-surface-500 dark:text-surface-400">Options</p>
           <div class="flex flex-col gap-2">
             <div v-for="control in schema" :key="control.key" class="flex items-center justify-between gap-2">
-              <label class="shrink-0 text-xs">{{ control.label }}</label>
+              <div v-if="control.description" class="min-w-0">
+                <label class="text-xs">{{ control.label }}</label>
+                <p class="text-xs text-surface-500 dark:text-surface-400">{{ control.description }}</p>
+              </div>
+              <label v-else class="shrink-0 text-xs">{{ control.label }}</label>
               <ToggleSwitch v-if="control.type === 'toggle'" :model-value="!!resolved[control.key]" @update:model-value="setOption(control.key, $event)" />
               <Select
                 v-else-if="control.type === 'select'"

@@ -194,6 +194,7 @@
             <SettingsRedundantFormsCard @changed="onPanelChanged" />
             <SettingsRecentlyRemovedCard :archived-count="archivedCards" :count-loading="vocabStatsLoading" @changed="onPanelChanged" />
             <SettingsVocabularyMassActionsCard @changed="onPanelChanged" />
+            <SettingsMoveNotesCard />
           </div>
         </section>
 

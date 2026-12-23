@@ -57,8 +57,6 @@
     return meaning.value ? 'Delete card note and custom meaning?' : 'Delete card note?';
   });
 
-  const draftPreview = computed(() => parseCustomMeaningHtml(draft.value));
-
   function apply(dto: UserCustomMeaningDto | null) {
     meaning.value = dto?.text ?? null;
     cardNote.value = dto?.cardNote ?? null;
@@ -97,6 +95,10 @@
     editing.value = true;
     confirmingDelete.value = false;
     if (meaning.value == null) nextTick(() => meaningInput.value?.$el?.focus());
+  }
+
+  function swapDrafts() {
+    [draft.value, cardNoteDraft.value] = [cardNoteDraft.value, draft.value];
   }
 
   async function save() {
@@ -171,9 +173,19 @@
             :aria-describedby="cardNoteHelpId"
             :placeholder="CARD_NOTE_PLACEHOLDER"
           />
-          <div class="flex justify-between gap-3 text-xs text-surface-400">
-            <p :id="cardNoteHelpId" class="m-0">A short reminder shown on study cards, before the flip by default.</p>
-            <span class="tabular-nums">{{ cardNoteDraft.length }}/{{ CARD_NOTE_MAX_LENGTH }}</span>
+          <p :id="cardNoteHelpId" class="m-0 mb-1 text-xs text-surface-400">A reminder shown on study cards, before the flip by default.</p>
+          <NoteFormattingHint class="text-surface-400" :length="cardNoteDraft.length" :max-length="CARD_NOTE_MAX_LENGTH" />
+          <NotePreview :text="cardNoteDraft" class="mt-2" />
+          <div class="mt-2 flex justify-center">
+            <Button
+              text
+              size="small"
+              icon="pi pi-sort-alt"
+              label="Swap"
+              aria-label="Swap card note and custom meaning"
+              :disabled="!draft.trim() && !cardNoteDraft.trim()"
+              @click="swapDrafts"
+            />
           </div>
         </div>
         <label :for="meaningId" class="text-xs text-surface-400 block mb-1">Custom meaning (back)</label>
@@ -200,19 +212,8 @@
             <Button size="small" icon="pi pi-check" label="Save" :loading="saving" :disabled="!canSave" @click="save" />
           </template>
         </div>
-        <div class="flex justify-between items-center mt-2 md:mt-1">
-          <div class="text-xs text-surface-400">
-            Formatting:
-            <code class="bg-surface-100 dark:bg-surface-800 px-1 rounded">**bold**</code>
-            <code class="bg-surface-100 dark:bg-surface-800 px-1 rounded ml-1">*italic*</code>
-            <code class="bg-surface-100 dark:bg-surface-800 px-1 rounded ml-1">- list</code>
-          </div>
-          <div class="text-xs text-surface-400">{{ draft.length }}/{{ MAX_LENGTH }}</div>
-        </div>
-        <div v-if="draft.trim()" class="mt-2 md:mb-1">
-          <label class="text-xs text-surface-400 block mb-1">Preview</label>
-          <div class="border-l-4 border-primary-500 pl-3 py-2 bg-primary-50 dark:bg-primary-950/40 rounded-r text-sm break-words max-md:max-h-24 max-md:overflow-y-auto" v-html="draftPreview" />
-        </div>
+        <NoteFormattingHint class="mt-2 text-surface-400 md:mt-1" :length="draft.length" :max-length="MAX_LENGTH" />
+        <NotePreview :text="draft" class="mt-2 md:mb-1" />
       </div>
 
       <!-- Display -->
@@ -230,7 +231,7 @@
               <i class="pi pi-pencil text-sm" />
             </button>
           </div>
-          <p v-if="shownCardNote" class="m-0 whitespace-pre-line break-words text-sm md:text-base">{{ shownCardNote }}</p>
+          <div v-if="shownCardNote" class="break-words text-sm md:text-base" v-html="parseCustomMeaningHtml(shownCardNote)" />
           <template v-if="meaning != null">
             <p v-if="shownCardNote" class="m-0 mt-2 text-xs tracking-wide text-primary-600 dark:text-primary-400 font-semibold">Custom meaning</p>
             <div class="break-words text-sm md:text-base" v-html="parseCustomMeaningHtml(meaning)" />

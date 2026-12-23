@@ -827,6 +827,19 @@ export interface UserCustomMeaningDto {
   cardNote: string | null;
 }
 
+export type WordNoteField = 'meaning' | 'cardNote';
+
+export interface MovableWordNoteDto {
+  wordId: number;
+  reading: string | null;
+  text: string;
+}
+
+export interface MovableWordNotesResponse {
+  notes: MovableWordNoteDto[];
+  bothFilled: number;
+}
+
 export interface UserHiddenDefinitionsDto {
   wordId: number;
   hiddenIndices: number[];
@@ -3143,21 +3156,25 @@ export interface ConfusableReadingsBlockOptions {
 export interface PitchAccentBlockOptions {
   hideHeading: boolean;
   spoiler: boolean;
+  besideAnswer: boolean;
 }
 
 export interface KanjiBreakdownBlockOptions {
   hideHeading: boolean;
   spoiler: boolean;
+  besideAnswer: boolean;
 }
 
 export interface WordCompositionBlockOptions {
   hideHeading: boolean;
   spoiler: boolean;
+  besideAnswer: boolean;
 }
 
 export interface WordUsedInBlockOptions {
   hideHeading: boolean;
   spoiler: boolean;
+  besideAnswer: boolean;
 }
 
 export interface DeckOccurrencesBlockOptions {

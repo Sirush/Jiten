@@ -17,12 +17,14 @@ Both need you to be logged in.
 
 Open a word page and look under **Meanings** for **Add a card note or custom meaning**. The same editor holds both, and you can fill in either one or both:
 
-- **Card note**: a short reminder of up to **200 characters**, in plain text. It's shown on the front of your study cards by default, so use it for what you need before flipping, like another word you keep mixing this one up with.
+- **Card note**: a reminder of up to **500 characters**. It's shown on the front of your study cards by default, so use it for what you need before flipping, like another word you keep mixing this one up with.
 - **Custom meaning**: up to **500 characters** for what you don't get from the dictionaries: a nuance, a mnemonic, anything that will help you remember it. It's shown on the back of the card by default.
-  You can format it with `**bold**`, `*italic*` and lines starting with `- ` for a list. A **Preview** appears under the box as you type.
+
+You can format both with `**bold**`, `*italic*` and lines starting with `- ` for a list. A **Preview** appears under the box as you type.
 
 Both belong to the word, so every form of it shows the same ones.
 
+If you wrote something in the wrong box, **Swap** exchanges the two. To move many at once, open **Move notes…** under **Settings → Vocabulary → Edit & Restore Cards**, tick the words you want and choose where they go. A word that already has both is left alone.
 
 On your study cards they appear as the **Card note** and **Custom meaning** blocks. You can rearrange or remove them under **Settings → Study (SRS)** with **Customise layout (advanced)**.
 
