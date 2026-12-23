@@ -159,6 +159,73 @@ public class CardNoteTests(JitenWebApplicationFactory factory)
         (await Saved()).Should().Be(((string?)null, "backed up"));
     }
 
+    [Fact]
+    public async Task CardNote_HoldsAsMuchAsAMeaning()
+    {
+        var longest = new string('あ', UserCustomMeaning.TextMaxLength);
+
+        (await Put(TestUsers.UserA, new { cardNote = longest })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await Saved()).Should().Be(((string?)null, longest));
+    }
+
+    [Fact]
+    public async Task Move_TurnsTheMeaningIntoACardNote_AndBack()
+    {
+        await Put(TestUsers.UserA, new { text = "not **合う**" });
+
+        var listed = await Movable(TestUsers.UserA, "cardNote");
+        listed.Notes.Should().ContainSingle().Which.Should().BeEquivalentTo(new { WordId, Reading = "会[あ]う", Text = "not **合う**" });
+
+        (await Move(TestUsers.UserA, "cardNote")).Should().Equal(WordId);
+        (await Saved()).Should().Be(((string?)null, "not **合う**"));
+
+        (await Movable(TestUsers.UserA, "cardNote")).Notes.Should().BeEmpty();
+        (await Movable(TestUsers.UserA, "meaning")).Notes.Should().ContainSingle();
+
+        (await Move(TestUsers.UserA, "meaning")).Should().Equal(WordId);
+        (await Saved()).Should().Be(("not **合う**", (string?)null));
+    }
+
+    [Fact]
+    public async Task Move_LeavesAWordWithBothNotesAlone()
+    {
+        await Put(TestUsers.UserA, new { text = "to meet", cardNote = "hint" });
+
+        var listed = await Movable(TestUsers.UserA, "cardNote");
+        listed.Notes.Should().BeEmpty();
+        listed.BothFilled.Should().Be(1);
+
+        (await Move(TestUsers.UserA, "cardNote")).Should().BeEmpty();
+        (await Saved()).Should().Be(("to meet", "hint"));
+    }
+
+    [Fact]
+    public async Task Move_NeverTouchesAnotherUsersNotes()
+    {
+        await Put(TestUsers.UserA, new { text = "to meet" });
+
+        (await Movable(TestUsers.UserB, "cardNote")).Notes.Should().BeEmpty();
+        (await Move(TestUsers.UserB, "cardNote")).Should().BeEmpty();
+
+        (await Saved()).Should().Be(("to meet", (string?)null));
+    }
+
+    private async Task<MovableWordNotesResponse> Movable(string userId, string to)
+    {
+        var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, $"/api/user/custom-meanings/movable?to={to}").WithUser(userId));
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return (await response.Content.ReadFromJsonAsync<MovableWordNotesResponse>())!;
+    }
+
+    private async Task<int[]> Move(string userId, string to)
+    {
+        var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/user/custom-meanings/move")
+                                               .WithUser(userId).WithJsonContent(new { to, wordIds = new[] { WordId } }));
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("moved").EnumerateArray().Select(e => e.GetInt32()).ToArray();
+    }
+
     private async Task<FsrsExportDto> Export()
     {
         var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/user/vocabulary/export").WithUser(TestUsers.UserA));

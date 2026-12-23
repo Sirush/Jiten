@@ -52,8 +52,6 @@
     return keyword !== (note.value?.keyword ?? '') || text !== (note.value?.text ?? '') || cardNote !== (note.value?.cardNote ?? '');
   });
 
-  const textPreview = computed(() => parseCustomMeaningHtml(textDraft.value));
-
   watch(
     () => props.character,
     () => {
@@ -154,10 +152,9 @@
             :placeholder="KANJI_CARD_NOTE_PLACEHOLDER"
             :aria-describedby="cardNoteHelpId"
           />
-          <div class="flex justify-between gap-3 text-xs text-surface-600 dark:text-surface-300">
-            <p :id="cardNoteHelpId" class="m-0">A short reminder shown on the front of the study card.</p>
-            <span class="tabular-nums">{{ cardNoteDraft.length }}/{{ CARD_NOTE_MAX_LENGTH }}</span>
-          </div>
+          <p :id="cardNoteHelpId" class="m-0 mb-1 text-xs text-surface-600 dark:text-surface-300">A reminder shown on the front of the study card.</p>
+          <NoteFormattingHint class="text-surface-600 dark:text-surface-300" :length="cardNoteDraft.length" :max-length="CARD_NOTE_MAX_LENGTH" />
+          <NotePreview :text="cardNoteDraft" class="mt-2" />
         </div>
 
         <div>
@@ -170,23 +167,8 @@
             :maxlength="KANJI_NOTE_MAX_LENGTH"
             placeholder="A mnemonic or something that will help you remember this kanji"
           />
-          <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-surface-600 dark:text-surface-300">
-            <div>
-              Formatting:
-              <code class="rounded bg-surface-100 px-1 dark:bg-surface-800">**bold**</code>
-              <code class="ml-1 rounded bg-surface-100 px-1 dark:bg-surface-800">*italic*</code>
-              <code class="ml-1 rounded bg-surface-100 px-1 dark:bg-surface-800">- list</code>
-            </div>
-            <div class="tabular-nums">{{ textDraft.length }}/{{ KANJI_NOTE_MAX_LENGTH }}</div>
-          </div>
-        </div>
-
-        <div v-if="textDraft.trim()">
-          <p class="m-0 mb-1 text-xs text-surface-600 dark:text-surface-300">Preview</p>
-          <div
-            class="break-words rounded-r border-l-4 border-primary-500 bg-primary-50 py-2 pl-3 text-sm max-md:max-h-24 max-md:overflow-y-auto dark:bg-primary-950/40"
-            v-html="textPreview"
-          />
+          <NoteFormattingHint class="text-surface-600 dark:text-surface-300" :length="textDraft.length" :max-length="KANJI_NOTE_MAX_LENGTH" />
+          <NotePreview :text="textDraft" class="mt-2" />
         </div>
 
         <div class="flex flex-wrap items-center justify-end gap-2">
@@ -217,7 +199,7 @@
             </p>
             <div v-if="shownCardNote">
               <p class="m-0 text-xs font-semibold text-primary-700 dark:text-primary-300">Card note</p>
-              <p class="m-0 whitespace-pre-line break-words text-sm md:text-base">{{ shownCardNote }}</p>
+              <div class="break-words text-sm md:text-base" v-html="parseCustomMeaningHtml(shownCardNote)" />
             </div>
             <div v-if="shownText">
               <p class="m-0 text-xs font-semibold text-primary-700 dark:text-primary-300">Mnemonic</p>

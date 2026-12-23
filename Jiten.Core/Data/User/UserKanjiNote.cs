@@ -15,7 +15,7 @@ public class UserKanjiNote
 
     public string? Text { get; set; }
 
-    /// <summary>Short note shown on the front of the study card.</summary>
+    /// <summary>Note shown on the front of the study card.</summary>
     public string? CardNote { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

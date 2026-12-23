@@ -3,7 +3,7 @@ namespace Jiten.Core.Data.User;
 public class UserCustomMeaning
 {
     public const int TextMaxLength = 500;
-    public const int CardNoteMaxLength = 200;
+    public const int CardNoteMaxLength = TextMaxLength;
 
     public int UserCustomMeaningId { get; set; }
     public string UserId { get; set; } = default!;
@@ -12,7 +12,7 @@ public class UserCustomMeaning
     /// <summary>At least one of this and <see cref="CardNote"/> is set.</summary>
     public string? Text { get; set; }
 
-    /// <summary>Short note with its own block in the card layout, shown before the flip by default.</summary>
+    /// <summary>Note with its own block in the card layout, shown before the flip by default.</summary>
     public string? CardNote { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

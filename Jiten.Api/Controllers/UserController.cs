@@ -4348,6 +4348,65 @@ public partial class UserController(
         return Results.Ok(meanings);
     }
 
+    /// <summary>Lists the notes that can move to <paramref name="to"/>: the ones whose word has nothing there yet.</summary>
+    [HttpGet("custom-meanings/movable")]
+    [EnableRateLimiting("srs")]
+    public async Task<IResult> GetMovableWordNotes([FromQuery] WordNoteField to)
+    {
+        var userId = userService.UserId;
+        if (userId == null) return Results.Unauthorized();
+        if (!Enum.IsDefined(to)) return Results.BadRequest();
+
+        var notes = await MovableTo(to, userId)
+                          .AsNoTracking()
+                          .OrderByDescending(e => e.UpdatedAt)
+                          .ThenBy(e => e.WordId)
+                          .Select(e => new MovableWordNoteDto { WordId = e.WordId, Text = (e.Text ?? e.CardNote)! })
+                          .ToListAsync();
+
+        var wordIds = notes.Select(n => n.WordId).ToList();
+        var readings = await jitenContext.WordForms
+                                         .AsNoTracking()
+                                         .Where(f => f.ReadingIndex == 0 && wordIds.Contains(f.WordId))
+                                         .Select(f => new { f.WordId, f.RubyText })
+                                         .ToDictionaryAsync(f => f.WordId, f => f.RubyText);
+        foreach (var note in notes) note.Reading = readings.GetValueOrDefault(note.WordId);
+
+        var bothFilled = await userContext.UserCustomMeanings
+                                          .CountAsync(e => e.UserId == userId && e.Text != null && e.CardNote != null);
+
+        return Results.Ok(new MovableWordNotesResponse { Notes = notes, BothFilled = bothFilled });
+    }
+
+    /// <summary>Moves the words' notes to the other field and returns the words that moved; a filled target is never overwritten.</summary>
+    [HttpPost("custom-meanings/move")]
+    [EnableRateLimiting("srs")]
+    public async Task<IResult> MoveWordNotes([FromBody] MoveWordNotesRequest request)
+    {
+        var userId = userService.UserId;
+        if (userId == null) return Results.Unauthorized();
+        if (!Enum.IsDefined(request.To) || request.WordIds is not { Count: > 0 }) return Results.BadRequest();
+
+        var requested = request.WordIds.Distinct().ToList();
+        var moving = MovableTo(request.To, userId).Where(e => requested.Contains(e.WordId));
+        var moved = await moving.Select(e => e.WordId).ToListAsync();
+
+        await moving.ExecuteUpdateAsync(s => s.SetProperty(e => e.Text, e => e.CardNote)
+                                              .SetProperty(e => e.CardNote, e => e.Text)
+                                              .SetProperty(e => e.UpdatedAt, DateTime.UtcNow));
+
+        logger.LogInformation("User moved word notes: UserId={UserId}, To={To}, Count={Count}", userId, request.To, moved.Count);
+        return Results.Ok(new { moved });
+    }
+
+    private IQueryable<UserCustomMeaning> MovableTo(WordNoteField to, string userId)
+    {
+        var rows = userContext.UserCustomMeanings.Where(e => e.UserId == userId);
+        return to == WordNoteField.CardNote
+            ? rows.Where(e => e.Text != null && e.CardNote == null)
+            : rows.Where(e => e.CardNote != null && e.Text == null);
+    }
+
     #endregion
 
     #region Hidden Definitions
