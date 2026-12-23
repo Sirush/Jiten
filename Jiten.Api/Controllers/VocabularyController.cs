@@ -1,5 +1,7 @@
+using Hangfire;
 using Jiten.Api.Authorization;
 using Jiten.Api.Dtos;
+using Jiten.Api.Dtos.Requests;
 using Jiten.Api.Helpers;
 using Jiten.Api.Services;
 using Jiten.Core;
@@ -25,7 +27,7 @@ namespace Jiten.Api.Controllers;
 [Route("api/vocabulary")]
 [EnableRateLimiting("fixed")]
 [Produces("application/json")]
-public class VocabularyController(JitenDbContext context, IDbContextFactory<JitenDbContext> contextFactory, ICurrentUserService currentUserService, IDerivationLinkCache derivationCache, UserDbContext userContext, IMemoryCache memoryCache, IConnectionMultiplexer redis, IExampleSentenceQueryService exampleSentences, IFrequencySourceResolver frequencySource) : ControllerBase
+public class VocabularyController(JitenDbContext context, IDbContextFactory<JitenDbContext> contextFactory, ICurrentUserService currentUserService, IDerivationLinkCache derivationCache, UserDbContext userContext, IMemoryCache memoryCache, IConnectionMultiplexer redis, IExampleSentenceQueryService exampleSentences, IFrequencySourceResolver frequencySource, IBackgroundJobClient backgroundJobs) : ControllerBase
 {
     /// <summary>
     /// Gets a word by its ID and reading index, including definitions, readings, frequency and user known state.
@@ -339,6 +341,60 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
         }
 
         return Results.Ok(dto);
+    }
+
+    private const int MaxBatchFrequencyRanks = 10_000;
+
+    [HttpPost("frequency-ranks")]
+    [SwaggerOperation(Summary = "Get frequency ranks for many word forms",
+                      Description = "Takes up to 10000 [wordId, readingIndex] pairs and returns ranks in the same order; 0 means unranked. Ranks are site-wide unless mediaType or frequencyListId (one of your saved lists) is set. 409 means the list is still being prepared.")]
+    [ProducesResponseType(typeof(BatchFrequencyRanksDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IResult> GetFrequencyRanksBatch([FromBody] BatchFrequencyRanksRequest request)
+    {
+        if (request.Words.Count == 0)
+            return Results.BadRequest("No words specified.");
+        if (request.Words.Count > MaxBatchFrequencyRanks)
+            return Results.BadRequest($"Too many words in one request (max {MaxBatchFrequencyRanks}).");
+        if (request.Words.Any(w => w is not [_, >= 0 and <= byte.MaxValue]))
+            return Results.BadRequest("Each word must be a [wordId, readingIndex] pair.");
+
+        var userId = currentUserService.UserId;
+        if (request is { FrequencyListId: { } requestedListId, MediaType: null })
+        {
+            if (userId == null) return Results.Unauthorized();
+
+            // Another user's list is indistinguishable from a missing one, so ids can't be probed.
+            if (!await userContext.UserFrequencyLists.AnyAsync(f => f.Id == requestedListId && f.UserId == userId && f.IsSaved))
+                return Results.NotFound("Saved frequency list not found.");
+        }
+
+        var sourceError = await FrequencySourceValidator.Validate(userContext, backgroundJobs, userId ?? "",
+                                                                  (int?)request.MediaType, request.FrequencyListId);
+        if (sourceError != null) return sourceError;
+
+        if (request.FrequencyListId is { } listId)
+        {
+            var listRanks = await frequencySource.ListRanks(listId);
+            return Results.Ok(new BatchFrequencyRanksDto
+            {
+                Ranks = request.Words.Select(w => listRanks.GetValueOrDefault(WordFormHelper.EncodeWordKey(w[0], (byte)w[1]))).ToList()
+            });
+        }
+
+        var wordIds = request.Words.Select(w => w[0]).Distinct().ToList();
+        var frequencies = await WordFormHelper.LoadWordFormFrequencies(context, wordIds, request.MediaType);
+
+        var ranks = request.Words
+                           .Select(w => frequencies.TryGetValue((w[0], (short)w[1]), out var f) && f.UsedInMediaAmount > 0
+                                       ? f.FrequencyRank
+                                       : 0)
+                           .ToList();
+
+        return Results.Ok(new BatchFrequencyRanksDto { Ranks = ranks });
     }
 
     [HttpGet("{wordId}/{readingIndex}/known-state")]
