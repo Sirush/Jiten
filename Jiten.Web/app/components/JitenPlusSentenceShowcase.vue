@@ -105,7 +105,7 @@
         </p>
       </div>
 
-      <div class="mt-10 grid gap-8 md:gap-6 md:grid-cols-2">
+      <div class="mt-10 grid grid-cols-1 gap-8 md:gap-6 md:grid-cols-2">
         <div class="demo flex flex-col ring-2 ring-primary/40 bg-white dark:bg-gray-900">
           <span class="demo__tab bg-primary text-primary-contrast">Example</span>
           <h3 class="demo__title text-gray-900 dark:text-white">Sentence stats for every title</h3>
@@ -200,7 +200,7 @@
         </div>
       </div>
 
-      <div class="demo mt-8 md:mt-6 grid gap-5 md:grid-cols-[2fr_3fr] md:items-center ring-2 ring-primary/40 bg-white dark:bg-gray-900">
+      <div class="demo mt-8 md:mt-6 grid grid-cols-1 gap-5 md:grid-cols-[2fr_3fr] md:items-center ring-2 ring-primary/40 bg-white dark:bg-gray-900">
         <span class="demo__tab bg-primary text-primary-contrast">Example</span>
         <div>
           <h3 class="demo__title text-gray-900 dark:text-white">Learn words in the order that unlocks the most sentences</h3>

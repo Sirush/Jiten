@@ -515,6 +515,16 @@ a:not(.p-button):is(.border, .border-2):hover {
   }
 }
 
+@layer base {
+  .p-selectbutton-fluid {
+    flex-wrap: wrap;
+    --p-togglebutton-content-padding: 0.25rem;
+  }
+  .p-selectbutton-fluid > .p-togglebutton {
+    min-width: fit-content;
+  }
+}
+
 /* Guides (Nuxt Content) prose. Body links inherit the global blue a:not(.p-button) rule (it
    out-specifies the typography :where() selectors and is already dark-mode aware). We only
    re-theme the parts the plugin would otherwise leave invisible on the dark background. */
@@ -569,6 +579,22 @@ html.dark-mode .prose .shiki span {
 .prose :where(li) {
   margin-top: 0.15em;
   margin-bottom: 0.15em;
+}
+
+@media (max-width: 1100px) {
+  .prose table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
+@media (max-width: 480px) {
+  .prose table {
+    font-size: 0.75rem;
+  }
+  .prose :is(th, td) {
+    padding-inline: 0.25rem;
+  }
 }
 
 .dark-mode .prose .guide-attribution {

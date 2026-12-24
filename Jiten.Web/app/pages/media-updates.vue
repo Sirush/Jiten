@@ -168,11 +168,16 @@
         <NuxtLink :to="previousLink" :class="previousLink == null ? '!text-gray-500 dark:text-gray-400 pointer-events-none' : ''" no-rel @click="scrollToTop">
           Previous
         </NuxtLink>
-        <NuxtLink :to="nextLink" :class="nextLink == null ? '!text-gray-500 dark:text-gray-400 pointer-events-none' : ''" no-rel @click="scrollToTop">
+        <NuxtLink
+          :to="nextLink"
+          class="mr-auto"
+          :class="nextLink == null ? '!text-gray-500 dark:text-gray-400 pointer-events-none' : ''"
+          no-rel
+          @click="scrollToTop"
+        >
           Next
         </NuxtLink>
         <Button
-          class="ml-auto"
           icon="pi pi-copy"
           size="small"
           severity="secondary"
@@ -229,11 +234,16 @@
         <NuxtLink :to="previousLink" :class="previousLink == null ? '!text-gray-500 dark:text-gray-400 pointer-events-none' : ''" no-rel @click="scrollToTop">
           Previous
         </NuxtLink>
-        <NuxtLink :to="nextLink" :class="nextLink == null ? '!text-gray-500 dark:text-gray-400 pointer-events-none' : ''" no-rel @click="scrollToTop">
+        <NuxtLink
+          :to="nextLink"
+          class="mr-auto"
+          :class="nextLink == null ? '!text-gray-500 dark:text-gray-400 pointer-events-none' : ''"
+          no-rel
+          @click="scrollToTop"
+        >
           Next
         </NuxtLink>
         <Button
-          class="ml-auto"
           icon="pi pi-copy"
           size="small"
           severity="secondary"

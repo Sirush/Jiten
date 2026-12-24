@@ -952,7 +952,7 @@
 
       <div class="mb-4">
         <label class="block text-sm font-medium mb-1">Filter Mode</label>
-        <SelectButton v-model="downloadMode" :options="modeOptions" option-label="label" option-value="value" class="w-full" />
+        <SelectButton v-model="downloadMode" :options="modeOptions" option-label="label" option-value="value" class="w-full flex-wrap" />
       </div>
 
       <template v-if="downloadMode === 'manual'">

@@ -209,7 +209,7 @@
       <div class="flex flex-col gap-4">
         <div>
           <label class="block text-sm font-medium mb-1">Direction</label>
-          <SelectButton v-model="direction" :options="directionOptions" option-label="label" option-value="value" :allow-empty="false" />
+          <SelectButton v-model="direction" :options="directionOptions" option-label="label" option-value="value" :allow-empty="false" class="max-[22rem]:flex-wrap" />
           <p class="text-xs text-muted-color mt-2 italic">{{ directionDescription }}</p>
         </div>
 

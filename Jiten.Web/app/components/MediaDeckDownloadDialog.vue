@@ -1044,7 +1044,7 @@
               </div>
 
               <div v-if="downloadType != DeckDownloadType.Full" class="bg-gray-50 dark:bg-gray-900 rounded-lg p-4 border border-gray-200 dark:border-gray-700">
-                <div class="flex justify-between items-center mb-3">
+                <div class="flex flex-wrap gap-2 justify-between items-center mb-3">
                   <div class="flex flex-col">
                     <span class="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">Frequency Range</span>
                     <span class="text-[10px] text-gray-400 dark:text-gray-400">Select start and end points</span>
