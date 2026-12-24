@@ -306,7 +306,7 @@
           <Skeleton width="8rem" height="1.25rem" />
         </div>
 
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-3">
           <Select v-model="displayType" :options="displayTypeOptions" option-label="label" option-value="value" class="w-48" />
           <div class="flex items-center gap-2">
             <Checkbox v-model="onlySeen" input-id="only-seen" :binary="true" />
@@ -315,7 +315,7 @@
         </div>
       </div>
 
-      <div class="flex items-center gap-2 text-sm text-surface-600 dark:text-surface-400">
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-surface-600 dark:text-surface-400">
         <span class="flex items-center gap-1">
           Reading coverage:
           <Icon
@@ -325,19 +325,21 @@
             style="font-size: 1rem"
           />
         </span>
-        <div class="flex items-center gap-1">
-          <div class="w-4 h-4 rounded" style="background: rgb(128, 128, 128)" />
-          <span>0%</span>
-        </div>
-        <span class="mx-1">→</span>
-        <div class="flex items-center gap-1">
-          <div class="w-4 h-4 rounded" style="background: rgb(220, 38, 38)" />
-          <span>50%</span>
-        </div>
-        <span class="mx-1">→</span>
-        <div class="flex items-center gap-1">
-          <div class="w-4 h-4 rounded" style="background: rgb(34, 197, 94)" />
-          <span>100%</span>
+        <div class="flex items-center gap-2">
+          <div class="flex items-center gap-1">
+            <div class="w-4 h-4 rounded" style="background: rgb(128, 128, 128)" />
+            <span>0%</span>
+          </div>
+          <span class="mx-1">→</span>
+          <div class="flex items-center gap-1">
+            <div class="w-4 h-4 rounded" style="background: rgb(220, 38, 38)" />
+            <span>50%</span>
+          </div>
+          <span class="mx-1">→</span>
+          <div class="flex items-center gap-1">
+            <div class="w-4 h-4 rounded" style="background: rgb(34, 197, 94)" />
+            <span>100%</span>
+          </div>
         </div>
       </div>
 

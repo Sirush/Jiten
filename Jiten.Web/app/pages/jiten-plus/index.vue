@@ -274,7 +274,7 @@
         <section id="more-in-jiten-plus" class="mt-14 max-w-4xl mx-auto scroll-mt-20">
           <h2 class="text-2xl font-bold text-center mb-2 text-gray-900 dark:text-white">More in Jiten+</h2>
           <p class="text-center text-gray-600 dark:text-gray-300 mb-6">Jiten's core features stay free. Jiten+ adds these extras on top.</p>
-          <div class="grid gap-4 sm:grid-cols-2">
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div class="jp-feature border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
               <div class="jp-feature__head">
                 <Icon name="material-symbols:image-outline-rounded" class="jp-feature__icon" />
@@ -333,7 +333,7 @@
             </div>
 
             <div class="jp-feature sm:col-span-2 border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
-              <div class="grid gap-4">
+              <div class="grid grid-cols-1 gap-4">
                 <div class="text-center">
                   <div class="jp-feature__head justify-center">
                     <Icon name="material-symbols:show-chart-rounded" class="jp-feature__icon" />

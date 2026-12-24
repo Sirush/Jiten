@@ -152,7 +152,7 @@
       <NuxtLink v-if="auth.isAuthenticated" to="/settings" aria-label="Back to settings" class="rounded-full">
         <Button icon="pi pi-arrow-left" severity="secondary" text rounded tabindex="-1" />
       </NuxtLink>
-      <div class="min-w-0 flex-1">
+      <div class="min-w-0 flex-1 max-[22rem]:min-w-40">
         <h1 class="text-2xl font-bold">Display</h1>
         <p class="text-sm text-surface-600 dark:text-surface-400">Customise Jiten's appearance</p>
       </div>

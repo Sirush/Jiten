@@ -325,7 +325,7 @@
                 framed
                 class="-mb-6"
               />
-              <span class="pb-3 text-lg font-bold text-white" v-bind="japaneseTextAttrs(name)">{{ name }}</span>
+              <span class="min-w-0 truncate pb-3 text-lg font-bold text-white" v-bind="japaneseTextAttrs(name)">{{ name }}</span>
             </div>
             <div class="h-6 bg-surface-0 dark:bg-surface-900" />
           </div>
@@ -471,11 +471,11 @@
                 placeholder="Tell people a bit about yourself: what got you into Japanese, what you like to read or watch. Keep it friendly. You can add links below."
               />
             </div>
-            <fieldset class="flex flex-col gap-2" aria-describedby="profile-links-hint">
+            <fieldset class="flex min-w-0 flex-col gap-2" aria-describedby="profile-links-hint">
               <legend class="font-medium">Links</legend>
               <p id="profile-links-hint" class="mb-2 mt-0.5 text-sm text-muted-color">Your socials, blog or anything else you'd like people to find. Up to {{ MAX_LINKS }}.</p>
               <div v-for="(_, i) in links" :key="i" class="flex items-center gap-2">
-                <InputText v-model="links[i]" type="url" inputmode="url" placeholder="https://" class="flex-1" :aria-label="`Link ${i + 1}`" />
+                <InputText v-model="links[i]" type="url" inputmode="url" placeholder="https://" class="min-w-0 flex-1" :aria-label="`Link ${i + 1}`" />
                 <Button icon="pi pi-times" text rounded severity="secondary" :aria-label="`Remove link ${i + 1}`" @click="links.splice(i, 1)" />
               </div>
               <Button v-if="links.length < MAX_LINKS" label="Add a link" icon="pi pi-plus" text size="small" class="self-start" @click="links.push('')" />
@@ -512,7 +512,7 @@
                 :key="row.key"
                 class="flex flex-wrap items-center justify-between gap-2 border-t border-surface-200 py-2.5 first-of-type:border-t-0 dark:border-surface-700"
               >
-                <div class="min-w-0 flex-1">
+                <div class="min-w-0 flex-1 max-[22rem]:min-w-40">
                   <div :id="`section-${row.key}`">{{ row.label }}</div>
                   <small class="text-muted-color">{{ row.description }}</small>
                 </div>
@@ -560,7 +560,7 @@
         class="sticky bottom-2 z-10 flex items-center justify-end gap-2 rounded-lg border border-surface-200 bg-surface-0 p-2 dark:border-surface-700 dark:bg-surface-900"
       >
         <span class="mr-auto pl-2 text-sm text-muted-color" aria-live="polite">{{ isDirty ? 'Unsaved changes' : 'All changes saved' }}</span>
-        <Button label="Discard changes" severity="secondary" text :class="{ invisible: !isDirty }" @click="resetForm" />
+        <Button label="Discard changes" severity="secondary" text :class="{ 'max-sm:!hidden sm:invisible': !isDirty }" @click="resetForm" />
         <Button type="submit" label="Save profile" :loading="saving" :disabled="!isDirty || bioTooLong || !avatarKanjiValid" />
       </div>
     </form>

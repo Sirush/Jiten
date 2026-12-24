@@ -342,7 +342,7 @@
     </div>
 
     <!-- Stats -->
-    <div class="mb-4 flex items-center gap-4">
+    <div class="mb-4 flex flex-wrap items-center gap-4">
       <Tag severity="warn" class="text-base px-3 py-1">{{ totalCount }} kanji forms missing furigana</Tag>
       <InputText v-model="searchQuery" placeholder="Search by kanji text..." class="w-64" @input="debouncedSearch" />
       <Select v-model="sortBy" :options="sortOptions" option-label="label" option-value="value" class="w-48" @change="onSortChange" />
