@@ -1931,6 +1931,13 @@ public static class JmDictHelper
                 foreach (var form in wordInfo.Forms)
                     form.Text = form.Text.Replace("ゎ", "わ").Replace("ヮ", "わ");
 
+                var seen = new HashSet<(JmDictFormType, string)>();
+                if (wordInfo.Forms.RemoveAll(form => !seen.Add((form.FormType, form.Text))) > 0)
+                {
+                    for (var i = 0; i < wordInfo.Forms.Count; i++)
+                        wordInfo.Forms[i].ReadingIndex = (short)i;
+                }
+
                 wordInfos.Add(wordInfo);
 
                 break;
