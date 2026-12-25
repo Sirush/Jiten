@@ -1006,12 +1006,16 @@ public static class JmDictHelper
             try
             {
                 const int chunkSize = 20000;
+                // One transaction around all chunks, so an interrupted import leaves no partial rows.
+                await using var transaction = await context.Database.BeginTransactionAsync();
                 foreach (var chunk in nameWords.Chunk(chunkSize))
                 {
                     context.JMDictWords.AddRange(chunk);
                     await context.SaveChangesAsync();
                     context.ChangeTracker.Clear();
                 }
+
+                await transaction.CommitAsync();
 
                 Console.WriteLine($"✓ Successfully added {nameWords.Count} name entries to the database");
             }
