@@ -2161,6 +2161,7 @@ export interface StudySettingsDto {
   showNextInterval: boolean;
   showKeybinds: boolean;
   showElapsedTime: boolean;
+  tapCardToReveal: boolean;
   enableSwipeGesture: boolean;
   swipeVibration: boolean;
   countFailedReviews: boolean;

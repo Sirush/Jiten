@@ -62,6 +62,15 @@
         <ToggleSwitch v-model="form.showElapsedTime" input-id="showElapsedTime" />
       </SettingsRow>
       <SettingsRow
+        label="Tap card to reveal"
+        for="tapCardToReveal"
+        description="Tap or click anywhere on the card to show the answer. Turn off to avoid misclicks and use only the Show Answer button or its shortcut."
+        keywords="click flip misclick show answer"
+        inline
+      >
+        <ToggleSwitch v-model="form.tapCardToReveal" input-id="tapCardToReveal" />
+      </SettingsRow>
+      <SettingsRow
         label="Swipe to grade"
         for="enableSwipeGesture"
         description="Swipe the card left (Again) or right (Good) to grade. Works with both mouse and touch."

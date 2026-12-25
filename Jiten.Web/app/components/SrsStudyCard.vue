@@ -44,6 +44,7 @@
 
   // Write-in input phase: a write-in card that hasn't been revealed yet.
   const inputPhase = computed(() => !!props.writeInActive && !props.isFlipped);
+  const canTapToReveal = computed(() => !props.isFlipped && !inputPhase.value && srsStore.studySettings.tapCardToReveal);
 
   const layout = computed(() => resolveCardLayout(srsStore.studySettings));
   // The frequency rank is rendered as top-bar chrome (see template), so it is filtered out of the
@@ -598,11 +599,11 @@
         <!-- Front (always visible) -->
         <div
           class="relative z-30 flex flex-col items-center"
-          :class="[{ 'cursor-pointer': !isFlipped && !inputPhase }, !isFlipped && studyFrontClass(!!compact)]"
-          :role="!isFlipped && !inputPhase ? 'button' : undefined"
-          :tabindex="!isFlipped && !inputPhase ? 0 : undefined"
-          :aria-label="!isFlipped && !inputPhase ? 'Reveal answer' : undefined"
-          @click="!isFlipped && !inputPhase && emit('flip')"
+          :class="[{ 'cursor-pointer': canTapToReveal }, !isFlipped && studyFrontClass(!!compact)]"
+          :role="canTapToReveal ? 'button' : undefined"
+          :tabindex="canTapToReveal ? 0 : undefined"
+          :aria-label="canTapToReveal ? 'Reveal answer' : undefined"
+          @click="canTapToReveal && emit('flip')"
         >
           <template v-for="block in frontBlocks" :key="block.id">
             <div
@@ -619,7 +620,7 @@
             </div>
           </template>
 
-          <SrsRevealHint v-if="!isFlipped && !inputPhase" :key="cardKey" :class="{ 'max-md:my-auto': compact }" />
+          <SrsRevealHint v-if="canTapToReveal" :key="cardKey" :class="{ 'max-md:my-auto': compact }" />
         </div>
       </div>
 

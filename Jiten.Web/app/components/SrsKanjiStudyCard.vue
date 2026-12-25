@@ -63,7 +63,7 @@
   const kanjiNotes = useKanjiNoteStore();
 
   const inputPhase = computed(() => props.mode !== 'srs' && !props.isFlipped);
-  const canTapToReveal = computed(() => !props.isFlipped && !inputPhase.value);
+  const canTapToReveal = computed(() => !props.isFlipped && !inputPhase.value && srsStore.studySettings.tapCardToReveal);
   const paper = computed(() => props.mode === 'draw' && srsStore.kanjiReviewStyles.drawMode === 'Paper');
   const canPractice = computed(
     () =>
