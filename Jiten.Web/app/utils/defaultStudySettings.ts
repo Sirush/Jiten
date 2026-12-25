@@ -70,6 +70,7 @@ export const DEFAULT_STUDY_SETTINGS: Omit<StudySettingsDto, 'keybinds'> = {
   showNextInterval: true,
   showKeybinds: true,
   showElapsedTime: true,
+  tapCardToReveal: true,
   enableSwipeGesture: true,
   swipeVibration: true,
   countFailedReviews: true,
