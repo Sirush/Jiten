@@ -1005,9 +1005,13 @@ public static class JmDictHelper
         {
             try
             {
-                // Add the processed name entries to the database
-                context.JMDictWords.AddRange(nameWords);
-                await context.SaveChangesAsync();
+                const int chunkSize = 20000;
+                foreach (var chunk in nameWords.Chunk(chunkSize))
+                {
+                    context.JMDictWords.AddRange(chunk);
+                    await context.SaveChangesAsync();
+                    context.ChangeTracker.Clear();
+                }
 
                 Console.WriteLine($"✓ Successfully added {nameWords.Count} name entries to the database");
             }
