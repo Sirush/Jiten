@@ -200,11 +200,11 @@
           <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer" class="underline">CC BY-SA 4.0</a>.
         </div>
         <DataTable :value="deckTypes" class="p-datatable-sm frequency-table" striped-rows responsive-layout="scroll" show-gridlines row-hover>
-          <Column field="name" header="Type" class="font-medium" header-style="background-color: var(--surface-100); font-weight: 600;" />
+          <Column field="name" header="Type" class="font-medium" header-style="background-color: var(--p-content-hover-background); font-weight: 600;" />
           <Column
             header="Yomitan Frequency Dictionary"
             style="width: 300px"
-            header-style="background-color: var(--surface-100); font-weight: 600;"
+            header-style="background-color: var(--p-content-hover-background); font-weight: 600;"
             header-class="text-center"
             body-class="text-center"
           >
@@ -225,7 +225,7 @@
           <Column
             header="Download CSV"
             style="width: 300px"
-            header-style="background-color: var(--surface-100); font-weight: 600;"
+            header-style="background-color: var(--p-content-hover-background); font-weight: 600;"
             header-class="text-center"
             body-class="text-center"
           >
@@ -363,8 +363,8 @@
   }
 
   .frequency-table :deep(.p-datatable-header) {
-    background-color: var(--surface-50);
-    border-bottom: 1px solid var(--surface-200);
+    background-color: var(--p-content-hover-background);
+    border-bottom: 1px solid var(--p-content-border-color);
   }
 
   .frequency-table :deep(.p-datatable-thead) tr th {
@@ -379,14 +379,10 @@
 
   .frequency-table :deep(.p-datatable-tbody) tr td {
     padding: 0.75rem 1rem;
-    border-bottom: 1px solid var(--surface-200);
+    border-bottom: 1px solid var(--p-content-border-color);
   }
 
   .frequency-table :deep(.p-datatable-tbody) tr:last-child td {
     border-bottom: none;
-  }
-
-  .frequency-table :deep(.p-datatable-tbody) tr.p-highlight {
-    background-color: var(--primary-50);
   }
 </style>
