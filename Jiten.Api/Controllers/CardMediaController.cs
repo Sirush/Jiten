@@ -575,17 +575,22 @@ public class CardMediaController(
                                      .Where(m => m.UserId == userId && wordIds.Contains(m.WordId))
                                      .ToListAsync();
 
-        // Per-word kana-reading count drives the audio kana-guard: a word with exactly one kana reading has a
-        // single pronunciation shared by every form, so audio may inherit; otherwise it must not.
-        Dictionary<int, int> kanaCounts;
-        await using (var jiten = await jitenFactory.CreateDbContextAsync())
+        var audioWordIds = media.Where(m => m.Kind == CardMediaKind.Audio).Select(m => m.WordId).Distinct().ToList();
+        Dictionary<int, Dictionary<short, string>> pronunciationsByWord = [];
+        if (audioWordIds.Count > 0)
         {
-            kanaCounts = await jiten.WordForms
-                                    .AsNoTracking()
-                                    .Where(f => wordIds.Contains(f.WordId) && f.FormType == JmDictFormType.KanaForm)
-                                    .GroupBy(f => f.WordId)
-                                    .Select(g => new { g.Key, Count = g.Count() })
-                                    .ToDictionaryAsync(g => g.Key, g => g.Count);
+            await using var jiten = await jitenFactory.CreateDbContextAsync();
+            var forms = await jiten.WordForms
+                                   .AsNoTracking()
+                                   .Where(f => audioWordIds.Contains(f.WordId))
+                                   .Select(f => new JmDictWordForm
+                                   {
+                                       WordId = f.WordId, ReadingIndex = f.ReadingIndex, Text = f.Text, FormType = f.FormType,
+                                       IsObsolete = f.IsObsolete, IsSearchOnly = f.IsSearchOnly
+                                   })
+                                   .ToListAsync();
+            pronunciationsByWord = forms.GroupBy(f => f.WordId)
+                                        .ToDictionary(g => g.Key, g => CardMediaResolver.Pronunciations(g.ToList()));
         }
 
         var mediaByWord = media.GroupBy(m => m.WordId).ToDictionary(g => g.Key, g => (IReadOnlyList<UserCardMedia>)g.ToList());
@@ -595,9 +600,9 @@ public class CardMediaController(
         {
             var ri = (byte)Math.Clamp(item.ReadingIndex, 0, byte.MaxValue);
             var wordMedia = mediaByWord.TryGetValue(item.WordId, out var list) ? list : [];
-            var kanaCount = kanaCounts.GetValueOrDefault(item.WordId, 0);
+            var pronunciations = pronunciationsByWord.GetValueOrDefault(item.WordId) ?? [];
 
-            var (image, audio) = CardMediaResolver.Resolve(ri, wordMedia, kanaCount);
+            var (image, audio) = CardMediaResolver.Resolve(ri, wordMedia, pronunciations);
 
             results.Add(new
             {
