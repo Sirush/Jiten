@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Jiten.Core.Data;
 using Jiten.Core.Data.JMDict;
 using Jiten.Parser.Diagnostics;
 using Jiten.Parser.Scoring;
@@ -19,6 +20,12 @@ public sealed class InProcessJmDictCache : IJmDictCache
     private volatile ConcurrentDictionary<int, JmDictWord>? _gen1;
     private int _gen0Count;
     private int _rotating;
+
+    private static readonly List<JmDictDefinition> NoDefinitions = [];
+    private static readonly List<JmDictLookup> NoLookups = [];
+    private readonly ConcurrentDictionary<string, List<string>> _tagLists = new();
+    private readonly ConcurrentDictionary<string, List<int>> _pitchAccentLists = new();
+    private readonly ConcurrentDictionary<List<string>, List<PartOfSpeech>> _partsOfSpeechLists = new();
 
     public InProcessJmDictCache(IJmDictCache inner, int maxGen0Entries = DefaultMaxGen0Entries)
     {
@@ -45,11 +52,36 @@ public sealed class InProcessJmDictCache : IJmDictCache
     private void Insert(int id, JmDictWord word)
     {
         PriorityOverrides.Apply(word);
+        ShareRepeatedData(word);
         _ = word.CachedPOS;     // Pre-warm before publishing; concurrent readers would race the lazy init.
         _ = word.CachedPOSMask;
         _ = word.IsSuruVerb;
         Add(id, word);
     }
+
+    private void ShareRepeatedData(JmDictWord word)
+    {
+        word.PartsOfSpeech = Share(_tagLists, word.PartsOfSpeech)!;
+        word.SetCachedPOS(_partsOfSpeechLists.GetOrAdd(word.PartsOfSpeech, static tags => tags.ToPartOfSpeech()));
+        word.Priorities = Share(_tagLists, word.Priorities);
+        word.PitchAccents = Share(_pitchAccentLists, word.PitchAccents);
+        if (word.Definitions.Count == 0)
+            word.Definitions = NoDefinitions;
+        if (word.Lookups.Count == 0)
+            word.Lookups = NoLookups;
+
+        foreach (var form in word.Forms)
+        {
+            form.Priorities = Share(_tagLists, form.Priorities);
+            form.InfoTags = Share(_tagLists, form.InfoTags);
+            form.PitchAccents = Share(_pitchAccentLists, form.PitchAccents);
+            if (form.RubyText == form.Text)
+                form.RubyText = form.Text;
+        }
+    }
+
+    private static List<T>? Share<T>(ConcurrentDictionary<string, List<T>> lists, List<T>? list) =>
+        list == null ? null : lists.GetOrAdd(string.Join('|', list), list);
 
     private void Add(int id, JmDictWord word)
     {

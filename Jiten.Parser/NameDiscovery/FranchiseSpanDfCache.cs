@@ -58,8 +58,9 @@ public sealed partial class FranchiseSpanDfCache
     public static FranchiseSpanDfCache Empty { get; } = new(
         FrozenDictionary<ulong, FranchiseSpanStat>.Empty, 0, isAvailable: false);
 
-    private static FranchiseSpanDfCache? _override;
-    private static readonly Lazy<FranchiseSpanDfCache> DefaultInstance = new(() =>
+    private static Lazy<FranchiseSpanDfCache> _current = new(LoadDefault);
+
+    private static FranchiseSpanDfCache LoadDefault()
     {
         foreach (var path in CandidatePaths())
         {
@@ -77,7 +78,7 @@ public sealed partial class FranchiseSpanDfCache
         }
 
         return Empty;
-    });
+    }
 
     /// <summary>Configuration is unbound in unit tests, which leaves only the shared resources copy.</summary>
     private static IEnumerable<string> CandidatePaths()
@@ -102,9 +103,10 @@ public sealed partial class FranchiseSpanDfCache
     }
 
     /// <summary><see cref="Empty"/> when no readable file exists; the model was trained with these features missing for that case.</summary>
-    public static FranchiseSpanDfCache Default => Volatile.Read(ref _override) ?? DefaultInstance.Value;
+    public static FranchiseSpanDfCache Default => Volatile.Read(ref _current).Value;
 
-    public static void SetCurrent(FranchiseSpanDfCache? cache) => Volatile.Write(ref _override, cache);
+    public static void SetCurrent(FranchiseSpanDfCache? cache) =>
+        Volatile.Write(ref _current, cache != null ? new Lazy<FranchiseSpanDfCache>(cache) : new Lazy<FranchiseSpanDfCache>(LoadDefault));
 
     public static string? ResolveWritePath(IConfiguration configuration)
     {

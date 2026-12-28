@@ -70,6 +70,8 @@ public class WordReferenceCache(IDbContextFactory<JitenDbContext> contextFactory
                                       .AsAsyncEnumerable().WithCancellation(ct))
             kana.Add(WordFormHelper.EncodeWordKey(f.WordId, f.ReadingIndex));
 
+        ranks.TrimExcess();
+        kana.TrimExcess();
         _ranks = ranks;
         _kanaKeys = kana;
         _loaded = true;

@@ -405,13 +405,21 @@ public static class JmDictHelper
             await using var reader = await cmd.ExecuteReaderAsync();
 
             var result = new Dictionary<string, List<int>>(1_600_000);
+            var singles = new Dictionary<int, List<int>>(900_000);
             while (await reader.ReadAsync())
             {
                 var key = reader.GetString(0);
                 var wordId = reader.GetInt32(1);
                 if (!result.TryGetValue(key, out var ids))
-                    result[key] = ids = new List<int>(1);
-                ids.Add(wordId);
+                {
+                    if (!singles.TryGetValue(wordId, out var single))
+                        singles[wordId] = single = [wordId];
+                    result[key] = single;
+                }
+                else if (ids.Count == 1)
+                    result[key] = [ids[0], wordId];
+                else
+                    ids.Add(wordId);
             }
 
             foreach (var ids in result.Values)
