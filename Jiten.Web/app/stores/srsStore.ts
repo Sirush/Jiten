@@ -149,6 +149,8 @@ interface UndoSnapshot {
   /** A card can be suspended before its answer shows, and undoing that must not give the answer away. */
   wasFlipped: boolean;
   batch: StudyBatchCard[];
+  wrappingUp: boolean;
+  setAside: StudyBatchCard[];
   cardIndex: number;
   againKeys: Set<string>;
   learningKeys: Set<string>;
@@ -390,6 +392,8 @@ export const useSrsStore = defineStore('srs', () => {
       rating,
       wasFlipped: isFlipped.value,
       batch: [...currentBatch.value],
+      wrappingUp: isWrappingUp.value,
+      setAside: [...preWrapUpBatch.value],
       cardIndex: currentCardIndex.value,
       againKeys: new Set(againCardKeys.value),
       learningKeys: new Set(learningCardKeys.value),
@@ -1645,7 +1649,10 @@ export const useSrsStore = defineStore('srs', () => {
         await $api(api.setState, { method: 'POST', body: { ...api.identity, state: revertState, restoreDue: dueBeforeBury } });
       }
 
+      const wasWrappingUp = isWrappingUp.value;
       currentBatch.value = snap.batch;
+      isWrappingUp.value = snap.wrappingUp;
+      preWrapUpBatch.value = [...snap.setAside];
       currentCardIndex.value = snap.cardIndex;
       againCardKeys.value = new Set(snap.againKeys);
       learningCardKeys.value = new Set(snap.learningKeys);
@@ -1662,6 +1669,8 @@ export const useSrsStore = defineStore('srs', () => {
       discardSessionSummary();
       isSessionComplete.value = false;
       undoStack.value = undoStack.value.slice(0, -1);
+      if (wasWrappingUp) wrapUp();
+      else cancelWrapUp();
       return true;
     } catch (error) {
       console.error('Failed to undo:', error);
@@ -1754,7 +1763,10 @@ export const useSrsStore = defineStore('srs', () => {
     };
     apply(currentBatch.value);
     apply(preWrapUpBatch.value);
-    for (const snapshot of undoStack.value) apply(snapshot.batch);
+    for (const snapshot of undoStack.value) {
+      apply(snapshot.batch);
+      apply(snapshot.setAside);
+    }
     void prefetchedBatch?.promise.then((prefetched) => apply(prefetched?.response.cards ?? []));
     persistSession();
   }
