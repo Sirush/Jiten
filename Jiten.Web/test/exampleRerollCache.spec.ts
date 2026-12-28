@@ -76,6 +76,31 @@ describe('example reroll cache', () => {
     setActivePinia(createPinia());
   });
 
+  it('shows the first card while its example is still loading', async () => {
+    const respond = $api.getMockImplementation()!;
+    let release = () => {};
+    $api.mockImplementation((path, opts) => {
+      if (path !== 'srs/card-examples') return respond(path, opts);
+      return new Promise((resolve) => (release = () => resolve(respond(path, opts)))) as ReturnType<typeof respond>;
+    });
+
+    try {
+      const store = useSrsStore();
+      await store.fetchBatch();
+
+      expect(store.isLoading).toBe(false);
+      expect(store.currentCard).toBeTruthy();
+      expect(store.isCardExampleLoading(1, 0)).toBe(true);
+
+      release();
+      await flush();
+      expect(store.isCardExampleLoading(1, 0)).toBe(false);
+      expect(store.getCardExample(1, 0)).toBeTruthy();
+    } finally {
+      $api.mockImplementation(respond);
+    }
+  });
+
   it('refetches the example when a card is requeued in Random mode', async () => {
     const store = useSrsStore();
     store.studySettings.batchSize = 2;

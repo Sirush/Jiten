@@ -126,6 +126,7 @@ export function createSampleCardContext(settings: ComputedRef<StudySettingsDto>,
     onImageError: () => {},
     revealImage: () => {},
     cardExample: computed(() => null),
+    exampleLoading: computed(() => false),
     exampleRevealed,
     revealExample: () => {
       exampleRevealed.value = true;

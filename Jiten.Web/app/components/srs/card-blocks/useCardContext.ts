@@ -87,6 +87,7 @@ export interface CardContext {
   revealImage: () => void;
 
   cardExample: ComputedRef<StudyExampleSentenceDto | null | undefined>;
+  exampleLoading: ComputedRef<boolean>;
   exampleRevealed: Ref<boolean>;
   revealExample: (side?: 'front' | 'back') => void;
 

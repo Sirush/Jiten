@@ -210,6 +210,7 @@
   });
 
   const cardExample = computed(() => srsStore.getCardExample(props.card.wordId, props.card.readingIndex));
+  const exampleLoading = computed(() => srsStore.isCardExampleLoading(props.card.wordId, props.card.readingIndex));
 
   const exampleRevealed = ref(false);
   const occExpanded = ref(false);
@@ -376,6 +377,21 @@
     });
   }
 
+  function afterExampleLoaded(timeoutMs = 3000): Promise<void> {
+    if (!exampleLoading.value) return Promise.resolve();
+    return new Promise((resolve) => {
+      const finish = () => {
+        stopWatch();
+        clearTimeout(timer);
+        resolve();
+      };
+      const stopWatch = watch(exampleLoading, (loading) => {
+        if (!loading) finish();
+      });
+      const timer = setTimeout(finish, timeoutMs);
+    });
+  }
+
   function wait(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
@@ -391,14 +407,13 @@
     await afterCardMediaEntry();
     if (!current()) return;
     if (onFront && props.isFlipped) return;
-    const example = cardExample.value;
     const media = cardAudio.value;
 
     const plan = buildCardAudioPlan(srsStore.studySettings, {
       onFront,
       forced,
       hasClip: !!media?.url,
-      hasSentence: !!example?.sentenceId,
+      hasSentence: exampleLoading.value || !!cardExample.value?.sentenceId,
       isNewCard: props.card.isNewCard,
       frontHasSentence: frontHasSentence.value,
       sentenceBlurred: sentenceBlurred.value,
@@ -420,7 +435,9 @@
         await afterPlayback(wordAudio.isWordPlaying);
         if (!current()) return;
       } else {
-        playExample(example!);
+        await afterExampleLoaded();
+        if (!current()) return;
+        if (cardExample.value?.sentenceId) playExample(cardExample.value);
       }
     }
   }
@@ -533,6 +550,7 @@
       imageManuallyRevealed.value = true;
     },
     cardExample,
+    exampleLoading,
     exampleRevealed,
     revealExample,
     registerDictCycler,

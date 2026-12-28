@@ -13,7 +13,7 @@
   const props = defineProps<{ block: CardLayoutBlock; side: 'front' | 'back' }>();
   const opts = computed(() => resolveOptions<ExampleSentenceBlockOptions>(exampleSentenceDefaults, props.block.options));
 
-  const { card, isFlipped, isPreview, sample, compact, cardExample, exampleRevealed, revealExample } = useCardContext();
+  const { card, isFlipped, isPreview, sample, compact, cardExample, exampleLoading, exampleRevealed, revealExample } = useCardContext();
 
   const { $api } = useNuxtApp();
   const authStore = useAuthStore();
@@ -183,7 +183,7 @@
       <span class="text-xs text-primary-600 min-w-0 [overflow-wrap:anywhere]">{{ sample!.example.source }}</span>
     </div>
   </div>
-  <div v-else-if="exampleSentenceHtml || editingExample || side === 'back'" class="w-full" :class="compact ? 'my-3' : 'my-4'" @click.stop>
+  <div v-else-if="exampleSentenceHtml || exampleLoading || editingExample || side === 'back'" class="w-full" :class="compact ? 'my-3' : 'my-4'" @click.stop>
     <InlineSentenceEditor
       v-if="editingExample && card"
       :word-id="card.wordId"
@@ -254,6 +254,21 @@
           <div class="leading-relaxed" :class="sizeClass" lang="ja" v-html="exampleSentenceHtml" />
         </blockquote>
       </template>
+      <div
+        v-else-if="exampleLoading"
+        role="status"
+        aria-label="Loading example sentence"
+        :class="
+          compact
+            ? 'rounded bg-surface-100 py-2 pl-3 pr-1 dark:bg-surface-800'
+            : 'inline-block w-full overflow-hidden border-l-4 border-surface-300 bg-surface-50 py-3 pl-5 pr-3 rounded-r shadow-sm dark:border-surface-600 dark:bg-surface-800'
+        "
+      >
+        <div class="flex items-center leading-relaxed" :class="sizeClass">
+          &nbsp;
+          <div class="h-4 w-3/4 rounded bg-surface-200 motion-safe:animate-pulse dark:bg-surface-700" />
+        </div>
+      </div>
 
       <div :class="{ 'flex items-center justify-between gap-3': compact }">
         <template v-if="exampleSentenceHtml && sourceVisible">
