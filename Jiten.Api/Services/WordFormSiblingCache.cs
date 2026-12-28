@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data;
 using Jiten.Api.Helpers;
 using Jiten.Core;
@@ -40,6 +41,7 @@ public class WordFormSiblingCache : IWordFormSiblingCache
         var rows = context.Database.IsNpgsql() ? ReadFormsRaw(context) : ReadFormsEf(context);
 
         var result = new Dictionary<int, WordFormInfo>();
+        var shared = new ConcurrentDictionary<string, WordFormInfo>();
         var pending = new List<List<JmDictWordForm>>(WordsPerChunk);
         var current = new List<JmDictWordForm>();
         var currentWordId = int.MinValue;
@@ -48,7 +50,7 @@ public class WordFormSiblingCache : IWordFormSiblingCache
         {
             if (pending.Count == 0) return;
             var infos = new WordFormInfo?[pending.Count];
-            Parallel.For(0, pending.Count, i => infos[i] = BuildInfo(pending[i]));
+            Parallel.For(0, pending.Count, i => infos[i] = BuildInfo(pending[i], shared));
             for (var i = 0; i < pending.Count; i++)
                 if (infos[i] != null)
                     result[pending[i][0].WordId] = infos[i]!;
@@ -122,7 +124,7 @@ public class WordFormSiblingCache : IWordFormSiblingCache
             })
             .AsEnumerable();
 
-    private static WordFormInfo? BuildInfo(List<JmDictWordForm> forms)
+    private static WordFormInfo? BuildInfo(List<JmDictWordForm> forms, ConcurrentDictionary<string, WordFormInfo> shared)
     {
         RubyTextHelper.EnrichForms(forms);
 
@@ -130,7 +132,8 @@ public class WordFormSiblingCache : IWordFormSiblingCache
         if (edges.Count == 0)
             return null;
 
-        return new WordFormInfo
+        var key = string.Join(';', edges.Select(e => $"{e.Source}>{e.Target}"));
+        return shared.GetOrAdd(key, _ => new WordFormInfo
         {
             RedundantBySource = edges
                 .GroupBy(e => e.Source)
@@ -138,7 +141,7 @@ public class WordFormSiblingCache : IWordFormSiblingCache
             SourcesByRedundant = edges
                 .GroupBy(e => e.Target)
                 .ToDictionary(g => g.Key, g => g.Select(e => e.Source).Distinct().ToArray())
-        };
+        });
     }
 
     public byte[]? GetKanaIndexesForKanji(int wordId, byte readingIndex)

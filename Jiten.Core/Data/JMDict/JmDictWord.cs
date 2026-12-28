@@ -45,6 +45,8 @@ public class JmDictWord
     [NotMapped]
     public List<PartOfSpeech> CachedPOS => _cachedPartsOfSpeech ??= PartsOfSpeech.ToPartOfSpeech();
 
+    public void SetCachedPOS(List<PartOfSpeech> partsOfSpeech) => _cachedPartsOfSpeech = partsOfSpeech;
+
     [NotMapped]
     private uint? _cachedPOSMask;
 
