@@ -1037,11 +1037,12 @@ public class MediaDeckController(
         }
         else
         {
-            paginatedDecks = await query
-                                   .Skip(offset ?? 0)
-                                   .Take(pageSize)
-                                   .AsSplitQuery()
-                                   .ToListAsync();
+            var pageIds = await query.Select(d => d.DeckId).Skip(offset ?? 0).Take(pageSize).ToListAsync();
+            var decksById = await query
+                                  .Where(d => pageIds.Contains(d.DeckId))
+                                  .AsSplitQuery()
+                                  .ToDictionaryAsync(d => d.DeckId);
+            paginatedDecks = pageIds.Where(decksById.ContainsKey).Select(id => decksById[id]).ToList();
         }
 
         var dtos = paginatedDecks.Select(deck => new DeckDto(deck)).ToList();
@@ -1258,7 +1259,7 @@ public class MediaDeckController(
             "uKanjiOnce" => sortOrder == SortOrder.Ascending
                 ? query.OrderBy(d => d.UniqueKanjiUsedOnceCount).ThenBy(d => d.DeckId)
                 : query.OrderByDescending(d => d.UniqueKanjiUsedOnceCount).ThenBy(d => d.DeckId),
-            "filter" => query.OrderBy(_ => 1), // Dummy ordering for pgroonga_score
+            "filter" => query.OrderBy(d => d.DeckId),
             "releaseDate" => sortOrder == SortOrder.Ascending
                 ? query.OrderBy(d => d.ReleaseDate).ThenBy(d => d.DeckId)
                 : query.OrderByDescending(d => d.ReleaseDate).ThenBy(d => d.DeckId),
