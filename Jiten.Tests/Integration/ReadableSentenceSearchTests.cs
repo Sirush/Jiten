@@ -132,6 +132,29 @@ public class ReadableSentenceSearchTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task WordIdCollidingWithASamplingBucket_ReturnsNothing()
+    {
+        using (var scope = factory.Services.CreateScope())
+        {
+            var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            SentenceToken[] tokens = [Token(0, 0), Token(KnownWord, 2)];
+            jitenDb.ExampleSentences.Add(new ExampleSentence
+            {
+                DeckId = _novelDeckId, Text = "first bucket sentence", Difficulty = 0.2f,
+                Tokens = ExampleSentenceTokens.Encode(tokens), WordKeys = ExampleSentenceTokens.WordKeys(tokens, 0),
+            });
+            await jitenDb.SaveChangesAsync();
+        }
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/vocabulary/0/0/readable-sentences")
+                      .WithJsonContent(new { unknown = 0 }).WithUser(TestUsers.UserA);
+        var response = await _client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadFromJsonAsync<Payload>())!.Sentences.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Anonymous_IsRejected()
     {
         (await Send(new { unknown = 0 }, userId: null)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);

@@ -11,12 +11,15 @@
   const route = useRoute();
   const router = useRouter();
 
-  const wordId = computed(() => Number(route.params.wordId) || 0);
-  const readingIndex = computed(() => Number(route.params.readingIndex) || 0);
+  const wordId = Number(route.params.wordId) || 0;
+  /** Keeps its value once the route points elsewhere; this page stays mounted until the next one has loaded. */
+  const readingIndex = computed<number>((previous) =>
+    Number(route.params.wordId) === wordId ? Number(route.params.readingIndex) || 0 : (previous ?? 0)
+  );
 
-  const initialUrl = `vocabulary/${wordId.value}/${readingIndex.value}/info`;
+  const initialUrl = `vocabulary/${wordId}/${readingIndex.value}/info`;
   const { data: wordData, ready: wordReady } = await useApiFetch<Word>(initialUrl, {
-    key: `page-vocab-title-${wordId.value}-${readingIndex.value}`,
+    key: `page-vocab-title-${wordId}-${readingIndex.value}`,
   });
 
   const mainReadingText = ref(wordData.value?.mainReading?.text ?? '');
@@ -32,7 +35,7 @@
   });
 
   const onReadingSelected = (newIndex: number) => {
-    router.replace({ path: `/vocabulary/${wordId.value}/${newIndex}` });
+    router.replace({ path: `/vocabulary/${wordId}/${newIndex}` });
   };
 
   useHead(() => {

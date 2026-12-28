@@ -301,6 +301,37 @@ public class WordExampleSentencesTests(JitenWebApplicationFactory factory)
     }
 
     [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0, 64)]
+    [InlineData(1 << 24, 0)]
+    public async Task WordIdsCollidingWithSamplingBuckets_ReturnNothing(int wordId, int readingIndex)
+    {
+        using (var scope = factory.Services.CreateScope())
+        {
+            var jitenDb = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            SentenceToken[] tokens = [new(WordId, 0, 0, 2, IsTarget: true, IsFunctionWord: false)];
+            jitenDb.ExampleSentences.Add(new ExampleSentence
+            {
+                DeckId = _otherDeckIds[0], Text = "first bucket sentence", Difficulty = 0.2f,
+                Tokens = ExampleSentenceTokens.Encode(tokens), WordKeys = ExampleSentenceTokens.WordKeys(tokens, 0),
+            });
+            await jitenDb.SaveChangesAsync();
+        }
+
+        var random = await _client.SendAsync(
+            new HttpRequestMessage(HttpMethod.Post, $"/api/vocabulary/{wordId}/{readingIndex}/random-example-sentences")
+                .WithJsonContent(Array.Empty<int>()));
+        random.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await random.Content.ReadFromJsonAsync<List<SentenceDto>>()).Should().BeEmpty();
+
+        var byDifficulty = await _client.SendAsync(
+            new HttpRequestMessage(HttpMethod.Post, $"/api/vocabulary/{wordId}/{readingIndex}/example-sentences-by-difficulty")
+                .WithJsonContent(Array.Empty<int>()));
+        byDifficulty.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await byDifficulty.Content.ReadFromJsonAsync<SentencesResponse>())!.Sentences.Should().BeEmpty();
+    }
+
+    [Theory]
     [InlineData("random-example-sentences", false, 4)]
     [InlineData("random-example-sentences", true, 10)]
     [InlineData("example-sentences-by-difficulty", false, 4)]
