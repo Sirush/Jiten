@@ -53,7 +53,7 @@ public static class JmDictHelper
                                                                             { "comp", "computing" }, { "cryst", "crystallography" },
                                                                             // Name types from JMNedict
                                                                             { "name", "name" }, { "name-fem", "female name" },
-                                                                            { "name-male", "male name" }, { "name-given", "given name" },
+                                                                            { "name-male", "male name" }, { "name-masc", "male name" }, { "name-given", "given name" },
                                                                             { "name-surname", "surname" }, { "name-place", "place name" },
                                                                             { "name-person", "person name" },
                                                                             { "name-unclass", "unclassified name" },

@@ -150,6 +150,22 @@
       ? definitionsWithPartsOfSpeech.value.slice(0, definitionLimit.value)
       : definitionsWithPartsOfSpeech.value
   );
+  const NAME_LIST_MIN_LENGTH = 5;
+  const NAME_MAX_CHARS = 40;
+  const isBareName = (definition: Definition) =>
+    definition.partsOfSpeech.length > 0 &&
+    definition.partsOfSpeech.every(isNameTag) &&
+    definition.meanings.join('; ').length <= NAME_MAX_CHARS &&
+    !definition.misc?.length &&
+    !definition.field?.length &&
+    !definition.dial?.length &&
+    !definition.senseInfo?.length &&
+    !definition.crossReferences?.length &&
+    !definition.restrictedToReadingIndices?.length;
+  const isNameList = computed(
+    () => !!props.plainTags && definitionsWithPartsOfSpeech.value.length >= NAME_LIST_MIN_LENGTH && definitionsWithPartsOfSpeech.value.every(isBareName)
+  );
+
   /** How many meanings follow each tag row, so the tag column can span all of them. */
   const tagRowSpans = computed(() => {
     const spans = new Map<number, number>();
@@ -171,7 +187,7 @@
 
 <template>
   <div v-if="!isCompact">
-    <ul :class="{ 'plain-tags': plainTags }">
+    <ul :class="{ 'plain-tags': plainTags, 'name-list': isNameList, 'two-digit-numbers': definitionsWithPartsOfSpeech.length >= 10 }">
       <li v-for="definition in visibleDefinitions" :key="definition.index">
         <div
           v-if="definition.isDifferentPartOfSpeech"
@@ -335,15 +351,57 @@
     margin-top: 0;
   }
 
+  /** Starts below the frequency rank floated on phones; beside it the list is too narrow for two columns. */
+  .name-list {
+    clear: both;
+    columns: 9rem;
+    column-gap: 1rem;
+  }
+
+  .name-list li {
+    break-inside: avoid;
+  }
+
+  .plain-tags.two-digit-numbers .meaning {
+    padding-left: 2rem;
+  }
+
   @media (min-width: 768px) {
-    .plain-tags {
+    .plain-tags:not(.name-list) {
       display: grid;
       grid-template-columns: 4.75rem minmax(0, 1fr);
       column-gap: 0.25rem;
     }
 
-    .plain-tags li {
+    .plain-tags:not(.name-list) li {
       display: contents;
+    }
+
+    .name-list {
+      columns: 13rem;
+    }
+
+    .name-list li {
+      display: flex;
+    }
+
+    .name-list li:not(:first-child):has(.tag-column) {
+      margin-top: 0.25rem;
+    }
+
+    .name-list .tag-column {
+      flex: none;
+      width: 5.75rem;
+      margin-top: 0;
+    }
+
+    .name-list .meaning {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .name-list .meaning:first-child {
+      margin-left: 5.75rem;
     }
 
     .plain-tags .tag-column {
@@ -354,7 +412,7 @@
       grid-column: 2;
     }
 
-    .plain-tags li:not(:first-child) .group-start {
+    .plain-tags:not(.name-list) li:not(:first-child) .group-start {
       margin-top: 0.375rem;
     }
   }
