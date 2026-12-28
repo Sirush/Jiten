@@ -2,6 +2,14 @@
   import { DisplayStyle, MediaType } from '~/types';
   import { coverUrl } from '~/utils/coverImage';
   import { isMainEntry } from '~/utils/displayDeck';
+  import {
+    isNotCompletedFilter,
+    MEDIA_STATUS_OPTIONS,
+    type MediaStatusToken,
+    NOT_COMPLETED_TOKENS,
+    parseStatusFilter,
+    serialiseStatusFilter,
+  } from '~/utils/mediaStatusFilter';
   import { useApiFetchPaginated } from '~/composables/useApiFetch';
   import { useJitenStore } from '~/stores/jitenStore';
   import { useAuthStore } from '~/stores/authStore';
@@ -49,8 +57,13 @@
   const runtimeMaxMinutes = computed(() => minutesParam('runtimeMax'));
   const runtimeMinSeconds = computed(() => (runtimeMinMinutes.value ? runtimeMinMinutes.value * 60 : undefined));
   const runtimeMaxSeconds = computed(() => (runtimeMaxMinutes.value ? runtimeMaxMinutes.value * 60 : undefined));
-  const hideCompleted = computed(() => route.query.hideCompleted === '1');
-  const hideCompletedParam = computed(() => (hideCompleted.value && authStore.isAuthenticated ? true : undefined));
+  /** `hideCompleted=1` predates the status filter and must keep working for bookmarked URLs. */
+  const statusFilter = computed<MediaStatusToken[]>(() => {
+    if (!authStore.isAuthenticated) return [];
+    if (route.query.status === undefined && route.query.hideCompleted === '1') return [...NOT_COMPLETED_TOKENS];
+    return parseStatusFilter(String(route.query.status ?? ''));
+  });
+  const statusParam = computed(() => serialiseStatusFilter(statusFilter.value) ?? undefined);
 
   const {
     data: response,
@@ -68,7 +81,7 @@
       pageSize: subdeckPageSizeQuery,
       runtimeMin: runtimeMinSeconds,
       runtimeMax: runtimeMaxSeconds,
-      hideCompleted: hideCompletedParam,
+      status: statusParam,
     },
     watch: [
       offset,
@@ -79,7 +92,7 @@
       subdeckPageSizeQuery,
       runtimeMinSeconds,
       runtimeMaxSeconds,
-      hideCompletedParam,
+      statusParam,
     ],
   });
 
@@ -189,14 +202,16 @@
     if ((runtimeMaxInput.value ?? undefined) !== max) runtimeMaxInput.value = max ?? null;
   });
 
-  const hideCompletedModel = computed({
-    get: () => hideCompleted.value,
-    set: (value: boolean) => {
-      router.replace({ query: { ...route.query, hideCompleted: value ? '1' : undefined, offset: undefined } });
-    },
-  });
+  const onStatusFilterChange = (tokens: readonly string[]) => {
+    router.replace({
+      query: { ...route.query, status: serialiseStatusFilter(tokens) ?? undefined, hideCompleted: undefined, offset: undefined },
+    });
+  };
+  const notCompletedOnly = computed(() => isNotCompletedFilter(statusFilter.value));
 
-  const hasActiveSubdeckFilters = computed(() => !!appliedSubdeckFilter.value || !!runtimeMinMinutes.value || !!runtimeMaxMinutes.value || hideCompleted.value);
+  const hasActiveSubdeckFilters = computed(
+    () => !!appliedSubdeckFilter.value || !!runtimeMinMinutes.value || !!runtimeMaxMinutes.value || statusFilter.value.length > 0
+  );
 
   const subdeckStyleKey = computed(() => `jiten-subdeck-style-${response.value?.data?.mainDeck?.parentDeckId ?? deckId.value}`);
   const storedSubdeckStyle = ref<DisplayStyle | null>(null);
@@ -430,22 +445,55 @@
               @compositionend="onSubdeckFilterCompositionEnd"
             />
             <div class="flex items-center gap-2 sm:contents">
+              <MultiSelect
+                v-if="authStore.isAuthenticated"
+                :model-value="statusFilter"
+                :options="MEDIA_STATUS_OPTIONS"
+                option-label="label"
+                option-value="value"
+                placeholder="All statuses"
+                aria-label="Filter subdecks by status"
+                :show-toggle-all="false"
+                :max-selected-labels="2"
+                :selected-items-label="notCompletedOnly ? 'Not completed' : '{0} statuses'"
+                scroll-height="20rem"
+                class="flex-[14] min-w-0 sm:flex-none sm:w-56"
+                @update:model-value="onStatusFilterChange"
+              >
+                <template #header>
+                  <div class="flex gap-1 px-2 pt-2">
+                    <Button
+                      label="Not completed"
+                      size="small"
+                      severity="secondary"
+                      class="grow whitespace-nowrap"
+                      :disabled="notCompletedOnly"
+                      @click="onStatusFilterChange(NOT_COMPLETED_TOKENS)"
+                    />
+                    <Button
+                      label="Clear"
+                      aria-label="Clear status filter"
+                      size="small"
+                      severity="secondary"
+                      text
+                      :disabled="statusFilter.length === 0"
+                      @click="onStatusFilterChange([])"
+                    />
+                  </div>
+                </template>
+              </MultiSelect>
               <Select
                 :model-value="subdeckSortValue"
                 :options="subdeckSortOptions"
                 option-label="label"
                 option-value="value"
                 aria-label="Sort subdecks"
-                class="grow sm:grow-0 sm:w-56"
+                class="flex-[13] min-w-0 sm:flex-none sm:w-56"
                 @update:model-value="onSubdeckSortChange"
               />
               <div class="hidden md:contents">
                 <DisplayStyleSelector v-model="subdeckStyle" />
               </div>
-              <label v-if="authStore.isAuthenticated" class="flex items-center gap-2 cursor-pointer text-sm whitespace-nowrap shrink-0">
-                <Checkbox v-model="hideCompletedModel" binary input-id="hideCompletedSubdecks" />
-                <span>Hide completed</span>
-              </label>
             </div>
           </div>
           <div v-if="subdecksAreVideos" class="flex flex-wrap gap-x-4 gap-y-2 items-center text-sm">

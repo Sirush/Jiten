@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normaliseStatusTokens, parseStatusFilter, serialiseStatusFilter, statusFilterHasFav } from '../app/utils/mediaStatusFilter';
+import { isNotCompletedFilter, NOT_COMPLETED_TOKENS, normaliseStatusTokens, parseStatusFilter, serialiseStatusFilter, statusFilterHasFav } from '../app/utils/mediaStatusFilter';
 
 describe('media status filter tokens', () => {
   it('reads an empty or absent value as no status filter', () => {
@@ -35,6 +35,14 @@ describe('media status filter tokens', () => {
     expect(serialiseStatusFilter(['nostatus', 'planning'])).toBe('planning,nostatus');
     expect(serialiseStatusFilter(['planning', 'nostatus'])).toBe('planning,nostatus');
     expect(serialiseStatusFilter([])).toBeNull();
+  });
+
+  it('recognises the not-completed shortcut whatever the order', () => {
+    expect(NOT_COMPLETED_TOKENS).not.toContain('completed');
+    expect(isNotCompletedFilter([...NOT_COMPLETED_TOKENS].reverse())).toBe(true);
+    expect(isNotCompletedFilter([...NOT_COMPLETED_TOKENS, 'completed'])).toBe(false);
+    expect(isNotCompletedFilter(['ongoing'])).toBe(false);
+    expect(isNotCompletedFilter([])).toBe(false);
   });
 
   it('round-trips through the URL value', () => {
