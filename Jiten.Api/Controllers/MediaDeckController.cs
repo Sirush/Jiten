@@ -1738,7 +1738,7 @@ public class MediaDeckController(
     /// <param name="pageSize">Subdecks per page: 25, 50 or 100.</param>
     /// <param name="runtimeMin">Minimum subdeck runtime in seconds.</param>
     /// <param name="runtimeMax">Maximum subdeck runtime in seconds.</param>
-    /// <param name="hideCompleted">Drops subdecks the current user marked completed.</param>
+    /// <param name="status">Comma-separated statuses of the current user, OR-ed together (nostatus, ignore, planning, ongoing, paused, completed, dropped; empty shows all). Once a status is set, ignored subdecks are hidden unless "ignore" is listed.</param>
     /// <returns>Deck detail with subdecks.</returns>
     [HttpGet("{id}/detail")]
     [SwaggerOperation(Summary = "Get deck details")]
@@ -1749,7 +1749,7 @@ public class MediaDeckController(
                                                                            SortOrder subdeckSortOrder = SortOrder.Ascending,
                                                                            int pageSize = 25,
                                                                            int? runtimeMin = null, int? runtimeMax = null,
-                                                                           bool hideCompleted = false,
+                                                                           string? status = null,
                                                                            [FromServices] ISentenceStatsService? sentenceStats = null)
     {
         pageSize = pageSize switch { 50 => 50, 100 => 100, _ => 25 };
@@ -1783,11 +1783,19 @@ public class MediaDeckController(
         if (runtimeMax != null)
             subDecks = subDecks.Where(d => d.RuntimeSeconds <= runtimeMax);
 
-        if (hideCompleted && currentUserService.IsAuthenticated)
+        var statusFilter = MediaStatusFilter.Parse(status);
+        if (currentUserService.IsAuthenticated && (statusFilter.HasStatusCriteria || statusFilter.Ignored))
         {
-            var completedIds = await MediaListEntryHelper.CompletedDeckIds(userContext, currentUserService.UserId!).ToListAsync();
-            if (completedIds.Count > 0)
-                subDecks = subDecks.Where(d => !completedIds.Contains(d.DeckId));
+            var userId = currentUserService.UserId!;
+            var childDeckIds = deck.Children.Select(c => c.DeckId).ToList();
+            var childPreferences = await userContext.UserDeckPreferences.AsNoTracking()
+                                                    .Where(p => p.UserId == userId && childDeckIds.Contains(p.DeckId))
+                                                    .ToListAsync();
+            var ignoredChildIds = childPreferences.Where(p => p.IsIgnored).Select(p => p.DeckId).ToHashSet();
+            var (statusDeckIds, exclude) = statusFilter.ResolveDeckIds(childPreferences, ignoredChildIds);
+            subDecks = exclude
+                ? subDecks.Where(d => !statusDeckIds.Contains(d.DeckId))
+                : subDecks.Where(d => statusDeckIds.Contains(d.DeckId));
         }
 
         List<int>? rankedIds = null;

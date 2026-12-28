@@ -85,11 +85,14 @@ builder.Services.AddSwaggerGen(c =>
                  new Microsoft.OpenApi.Models.OpenApiInfo
                  {
                      Title = "Jiten API", Version = "v1",
-                     Description = "OpenAPI documentation for Jiten. Use the Authorize button to provide a Bearer token.",
+                     Description = "OpenAPI documentation for Jiten. Use the Authorize button to provide a Bearer token. " +
+                                   "Decks, vocabulary lists, frequency lists and statistics are licensed under CC BY-SA 4.0. " +
+                                   "Example sentences and generated audio are not covered by that licence. " +
+                                   "Bulk downloading is not allowed: https://jiten.moe/guides/api-and-scraping",
                      Contact = new Microsoft.OpenApi.Models.OpenApiContact { Name = "Jiten", Url = new Uri("https://jiten.moe") },
                      License = new Microsoft.OpenApi.Models.OpenApiLicense
                                {
-                                   Name = "MIT", Url = new Uri("https://opensource.org/licenses/MIT")
+                                   Name = "CC BY-SA 4.0 (data)", Url = new Uri("https://creativecommons.org/licenses/by-sa/4.0/")
                                }
                  });
 

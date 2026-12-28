@@ -149,6 +149,8 @@ interface UndoSnapshot {
   /** A card can be suspended before its answer shows, and undoing that must not give the answer away. */
   wasFlipped: boolean;
   batch: StudyBatchCard[];
+  wrappingUp: boolean;
+  setAside: StudyBatchCard[];
   cardIndex: number;
   againKeys: Set<string>;
   learningKeys: Set<string>;
@@ -271,38 +273,42 @@ export const useSrsStore = defineStore('srs', () => {
   const reviewForecast30d = ref<{ days: ReviewForecastDay[] } | null>(null);
   const studyMoreParams = ref<StudyMoreParams | null>(null);
   const exampleCache = ref(new Map<string, StudyExampleSentenceDto | null>());
-  const inFlightExampleKeys = new Set<string>();
+  const inFlightExampleKeys = ref(new Set<string>());
   const EXAMPLE_PREFETCH_AHEAD = 4;
   const MEDIA_WARM_AHEAD = 3;
   const sessionDirty = ref(false);
   let sessionStreakRequest: Promise<SessionStreakDto | null> | null = null;
   let sessionForecastRequest: Promise<ReviewForecastDto | null> | null = null;
 
-  let summaryPrefetched = false;
+  function discardSessionSummary() {
+    sessionStreakRequest = null;
+    sessionForecastRequest = null;
+  }
 
   function prefetchSessionSummary() {
-    if (summaryPrefetched) return;
-    summaryPrefetched = true;
+    discardSessionSummary();
     void loadSessionStreak();
     void loadSessionForecast();
   }
 
-  /** Fetched once per session for its summary; a failed request is tried again on the next call. */
+  /** Waits for pending reviews, since the day's first one extends the streak; a failed request is tried again on the next call. */
   function loadSessionStreak(): Promise<SessionStreakDto | null> {
-    return (sessionStreakRequest ??= $api<SessionStreakDto>('srs/session-streak').catch(() => {
-      sessionStreakRequest = null;
-      return null;
-    }));
+    return (sessionStreakRequest ??= Promise.allSettled([...inFlightReviews.values()])
+      .then(() => $api<SessionStreakDto>('srs/session-streak'))
+      .catch(() => {
+        sessionStreakRequest = null;
+        return null;
+      }));
   }
 
-  /** The forecast of the session's own mode, fetched once per session; a failed request is tried again on the next call. */
+  /** The forecast of the session's own mode, once pending reviews are saved; a failed request is tried again on the next call. */
   function loadSessionForecast(): Promise<ReviewForecastDto | null> {
-    return (sessionForecastRequest ??= $api<ReviewForecastDto>('srs/review-forecast', { query: { mode: activeSessionMode.value ?? 'Words' } }).catch(
-      () => {
+    return (sessionForecastRequest ??= Promise.allSettled([...inFlightReviews.values()])
+      .then(() => $api<ReviewForecastDto>('srs/review-forecast', { query: { mode: activeSessionMode.value ?? 'Words' } }))
+      .catch(() => {
         sessionForecastRequest = null;
         return null;
-      }
-    ));
+      }));
   }
 
   function invalidateSession() {
@@ -386,6 +392,8 @@ export const useSrsStore = defineStore('srs', () => {
       rating,
       wasFlipped: isFlipped.value,
       batch: [...currentBatch.value],
+      wrappingUp: isWrappingUp.value,
+      setAside: [...preWrapUpBatch.value],
       cardIndex: currentCardIndex.value,
       againKeys: new Set(againCardKeys.value),
       learningKeys: new Set(learningCardKeys.value),
@@ -872,7 +880,7 @@ export const useSrsStore = defineStore('srs', () => {
       recentCardSeconds.value = [];
       sessionEpoch++;
       exampleCache.value = new Map();
-      inFlightExampleKeys.clear();
+      inFlightExampleKeys.value.clear();
       sessionDirty.value = false;
     }
 
@@ -883,8 +891,7 @@ export const useSrsStore = defineStore('srs', () => {
       applyBatchResponse(response, effectiveLimit);
       fetchError.value = null;
 
-      // Prefetch example sentences for first 4 cards (await so the first card has its example ready)
-      if (currentBatch.value.length > 0) await prefetchExamples(currentCardIndex.value, EXAMPLE_PREFETCH_AHEAD);
+      void prefetchExamples(currentCardIndex.value, EXAMPLE_PREFETCH_AHEAD);
       prefetchCardMedia();
     } catch (error) {
       console.error('Failed to fetch study batch:', error);
@@ -958,6 +965,8 @@ export const useSrsStore = defineStore('srs', () => {
   // Decide what happens when the loaded queue runs out: finish a wrap-up, pause at a full-batch
   // checkpoint (when the setting is on), or transparently fetch the next batch as before.
   async function onBatchExhausted() {
+    prefetchSessionSummary();
+
     if (isWrappingUp.value) {
       isSessionComplete.value = true;
       return;
@@ -1012,7 +1021,7 @@ export const useSrsStore = defineStore('srs', () => {
       if (result) {
         applyBatchResponse(result.response, result.effectiveLimit);
         fetchError.value = null;
-        if (currentBatch.value.length > 0) await prefetchExamples(currentCardIndex.value, EXAMPLE_PREFETCH_AHEAD);
+        void prefetchExamples(currentCardIndex.value, EXAMPLE_PREFETCH_AHEAD);
         prefetchCardMedia();
         return;
       }
@@ -1034,6 +1043,11 @@ export const useSrsStore = defineStore('srs', () => {
 
   function getCardExample(wordId: number, readingIndex: number): StudyExampleSentenceDto | null | undefined {
     return exampleCache.value.get(`${wordId}-${readingIndex}`);
+  }
+
+  function isCardExampleLoading(wordId: number, readingIndex: number): boolean {
+    const key = `${wordId}-${readingIndex}`;
+    return inFlightExampleKeys.value.has(key) && !exampleCache.value.has(key);
   }
 
   // In Random mode the server rerolls per request, so a card coming back this session must not
@@ -1077,13 +1091,13 @@ export const useSrsStore = defineStore('srs', () => {
       const c = currentBatch.value[i];
       if (!isWordStudyCard(c)) continue;
       const key = cardExampleKey(c);
-      if (!exampleCache.value.has(key) && !inFlightExampleKeys.has(key)) pairs.push({ wordId: c.wordId, readingIndex: c.readingIndex });
+      if (!exampleCache.value.has(key) && !inFlightExampleKeys.value.has(key)) pairs.push({ wordId: c.wordId, readingIndex: c.readingIndex });
     }
 
     if (pairs.length === 0) return;
 
     const keys = pairs.map((p) => `${p.wordId}-${p.readingIndex}`);
-    keys.forEach((k) => inFlightExampleKeys.add(k));
+    keys.forEach((k) => inFlightExampleKeys.value.add(k));
     try {
       let response: CardExamplesResponse | null = null;
       for (let attempt = 0; attempt < 3 && !response; attempt++) {
@@ -1104,7 +1118,7 @@ export const useSrsStore = defineStore('srs', () => {
       }
       exampleCache.value = newCache;
     } finally {
-      keys.forEach((k) => inFlightExampleKeys.delete(k));
+      keys.forEach((k) => inFlightExampleKeys.value.delete(k));
     }
   }
 
@@ -1279,7 +1293,7 @@ export const useSrsStore = defineStore('srs', () => {
       if (rating !== FsrsRating.Again) sessionStats.value.retention.passed++;
     }
 
-    prefetchSessionSummary();
+    discardSessionSummary();
 
     // Optimistic queue mutation — assume the review succeeds and the card is not a fresh leech.
     // Leech suspension and the freshly-computed interval preview are reconciled when the request lands.
@@ -1639,7 +1653,10 @@ export const useSrsStore = defineStore('srs', () => {
         await $api(api.setState, { method: 'POST', body: { ...api.identity, state: revertState, restoreDue: dueBeforeBury } });
       }
 
+      const wasWrappingUp = isWrappingUp.value;
       currentBatch.value = snap.batch;
+      isWrappingUp.value = snap.wrappingUp;
+      preWrapUpBatch.value = [...snap.setAside];
       currentCardIndex.value = snap.cardIndex;
       againCardKeys.value = new Set(snap.againKeys);
       learningCardKeys.value = new Set(snap.learningKeys);
@@ -1653,8 +1670,11 @@ export const useSrsStore = defineStore('srs', () => {
       };
       isFlipped.value = snap.wasFlipped;
       cardShownAt.value = Date.now();
+      discardSessionSummary();
       isSessionComplete.value = false;
       undoStack.value = undoStack.value.slice(0, -1);
+      if (wasWrappingUp) wrapUp();
+      else cancelWrapUp();
       return true;
     } catch (error) {
       console.error('Failed to undo:', error);
@@ -1747,7 +1767,10 @@ export const useSrsStore = defineStore('srs', () => {
     };
     apply(currentBatch.value);
     apply(preWrapUpBatch.value);
-    for (const snapshot of undoStack.value) apply(snapshot.batch);
+    for (const snapshot of undoStack.value) {
+      apply(snapshot.batch);
+      apply(snapshot.setAside);
+    }
     void prefetchedBatch?.promise.then((prefetched) => apply(prefetched?.response.cards ?? []));
     persistSession();
   }
@@ -1921,7 +1944,7 @@ export const useSrsStore = defineStore('srs', () => {
     if (currentBatch.value.length > 0 && currentCardIndex.value >= currentBatch.value.length) {
       void onBatchExhausted();
     } else {
-      await prefetchExamples(currentCardIndex.value, EXAMPLE_PREFETCH_AHEAD);
+      void prefetchExamples(currentCardIndex.value, EXAMPLE_PREFETCH_AHEAD);
     }
     prefetchCardMedia();
     return true;
@@ -1954,11 +1977,9 @@ export const useSrsStore = defineStore('srs', () => {
     inFlightReviews.clear();
     sessionEpoch++;
     exampleCache.value = new Map();
-    inFlightExampleKeys.clear();
+    inFlightExampleKeys.value.clear();
     sessionDirty.value = false;
-    sessionStreakRequest = null;
-    sessionForecastRequest = null;
-    summaryPrefetched = false;
+    discardSessionSummary();
   }
 
   function startStudyMore(params: StudyMoreParams) {
@@ -2041,6 +2062,7 @@ export const useSrsStore = defineStore('srs', () => {
     toggleDeckActive,
     studyMoreParams,
     getCardExample,
+    isCardExampleLoading,
     setCardExample,
     refreshCardExample,
     fetchBatch,

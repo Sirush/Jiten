@@ -68,6 +68,8 @@ public class ReadableSentenceSearch(
     public async Task<ReadableSentencesResponse> SearchAsync(int wordId, byte readingIndex, ReadableSentencesRequest request, int[]? deckIds)
     {
         var key = ExampleSentenceTokens.WordKey(wordId, readingIndex);
+        if (ExampleSentenceTokens.IsBucketKey(key)) return new ReadableSentencesResponse();
+
         var unknown = Math.Clamp(request.Unknown, 0, 2);
         var start = (int)((uint)request.Seed % FineBuckets);
 

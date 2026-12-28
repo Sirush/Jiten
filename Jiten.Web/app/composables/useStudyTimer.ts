@@ -1,6 +1,7 @@
 import type { ComputedRef, Ref } from 'vue';
 import { FsrsRating } from '~/types';
 import { useSrsStore } from '~/stores/srsStore';
+import { createIdleAudio } from '~/utils/idleAudio';
 
 export type TimerPhase = 'idle' | 'reveal' | 'answer' | 'armed';
 
@@ -22,6 +23,7 @@ const GRACE_MS = 3000;
 const FIRST_CARD_GRACE_MS = 1000;
 // Tick resolution for the countdown ring.
 const TICK_MS = 100;
+const UNLOCK_EVENTS = ['touchend', 'click', 'keydown'] as const;
 
 /**
  * "Speed Focus" timed review. Mirrors useStudyKeyboard's shape: reads session state from the store,
@@ -54,42 +56,22 @@ export function useStudyTimer(cb: StudyTimerCallbacks) {
   const secondsLeft = computed(() => Math.ceil(remainingMs.value / 1000));
   const armed = computed(() => phase.value === 'armed');
 
-  // --- Alert sound (WebAudio beep, no asset) ------------------------------------------------------
-  // iOS/Safari (and Chrome's autoplay policy) start an AudioContext suspended and only let it produce
-  // sound after a user gesture. Since our beep fires from a timer (not a gesture), we create + unlock
-  // the context on the session's first tap/key/click, then later beeps are audible everywhere.
-  let audioCtx: AudioContext | null = null;
-  function getCtx(): AudioContext | null {
-    if (audioCtx) return audioCtx;
-    const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctor) return null;
-    try {
-      audioCtx = new Ctor();
-    } catch {
-      return null;
-    }
-    return audioCtx;
+  const alertAudio = createIdleAudio();
+  const wantsAlertSound = () => cb.active.value && cfg().alertSound;
+
+  function stopUnlocking() {
+    for (const type of UNLOCK_EVENTS) window.removeEventListener(type, unlockAudio, true);
   }
-  function unlockAudio() {
-    const ctx = getCtx();
-    if (!ctx) return;
-    if (ctx.state === 'suspended') void ctx.resume();
-    // Play a 1-sample silent buffer — the canonical trick that unlocks audio on older iOS.
-    try {
-      const src = ctx.createBufferSource();
-      src.buffer = ctx.createBuffer(1, 1, 22050);
-      src.connect(ctx.destination);
-      src.start(0);
-    } catch {
-      /* best-effort */
-    }
+
+  /** Beeps fire from a timer, which browsers mute unless the audio was first started inside a user gesture. */
+  async function unlockAudio() {
+    if (!wantsAlertSound()) return;
+    if (await alertAudio.unlock()) stopUnlocking();
   }
+
   function playBeep() {
     if (!cfg().alertSound) return;
-    const ctx = getCtx();
-    if (!ctx) return;
-    try {
-      if (ctx.state === 'suspended') void ctx.resume();
+    alertAudio.play((ctx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -101,9 +83,8 @@ export function useStudyTimer(cb: StudyTimerCallbacks) {
       osc.connect(gain).connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.2);
-    } catch {
-      /* audio is best-effort */
-    }
+      return [osc];
+    });
   }
 
   // --- Tick loop ----------------------------------------------------------------------------------
@@ -324,6 +305,7 @@ export function useStudyTimer(cb: StudyTimerCallbacks) {
 
   watch(cb.active, (on) => {
     if (!on) manualPaused.value = false; // a fresh activation shouldn't inherit a stale pause
+    if (on && navigator.userActivation?.isActive) void unlockAudio();
     startPhase();
   });
   // Freeze/thaw when an external blocker (the settings dialog) opens or closes.
@@ -341,20 +323,15 @@ export function useStudyTimer(cb: StudyTimerCallbacks) {
     }
   );
 
-  const onFirstGesture = () => unlockAudio();
   onMounted(() => {
     document.addEventListener('visibilitychange', onVisibility);
-    // Unlock audio on the first real interaction so timer-fired beeps work on iOS/Safari.
-    window.addEventListener('pointerdown', onFirstGesture, { once: true, passive: true });
-    window.addEventListener('keydown', onFirstGesture, { once: true });
-    window.addEventListener('touchstart', onFirstGesture, { once: true, passive: true });
+    for (const type of UNLOCK_EVENTS) window.addEventListener(type, unlockAudio, true);
     startPhase();
   });
   onUnmounted(() => {
     document.removeEventListener('visibilitychange', onVisibility);
-    window.removeEventListener('pointerdown', onFirstGesture);
-    window.removeEventListener('keydown', onFirstGesture);
-    window.removeEventListener('touchstart', onFirstGesture);
+    stopUnlocking();
+    alertAudio.close();
     cancel();
   });
 

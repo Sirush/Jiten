@@ -39,7 +39,20 @@ export function useSwipeGesture(options: SwipeGestureOptions) {
   let activePointerId: number | null = null;
   let hapticFired = false;
 
+  /** A second finger means a pinch, so it must abandon the swipe rather than let it grade the card. */
+  function cancelSwipe() {
+    if (activePointerId === null) return;
+    activePointerId = null;
+    removeDocListeners();
+    if (committed) snapBack();
+    isDragging.value = false;
+  }
+
   function onPointerDown(e: PointerEvent) {
+    if (!e.isPrimary) {
+      cancelSwipe();
+      return;
+    }
     if (!options.isEnabled.value || options.isBusy.value || isDismissing.value) return;
     if (e.button !== 0) return; // left click / primary touch only
 
@@ -140,11 +153,7 @@ export function useSwipeGesture(options: SwipeGestureOptions) {
   }
 
   function onPointerCancel(e: PointerEvent) {
-    if (e.pointerId !== activePointerId) return;
-    activePointerId = null;
-    removeDocListeners();
-    if (committed) snapBack();
-    isDragging.value = false;
+    if (e.pointerId === activePointerId) cancelSwipe();
   }
 
   function dismiss(direction: 'left' | 'right') {

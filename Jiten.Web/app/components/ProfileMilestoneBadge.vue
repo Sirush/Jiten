@@ -208,7 +208,7 @@
       </div>
       <span class="line-clamp-2 min-h-[2lh] text-xs leading-snug">{{ valueLabel }}</span>
       <div v-if="nextName" class="h-1 w-full max-w-16 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700" aria-hidden="true">
-        <div class="medal-bar h-full rounded-full" :class="tier ? `medal-${tier}` : 'bg-gray-400'" :style="{ width: `${progress}%` }" />
+        <div class="medal-bar h-full rounded-full" :class="tier && `medal-${tier}`" :style="{ width: `${progress}%` }" />
       </div>
       <span class="sr-only">{{ tooltipText }}</span>
     </div>
@@ -276,7 +276,7 @@
   }
 
   .medal-bar {
-    background: var(--m-base);
+    background: var(--m-base, var(--color-gray-400));
   }
 
   .medal {

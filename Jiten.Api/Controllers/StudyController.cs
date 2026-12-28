@@ -4122,13 +4122,18 @@ public partial class StudyController(
         if (context.Database.ProviderName?.Contains("Npgsql") == true)
         {
             // DeckWords answers "which study decks hold which form" from one covering index, so forms no
-            // study deck contains never reach the sentence table and the query is skipped outright.
+            // study deck contains never reach the sentence table and the query is skipped outright. OFFSET 0 keeps the
+            // deck filter outside the word lookup: the planner otherwise may read every word of every study deck.
             var held = await context.Database
                 .SqlQueryRaw<HeldForm>(@"
-                    SELECT dw.""WordId"" AS ""WordId"", dw.""ReadingIndex"" AS ""ReadingIndex"", dw.""DeckId"" AS ""DeckId""
+                    SELECT v.wid AS ""WordId"", v.ri AS ""ReadingIndex"", held.""DeckId"" AS ""DeckId""
                     FROM unnest({0}::int[], {1}::smallint[]) AS v(wid, ri)
-                    JOIN jiten.""DeckWords"" dw
-                      ON dw.""WordId"" = v.wid AND dw.""ReadingIndex"" = v.ri AND dw.""DeckId"" = ANY({2})
+                    CROSS JOIN LATERAL (
+                        SELECT dw.""DeckId"" FROM jiten.""DeckWords"" dw
+                        WHERE dw.""WordId"" = v.wid AND dw.""ReadingIndex"" = v.ri
+                        OFFSET 0
+                    ) held
+                    WHERE held.""DeckId"" = ANY({2})
                 ", forms.Select(f => f.WordId).ToArray(), forms.Select(f => (short)f.ReadingIndex).ToArray(), studyDeckIds)
                 .ToListAsync();
             if (held.Count == 0) return new();

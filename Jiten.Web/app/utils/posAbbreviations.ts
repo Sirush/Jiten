@@ -1,3 +1,39 @@
+const nameAbbreviationMap: Record<string, string> = {
+  name: 'name',
+  surname: 'surname',
+  'family or surname': 'surname',
+  'given name': 'given',
+  'given name or forename, gender not specified': 'given',
+  'female name': 'fem',
+  'male name': 'masc',
+  'name-masc': 'masc',
+  'unclassified name': 'unclass',
+  'person name': 'person',
+  'full name of a particular person': 'person',
+  'place name': 'place',
+  'station name': 'station',
+  'railway station': 'station',
+  'organization name': 'org',
+  'company name': 'company',
+  'product name': 'product',
+  'work name': 'work',
+  'work of art, literature, music, etc. name': 'work',
+  'ship name': 'ship',
+  character: 'char',
+  creature: 'creat',
+  deity: 'dei',
+  document: 'doc',
+  event: 'ev',
+  fiction: 'fict',
+  group: 'group',
+  legend: 'leg',
+  mythology: 'myth',
+  object: 'obj',
+  other: 'oth',
+  religion: 'relig',
+  service: 'serv',
+};
+
 const posAbbreviationMap: Record<string, string> = {
   noun: 'n',
   'adverbial noun': 'n-adv',
@@ -87,7 +123,12 @@ const posAbbreviationMap: Record<string, string> = {
   yojijukugo: 'yoji',
   proverb: 'prov',
   quotation: 'quote',
+  ...nameAbbreviationMap,
 };
+
+export function isNameTag(pos: string): boolean {
+  return Object.hasOwn(nameAbbreviationMap, pos.toLowerCase());
+}
 
 export function abbreviatePos(pos: string): string {
   const lower = pos.toLowerCase();

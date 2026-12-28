@@ -94,21 +94,29 @@ function stopUnlocking() {
   for (const type of UNLOCK_EVENTS) window.removeEventListener(type, unlockSharedAudio, true);
 }
 
-/** iOS Safari only allows a play() after an awaited fetch on an element that already played inside a gesture. */
+/** Ambient audio mixes with other apps instead of interrupting them, but the iOS mute switch silences it, so real clips need auto. */
+function setAudioSession(type: 'ambient' | 'auto') {
+  const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  if (session) session.type = type;
+}
+
 function unlockSharedAudio() {
   const audio = audioElement();
   if (activeAudio === audio) return;
+  const restoreSession = () => setAudioSession('auto');
+  setAudioSession('ambient');
+  audio.onended = restoreSession;
   audio.src = SILENT_WAV;
-  audio.play().then(
-    () => {
-      stopUnlocking();
-      if (activeAudio !== audio) audio.pause();
-    },
-    () => {}
-  );
+  audio.play().then(stopUnlocking, restoreSession);
 }
 
-if (typeof window !== 'undefined') {
+/**
+ * WebKit only allows a play() after an awaited fetch on an element that already played inside a gesture.
+ * Other browsers must not play the silent clip: it takes audio focus and lowers the volume of the user's music.
+ */
+const needsAudioUnlock = typeof window !== 'undefined' && navigator.vendor.startsWith('Apple');
+
+if (needsAudioUnlock) {
   for (const type of UNLOCK_EVENTS) window.addEventListener(type, unlockSharedAudio, true);
 }
 
@@ -257,7 +265,12 @@ export function useTts(text?: Ref<string> | string, type: TtsKind = 'word') {
       }
 
       const playNow = !isTtsMuted(store.ttsVolume) && activeText.value === null;
-      toast.add({ severity: 'success', summary: 'Audio regenerated', detail: playNow ? 'Playing the new audio.' : 'Play the clip again to hear it.', life: 4000 });
+      toast.add({
+        severity: 'success',
+        summary: 'Audio regenerated',
+        detail: playNow ? 'Playing the new audio.' : 'Play the clip again to hear it.',
+        life: 4000,
+      });
       if (!playNow) return;
       const abort = new AbortController();
       activeAbort = abort;
@@ -368,6 +381,7 @@ export function useTts(text?: Ref<string> | string, type: TtsKind = 'word') {
       signal.addEventListener('abort', () => resolve(), { once: true });
       audio.onended = () => resolve();
       audio.onerror = () => reject(new Error('Clip playback failed'));
+      setAudioSession('auto');
       audio.src = blobUrl;
       audio.volume = currentVolume();
       activeState.value = 'playing';

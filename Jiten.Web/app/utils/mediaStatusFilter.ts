@@ -30,6 +30,10 @@ export const serialiseStatusFilter = (tokens: readonly string[]): string | null 
     return normalised.length > 0 ? normalised.join(',') : null;
 };
 
+export const NOT_COMPLETED_TOKENS: readonly MediaStatusToken[] = normaliseStatusTokens(TOKEN_ORDER.filter((token) => token !== 'completed'));
+
+export const isNotCompletedFilter = (tokens: readonly string[]): boolean => serialiseStatusFilter(tokens) === serialiseStatusFilter(NOT_COMPLETED_TOKENS);
+
 export const statusFilterHasFav = (raw: string | null | undefined): boolean =>
     (raw ?? '')
         .split(',')

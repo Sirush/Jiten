@@ -597,9 +597,9 @@
     align-items: center;
     gap: 0.5rem;
     padding: 0.5rem;
-    border: 1px solid var(--surface-200);
+    border: 1px solid var(--p-content-border-color);
     border-radius: var(--radius-lg);
-    background: var(--surface-0);
+    background: var(--p-content-background);
     cursor: grab;
     transition:
       border-color 0.2s ease,
@@ -609,8 +609,8 @@
   }
 
   .deck-pill:hover {
-    border-color: var(--primary-300);
-    background: var(--surface-50);
+    border-color: var(--p-primary-300);
+    background: var(--p-content-hover-background);
   }
 
   .rank-actions {
@@ -628,7 +628,7 @@
     border: none;
     border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--surface-400);
+    color: light-dark(var(--p-surface-500), var(--p-surface-400));
     font-size: 0.75rem;
     cursor: pointer;
     transition:
@@ -638,12 +638,12 @@
   }
 
   .rank-btn:hover:not(:disabled) {
-    color: var(--primary-500);
-    background: var(--primary-50);
+    color: var(--p-primary-color);
+    background: var(--p-highlight-background);
   }
 
   .rank-btn:active:not(:disabled) {
-    background: var(--primary-100);
+    background: var(--p-highlight-focus-background);
   }
 
   .rank-btn:disabled {
@@ -653,11 +653,11 @@
 
   .expand-toggle {
     background: none;
-    border: 1px dashed var(--surface-300);
+    border: 1px dashed var(--p-form-field-border-color);
     border-radius: var(--radius-md);
     padding: 0.25rem 0.5rem;
     font-size: 0.75rem;
-    color: var(--primary-500);
+    color: var(--p-primary-color);
     cursor: pointer;
     text-align: center;
     transition:
@@ -666,24 +666,24 @@
   }
 
   .expand-toggle:hover {
-    border-color: var(--primary-400);
-    background: var(--primary-50);
+    border-color: var(--p-primary-400);
+    background: var(--p-highlight-background);
   }
 
   .drag-handle {
     font-size: 0.75rem;
-    color: var(--surface-300);
+    color: light-dark(var(--p-surface-400), var(--p-surface-600));
     transition: color 0.15s;
   }
 
   .deck-pill:hover .drag-handle {
-    color: var(--surface-500);
+    color: light-dark(var(--p-surface-500), var(--p-surface-400));
   }
 
   .drop-tie-label {
     font-size: 0.6875rem;
     font-weight: 600;
-    color: var(--primary-500);
+    color: var(--p-primary-color);
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }
@@ -699,7 +699,7 @@
   }
 
   .rank-group.is-active {
-    outline: 2px solid var(--primary-400);
+    outline: 2px solid var(--p-primary-400);
     outline-offset: -1px;
     box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.12);
   }
@@ -722,13 +722,13 @@
     flex: 1;
     height: 2px;
     border-radius: var(--radius-xs);
-    background: var(--primary-300);
+    background: var(--p-primary-300);
   }
 
   .drop-gap-label {
     font-size: 0.6875rem;
     font-weight: 600;
-    color: var(--primary-400);
+    color: var(--p-primary-400);
     white-space: nowrap;
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -749,28 +749,28 @@
 
   .is-dragging .drop-gap.is-active .drop-gap-line {
     height: 3px;
-    background: var(--primary-500);
+    background: var(--p-primary-color);
     box-shadow: 0 0 8px rgba(59, 130, 246, 0.3);
   }
 
   .is-dragging .drop-gap.is-active .drop-gap-label {
-    color: var(--primary-500);
+    color: var(--p-primary-color);
   }
 
   .empty-drop {
-    border: 1px dashed var(--surface-300);
+    border: 1px dashed var(--p-form-field-border-color);
     border-radius: var(--radius-xl);
     padding: 2rem;
     text-align: center;
   }
 
   .empty-drop.is-active {
-    border-color: var(--primary-400);
+    border-color: var(--p-primary-400);
     background: rgba(59, 130, 246, 0.08);
   }
 
   :deep(.is-drop-active .p-card-body) {
-    border: 1px solid var(--primary-300);
+    border: 1px solid var(--p-primary-300);
     border-radius: var(--radius-xl);
     box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.12);
   }

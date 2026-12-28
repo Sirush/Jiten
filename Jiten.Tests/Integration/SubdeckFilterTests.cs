@@ -222,27 +222,62 @@ public class SubdeckFilterTests(JitenWebApplicationFactory factory)
         SubdeckTitles(body).Should().Equal("第2話");
     }
 
-    [Fact]
-    public async Task Detail_HideCompleted_DropsCompletedChildrenForUser()
+    /// <summary>Episode 1 ongoing, episode 2 completed, episode 3 without a preference row.</summary>
+    private async Task<int> SeedSeriesWithStatuses(bool ignoreFirst = false)
     {
         var parentId = await SeedSeries();
-        int secondId;
-        using (var scope = factory.Services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
-            secondId = db.Decks.Single(d => d.ParentDeckId == parentId && d.DeckOrder == 2).DeckId;
-            var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-            userDb.UserDeckPreferences.Add(new UserDeckPreference { UserId = TestUsers.UserA, DeckId = secondId, Status = DeckStatus.Completed });
-            await userDb.SaveChangesAsync();
-        }
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+        var childIds = db.Decks.Where(d => d.ParentDeckId == parentId).OrderBy(d => d.DeckOrder).Select(d => d.DeckId).ToList();
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        userDb.UserDeckPreferences.AddRange(
+            new UserDeckPreference { UserId = TestUsers.UserA, DeckId = childIds[0], Status = DeckStatus.Ongoing, IsIgnored = ignoreFirst },
+            new UserDeckPreference { UserId = TestUsers.UserA, DeckId = childIds[1], Status = DeckStatus.Completed });
+        await userDb.SaveChangesAsync();
+        return parentId;
+    }
 
-        var request = new HttpRequestMessage(HttpMethod.Get, $"/api/media-deck/{parentId}/detail?hideCompleted=true").WithUser(TestUsers.UserA);
-        var response = await _client.SendAsync(request);
+    private async Task<JsonElement> GetDetailAs(string userId, int deckId, string query)
+    {
+        var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Get, $"/api/media-deck/{deckId}/detail{query}").WithUser(userId));
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        return await response.Content.ReadFromJsonAsync<JsonElement>();
+    }
 
-        SubdeckTitles(body).Should().Equal("第1話", "総集編");
-        body.GetProperty("totalItems").GetInt32().Should().Be(2);
+    [Theory]
+    [InlineData("", new[] { "第1話", "第2話", "総集編" })]
+    [InlineData("?status=ongoing", new[] { "第1話" })]
+    [InlineData("?status=paused", new string[0])]
+    [InlineData("?status=ongoing,completed", new[] { "第1話", "第2話" })]
+    [InlineData("?status=nostatus", new[] { "総集編" })]
+    [InlineData("?status=planning,ongoing,paused,dropped,nostatus,ignore", new[] { "第1話", "総集編" })]
+    public async Task Detail_Status_KeepsMatchingChildrenForUser(string query, string[] expected)
+    {
+        var parentId = await SeedSeriesWithStatuses();
+
+        var body = await GetDetailAs(TestUsers.UserA, parentId, query);
+
+        SubdeckTitles(body).Should().Equal(expected);
+        body.GetProperty("totalItems").GetInt32().Should().Be(expected.Length);
+    }
+
+    [Theory]
+    [InlineData("?status=ongoing", new string[0])]
+    [InlineData("?status=ongoing,ignore", new[] { "第1話" })]
+    [InlineData("", new[] { "第1話", "第2話", "総集編" })]
+    public async Task Detail_Status_HidesIgnoredChildrenUnlessListed(string query, string[] expected)
+    {
+        var parentId = await SeedSeriesWithStatuses(ignoreFirst: true);
+
+        SubdeckTitles(await GetDetailAs(TestUsers.UserA, parentId, query)).Should().Equal(expected);
+    }
+
+    [Fact]
+    public async Task Detail_Status_IsIgnoredForGuests()
+    {
+        var parentId = await SeedSeriesWithStatuses();
+
+        SubdeckTitles(await GetDetail(parentId, "?status=ongoing")).Should().HaveCount(3);
     }
 
     [Fact]

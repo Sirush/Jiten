@@ -241,7 +241,10 @@
                   </NuxtLink>
                 </div>
                 <div v-else class="flex items-center gap-2 flex-wrap">
-                  <NuxtLink :to="`/decks/media/${getVoteDisplay(vote).harderDeck!.id}/detail`" class="font-bold vote-harder hover:text-orange-400">
+                  <NuxtLink
+                    :to="`/decks/media/${getVoteDisplay(vote).harderDeck!.id}/detail`"
+                    class="font-bold !text-orange-600 hover:!text-orange-500 dark:!text-orange-400 dark:hover:!text-orange-300"
+                  >
                     {{ deckTitle(getVoteDisplay(vote).harderDeck!) }}
                   </NuxtLink>
                   <span class="text-muted-color">◄ {{ getVoteDisplay(vote).intensity }} than</span>
@@ -395,10 +398,6 @@
 
   .difficulty-btn:hover {
     background: var(--diff-bg-hover);
-  }
-
-  .vote-harder {
-    color: var(--orange-500);
   }
 
   .difficulty-btn.is-selected {

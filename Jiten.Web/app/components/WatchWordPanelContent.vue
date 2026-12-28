@@ -98,7 +98,7 @@
             <Tooltip v-for="g in grades" :key="g.rating" :content="`Press ${g.key}`">
               <button
                 type="button"
-                class="flex-1 rounded border px-2 py-1 font-medium cursor-pointer disabled:opacity-50 disabled:cursor-default"
+                class="flex-1 touch-manipulation rounded border px-2 py-1 font-medium cursor-pointer disabled:opacity-50 disabled:cursor-default"
                 :class="g.cls"
                 :disabled="grading"
                 @click="emit('grade', g.rating)"

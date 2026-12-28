@@ -13,7 +13,7 @@
       <NuxtLink to="/mentions-legales">Legal notice</NuxtLink>.
     </p>
     <p class="mb-1 text-center text-gray-600 dark:text-gray-400"><b>Version:</b> {{ doc.version }} — <b>Effective:</b> {{ doc.effectiveDate }}</p>
-    <p class="mb-1 text-center text-gray-600 dark:text-gray-400"><b>Last updated:</b> {{ doc.lastUpdated }}, clarification of article 6.1 and of the terms for generated audio
+    <p class="mb-1 text-center text-gray-600 dark:text-gray-400"><b>Last updated:</b> {{ doc.lastUpdated }}, clarification of article 5(c) on bulk downloads, of article 6.1 and of the terms for generated audio
       (articles 5, 6.4 to 6.7 and 8.5)
     </p>
     <p class="mb-8 text-center italic text-gray-500 dark:text-gray-400">
@@ -117,8 +117,9 @@
         </li>
         <li>
           c) systematically extract, copy or reconstruct all or a substantial part of the Corpus, whether by scraping the interface, iterating the API, or
-          otherwise. This restriction is asserted under the sui generis database right at article L341-1 of the French Intellectual Property Code and is
-          independent of the licences granted in article 6;
+          otherwise, including downloading lists in bulk to populate another product or service, even within the published rate limits and quotas. This
+          restriction is asserted under the sui generis database right at article L341-1 of the French Intellectual Property Code and is independent of the
+          licences granted in article 6;
         </li>
         <li>
           d) resell, sublicense, proxy, mirror, or provide paid access to the Service or the API, or operate a service whose substantial function is to relay

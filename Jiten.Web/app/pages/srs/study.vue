@@ -881,7 +881,7 @@
           <div
             v-if="srsStore.currentCard"
             ref="swipeCardRef"
-            class="relative touch-pan-y"
+            class="relative touch-pan-y touch-pinch-zoom"
             :class="{
               [COMPACT_FILL_CLASS]: compact,
               'swipe-transitioning': swipe.isTransitioning.value,
@@ -977,7 +977,7 @@
       <!-- Fixed bottom buttons -->
       <div
         ref="bottomBarRef"
-        class="border-t border-surface-200 dark:border-surface-800 bg-surface-0 dark:bg-surface-900 fixed bottom-0 left-0 right-0 z-40 isolate"
+        class="border-t border-surface-200 dark:border-surface-800 bg-surface-0 dark:bg-surface-900 fixed bottom-0 left-0 right-0 z-40 isolate touch-manipulation"
         :class="[
           compact
             ? [typedPhase ? 'pb-[max(0.5rem,env(safe-area-inset-bottom))]' : 'pb-[max(0.125rem,env(safe-area-inset-bottom))]', 'px-2 pt-2 lg:px-4 lg:pb-[max(0.5rem,env(safe-area-inset-bottom))]']

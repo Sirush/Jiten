@@ -21,7 +21,7 @@ public static class SentenceSampler
     public static async Task<Dictionary<int, List<long>>> SampleAsync(JitenDbContext context, IReadOnlyCollection<int> keys, int want)
     {
         var result = new Dictionary<int, List<long>>();
-        var distinct = keys.Distinct().ToArray();
+        var distinct = keys.Where(k => !ExampleSentenceTokens.IsBucketKey(k)).Distinct().ToArray();
         if (distinct.Length == 0) return result;
 
         // The integration tests run on SQLite, which has neither GIN nor LATERAL; their tables are small enough to sort whole
