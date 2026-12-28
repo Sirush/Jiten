@@ -1,5 +1,6 @@
 import { toKatakana } from 'wanakana';
 import type { StudyCardDto } from '~/types';
+import { createIdleAudio } from '~/utils/idleAudio';
 
 export type WriteInMode = 'srs' | 'reading' | 'meaning';
 
@@ -118,18 +119,12 @@ export function shuffleInPlace<T>(arr: T[]): T[] {
 }
 
 // A short synthesized chime — rising two-tone for correct, low buzz for wrong. No audio asset.
-let audioCtx: AudioContext | null = null;
+const chimeAudio = createIdleAudio();
 export function playWriteInChime(correct: boolean): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) return;
-    audioCtx ??= new Ctx();
-    const ctx = audioCtx;
-    if (ctx.state === 'suspended') void ctx.resume();
+  chimeAudio.play((ctx) => {
     const now = ctx.currentTime;
     const tones = correct ? [660, 990] : [196];
-    tones.forEach((freq, i) => {
+    return tones.map((freq, i) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = correct ? 'sine' : 'sawtooth';
@@ -142,8 +137,7 @@ export function playWriteInChime(correct: boolean): void {
       osc.connect(gain).connect(ctx.destination);
       osc.start(start);
       osc.stop(start + dur + 0.02);
+      return osc;
     });
-  } catch {
-    // Audio is a nicety — never let it break grading.
-  }
+  });
 }
