@@ -278,31 +278,35 @@ export const useSrsStore = defineStore('srs', () => {
   let sessionStreakRequest: Promise<SessionStreakDto | null> | null = null;
   let sessionForecastRequest: Promise<ReviewForecastDto | null> | null = null;
 
-  let summaryPrefetched = false;
+  function discardSessionSummary() {
+    sessionStreakRequest = null;
+    sessionForecastRequest = null;
+  }
 
   function prefetchSessionSummary() {
-    if (summaryPrefetched) return;
-    summaryPrefetched = true;
+    discardSessionSummary();
     void loadSessionStreak();
     void loadSessionForecast();
   }
 
-  /** Fetched once per session for its summary; a failed request is tried again on the next call. */
+  /** Waits for pending reviews, since the day's first one extends the streak; a failed request is tried again on the next call. */
   function loadSessionStreak(): Promise<SessionStreakDto | null> {
-    return (sessionStreakRequest ??= $api<SessionStreakDto>('srs/session-streak').catch(() => {
-      sessionStreakRequest = null;
-      return null;
-    }));
+    return (sessionStreakRequest ??= Promise.allSettled([...inFlightReviews.values()])
+      .then(() => $api<SessionStreakDto>('srs/session-streak'))
+      .catch(() => {
+        sessionStreakRequest = null;
+        return null;
+      }));
   }
 
-  /** The forecast of the session's own mode, fetched once per session; a failed request is tried again on the next call. */
+  /** The forecast of the session's own mode, once pending reviews are saved; a failed request is tried again on the next call. */
   function loadSessionForecast(): Promise<ReviewForecastDto | null> {
-    return (sessionForecastRequest ??= $api<ReviewForecastDto>('srs/review-forecast', { query: { mode: activeSessionMode.value ?? 'Words' } }).catch(
-      () => {
+    return (sessionForecastRequest ??= Promise.allSettled([...inFlightReviews.values()])
+      .then(() => $api<ReviewForecastDto>('srs/review-forecast', { query: { mode: activeSessionMode.value ?? 'Words' } }))
+      .catch(() => {
         sessionForecastRequest = null;
         return null;
-      }
-    ));
+      }));
   }
 
   function invalidateSession() {
@@ -958,6 +962,8 @@ export const useSrsStore = defineStore('srs', () => {
   // Decide what happens when the loaded queue runs out: finish a wrap-up, pause at a full-batch
   // checkpoint (when the setting is on), or transparently fetch the next batch as before.
   async function onBatchExhausted() {
+    prefetchSessionSummary();
+
     if (isWrappingUp.value) {
       isSessionComplete.value = true;
       return;
@@ -1279,7 +1285,7 @@ export const useSrsStore = defineStore('srs', () => {
       if (rating !== FsrsRating.Again) sessionStats.value.retention.passed++;
     }
 
-    prefetchSessionSummary();
+    discardSessionSummary();
 
     // Optimistic queue mutation — assume the review succeeds and the card is not a fresh leech.
     // Leech suspension and the freshly-computed interval preview are reconciled when the request lands.
@@ -1653,6 +1659,7 @@ export const useSrsStore = defineStore('srs', () => {
       };
       isFlipped.value = snap.wasFlipped;
       cardShownAt.value = Date.now();
+      discardSessionSummary();
       isSessionComplete.value = false;
       undoStack.value = undoStack.value.slice(0, -1);
       return true;
@@ -1956,9 +1963,7 @@ export const useSrsStore = defineStore('srs', () => {
     exampleCache.value = new Map();
     inFlightExampleKeys.clear();
     sessionDirty.value = false;
-    sessionStreakRequest = null;
-    sessionForecastRequest = null;
-    summaryPrefetched = false;
+    discardSessionSummary();
   }
 
   function startStudyMore(params: StudyMoreParams) {

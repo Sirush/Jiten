@@ -211,7 +211,7 @@ describe('kanji cards in a study session', () => {
   it('loads the kanji forecast for the summary of a kanji session', async () => {
     const store = await start([kanji('一'), kanji('二')], 'Kanji');
     store.gradeCard(3);
-    await flush();
+    await store.loadSessionForecast();
     expect(callsTo('srs/review-forecast')[0]!.options).toEqual({ query: { mode: 'Kanji' } });
   });
 
