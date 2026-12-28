@@ -6,7 +6,7 @@ level: advanced
 order: 20
 icon: material-symbols-light:api
 draft: false
-updated: 2026-10-08
+updated: 2026-12-28
 ---
 
 Jiten's API is public. Almost all actions that you can do on the website can also be done programmatically: searching the media library, a title's vocabulary, dictionary search, kanji details, frequency lists. Personal projects, hobby tools and small research scripts are welcome, within the rules in [Can I use the API or scrape the site?](/guides/api-and-scraping).
@@ -67,7 +67,7 @@ That call also works without the key, and returns the same title with the covera
 - **Account imports and exports**: **30 requests per minute** (**300 requests per minute**, 3 concurrent, for chunked Anki imports).
 - **Custom deck parser** (`/api/media-deck/parse-custom-deck`): **3 requests per minute** (1 concurrent).
 - **Reader parser** (`/api/reader/parse`): **200,000 characters per minute** per account (minimum charge 1,000 characters per call, maximum 81,000 characters per request).
-- **Daily deck quota:** **50 distinct decks per UTC day** while anonymous or **100 per UTC day** when signed in across vocabulary, kanji, and deck downloads. Paging through or re-downloading an already counted deck does not consume additional quota.
+- **Daily deck quota:** **50 distinct decks per UTC day** while anonymous or **100 per UTC day** when signed in across vocabulary, kanji, and deck downloads. Paging through or re-downloading an already counted deck does not consume additional quota. The quota is a technical limit, and staying under it does not make [bulk downloading](/guides/api-and-scraping) allowed.
 
 Going over returns a **429** with a `Retry-After` header. Standard policy rejections return this body in plain text:
 

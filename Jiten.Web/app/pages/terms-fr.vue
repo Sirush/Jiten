@@ -13,7 +13,7 @@
       <NuxtLink to="/mentions-legales">Mentions légales</NuxtLink>.
     </p>
     <p class="mb-1 text-center text-gray-600 dark:text-gray-400"><b>Version :</b> {{ doc.version }} — <b>Entrée en vigueur :</b> {{ doc.effectiveDateFr }}</p>
-    <p class="mb-1 text-center text-gray-600 dark:text-gray-400"><b>Dernière mise à jour :</b> {{ doc.lastUpdatedFr }}, précision de l'article 6.1 et des conditions applicables à l'audio
+    <p class="mb-1 text-center text-gray-600 dark:text-gray-400"><b>Dernière mise à jour :</b> {{ doc.lastUpdatedFr }}, précision de l'article 5 c) sur les téléchargements en masse, de l'article 6.1 et des conditions applicables à l'audio
       généré (articles 5, 6.4 à 6.7 et 8.5)
     </p>
     <p class="mb-8 text-center italic text-gray-500 dark:text-gray-400">
@@ -130,7 +130,8 @@
         </li>
         <li>
           c) extraire, copier ou reconstituer systématiquement tout ou partie substantielle du Corpus, que ce soit par aspiration de l'interface, itération sur
-          l'API ou par tout autre moyen. Cette interdiction est fondée sur le droit sui generis du producteur de bases de données prévu à l'article L341-1 du
+          l'API ou par tout autre moyen, y compris en téléchargeant des listes en masse pour alimenter un autre produit ou service, même dans les limites de
+          débit et les quotas publiés. Cette interdiction est fondée sur le droit sui generis du producteur de bases de données prévu à l'article L341-1 du
           Code de la propriété intellectuelle et est indépendante des licences accordées à l'article 6 ;
         </li>
         <li>
