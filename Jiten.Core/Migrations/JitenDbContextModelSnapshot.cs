@@ -1889,6 +1889,19 @@ namespace Jiten.Core.Migrations
                     b.ToTable("WordKanji", "jmdict");
                 });
 
+            modelBuilder.Entity("Jiten.Core.Data.Jimaku.JimakuHiddenEntry", b =>
+                {
+                    b.Property<int>("JimakuEntryId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("HiddenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("JimakuEntryId");
+
+                    b.ToTable("JimakuHiddenEntries", "jiten");
+                });
+
             modelBuilder.Entity("Jiten.Core.Data.Jimaku.JimakuSource", b =>
                 {
                     b.Property<int>("DeckId")

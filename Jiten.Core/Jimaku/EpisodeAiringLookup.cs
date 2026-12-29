@@ -7,13 +7,22 @@ namespace Jiten.Core.Jimaku;
 
 public sealed record EpisodeAiring(int? Total, int? Aired, bool Finished);
 
+/// <param name="Episodes">For a TMDB show with several seasons, the counts of the latest one that aired</param>
+/// <param name="Season">Winter, Spring, Summer or Fall; only AniList reports it</param>
+/// <param name="SeasonNumber">Set only when TMDB lists the show with several seasons</param>
+public sealed record ShowAiring(EpisodeAiring Episodes, bool OnAir, int? Year, string? Season, int? SeasonNumber, string? CoverUrl);
+
 /// <summary>
 /// Episode totals for tracked shows. AniList answers for fifty shows per request; TMDB costs one request per show.
 /// </summary>
 public class EpisodeAiringLookup(HttpClient http, string tmdbApiKey, ILogger<EpisodeAiringLookup> logger)
 {
-    private const int AnilistPageSize = 50;
-    private static readonly TimeSpan AnilistSpacing = TimeSpan.FromSeconds(2);
+    public const int AnilistPageSize = 50;
+    private const int RecentlyAiredDays = 45;
+    private const string TmdbImageBase = "https://image.tmdb.org/t/p/w154";
+
+    /// <summary>Every page costs one unit of AniList's 30 a minute, aliased pages in one request included.</summary>
+    public static readonly TimeSpan AnilistSpacing = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan TmdbSpacing = TimeSpan.FromMilliseconds(300);
 
     private const string AnilistQuery = """
@@ -23,6 +32,10 @@ public class EpisodeAiringLookup(HttpClient http, string tmdbApiKey, ILogger<Epi
                                               id
                                               episodes
                                               status
+                                              season
+                                              seasonYear
+                                              startDate { year }
+                                              coverImage { medium }
                                               nextAiringEpisode { episode }
                                             }
                                           }
@@ -30,9 +43,13 @@ public class EpisodeAiringLookup(HttpClient http, string tmdbApiKey, ILogger<Epi
                                         """;
 
     public async Task<Dictionary<int, EpisodeAiring>> AnilistAsync(IReadOnlyCollection<int> anilistIds,
-                                                                   CancellationToken cancellationToken = default)
+                                                                   CancellationToken cancellationToken = default) =>
+        (await AnilistShowsAsync(anilistIds, cancellationToken)).ToDictionary(x => x.Key, x => x.Value.Episodes);
+
+    public async Task<Dictionary<int, ShowAiring>> AnilistShowsAsync(IReadOnlyCollection<int> anilistIds,
+                                                                     CancellationToken cancellationToken = default)
     {
-        var result = new Dictionary<int, EpisodeAiring>();
+        var result = new Dictionary<int, ShowAiring>();
         var chunks = anilistIds.Distinct().Chunk(AnilistPageSize).ToList();
 
         for (var i = 0; i < chunks.Count; i++)
@@ -45,20 +62,24 @@ public class EpisodeAiringLookup(HttpClient http, string tmdbApiKey, ILogger<Epi
                 continue;
 
             foreach (var media in document.RootElement.GetProperty("data").GetProperty("Page").GetProperty("media").EnumerateArray())
-            {
-                var total = Int(media, "episodes");
-                var status = media.TryGetProperty("status", out var s) ? s.GetString() : null;
-                var finished = status is "FINISHED" or "CANCELLED";
-                var next = media.TryGetProperty("nextAiringEpisode", out var n) && n.ValueKind == JsonValueKind.Object
-                    ? Int(n, "episode")
-                    : null;
-
-                var aired = next != null ? next - 1 : finished ? total : null;
-                result[media.GetProperty("id").GetInt32()] = new EpisodeAiring(total, aired, finished);
-            }
+                result[media.GetProperty("id").GetInt32()] = ParseAnilist(media);
         }
 
         return result;
+    }
+
+    internal static ShowAiring ParseAnilist(JsonElement media)
+    {
+        var total = Int(media, "episodes");
+        var finished = Text(media, "status") is "FINISHED" or "CANCELLED";
+        var next = Object(media, "nextAiringEpisode") is { } n ? Int(n, "episode") : null;
+        var aired = next != null ? next - 1 : finished ? total : null;
+
+        var year = Int(media, "seasonYear") ?? (Object(media, "startDate") is { } start ? Int(start, "year") : null);
+        var season = Text(media, "season") is { Length: > 1 } name ? name[0] + name[1..].ToLowerInvariant() : null;
+        var cover = Object(media, "coverImage") is { } image ? Text(image, "medium") : null;
+
+        return new ShowAiring(new EpisodeAiring(total, aired, finished), !finished, year, season, null, cover);
     }
 
     private async Task<JsonDocument?> PostAnilistAsync(int[] ids, CancellationToken cancellationToken)
@@ -92,6 +113,19 @@ public class EpisodeAiringLookup(HttpClient http, string tmdbApiKey, ILogger<Epi
     /// <param name="tmdbId">Jimaku encoding, tv:1234</param>
     public async Task<EpisodeAiring?> TmdbAsync(string tmdbId, int? season, CancellationToken cancellationToken = default)
     {
+        using var document = await GetTmdbAsync(tmdbId, cancellationToken);
+        return document == null ? null : ParseTmdb(document.RootElement, season);
+    }
+
+    /// <param name="tmdbId">Jimaku encoding, tv:1234</param>
+    public async Task<ShowAiring?> TmdbShowAsync(string tmdbId, CancellationToken cancellationToken = default)
+    {
+        using var document = await GetTmdbAsync(tmdbId, cancellationToken);
+        return document == null ? null : ParseTmdbShow(document.RootElement, DateOnly.FromDateTime(DateTime.UtcNow));
+    }
+
+    private async Task<JsonDocument?> GetTmdbAsync(string tmdbId, CancellationToken cancellationToken)
+    {
         var id = tmdbId.StartsWith("tv:", StringComparison.OrdinalIgnoreCase) ? tmdbId[3..] : tmdbId;
         if (!int.TryParse(id, out var numericId))
             return null;
@@ -104,8 +138,28 @@ public class EpisodeAiringLookup(HttpClient http, string tmdbApiKey, ILogger<Epi
             return null;
         }
 
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-        return ParseTmdb(document.RootElement, season);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+    }
+
+    /// <summary>TMDB keeps a dormant show "Returning" for years, so a show counts as on air only around its episode dates.</summary>
+    internal static ShowAiring ParseTmdbShow(JsonElement show, DateOnly today)
+    {
+        var seasons = show.TryGetProperty("seasons", out var list) && list.ValueKind == JsonValueKind.Array
+            ? list.EnumerateArray().Where(e => Int(e, "season_number") > 0).ToList()
+            : [];
+
+        var last = Object(show, "last_episode_to_air");
+        var latest = seasons.Count > 1 ? (last is { } l ? Int(l, "season_number") : null) ?? 1 : (int?)null;
+        var latestSeason = seasons.Where(e => Int(e, "season_number") == latest).Select(e => (JsonElement?)e).FirstOrDefault();
+
+        var lastAired = last is { } episode ? Date(episode, "air_date") : null;
+        var started = (latestSeason is { } s ? Date(s, "air_date") : null) ?? Date(show, "first_air_date");
+        var onAir = Object(show, "next_episode_to_air") != null || started > today || lastAired >= today.AddDays(-RecentlyAiredDays);
+
+        var episodes = ParseTmdb(show, latest);
+        var poster = Text(show, "poster_path");
+        return new ShowAiring(episodes, onAir && !episodes.Finished, started?.Year, null, latest,
+                              poster == null ? null : TmdbImageBase + poster);
     }
 
     internal static EpisodeAiring ParseTmdb(JsonElement show, int? season)
@@ -142,6 +196,15 @@ public class EpisodeAiringLookup(HttpClient http, string tmdbApiKey, ILogger<Epi
     private static bool HasNextEpisodeIn(JsonElement show, int season) =>
         show.TryGetProperty("next_episode_to_air", out var next) && next.ValueKind == JsonValueKind.Object &&
         Int(next, "season_number") == season;
+
+    private static JsonElement? Object(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.Object ? value : null;
+
+    private static string? Text(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static DateOnly? Date(JsonElement element, string property) =>
+        DateOnly.TryParseExact(Text(element, property), "yyyy-MM-dd", out var date) ? date : null;
 
     private static int? Int(JsonElement element, string property) =>
         element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : null;

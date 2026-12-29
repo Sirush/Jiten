@@ -9,8 +9,9 @@
   import SelectButton from 'primevue/selectbutton';
   import Tag from 'primevue/tag';
   import { useToast } from 'primevue/usetoast';
-  import { formatDateTime, formatDayMonthTime } from '~/utils/dateFormat';
+  import { formatDateTime } from '~/utils/dateFormat';
   import { naturalCompare } from '~/utils/naturalCompare';
+  import type { JimakuKind } from '~/utils/jimakuTriage';
 
   useHead({
     title: 'Anime & Drama Tracking',
@@ -63,7 +64,6 @@
     name: string;
     japaneseName: string | null;
     englishName: string | null;
-    lastModified?: string;
   }
 
   interface PreviewFile {
@@ -75,6 +75,16 @@
     position: number | null;
     status: 'Queued' | 'Held' | null;
     holdReason: string | null;
+  }
+
+  interface FileGroup {
+    pattern: string;
+    label: string;
+    extension: string;
+    season: number | null;
+    episodes: number;
+    held: number;
+    inDeck: number;
   }
 
   interface Preview {
@@ -90,16 +100,18 @@
     };
     airing: { total: number | null; aired: number | null; finished: boolean } | null;
     trackedDeckId: number | null;
-    existingDeck: { deckId: number; originalTitle: string } | null;
+    existingDeck: { deckId: number; originalTitle: string; seasonUncertain: boolean } | null;
     targetDeck: {
       deckId: number;
       originalTitle: string;
       mediaType: string;
       isSubdeck: boolean;
+      isTracked: boolean;
       episodeCount: number;
       holdsTextDirectly: boolean;
       namedEpisodeCount: number;
     } | null;
+    groups: FileGroup[];
     patternValid: boolean;
     files: PreviewFile[];
   }
@@ -296,36 +308,16 @@
     { label: 'Anime', value: 'anime' },
     { label: 'Drama', value: 'drama' },
   ];
-  const searchKind = ref<'anime' | 'drama'>('anime');
+  const searchKind = ref<JimakuKind>('anime');
   const searchQuery = ref('');
   const searching = ref(false);
   const searchResults = ref<SearchResult[] | null>(null);
 
-  const latest = ref<SearchResult[]>([]);
-  const latestLoading = ref(false);
-  const latestError = ref<string | null>(null);
-  let latestRequest = 0;
-
-  const loadLatest = async () => {
-    const request = ++latestRequest;
-    latestLoading.value = true;
-    try {
-      const data = await $api<SearchResult[]>('admin/jimaku-trackers/recent', { query: { anime: searchKind.value === 'anime' } });
-      if (request !== latestRequest) return;
-      latest.value = data;
-      latestError.value = null;
-    } catch (error) {
-      if (request !== latestRequest) return;
-      latest.value = [];
-      latestError.value = extractApiError(error, 'The latest entries could not be loaded.');
-    } finally {
-      if (request === latestRequest) latestLoading.value = false;
-    }
-  };
+  const triage = useJimakuTriage(searchKind);
+  const { view: triageView, visible: triageEntries, counts: triageCounts, pending: triagePending, loaded: triageLoaded, error: triageError } = triage;
 
   watch(searchKind, () => {
     searchResults.value = null;
-    loadLatest();
   });
 
   const jimakuId = ref<number | null>(null);
@@ -357,6 +349,32 @@
   };
 
   let previewRequest = 0;
+  let suggestedPattern = '';
+  let awaitingTarget = false;
+
+  /** Several seasons in one entry leave the choice open unless the deck already holds files of one of them. */
+  const suggestedGroup = (groups: FileGroup[]) => {
+    const best = groups[0];
+    const seasons = new Set(groups.map((g) => g.season).filter((s) => s != null));
+    return best && (best.inDeck > 0 || seasons.size <= 1) ? best : null;
+  };
+
+  const hasTwin = (group: FileGroup) =>
+    group.label !== group.pattern &&
+    (preview.value?.groups ?? []).some((g) => g !== group && g.season === group.season && g.label.toLowerCase() === group.label.toLowerCase());
+
+  const applySuggestion = (data: Preview) => {
+    const best = suggestedGroup(data.groups);
+    if (!best || pattern.value !== suggestedPattern) return;
+    suggestedPattern = best.pattern;
+    useGroup(best);
+  };
+
+  const useGroup = (group: FileGroup) => {
+    pattern.value = group.pattern;
+    if (group.season != null && preview.value && !preview.value.entry.anilistId) newSeason.value = group.season;
+  };
+
   const loadPreview = async () => {
     if (jimakuId.value == null) return;
     const request = ++previewRequest;
@@ -369,10 +387,14 @@
           deckId: targetDeckId.value ?? undefined,
           tmdbSeason: newSeason.value ?? undefined,
           expectedEpisodes: newExpected.value ?? undefined,
+          autoTarget: awaitingTarget || undefined,
         },
       });
       if (request !== previewRequest) return;
       preview.value = data;
+      if (awaitingTarget && data.targetDeck) targetDeckId.value = data.targetDeck.deckId;
+      awaitingTarget = false;
+      applySuggestion(data);
       previewError.value = null;
     } catch (error) {
       if (request !== previewRequest) return;
@@ -382,22 +404,54 @@
     }
   };
 
+  const addSection = ref<HTMLElement | null>(null);
+  const fromTriage = ref(false);
+  let listScroll = 0;
+
   const selectEntry = async (id: number) => {
+    clearForm();
     jimakuId.value = id;
     searchResults.value = null;
-    preview.value = null;
-    pattern.value = '';
-    targetDeckId.value = null;
-    newExpected.value = null;
-    newSeason.value = null;
+    awaitingTarget = true;
     await loadPreview();
+  };
+
+  const openFromTriage = async (id: number) => {
+    if (jimakuId.value == null) listScroll = window.scrollY;
+    fromTriage.value = true;
+    const opened = selectEntry(id);
+    await nextTick();
+    addSection.value?.scrollIntoView({ block: 'start' });
+    await opened;
+  };
+
+  const backToList = async () => {
+    const restore = fromTriage.value;
+    resetForm();
+    await nextTick();
+    if (restore) window.scrollTo({ top: listScroll });
+  };
+
+  const openNext = async (nextId: number | null) => {
+    if (nextId == null) await backToList();
+    else await openFromTriage(nextId);
+  };
+
+  const skipEntry = () => openNext(jimakuId.value == null ? null : triage.nextId(jimakuId.value));
+
+  const hideEntry = async () => {
+    const entry = preview.value?.entry;
+    if (!entry) return;
+    const nextId = triage.nextId(entry.id);
+    void triage.hide(entry);
+    await openNext(nextId);
   };
 
   let previewTimer: ReturnType<typeof setTimeout> | null = null;
   watch([pattern, targetDeckId, newExpected, newSeason], () => {
     if (jimakuId.value == null) return;
     if (previewTimer) clearTimeout(previewTimer);
-    previewTimer = setTimeout(loadPreview, 350);
+    previewTimer = setTimeout(() => loadPreview(), 350);
   });
 
   const previewFiles = computed(() => [...(preview.value?.files ?? [])].sort((a, b) => naturalCompare(a.name, b.name)));
@@ -445,6 +499,7 @@
     if (p.trackedDeckId != null) return 'This entry is already tracked.';
     if (p.targetDeck?.isSubdeck || (p.targetDeck && !['Anime', 'Drama'].includes(p.targetDeck.mediaType)))
       return 'Only a top-level anime or drama deck can be tracked.';
+    if (p.targetDeck?.isTracked) return 'This deck already tracks another Jimaku entry.';
     if (p.targetDeck?.holdsTextDirectly) return 'This deck holds its text directly. Move the text into a subdeck in the media editor first.';
     return null;
   });
@@ -456,13 +511,23 @@
     return p.targetDeck != null && matchedFiles.value.length > 0;
   });
 
-  const resetForm = () => {
+  const clearForm = () => {
+    if (previewTimer) clearTimeout(previewTimer);
+    previewRequest++;
+    previewLoading.value = false;
+    previewError.value = null;
     jimakuId.value = null;
     preview.value = null;
     pattern.value = '';
+    suggestedPattern = '';
     targetDeckId.value = null;
     newExpected.value = null;
     newSeason.value = null;
+  };
+
+  const resetForm = () => {
+    clearForm();
+    fromTriage.value = false;
     searchQuery.value = '';
   };
 
@@ -486,8 +551,11 @@
         detail: targetDeckId.value == null ? 'The show appears in the list once its episodes are parsed.' : 'New episodes are being checked now.',
         life: 6000,
       });
-      resetForm();
-      await Promise.all([loadTrackers(), loadLatest()]);
+      const nextId = fromTriage.value ? triage.nextId(jimakuId.value) : null;
+      triage.markSubmitted(jimakuId.value);
+      if (fromTriage.value) void openNext(nextId);
+      else resetForm();
+      await loadTrackers();
       refreshSoon();
     } catch (error) {
       toast.add({ severity: 'error', summary: 'Error', detail: extractApiError(error, 'Tracking could not be started.'), life: 6000 });
@@ -500,7 +568,7 @@
 
   onMounted(() => {
     loadTrackers();
-    loadLatest();
+    triage.load();
   });
   onBeforeUnmount(() => {
     if (refreshTimer) clearTimeout(refreshTimer);
@@ -681,7 +749,7 @@
       </ul>
     </section>
 
-    <section aria-labelledby="add-heading">
+    <section ref="addSection" aria-labelledby="add-heading" class="scroll-mt-20">
       <h2 id="add-heading" class="text-xl font-semibold mb-3">Track a Show</h2>
 
       <div class="max-w-2xl mb-4">
@@ -711,33 +779,22 @@
           </li>
         </ul>
 
-        <template v-else-if="jimakuId == null">
-          <h3 class="font-semibold mt-5 mb-2">Latest Uploads Not Tracked Yet</h3>
-          <Message v-if="latestError" severity="error" :closable="false">{{ latestError }}</Message>
-          <div v-else-if="latestLoading && latest.length === 0" class="text-sm text-surface-600 dark:text-surface-300">Loading the latest entries…</div>
-          <div v-else-if="latest.length === 0" class="text-sm">No untracked entry received a file in the last 10 days. Search by title to find an older one.</div>
-          <ul
-            v-else
-            class="rounded-lg border border-surface-200 dark:border-surface-700 bg-surface-0 dark:bg-surface-900 divide-y divide-surface-200 dark:divide-surface-700 overflow-y-auto"
-            style="max-height: min(60vh, 36rem)"
-          >
-            <li v-for="result in latest" :key="result.id">
-              <button
-                type="button"
-                class="w-full text-left flex items-center gap-3 px-3 py-2 min-h-11 hover:bg-surface-100 dark:hover:bg-surface-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 focus-visible:-outline-offset-2"
-                @click="selectEntry(result.id)"
-              >
-                <span class="min-w-0 flex-1">
-                  <span class="block font-medium">{{ result.name }}</span>
-                  <span v-if="result.japaneseName" class="block text-xs text-surface-600 dark:text-surface-300" v-bind="japaneseTextAttrs(result.japaneseName)">{{
-                    result.japaneseName
-                  }}</span>
-                </span>
-                <span v-if="result.lastModified" class="shrink-0 text-xs tabular-nums text-surface-600 dark:text-surface-300">{{ formatDayMonthTime(result.lastModified) }}</span>
-              </button>
-            </li>
-          </ul>
-        </template>
+      </div>
+
+      <div v-show="jimakuId == null && !searchResults" class="mt-6">
+        <h3 class="font-semibold mb-2">Recent uploads not tracked yet</h3>
+        <DashboardJimakuTriageList
+          v-model:view="triageView"
+          :entries="triageEntries"
+          :counts="triageCounts"
+          :pending="triagePending"
+          :loaded="triageLoaded"
+          :error="triageError"
+          @select="openFromTriage"
+          @hide="triage.hide"
+          @unhide="triage.unhide"
+          @retry="triage.load()"
+        />
       </div>
 
       <Message v-if="previewError" severity="error" :closable="false" class="mb-4 max-w-2xl">{{ previewError }}</Message>
@@ -746,7 +803,13 @@
       <div v-if="preview" class="grid grid-cols-1 xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] gap-6">
         <div>
           <div class="rounded-lg border border-surface-200 dark:border-surface-700 bg-surface-0 dark:bg-surface-900 p-4 mb-4">
-            <Button label="Choose Another Entry" icon="pi pi-arrow-left" size="small" severity="secondary" text class="mb-2 -ml-2" @click="resetForm" />
+            <div class="flex flex-wrap items-center gap-1 mb-2 -ml-2">
+              <Button label="Choose another entry" icon="pi pi-arrow-left" size="small" severity="secondary" text @click="backToList" />
+              <template v-if="fromTriage">
+                <Button label="Skip" size="small" severity="secondary" text class="ml-auto" aria-label="Skip to the next entry" @click="skipEntry" />
+                <Button label="Hide" size="small" severity="secondary" text aria-label="Hide this entry and open the next one" @click="hideEntry" />
+              </template>
+            </div>
             <h3 class="font-semibold">
               <a :href="`https://jimaku.cc/entry/${preview.entry.id}`" target="_blank" rel="noopener" class="hover:underline">
                 {{ preview.entry.name }}
@@ -771,8 +834,37 @@
           </Message>
           <Message v-else-if="preview.existingDeck && targetDeckId == null" severity="warn" :closable="false" class="mb-4">
             <span v-bind="japaneseTextAttrs(preview.existingDeck.originalTitle)">{{ preview.existingDeck.originalTitle }}</span> is already on Jiten as deck {{ preview.existingDeck.deckId }}.
+            <template v-if="preview.existingDeck.seasonUncertain">Check that it covers this season.</template>
             <Button label="Track That Deck" size="small" class="ml-2" @click="targetDeckId = preview.existingDeck.deckId" />
           </Message>
+
+          <div v-if="preview.groups.length > 0" class="mb-4">
+            <div id="releases-label" class="text-sm font-medium mb-1">Release</div>
+            <ul
+              aria-labelledby="releases-label"
+              class="rounded-lg border border-surface-200 dark:border-surface-700 bg-surface-0 dark:bg-surface-900 divide-y divide-surface-200 dark:divide-surface-700"
+            >
+              <li v-for="group in preview.groups" :key="group.pattern">
+                <button
+                  type="button"
+                  class="w-full text-left flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 min-h-11 text-sm cursor-pointer hover:bg-surface-100 dark:hover:bg-surface-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 focus-visible:-outline-offset-2"
+                  :class="pattern === group.pattern ? 'bg-primary-50 dark:bg-primary-950' : ''"
+                  :aria-pressed="pattern === group.pattern"
+                  @click="useGroup(group)"
+                >
+                  <i :class="pattern === group.pattern ? 'pi pi-check-circle' : 'pi pi-circle'" class="text-sm" aria-hidden="true" />
+                  <span class="min-w-0 flex-1 break-all">
+                    <span class="font-medium">{{ group.label }}<template v-if="group.season != null">, season {{ group.season }}</template></span>
+                    <span v-if="hasTwin(group)" class="block text-xs text-surface-600 dark:text-surface-300">{{ group.pattern }}</span>
+                  </span>
+                  <Tag v-if="group.inDeck > 0" value="In deck" severity="secondary" />
+                  <span class="tabular-nums text-xs">{{ group.episodes }} {{ group.episodes === 1 ? 'episode' : 'episodes' }}</span>
+                  <span v-if="group.held > 0" class="tabular-nums text-xs">{{ group.held }} on hold</span>
+                  <span class="text-xs text-surface-600 dark:text-surface-300">{{ group.extension }}</span>
+                </button>
+              </li>
+            </ul>
+          </div>
 
           <div class="mb-4">
             <label for="newPattern" class="block text-sm font-medium mb-1">File pattern</label>

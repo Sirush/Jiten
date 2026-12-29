@@ -75,6 +75,7 @@ public class JitenDbContext : DbContext
     public DbSet<YouTubeRegistration> YouTubeRegistrations { get; set; }
     public DbSet<JimakuSource> JimakuSources { get; set; }
     public DbSet<JimakuTrackedFile> JimakuTrackedFiles { get; set; }
+    public DbSet<JimakuHiddenEntry> JimakuHiddenEntries { get; set; }
     public DbSet<DeckSubtitleTrack> DeckSubtitleTracks { get; set; }
 
     public DbSet<WordSet> WordSets { get; set; }
@@ -480,6 +481,13 @@ public class JitenDbContext : DbContext
                   .WithMany(s => s.Files)
                   .HasForeignKey(f => f.SourceDeckId)
                   .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<JimakuHiddenEntry>(entity =>
+        {
+            entity.ToTable("JimakuHiddenEntries", "jiten");
+            entity.HasKey(h => h.JimakuEntryId);
+            entity.Property(h => h.JimakuEntryId).ValueGeneratedNever();
         });
 
         modelBuilder.Entity<YouTubeRegistration>(entity =>
