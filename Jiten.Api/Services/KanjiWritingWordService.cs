@@ -5,6 +5,7 @@ using Jiten.Api.Helpers;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Core.Data.JMDict;
+using Jiten.Core.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -405,14 +406,8 @@ public class KanjiWritingWordService(
     }
 
     /// <summary>Guards the deck sentence query, which otherwise probes every sentence of a common word the titles never use.</summary>
-    private async Task<int[]> DecksHoldingWord(int[] deckIds, int wordId, byte readingIndex) =>
-        deckIds.Length == 0
-            ? []
-            : await context.DeckWords.AsNoTracking()
-                           .Where(dw => deckIds.Contains(dw.DeckId) && dw.WordId == wordId && dw.ReadingIndex == readingIndex)
-                           .Select(dw => dw.DeckId)
-                           .Distinct()
-                           .ToArrayAsync();
+    private Task<int[]> DecksHoldingWord(int[] deckIds, int wordId, byte readingIndex) =>
+        DeckWordProbe.DecksHoldingAsync(context, wordId, readingIndex, deckIds);
 
     private static IEnumerable<KanjiWritingSentenceDto> Usable(IEnumerable<SentenceCandidate> candidates, int wordId, byte readingIndex,
                                                                string rubyText, IReadOnlyCollection<string> blankedKanji,

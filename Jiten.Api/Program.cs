@@ -536,6 +536,7 @@ builder.Services.Configure<Jiten.Core.Services.CardMediaStorageOptions>(
 builder.Services.AddScoped<ICardMediaQuotaService, CardMediaQuotaService>();
 builder.Services.AddScoped<ICardMediaWriteService, CardMediaWriteService>();
 builder.Services.AddScoped<IExampleSentenceQueryService, ExampleSentenceQueryService>();
+builder.Services.AddScoped<IWordMediaLookup, WordMediaLookup>();
 builder.Services.AddScoped<Jiten.Api.Services.SiteStatsBuilder>();
 builder.Services.AddSingleton<ReadableSentenceListingCache>();
 builder.Services.AddScoped<IReadableSentenceSearch, ReadableSentenceSearch>();
@@ -1537,6 +1538,11 @@ if (!app.Environment.IsEnvironment("Testing"))
         "user-voice-record-purge",
         job => job.Run(),
         "30 4 * * *");
+
+    recurringJobs.AddOrUpdate<RefreshTokenCleanupJob>(
+        "refresh-token-cleanup",
+        job => job.Run(),
+        "45 4 * * *");
 
     recurringJobs.AddOrUpdate<SiteStatsJob>(
         "site-stats-words-for-coverage",

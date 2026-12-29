@@ -62,7 +62,7 @@ Controllers are under `Jiten.Api/Controllers/`, services under `Jiten.Api/Servic
 | Jiten Plus and billing | `JitenPlusController`, `StripeController`, `AdminController.JitenPlus.cs`, `Services/Stripe/`, `JitenPlusService`, `JitenPlusTierResolver`, `Jiten.Core/Data/Billing/`, `StripeReconcileJob`, `RenewalReminderJob` |
 | Immersion plans (roadmaps) | `RoadmapController`, `RoadmapEngine`, `RoadmapDataLoader`, `RoadmapJob` |
 | Custom frequency lists | `CustomFrequencyListController` + `FrequencyListJob` (user lists); `FrequencyListController` serves the static site-wide Yomitan lists |
-| User coverage | `CoverageComputeService`, `CoverageJourneyService`/`Builder`, `PendingCoverageQueue`, `UserCoverage`/`UserCoverageChunk` |
+| User coverage | `CoverageComputeService`, `CoverageJourneyService`/`Builder`, `PendingCoverageQueue`, `UserCoverageChunk` |
 | Deck similarity | `DeckVectorService`, `DeckEmbedding`, `RecomputeVectorsJob` |
 | Media requests | `RequestController`, `RequestActivityService`, `MediaRequest*` models |
 | Difficulty voting and ranking | `DifficultyVoteController`, `DifficultyRankingController`, `DifficultyRankingSync`, `DifficultyAdjustmentJob`, `DifficultyComputationJob` |

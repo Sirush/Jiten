@@ -284,7 +284,7 @@ public class AuthController : ControllerBase
                                        .Where(rt => rt.Token == oldRefreshToken.Token && !rt.IsUsed && !rt.IsRevoked)
                                        .ExecuteUpdateAsync(s => s.SetProperty(rt => rt.IsUsed, true)
                                                                  .SetProperty(rt => rt.UsedAt, usedAt));
-            if (marked == 0 && await _context.RefreshTokens.AnyAsync(rt => rt.Token == oldRefreshToken.Token && rt.IsRevoked))
+            if (marked == 0 && !await _context.RefreshTokens.AnyAsync(rt => rt.Token == oldRefreshToken.Token && !rt.IsRevoked))
                 return BadRequest(new { message = "Invalid or expired refresh token." });
         }
 

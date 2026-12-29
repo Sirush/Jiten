@@ -1,6 +1,7 @@
 using Jiten.Api.Dtos;
 using Jiten.Core;
 using Jiten.Core.Data;
+using Jiten.Core.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -225,11 +226,7 @@ public class ReadableSentenceSearch(
     private Task<List<(long SentenceId, int Bucket)>> ListInDecks(int wordId, byte readingIndex, int key, int[] deckIds) =>
         Cached($"readable:decks:{key}:{string.Join(',', deckIds.Order())}", async () =>
         {
-            var held = await context.DeckWords.AsNoTracking()
-                                    .Where(dw => dw.WordId == wordId && dw.ReadingIndex == readingIndex && deckIds.Contains(dw.DeckId))
-                                    .Select(dw => dw.DeckId)
-                                    .Distinct()
-                                    .ToArrayAsync();
+            var held = await DeckWordProbe.DecksHoldingAsync(context, wordId, readingIndex, deckIds);
             if (held.Length == 0) return [];
 
             if (!IsNpgsql)

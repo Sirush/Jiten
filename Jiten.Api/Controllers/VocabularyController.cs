@@ -25,7 +25,7 @@ namespace Jiten.Api.Controllers;
 [Route("api/vocabulary")]
 [EnableRateLimiting("fixed")]
 [Produces("application/json")]
-public class VocabularyController(JitenDbContext context, IDbContextFactory<JitenDbContext> contextFactory, ICurrentUserService currentUserService, IDerivationLinkCache derivationCache, UserDbContext userContext, IMemoryCache memoryCache, IConnectionMultiplexer redis, IExampleSentenceQueryService exampleSentences, IFrequencySourceResolver frequencySource) : ControllerBase
+public class VocabularyController(JitenDbContext context, IDbContextFactory<JitenDbContext> contextFactory, ICurrentUserService currentUserService, IDerivationLinkCache derivationCache, UserDbContext userContext, IMemoryCache memoryCache, IConnectionMultiplexer redis, IExampleSentenceQueryService exampleSentences, IFrequencySourceResolver frequencySource, IWordMediaLookup wordMedia) : ControllerBase
 {
     /// <summary>
     /// Gets a word by its ID and reading index, including definitions, readings, frequency and user known state.
@@ -43,7 +43,6 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
         await using var ctx1 = await contextFactory.CreateDbContextAsync();
         await using var ctx2 = await contextFactory.CreateDbContextAsync();
         await using var ctx3 = await contextFactory.CreateDbContextAsync();
-        await using var ctx4 = await contextFactory.CreateDbContextAsync();
 
         var wordTask = ctx1.JMDictWords.AsNoTracking()
                            .Include(w => w.Definitions.OrderBy(d => d.SenseIndex))
@@ -56,19 +55,7 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
             .Where(wff => wff.WordId == wordId)
             .ToDictionaryAsync(wff => wff.ReadingIndex);
 
-        var usedInMediaByTypeTask = ctx4.DeckWords.AsNoTracking()
-                                             .Where(dw => dw.WordId == wordId && dw.ReadingIndex == readingIndex)
-                                             .Join(
-                                                   ctx4.Decks.AsNoTracking()
-                                                          .Where(d => d.ParentDeckId == null)
-                                                          .Select(d => new { d.DeckId, d.MediaType }),
-                                                   dw => dw.DeckId,
-                                                   d => d.DeckId,
-                                                   (dw, d) => d.MediaType
-                                                  )
-                                             .GroupBy(mediaType => mediaType)
-                                             .Select(g => new { MediaType = g.Key, Count = g.Count() })
-                                             .ToDictionaryAsync(x => (int)x.MediaType, x => x.Count);
+        var usedInMediaByTypeTask = wordMedia.CountTitlesByMediaTypeAsync(wordId, readingIndex);
 
         var knownStatesTask = currentUserService.GetKnownWordState(wordId, readingIndex);
 
@@ -227,22 +214,8 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
     [SwaggerOperation(Summary = "Get media frequency breakdown", Description = "Returns how many media of each type contain this word. Publicly cached.")]
     [ProducesResponseType(typeof(Dictionary<int, int>), StatusCodes.Status200OK)]
     [ResponseCache(Duration = 3600)]
-    public async Task<Dictionary<int, int>> GetWordMediaFrequency([FromRoute] int wordId, [FromRoute] byte readingIndex)
-    {
-        return await context.DeckWords.AsNoTracking()
-                                      .Where(dw => dw.WordId == wordId && dw.ReadingIndex == readingIndex)
-                                      .Join(
-                                            context.Decks.AsNoTracking()
-                                                   .Where(d => d.ParentDeckId == null)
-                                                   .Select(d => new { d.DeckId, d.MediaType }),
-                                            dw => dw.DeckId,
-                                            d => d.DeckId,
-                                            (dw, d) => d.MediaType
-                                           )
-                                      .GroupBy(mediaType => mediaType)
-                                      .Select(g => new { MediaType = g.Key, Count = g.Count() })
-                                      .ToDictionaryAsync(x => (int)x.MediaType, x => x.Count);
-    }
+    public Task<Dictionary<int, int>> GetWordMediaFrequency([FromRoute] int wordId, [FromRoute] byte readingIndex) =>
+        wordMedia.CountTitlesByMediaTypeAsync(wordId, readingIndex);
 
     /// <summary>
     /// Every ranking this form has: the site-wide one, one per media type that has observed it, the caller's saved

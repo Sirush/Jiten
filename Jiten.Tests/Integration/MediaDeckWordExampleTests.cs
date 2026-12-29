@@ -76,4 +76,21 @@ public class MediaDeckWordExampleTests(JitenWebApplicationFactory factory)
         decks[novel].GetProperty("exampleSentence").GetProperty("wordPosition").GetInt32().Should().Be(2);
         decks[bare].GetProperty("exampleSentence").ValueKind.Should().Be(JsonValueKind.Null);
     }
+
+    [Fact]
+    public async Task MediaFrequency_CountsTitlesAndLeavesSubdecksOut()
+    {
+        var (series, _, _) = await SeedAsync();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            var episode = db.Decks.First(d => d.ParentDeckId == series);
+            db.DeckWords.Add(new DeckWord { DeckId = episode.DeckId, WordId = Target, ReadingIndex = 0, Occurrences = 1 });
+            await db.SaveChangesAsync();
+        }
+
+        var counts = await _client.GetFromJsonAsync<Dictionary<int, int>>($"/api/vocabulary/{Target}/0/media-frequency");
+
+        counts.Should().BeEquivalentTo(new Dictionary<int, int> { [(int)MediaType.Anime] = 1, [(int)MediaType.Novel] = 2 });
+    }
 }

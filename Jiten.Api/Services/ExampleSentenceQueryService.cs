@@ -1,6 +1,7 @@
 using Jiten.Api.Dtos;
 using Jiten.Core;
 using Jiten.Core.Data;
+using Jiten.Core.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace Jiten.Api.Services;
@@ -267,13 +268,7 @@ public class ExampleSentenceQueryService(JitenDbContext context, ISentenceTokenS
         var candidates = priorityDeckIds.Except(excludedDeckIds).ToArray();
         if (candidates.Length == 0) return [];
 
-        var ri = (byte)readingIndex;
-        return await context.DeckWords
-                            .AsNoTracking()
-                            .Where(dw => dw.WordId == wordId && dw.ReadingIndex == ri && candidates.Contains(dw.DeckId))
-                            .Select(dw => dw.DeckId)
-                            .Distinct()
-                            .ToArrayAsync();
+        return await DeckWordProbe.DecksHoldingAsync(context, wordId, (byte)readingIndex, candidates);
     }
 
     private IQueryable<ExampleSentence> SentencesWithForm(int wordId, int readingIndex)
