@@ -1546,6 +1546,10 @@ namespace Jiten.Core.Migrations
                         .IsUnique()
                         .HasDatabaseName("IX_WordForms_WordId_FormType_Text");
 
+                    b.HasIndex(new[] { "Text" }, "IX_WordForms_Text");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Text" }, "IX_WordForms_Text"), new[] { "WordId", "FormType" });
+
                     b.ToTable("WordForms", "jmdict");
                 });
 

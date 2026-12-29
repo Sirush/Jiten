@@ -229,23 +229,18 @@ public sealed class ReadingCheckData(
                                   .ToListAsync())
             .ToDictionary(f => (f.WordId, f.ReadingIndex), f => f.FrequencyRank);
 
-        var surfaces = formText.Values.Select(f => f.Text).Distinct().ToList();
-        var nameSurfaces = (await context.WordForms.AsNoTracking()
-                                         .Where(wf => wf.WordId >= SentenceComprehension.NameEntryFloor && wf.WordId < SentenceComprehension.NameEntryCeiling
-                                                      && surfaces.Contains(wf.Text))
-                                         .Select(wf => wf.Text)
-                                         .Distinct()
-                                         .ToListAsync())
-            .ToHashSet();
-        var homographs = (await context.WordForms.AsNoTracking()
-                                       .Where(wf => (wf.WordId < SentenceComprehension.NameEntryFloor || wf.WordId >= SentenceComprehension.NameEntryCeiling)
-                                                    && wf.FormType == JmDictFormType.KanjiForm && surfaces.Contains(wf.Text))
-                                       .Select(wf => new { wf.Text, wf.WordId })
-                                       .ToListAsync())
-            .GroupBy(f => f.Text)
-            .Where(g => g.Select(f => f.WordId).Distinct().Count() > 1)
-            .Select(g => g.Key)
-            .ToHashSet();
+        var surfaces = formText.Values.Select(f => f.Text).Where(IsCandidateSurface).Distinct().ToList();
+        var sharedForms = await context.WordForms.AsNoTracking()
+                                       .Where(wf => surfaces.Contains(wf.Text))
+                                       .Select(wf => new { wf.Text, wf.WordId, wf.FormType })
+                                       .ToListAsync();
+        var nameSurfaces = sharedForms.Where(f => SentenceComprehension.IsNameEntry(f.WordId)).Select(f => f.Text).ToHashSet();
+        var homographs = sharedForms
+                         .Where(f => !SentenceComprehension.IsNameEntry(f.WordId) && f.FormType == JmDictFormType.KanjiForm)
+                         .GroupBy(f => f.Text)
+                         .Where(g => g.Select(f => f.WordId).Distinct().Count() > 1)
+                         .Select(g => g.Key)
+                         .ToHashSet();
 
         var commonKanji = await GetCommonKanjiAsync(context);
         var candidates = new List<ReadingCandidate>();

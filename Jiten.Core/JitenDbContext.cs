@@ -720,6 +720,9 @@ public class JitenDbContext : DbContext
                 entity.HasIndex(e => e.Text)
                       .HasFilter("\"IsActiveInLatestSource\" AND \"Priorities\" IS NOT NULL")
                       .HasDatabaseName("IX_WordForms_Text_ActivePriority");
+
+                entity.HasIndex(e => e.Text, "IX_WordForms_Text")
+                      .IncludeProperties(e => new { e.WordId, e.FormType });
             }
             else
             {
