@@ -992,7 +992,7 @@ public class MediaDeckController(
                     _ => coverageDict
                 };
 
-                return await HandleCoverageSorting(query, wordOccurrences, order, offset ?? 0, pageSize, coverages, sortDict, allUserPrefs);
+                return await HandleCoverageSorting(query, wordOccurrences, wordId, readingIndex, order, offset ?? 0, pageSize, coverages, sortDict, allUserPrefs);
             }
         }
 
@@ -1091,6 +1091,8 @@ public class MediaDeckController(
     private async Task<PaginatedResponse<List<DeckDto>>> HandleCoverageSorting(
         IQueryable<Deck> query,
         Dictionary<int, int>? wordOccurrences,
+        int wordId,
+        int readingIndex,
         SortOrder sortOrder,
         int offset,
         int pageSize,
@@ -1117,7 +1119,11 @@ public class MediaDeckController(
                                    .Select(deck => new DeckWithOccurrences { Deck = deck, Occurrences = wordOccurrences[deck.DeckId] })
                                    .ToList();
 
-            var dtos = paginatedResults.Select(r => new DeckDto(r.Deck, r.Occurrences)).ToList();
+            var exampleSentencesByDeck = await FirstSentencePerTitle(pagedIds, wordId, (byte)readingIndex);
+
+            var dtos = paginatedResults
+                       .Select(r => new DeckDto(r.Deck, r.Occurrences, exampleSentencesByDeck.GetValueOrDefault(r.Deck.DeckId)))
+                       .ToList();
 
             foreach (var (dto, result) in dtos.Zip(paginatedResults))
                 dto.Relationships = DeckRelationshipDto.FromDeck(result.Deck.RelationshipsAsSource, result.Deck.RelationshipsAsTarget);
@@ -1264,82 +1270,6 @@ public class MediaDeckController(
         };
     }
 
-    private IQueryable<DeckWithOccurrences> ApplySorting(IQueryable<DeckWithOccurrences> query, string sortBy, SortOrder sortOrder)
-    {
-        return sortBy switch
-        {
-            "difficulty" => sortOrder == SortOrder.Ascending
-                ? query.Where(p => p.Deck.Difficulty > -1)
-                       .OrderBy(p => (p.Deck.DifficultyOverride > -1 ? p.Deck.DifficultyOverride : p.Deck.Difficulty)
-                           + (float)(p.Deck.DeckDifficulty != null ? p.Deck.DeckDifficulty.UserAdjustment : 0))
-                       .ThenBy(p => p.Deck.DeckId)
-                : query.Where(p => p.Deck.Difficulty > -1)
-                       .OrderByDescending(p => (p.Deck.DifficultyOverride > -1 ? p.Deck.DifficultyOverride : p.Deck.Difficulty)
-                           + (float)(p.Deck.DeckDifficulty != null ? p.Deck.DeckDifficulty.UserAdjustment : 0))
-                       .ThenBy(p => p.Deck.DeckId),
-            "charCount" => sortOrder == SortOrder.Ascending
-                ? query.Where(p => p.Deck.MediaType != MediaType.Anime && p.Deck.MediaType != MediaType.Drama && p.Deck.MediaType != MediaType.Movie && p.Deck.MediaType != MediaType.Audio && p.Deck.MediaType != MediaType.YouTube)
-                       .OrderBy(p => p.Deck.CharacterCount)
-                       .ThenBy(p => p.Deck.DeckId)
-                : query.Where(p => p.Deck.MediaType != MediaType.Anime && p.Deck.MediaType != MediaType.Drama && p.Deck.MediaType != MediaType.Movie && p.Deck.MediaType != MediaType.Audio && p.Deck.MediaType != MediaType.YouTube)
-                       .OrderByDescending(p => p.Deck.CharacterCount)
-                       .ThenBy(p => p.Deck.DeckId),
-            "sentenceLength" => sortOrder == SortOrder.Ascending
-                ? query.OrderBy(p => (double)p.Deck.CharacterCount / p.Deck.SentenceCount).ThenBy(p => p.Deck.DeckId).Where(p => p.Deck.SentenceCount > 1 && !p.Deck.HideAverageSentenceLength)
-                : query.OrderByDescending(p => (double)p.Deck.CharacterCount / p.Deck.SentenceCount).ThenBy(p => p.Deck.DeckId).Where(p => p.Deck.SentenceCount > 1 && !p.Deck.HideAverageSentenceLength),
-            "dialoguePercentage" => sortOrder == SortOrder.Ascending
-                ? query.OrderBy(p => p.Deck.DialoguePercentage)
-                       .ThenBy(p => p.Deck.DeckId)
-                       .Where(p => p.Deck.DialoguePercentage != 0 && p.Deck.DialoguePercentage != 100)
-                : query.OrderByDescending(p => p.Deck.DialoguePercentage)
-                       .ThenBy(p => p.Deck.DeckId)
-                       .Where(p => p.Deck.DialoguePercentage != 0 && p.Deck.DialoguePercentage != 100),
-            "speechSpeed" => sortOrder == SortOrder.Ascending
-                ? query.Where(p => p.Deck.SpeechDuration > 0)
-                       .OrderBy(p => p.Deck.SpeechMoraCount / (p.Deck.SpeechDuration / 60000.0))
-                       .ThenBy(p => p.Deck.DeckId)
-                : query.Where(p => p.Deck.SpeechDuration > 0)
-                       .OrderByDescending(p => p.Deck.SpeechMoraCount / (p.Deck.SpeechDuration / 60000.0))
-                       .ThenBy(p => p.Deck.DeckId),
-            "speechDuration" => sortOrder == SortOrder.Ascending
-                ? query.Where(p => p.Deck.SpeechDuration > 0)
-                       .OrderBy(p => p.Deck.SpeechDuration)
-                       .ThenBy(p => p.Deck.DeckId)
-                : query.Where(p => p.Deck.SpeechDuration > 0)
-                       .OrderByDescending(p => p.Deck.SpeechDuration)
-                       .ThenBy(p => p.Deck.DeckId),
-            "wordCount" => sortOrder == SortOrder.Ascending
-                ? query.OrderBy(p => p.Deck.WordCount).ThenBy(p => p.Deck.DeckId)
-                : query.OrderByDescending(p => p.Deck.WordCount).ThenBy(p => p.Deck.DeckId),
-            "uKanji" => sortOrder == SortOrder.Ascending
-                ? query.OrderBy(p => p.Deck.UniqueKanjiCount).ThenBy(p => p.Deck.DeckId)
-                : query.OrderByDescending(p => p.Deck.UniqueKanjiCount).ThenBy(p => p.Deck.DeckId),
-            "uWordCount" => sortOrder == SortOrder.Ascending
-                ? query.OrderBy(p => p.Deck.UniqueWordCount).ThenBy(p => p.Deck.DeckId)
-                : query.OrderByDescending(p => p.Deck.UniqueWordCount).ThenBy(p => p.Deck.DeckId),
-            "uKanjiOnce" => sortOrder == SortOrder.Ascending
-                ? query.OrderBy(p => p.Deck.UniqueKanjiUsedOnceCount).ThenBy(p => p.Deck.DeckId)
-                : query.OrderByDescending(p => p.Deck.UniqueKanjiUsedOnceCount).ThenBy(p => p.Deck.DeckId),
-            "filter" => query.OrderBy(p => p.Deck.DeckId),
-            "releaseDate" => sortOrder == SortOrder.Ascending
-                ? query.OrderBy(p => p.Deck.ReleaseDate).ThenBy(p => p.Deck.DeckId)
-                : query.OrderByDescending(p => p.Deck.ReleaseDate).ThenBy(p => p.Deck.DeckId),
-            "communityVotes" => sortOrder == SortOrder.Ascending
-                ? query.Where(p => p.Deck.DeckDifficulty != null && p.Deck.DeckDifficulty.DistinctVoterCount > 0)
-                       .OrderBy(p => p.Deck.DeckDifficulty!.DistinctVoterCount)
-                       .ThenBy(p => p.Deck.DeckId)
-                : query.Where(p => p.Deck.DeckDifficulty != null && p.Deck.DeckDifficulty.DistinctVoterCount > 0)
-                       .OrderByDescending(p => p.Deck.DeckDifficulty!.DistinctVoterCount)
-                       .ThenBy(p => p.Deck.DeckId),
-            "popularity" => sortOrder == SortOrder.Ascending
-                ? query.OrderBy(p => p.Deck.PopularityScore == 0).ThenBy(p => p.Deck.PopularityScore).ThenBy(p => p.Deck.ExternalRating).ThenBy(p => p.Deck.ReleaseDate).ThenBy(p => p.Deck.DeckId)
-                : query.OrderByDescending(p => p.Deck.PopularityScore).ThenByDescending(p => p.Deck.ExternalRating).ThenByDescending(p => p.Deck.ReleaseDate).ThenBy(p => p.Deck.DeckId),
-            _ => sortOrder == SortOrder.Ascending
-                ? query.OrderBy(p => p.Deck.RomajiTitle).ThenBy(p => p.Deck.DeckId)
-                : query.OrderByDescending(p => p.Deck.RomajiTitle).ThenBy(p => p.Deck.DeckId),
-        };
-    }
-
     private async Task<Dictionary<int, ExampleSentenceDto>> FirstSentencePerTitle(List<int> titleDeckIds, int wordId, byte readingIndex)
     {
         var key = ExampleSentenceTokens.WordKey(wordId, readingIndex);
@@ -1413,9 +1343,9 @@ public class MediaDeckController(
         }
         else
         {
-            var sorted = ApplySorting(query.Select(d => new DeckWithOccurrences { Deck = d }), sortBy, sortOrder);
+            var sorted = ApplySorting(query, sortBy, sortOrder);
             totalCount = await sorted.CountAsync();
-            pagedIds = await sorted.Skip(offset).Take(pageSize).Select(p => p.Deck.DeckId).ToListAsync();
+            pagedIds = await sorted.Skip(offset).Take(pageSize).Select(d => d.DeckId).ToListAsync();
         }
 
         var paginatedResults = (await LoadDeckPageAsync(pagedIds))
