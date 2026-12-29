@@ -24,7 +24,6 @@ public class UserDbContext : IdentityDbContext<User>
     {
     }
 
-    public DbSet<UserCoverage> UserCoverages { get; set; }
     public DbSet<UserCoverageChunk> UserCoverageChunks { get; set; }
     public DbSet<RefreshToken> RefreshTokens { get; set; }
     public DbSet<UserMetadata> UserMetadatas { get; set; }
@@ -188,22 +187,6 @@ public class UserDbContext : IdentityDbContext<User>
             entity.HasIndex(rt => rt.UserId);
         });
 
-        modelBuilder.Entity<UserCoverage>(entity =>
-        {
-            entity.HasKey(uc => new { uc.UserId, uc.DeckId }).HasName("PK_UserCoverages");
-            entity.Property(uc => uc.Coverage).IsRequired();
-            entity.Property(uc => uc.UniqueCoverage).IsRequired();
-            if (isNpgsql)
-                entity.Property(uc => uc.UserId).HasConversion(guidToString).HasColumnType("uuid").IsRequired();
-
-            entity.HasOne<User>()
-                  .WithMany()
-                  .HasForeignKey(uc => uc.UserId)
-                  .OnDelete(DeleteBehavior.Cascade);
-
-            entity.HasIndex(uc => uc.UserId).HasDatabaseName("IX_UserCoverage_UserId");
-        });
-
         modelBuilder.Entity<UserCoverageChunk>(entity =>
         {
             entity.HasKey(uc => new { uc.UserId, uc.Metric, uc.ChunkIndex }).HasName("PK_UserCoverageChunks");
@@ -219,8 +202,6 @@ public class UserDbContext : IdentityDbContext<User>
                   .WithMany()
                   .HasForeignKey(uc => uc.UserId)
                   .OnDelete(DeleteBehavior.Cascade);
-
-            entity.HasIndex(uc => uc.UserId).HasDatabaseName("IX_UserCoverageChunks_UserId");
         });
 
         modelBuilder.Entity<UserMetadata>(entity =>
@@ -379,7 +360,6 @@ public class UserDbContext : IdentityDbContext<User>
                   .IsUnique()
                   .HasDatabaseName("IX_FsrsCard_UserId_KanjiCharacter")
                   .HasFilter(KanjiRowFilter);
-            entity.HasIndex(c => c.UserId);
             entity.HasIndex(c => new { c.UserId, c.State, c.Due }).HasDatabaseName("IX_FsrsCard_UserId_State_Due");
             entity.HasIndex(c => new { c.UserId, c.SourceBatchId })
                   .HasDatabaseName("IX_FsrsCard_UserId_SourceBatchId")

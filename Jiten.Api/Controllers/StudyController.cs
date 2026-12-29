@@ -15,6 +15,7 @@ using Jiten.Core.Data.Billing;
 using Jiten.Core.Data.FSRS;
 using Jiten.Core.Data.JMDict;
 using Jiten.Core.Data.User;
+using Jiten.Core.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -4099,13 +4100,6 @@ public partial class StudyController(
         });
     }
 
-    private sealed class HeldForm
-    {
-        public int WordId { get; set; }
-        public short ReadingIndex { get; set; }
-        public int DeckId { get; set; }
-    }
-
     private sealed class KeyedSentenceRow
     {
         public long SentenceId { get; set; }
@@ -4121,21 +4115,8 @@ public partial class StudyController(
         List<KeyedSentenceRow> rows;
         if (context.Database.ProviderName?.Contains("Npgsql") == true)
         {
-            // DeckWords answers "which study decks hold which form" from one covering index, so forms no
-            // study deck contains never reach the sentence table and the query is skipped outright. OFFSET 0 keeps the
-            // deck filter outside the word lookup: the planner otherwise may read every word of every study deck.
-            var held = await context.Database
-                .SqlQueryRaw<HeldForm>(@"
-                    SELECT v.wid AS ""WordId"", v.ri AS ""ReadingIndex"", held.""DeckId"" AS ""DeckId""
-                    FROM unnest({0}::int[], {1}::smallint[]) AS v(wid, ri)
-                    CROSS JOIN LATERAL (
-                        SELECT dw.""DeckId"" FROM jiten.""DeckWords"" dw
-                        WHERE dw.""WordId"" = v.wid AND dw.""ReadingIndex"" = v.ri
-                        OFFSET 0
-                    ) held
-                    WHERE held.""DeckId"" = ANY({2})
-                ", forms.Select(f => f.WordId).ToArray(), forms.Select(f => (short)f.ReadingIndex).ToArray(), studyDeckIds)
-                .ToListAsync();
+            // Forms no study deck contains never reach the sentence table, and the query is skipped outright.
+            var held = await DeckWordProbe.HeldFormsAsync(context, forms, studyDeckIds);
             if (held.Count == 0) return new();
 
             var heldKeys = held.Select(h => ExampleSentenceTokens.WordKey(h.WordId, (byte)h.ReadingIndex)).Distinct().ToArray();

@@ -20,7 +20,7 @@ namespace Jiten.Core.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("jiten")
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "fuzzystrmatch");
@@ -658,9 +658,6 @@ namespace Jiten.Core.Migrations
 
                     b.HasKey("DeckId");
 
-                    b.HasIndex("DeckId")
-                        .HasDatabaseName("IX_DeckRawText_DeckId");
-
                     b.ToTable("DeckRawTexts", "jiten");
                 });
 
@@ -858,15 +855,14 @@ namespace Jiten.Core.Migrations
 
                     b.HasKey("DeckWordId");
 
-                    b.HasIndex("DeckId")
-                        .HasDatabaseName("IX_DeckWords_DeckId_IncWordIdReadingIndexOcc");
-
                     b.HasIndex("WordId", "ReadingIndex")
-                        .HasDatabaseName("IX_DeckWords_WordId_ReadingIndex_IncDeckIdOcc");
+                        .HasDatabaseName("IX_DeckWords_WordId_ReadingIndex");
 
                     b.HasIndex("DeckId", "WordId", "ReadingIndex")
                         .IsUnique()
-                        .HasDatabaseName("IX_DeckWords_DeckId_WordId_ReadingIndex");
+                        .HasDatabaseName("IX_DeckWords_DeckId_WordId_ReadingIndex_IncOcc");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex("DeckId", "WordId", "ReadingIndex"), new[] { "Occurrences" });
 
                     b.ToTable("DeckWords", "jiten");
                 });
@@ -1075,13 +1071,13 @@ namespace Jiten.Core.Migrations
 
                     b.HasKey("SentenceId");
 
+                    b.HasIndex("DeckId")
+                        .HasDatabaseName("IX_ExampleSentence_DeckId");
+
                     b.HasIndex("WordKeys")
                         .HasDatabaseName("IX_ExampleSentence_WordKeys");
 
                     NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("WordKeys"), "gin");
-
-                    b.HasIndex("DeckId", "Difficulty")
-                        .HasDatabaseName("IX_ExampleSentence_DeckId_Difficulty");
 
                     b.ToTable("ExampleSentences", "jiten");
                 });
@@ -1545,9 +1541,6 @@ namespace Jiten.Core.Migrations
                     b.HasIndex("Text")
                         .HasDatabaseName("IX_WordForms_Text_ActivePriority")
                         .HasFilter("\"IsActiveInLatestSource\" AND \"Priorities\" IS NOT NULL");
-
-                    b.HasIndex("WordId")
-                        .HasDatabaseName("IX_WordForms_WordId");
 
                     b.HasIndex("WordId", "FormType", "Text")
                         .IsUnique()

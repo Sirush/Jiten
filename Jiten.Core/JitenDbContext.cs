@@ -258,14 +258,13 @@ public class JitenDbContext : DbContext
             entity.HasKey(dw => new { Id = dw.DeckWordId, });
 
             entity.HasIndex(dw => new { dw.WordId, dw.ReadingIndex })
-                  .HasDatabaseName("IX_DeckWords_WordId_ReadingIndex_IncDeckIdOcc");
+                  .HasDatabaseName("IX_DeckWords_WordId_ReadingIndex");
 
-            entity.HasIndex(dw => new { dw.DeckId, dw.WordId, dw.ReadingIndex })
-                  .IsUnique()
-                  .HasDatabaseName("IX_DeckWords_DeckId_WordId_ReadingIndex");
-
-            entity.HasIndex(dw => dw.DeckId)
-                  .HasDatabaseName("IX_DeckWords_DeckId_IncWordIdReadingIndexOcc");
+            var deckWordIndex = entity.HasIndex(dw => new { dw.DeckId, dw.WordId, dw.ReadingIndex })
+                                      .IsUnique()
+                                      .HasDatabaseName("IX_DeckWords_DeckId_WordId_ReadingIndex_IncOcc");
+            if (isNpgsql)
+                deckWordIndex.IncludeProperties(dw => dw.Occurrences);
 
             entity.HasOne(dw => dw.Deck)
                   .WithMany(d => d.DeckWords)
@@ -338,9 +337,6 @@ public class JitenDbContext : DbContext
         modelBuilder.Entity<DeckRawText>(entity =>
         {
             entity.HasKey(drt => drt.DeckId);
-
-            entity.HasIndex(dw => dw.DeckId)
-                  .HasDatabaseName("IX_DeckRawText_DeckId");
 
             entity.HasOne(drt => drt.Deck)
                   .WithOne(d => d.RawText)
@@ -735,9 +731,6 @@ public class JitenDbContext : DbContext
             entity.HasIndex(e => new { e.WordId, e.FormType, e.Text })
                   .IsUnique()
                   .HasDatabaseName("IX_WordForms_WordId_FormType_Text");
-
-            entity.HasIndex(e => e.WordId)
-                  .HasDatabaseName("IX_WordForms_WordId");
         });
 
         modelBuilder.Entity<JmDictWordFormFrequency>(entity =>
@@ -980,7 +973,7 @@ public class JitenDbContext : DbContext
             entity.Property(e => e.Tokens).IsRequired();
             entity.Property(e => e.WordKeys).IsRequired();
 
-            entity.HasIndex(e => new { e.DeckId, e.Difficulty }).HasDatabaseName("IX_ExampleSentence_DeckId_Difficulty");
+            entity.HasIndex(e => e.DeckId).HasDatabaseName("IX_ExampleSentence_DeckId");
 
             if (isNpgsql)
             {

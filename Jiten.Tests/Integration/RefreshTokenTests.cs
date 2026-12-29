@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using FluentAssertions;
 using Jiten.Api.Dtos;
+using Jiten.Api.Jobs;
 using Jiten.Api.Services;
 using Jiten.Core;
 using Jiten.Core.Data.Authentication;
@@ -140,5 +141,31 @@ public class RefreshTokenTests(JitenWebApplicationFactory factory)
         var response = await RefreshAsync(issued.AccessToken, "not-a-refresh-token");
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Cleanup_KeepsOnlyTokensThatCanStillBeRedeemed()
+    {
+        var now = DateTime.UtcNow;
+        RefreshToken Token(string name, bool used = false, DateTime? usedAt = null, bool revoked = false, int expiresInDays = 10) => new()
+        {
+            Token = name, JwtId = name, UserId = TestUsers.UserA, ExpiryDate = now.AddDays(expiresInDays),
+            IsUsed = used, UsedAt = usedAt, IsRevoked = revoked
+        };
+
+        using var scope = factory.Services.CreateScope();
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        userDb.RefreshTokens.AddRange(
+            Token("live"),
+            Token("just-used", used: true, usedAt: now.AddSeconds(-10)),
+            Token("used-long-ago", used: true, usedAt: now.AddDays(-2)),
+            Token("used-undated", used: true),
+            Token("revoked", revoked: true),
+            Token("expired", expiresInDays: -1));
+        await userDb.SaveChangesAsync();
+
+        await ActivatorUtilities.CreateInstance<RefreshTokenCleanupJob>(scope.ServiceProvider).Run();
+
+        (await userDb.RefreshTokens.AsNoTracking().Select(t => t.Token).ToListAsync()).Should().BeEquivalentTo("live", "just-used");
     }
 }

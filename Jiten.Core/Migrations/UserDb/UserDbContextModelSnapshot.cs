@@ -618,8 +618,6 @@ namespace Jiten.Core.Migrations.UserDb
 
                     b.HasKey("CardId");
 
-                    b.HasIndex("UserId");
-
                     b.HasIndex("UserId", "KanjiCharacter")
                         .IsUnique()
                         .HasDatabaseName("IX_FsrsCard_UserId_KanjiCharacter")
@@ -1701,29 +1699,6 @@ namespace Jiten.Core.Migrations.UserDb
                     b.ToTable("UserAccomplishments", "user");
                 });
 
-            modelBuilder.Entity("Jiten.Core.Data.UserCoverage", b =>
-                {
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid");
-
-                    b.Property<int>("DeckId")
-                        .HasColumnType("integer");
-
-                    b.Property<double>("Coverage")
-                        .HasColumnType("double precision");
-
-                    b.Property<double>("UniqueCoverage")
-                        .HasColumnType("double precision");
-
-                    b.HasKey("UserId", "DeckId")
-                        .HasName("PK_UserCoverages");
-
-                    b.HasIndex("UserId")
-                        .HasDatabaseName("IX_UserCoverage_UserId");
-
-                    b.ToTable("UserCoverages", "user");
-                });
-
             modelBuilder.Entity("Jiten.Core.Data.UserCoverageChunk", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -1744,9 +1719,6 @@ namespace Jiten.Core.Migrations.UserDb
 
                     b.HasKey("UserId", "Metric", "ChunkIndex")
                         .HasName("PK_UserCoverageChunks");
-
-                    b.HasIndex("UserId")
-                        .HasDatabaseName("IX_UserCoverageChunks_UserId");
 
                     b.ToTable("UserCoverageChunks", "user");
                 });
@@ -2494,15 +2466,6 @@ namespace Jiten.Core.Migrations.UserDb
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.UserAccomplishment", b =>
-                {
-                    b.HasOne("Jiten.Core.Data.Authentication.User", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("Jiten.Core.Data.UserCoverage", b =>
                 {
                     b.HasOne("Jiten.Core.Data.Authentication.User", null)
                         .WithMany()

@@ -59,7 +59,8 @@ public class MediaDeckController(
     IJitenPlusService jitenPlusService,
     SeriesService seriesService,
     ICardBatchService cardBatches,
-    IKanjiDeckListService kanjiDeckList) : ControllerBase
+    IKanjiDeckListService kanjiDeckList,
+    IWordMediaLookup wordMedia) : ControllerBase
 {
 
     private class DeckWithOccurrences
@@ -866,8 +867,8 @@ public class MediaDeckController(
 
         if (wordId != 0)
         {
-            query = query.Where(d => context.DeckWords
-                                            .Any(dw => dw.DeckId == d.DeckId && dw.WordId == wordId && dw.ReadingIndex == readingIndex));
+            var holdingWord = await wordMedia.TitlesHoldingAsync(wordId, (byte)readingIndex);
+            query = query.Where(d => holdingWord.Contains(d.DeckId));
         }
 
         Dictionary<int, UserDeckPreference> allUserPrefs = new();
