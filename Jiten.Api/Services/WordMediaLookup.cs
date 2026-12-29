@@ -8,8 +8,8 @@ namespace Jiten.Api.Services;
 
 public interface IWordMediaLookup
 {
-    /// <summary>Top-level decks containing the form.</summary>
-    Task<List<int>> TitlesHoldingAsync(int wordId, byte readingIndex);
+    /// <summary>Occurrences of the form in each top-level deck containing it, keyed by deck.</summary>
+    Task<Dictionary<int, int>> TitlesHoldingAsync(int wordId, byte readingIndex);
 
     /// <summary>Number of top-level decks containing the form, keyed by media type.</summary>
     Task<Dictionary<int, int>> CountTitlesByMediaTypeAsync(int wordId, byte readingIndex);
@@ -27,7 +27,7 @@ public class WordMediaLookup(IDbContextFactory<JitenDbContext> contextFactory, I
     /// <summary>Changed lists the titles whose indexed words may be out of date; it is null when there is no index to read.</summary>
     private sealed record Titles(Dictionary<int, MediaType> MediaTypes, HashSet<int>? Changed);
 
-    public async Task<List<int>> TitlesHoldingAsync(int wordId, byte readingIndex)
+    public async Task<Dictionary<int, int>> TitlesHoldingAsync(int wordId, byte readingIndex)
     {
         await using var context = await contextFactory.CreateDbContextAsync();
         var titles = await LoadTitles(context);
@@ -39,27 +39,35 @@ public class WordMediaLookup(IDbContextFactory<JitenDbContext> contextFactory, I
         await using var context = await contextFactory.CreateDbContextAsync();
         var titles = await LoadTitles(context);
         return (await TitlesHolding(context, titles, wordId, readingIndex))
-               .GroupBy(id => (int)titles.MediaTypes[id])
+               .GroupBy(t => (int)titles.MediaTypes[t.Key])
                .ToDictionary(g => g.Key, g => g.Count());
     }
 
-    private static async Task<List<int>> TitlesHolding(JitenDbContext context, Titles titles, int wordId, byte readingIndex)
+    private static async Task<Dictionary<int, int>> TitlesHolding(JitenDbContext context, Titles titles, int wordId, byte readingIndex)
     {
         if (titles.Changed is not { } changed)
         {
             var all = await context.DeckWords.AsNoTracking()
                                    .Where(dw => dw.WordId == wordId && dw.ReadingIndex == readingIndex)
-                                   .Select(dw => dw.DeckId)
+                                   .Select(dw => new { dw.DeckId, dw.Occurrences })
                                    .ToListAsync();
-            return all.Where(titles.MediaTypes.ContainsKey).ToList();
+            return all.Where(dw => titles.MediaTypes.ContainsKey(dw.DeckId)).ToDictionary(dw => dw.DeckId, dw => dw.Occurrences);
         }
 
         var indexed = await context.WordParentDeckIndex.AsNoTracking()
                                    .Where(w => w.WordId == wordId && w.ReadingIndex == readingIndex)
-                                   .Select(w => w.DeckIds)
-                                   .FirstOrDefaultAsync() ?? [];
-        var holding = indexed.Where(id => !changed.Contains(id) && titles.MediaTypes.ContainsKey(id)).ToList();
-        holding.AddRange(await DeckWordProbe.DecksHoldingAsync(context, wordId, readingIndex, changed.ToArray()));
+                                   .Select(w => new { w.DeckIds, w.Occurrences })
+                                   .FirstOrDefaultAsync();
+        var holding = new Dictionary<int, int>();
+        for (var i = 0; i < (indexed?.DeckIds.Length ?? 0); i++)
+        {
+            var id = indexed!.DeckIds[i];
+            if (!changed.Contains(id) && titles.MediaTypes.ContainsKey(id))
+                holding[id] = indexed.Occurrences[i];
+        }
+
+        foreach (var held in await DeckWordProbe.HeldFormsAsync(context, [(wordId, readingIndex)], changed.ToArray()))
+            holding[held.DeckId] = held.Occurrences;
         return holding;
     }
 

@@ -10,6 +10,7 @@ public static class DeckWordProbe
         public int WordId { get; set; }
         public short ReadingIndex { get; set; }
         public int DeckId { get; set; }
+        public int Occurrences { get; set; }
     }
 
     /// <summary>
@@ -32,11 +33,11 @@ public static class DeckWordProbe
                 OFFSET 0
             ) held
         )
-        SELECT h.wid AS "WordId", h.ri AS "ReadingIndex", m.id AS "DeckId"
+        SELECT h.wid AS "WordId", h.ri AS "ReadingIndex", m.id AS "DeckId", held."Occurrences"
         FROM held_roots h
         JOIN members m ON m.root = h.root
         CROSS JOIN LATERAL (
-            SELECT 1 FROM jiten."DeckWords" dw
+            SELECT dw."Occurrences" FROM jiten."DeckWords" dw
             WHERE dw."DeckId" = m.id AND dw."WordId" = h.wid AND dw."ReadingIndex" = h.ri
             OFFSET 0
         ) held
@@ -57,10 +58,10 @@ public static class DeckWordProbe
         var wanted = distinct.ToHashSet();
         var rows = await context.DeckWords.AsNoTracking()
                                 .Where(dw => deckIds.Contains(dw.DeckId) && wordIds.Contains(dw.WordId))
-                                .Select(dw => new { dw.WordId, dw.ReadingIndex, dw.DeckId })
+                                .Select(dw => new { dw.WordId, dw.ReadingIndex, dw.DeckId, dw.Occurrences })
                                 .ToListAsync();
         return rows.Where(r => wanted.Contains((r.WordId, r.ReadingIndex)))
-                   .Select(r => new HeldForm { WordId = r.WordId, ReadingIndex = r.ReadingIndex, DeckId = r.DeckId })
+                   .Select(r => new HeldForm { WordId = r.WordId, ReadingIndex = r.ReadingIndex, DeckId = r.DeckId, Occurrences = r.Occurrences })
                    .ToList();
     }
 

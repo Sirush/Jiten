@@ -865,9 +865,11 @@ public class MediaDeckController(
                                    speechDurationMin, speechDurationMax, genres, excludeGenres, tags, excludeTags,
                                    excludeSequels, runtimeMin, runtimeMax, excludeMediaTypes);
 
+        Dictionary<int, int>? wordOccurrences = null;
         if (wordId != 0)
         {
-            var holdingWord = await wordMedia.TitlesHoldingAsync(wordId, (byte)readingIndex);
+            wordOccurrences = await wordMedia.TitlesHoldingAsync(wordId, (byte)readingIndex);
+            var holdingWord = wordOccurrences.Keys.ToList();
             query = query.Where(d => holdingWord.Contains(d.DeckId));
         }
 
@@ -917,19 +919,6 @@ public class MediaDeckController(
                      .Include(d => d.RelationshipsAsTarget)
                      .ThenInclude(r => r.SourceDeck);
 
-
-        IQueryable<DeckWithOccurrences>? projectedQuery = null;
-        if (wordId != 0)
-        {
-            projectedQuery = query.Select(d => new DeckWithOccurrences
-                                               {
-                                                   Deck = d, Occurrences = d.DeckWords
-                                                                            .Where(dw => dw.WordId == wordId &&
-                                                                                         dw.ReadingIndex == readingIndex)
-                                                                            .Select(dw => (int?)dw.Occurrences)
-                                                                            .FirstOrDefault() ?? 0
-                                               });
-        }
 
         if (string.IsNullOrEmpty(sortBy))
             sortBy = string.IsNullOrEmpty(titleFilter) ? "popularity" : "filter";
@@ -1015,13 +1004,13 @@ public class MediaDeckController(
                     _ => coverageDict
                 };
 
-                return await HandleCoverageSorting(query, projectedQuery, order, offset ?? 0, pageSize, coverages, sortDict, allUserPrefs);
+                return await HandleCoverageSorting(query, wordOccurrences, order, offset ?? 0, pageSize, coverages, sortDict, allUserPrefs);
             }
         }
 
-        if (wordId != 0)
+        if (wordOccurrences != null)
         {
-            return await HandleWordBasedQuery(projectedQuery!, wordId, readingIndex, sortBy, order, offset ?? 0, pageSize, coverages,
+            return await HandleWordBasedQuery(query, wordOccurrences, wordId, readingIndex, sortBy, order, offset ?? 0, pageSize, coverages,
                                               allUserPrefs, orderedDeckIds);
         }
 
@@ -1105,7 +1094,7 @@ public class MediaDeckController(
 
     private async Task<PaginatedResponse<List<DeckDto>>> HandleCoverageSorting(
         IQueryable<Deck> query,
-        IQueryable<DeckWithOccurrences>? projectedQuery,
+        Dictionary<int, int>? wordOccurrences,
         SortOrder sortOrder,
         int offset,
         int pageSize,
@@ -1126,16 +1115,10 @@ public class MediaDeckController(
         var orderedIds = orderedWithCoverage.Concat(idsWithoutCoverage).ToList();
         var pagedIds = orderedIds.Skip(offset).Take(pageSize).ToList();
 
-        if (projectedQuery != null)
+        if (wordOccurrences != null)
         {
-            var paginatedProjections = await projectedQuery
-                                             .Where(p => pagedIds.Contains(p.Deck.DeckId))
-                                             .ToListAsync();
-
-            var deckIdsToHydrate = paginatedProjections.Select(p => p.Deck.DeckId).ToList();
-
             var fullDecks = await context.Decks.AsNoTracking()
-                                         .Where(d => deckIdsToHydrate.Contains(d.DeckId))
+                                         .Where(d => pagedIds.Contains(d.DeckId))
                                          .Include(d => d.Links)
                                          .Include(d => d.Titles)
                                          .Include(d => d.DeckGenres)
@@ -1151,11 +1134,9 @@ public class MediaDeckController(
 
             var fullDeckMap = fullDecks.ToDictionary(d => d.DeckId);
 
-            var orderIndex = pagedIds.Select((id, idx) => new { id, idx }).ToDictionary(k => k.id, v => v.idx);
-            var paginatedResults = paginatedProjections
-                                   .Where(p => fullDeckMap.ContainsKey(p.Deck.DeckId))
-                                   .Select(p => new DeckWithOccurrences { Deck = fullDeckMap[p.Deck.DeckId], Occurrences = p.Occurrences })
-                                   .OrderBy(r => orderIndex[r.Deck.DeckId])
+            var paginatedResults = pagedIds
+                                   .Where(fullDeckMap.ContainsKey)
+                                   .Select(id => new DeckWithOccurrences { Deck = fullDeckMap[id], Occurrences = wordOccurrences[id] })
                                    .ToList();
 
             var dtos = paginatedResults.Select(r => new DeckDto(r.Deck, r.Occurrences)).ToList();
@@ -1314,9 +1295,6 @@ public class MediaDeckController(
     {
         return sortBy switch
         {
-            "occurrences" => sortOrder == SortOrder.Ascending
-                ? query.OrderBy(p => p.Occurrences).ThenBy(p => p.Deck.DeckId)
-                : query.OrderByDescending(p => p.Occurrences).ThenBy(p => p.Deck.DeckId),
             "difficulty" => sortOrder == SortOrder.Ascending
                 ? query.Where(p => p.Deck.Difficulty > -1)
                        .OrderBy(p => (p.Deck.DifficultyOverride > -1 ? p.Deck.DifficultyOverride : p.Deck.Difficulty)
@@ -1439,39 +1417,36 @@ public class MediaDeckController(
     }
 
     private async Task<PaginatedResponse<List<DeckDto>>> HandleWordBasedQuery(
-        IQueryable<DeckWithOccurrences> projectedQuery, int wordId, int readingIndex, string sortBy, SortOrder sortOrder, int offset,
+        IQueryable<Deck> query, Dictionary<int, int> wordOccurrences, int wordId, int readingIndex, string sortBy, SortOrder sortOrder, int offset,
         int pageSize, UserCoverageChunkHelper.CoverageDictionaries coverages,
         Dictionary<int, UserDeckPreference> preferencesDict, List<int>? orderedDeckIds)
     {
-        projectedQuery = ApplySorting(projectedQuery, sortBy, sortOrder);
-
-        var totalCount = await projectedQuery.CountAsync();
-
-        List<DeckWithOccurrences> paginatedProjections;
-        List<int>? paginatedIds = null;
-        if (orderedDeckIds is { Count: > 0 } && sortBy == "filter")
+        var rankedIds = sortBy switch
         {
-            var filteredIdsSet = (await projectedQuery.Select(p => p.Deck.DeckId).ToListAsync()).ToHashSet();
+            "occurrences" when sortOrder == SortOrder.Ascending =>
+                wordOccurrences.OrderBy(w => w.Value).ThenBy(w => w.Key).Select(w => w.Key).ToList(),
+            "occurrences" => wordOccurrences.OrderByDescending(w => w.Value).ThenBy(w => w.Key).Select(w => w.Key).ToList(),
+            "filter" when orderedDeckIds is { Count: > 0 } => orderedDeckIds,
+            _ => null
+        };
 
-            var filteredOrderedIds = orderedDeckIds.Where(id => filteredIdsSet.Contains(id)).ToList();
-
-            paginatedIds = filteredOrderedIds.Skip(offset).Take(pageSize).ToList();
-
-            var filteredQuery = projectedQuery.Where(p => paginatedIds.Contains(p.Deck.DeckId));
-            paginatedProjections = await filteredQuery.AsSplitQuery().ToListAsync();
+        int totalCount;
+        List<int> pagedIds;
+        if (rankedIds != null)
+        {
+            var matchingIds = (await query.Select(d => d.DeckId).ToListAsync()).ToHashSet();
+            totalCount = matchingIds.Count;
+            pagedIds = rankedIds.Where(matchingIds.Contains).Skip(offset).Take(pageSize).ToList();
         }
         else
         {
-            paginatedProjections = await projectedQuery
-                                         .Skip(offset)
-                                         .Take(pageSize)
-                                         .AsSplitQuery()
-                                         .ToListAsync();
+            var sorted = ApplySorting(query.Select(d => new DeckWithOccurrences { Deck = d }), sortBy, sortOrder);
+            totalCount = await sorted.CountAsync();
+            pagedIds = await sorted.Skip(offset).Take(pageSize).Select(p => p.Deck.DeckId).ToListAsync();
         }
 
-        var deckIdsToHydrate = paginatedProjections.Select(p => p.Deck.DeckId).ToList();
         var fullDecks = await context.Decks.AsNoTracking()
-                                     .Where(d => deckIdsToHydrate.Contains(d.DeckId))
+                                     .Where(d => pagedIds.Contains(d.DeckId))
                                      .Include(d => d.Links)
                                      .Include(d => d.Titles)
                                      .Include(d => d.DeckGenres)
@@ -1487,25 +1462,10 @@ public class MediaDeckController(
 
         var fullDeckMap = fullDecks.ToDictionary(d => d.DeckId);
 
-        List<DeckWithOccurrences> paginatedResults;
-        if (paginatedIds is { Count: > 0 })
-        {
-            var projectionLookup = paginatedProjections.ToDictionary(p => p.Deck.DeckId);
-            paginatedResults = paginatedIds
-                               .Where(id => projectionLookup.ContainsKey(id) && fullDeckMap.ContainsKey(id))
-                               .Select(id => new DeckWithOccurrences
-                                             {
-                                                 Deck = fullDeckMap[id], Occurrences = projectionLookup[id].Occurrences
-                                             })
+        var paginatedResults = pagedIds
+                               .Where(fullDeckMap.ContainsKey)
+                               .Select(id => new DeckWithOccurrences { Deck = fullDeckMap[id], Occurrences = wordOccurrences[id] })
                                .ToList();
-        }
-        else
-        {
-            paginatedResults = paginatedProjections
-                               .Where(p => fullDeckMap.ContainsKey(p.Deck.DeckId))
-                               .Select(p => new DeckWithOccurrences { Deck = fullDeckMap[p.Deck.DeckId], Occurrences = p.Occurrences })
-                               .ToList();
-        }
 
         var targetDeckIds = paginatedResults.Select(r => r.Deck.DeckId).ToList();
 
