@@ -11,11 +11,7 @@
   import { useToast } from 'primevue/usetoast';
   import { formatDateTime } from '~/utils/dateFormat';
   import { naturalCompare } from '~/utils/naturalCompare';
-  import type { JimakuKind } from '~/utils/jimakuTriage';
-
-  useHead({
-    title: 'Anime & Drama Tracking',
-  });
+  import { jimakuEntryPath, type JimakuKind } from '~/utils/jimakuTriage';
 
   definePageMeta({
     middleware: ['auth-admin'],
@@ -370,14 +366,15 @@
   const kindOptions = [
     { label: 'Anime', value: 'anime' },
     { label: 'Drama', value: 'drama' },
+    { label: 'Film', value: 'film' },
   ];
   const searchKind = ref<JimakuKind>('anime');
   const searchQuery = ref('');
   const searching = ref(false);
   const searchResults = ref<SearchResult[] | null>(null);
 
-  const triage = useJimakuTriage(searchKind);
-  const { view: triageView, visible: triageEntries, counts: triageCounts, pending: triagePending, loaded: triageLoaded, error: triageError } = triage;
+  const triage = useJimakuTriage(searchKind, () => refreshSoon());
+  const { scope: triageScope, view: triageView, query: triageQuery, yearFrom: triageYearFrom, yearTo: triageYearTo } = triage;
 
   watch(searchKind, () => {
     searchResults.value = null;
@@ -398,12 +395,13 @@
     if (!query) return;
     const asId = /^\d+$/.test(query) ? Number(query) : Number(query.match(/jimaku\.cc\/entry\/(\d+)/)?.[1] ?? NaN);
     if (Number.isFinite(asId)) {
-      await selectEntry(asId);
+      if (searchKind.value === 'film') await navigateTo(jimakuEntryPath(asId, 'film'));
+      else await selectEntry(asId);
       return;
     }
     searching.value = true;
     try {
-      searchResults.value = await $api<SearchResult[]>('admin/jimaku-trackers/search', { query: { query, anime: searchKind.value === 'anime' } });
+      searchResults.value = await $api<SearchResult[]>('admin/jimaku-trackers/search', { query: { query, kind: searchKind.value } });
     } catch (error) {
       toast.add({ severity: 'error', summary: 'Error', detail: extractApiError(error, 'The search failed.'), life: 5000 });
     } finally {
@@ -467,6 +465,20 @@
     }
   };
 
+  const route = useRoute();
+  const router = useRouter();
+  /** Set in a tab opened from a list row: the page shows that entry alone until it is dealt with. */
+  const linkedEntry = computed(() => Number(route.query.entry) || null);
+
+  useHead({
+    title: () => (preview.value ? `${preview.value.entry.name}, tracking` : 'Anime & Drama Tracking'),
+  });
+
+  const openLinkedEntry = async (id: number) => {
+    await selectEntry(id);
+    if (preview.value) searchKind.value = preview.value.entry.mediaType === 'Anime' ? 'anime' : 'drama';
+  };
+
   const addSection = ref<HTMLElement | null>(null);
   const fromTriage = ref(false);
   let listScroll = 0;
@@ -477,6 +489,12 @@
     searchResults.value = null;
     awaitingTarget = true;
     await loadPreview();
+  };
+
+  const onResultClick = (event: MouseEvent, id: number) => {
+    if (searchKind.value === 'film' || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    void selectEntry(id);
   };
 
   const openFromTriage = async (id: number) => {
@@ -505,7 +523,7 @@
   const hideEntry = async () => {
     const entry = preview.value?.entry;
     if (!entry) return;
-    const nextId = triage.nextId(entry.id);
+    const nextId = fromTriage.value ? triage.nextId(entry.id) : null;
     void triage.hide(entry);
     await openNext(nextId);
   };
@@ -558,7 +576,7 @@
   const blocker = computed(() => {
     const p = preview.value;
     if (!p) return null;
-    if (p.entry.isMovie) return 'A film has no further episodes to track. Add it from the Jimaku page instead.';
+    if (p.entry.isMovie) return 'A film has no further episodes to track. Import it from its own page instead.';
     if (p.trackedDeckId != null) return 'This entry is already tracked.';
     if (p.targetDeck?.isSubdeck || (p.targetDeck && !['Anime', 'Drama'].includes(p.targetDeck.mediaType)))
       return 'Only a top-level anime or drama deck can be tracked.';
@@ -592,6 +610,8 @@
     clearForm();
     fromTriage.value = false;
     searchQuery.value = '';
+    if (linkedEntry.value != null) void router.replace({ query: { ...route.query, entry: undefined } });
+    if (!triage.loaded.value) void triage.load();
   };
 
   const submit = async () => {
@@ -631,7 +651,8 @@
 
   onMounted(() => {
     loadTrackers();
-    triage.load();
+    if (linkedEntry.value != null) void openLinkedEntry(linkedEntry.value);
+    else void triage.load();
   });
   onBeforeUnmount(() => {
     if (refreshTimer) clearTimeout(refreshTimer);
@@ -648,7 +669,7 @@
       waits here for a decision.
     </p>
 
-    <section aria-labelledby="tracked-heading" class="mb-10">
+    <section v-show="linkedEntry == null" aria-labelledby="tracked-heading" class="mb-10">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mb-3">
         <h2 id="tracked-heading" class="text-xl font-semibold">Tracked Shows</h2>
         <Button label="Refresh" icon="pi pi-refresh" size="small" severity="secondary" text @click="loadTrackers" />
@@ -847,7 +868,7 @@
     <section ref="addSection" aria-labelledby="add-heading" class="scroll-mt-20">
       <h2 id="add-heading" class="text-xl font-semibold mb-3">Track a Show</h2>
 
-      <div class="max-w-2xl mb-4">
+      <div v-show="linkedEntry == null" class="max-w-2xl mb-4">
         <label for="jimakuSearch" class="block text-sm font-medium mb-1">Jimaku entry</label>
         <div class="flex flex-col sm:flex-row gap-2">
           <SelectButton v-model="searchKind" :options="kindOptions" option-label="label" option-value="value" :allow-empty="false" aria-label="Entry type" />
@@ -863,28 +884,37 @@
           class="mt-3 rounded-lg border border-surface-200 dark:border-surface-700 bg-surface-0 dark:bg-surface-900 divide-y divide-surface-200 dark:divide-surface-700 max-h-72 overflow-y-auto"
         >
           <li v-for="result in searchResults" :key="result.id">
-            <button
-              type="button"
-              class="w-full text-left px-3 py-2 min-h-11 hover:bg-surface-100 dark:hover:bg-surface-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 focus-visible:-outline-offset-2"
-              @click="selectEntry(result.id)"
+            <a
+              :href="jimakuEntryPath(result.id, searchKind)"
+              :target="searchKind === 'film' ? '_blank' : undefined"
+              class="block px-3 py-2 min-h-11 hover:bg-surface-100 dark:hover:bg-surface-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 focus-visible:-outline-offset-2"
+              @click="onResultClick($event, result.id)"
             >
               <span class="font-medium">{{ result.name }}</span>
               <span v-if="result.japaneseName" class="block text-xs text-surface-600 dark:text-surface-300" v-bind="japaneseTextAttrs(result.japaneseName)">{{ result.japaneseName }}</span>
-            </button>
+            </a>
           </li>
         </ul>
 
       </div>
 
       <div v-show="jimakuId == null && !searchResults" class="mt-6">
-        <h3 class="font-semibold mb-2">Recent uploads not tracked yet</h3>
+        <h3 class="font-semibold mb-2">{{ searchKind === 'film' ? 'Films on Jimaku' : 'Entries not tracked yet' }}</h3>
         <DashboardJimakuTriageList
+          v-model:scope="triageScope"
           v-model:view="triageView"
-          :entries="triageEntries"
-          :counts="triageCounts"
-          :pending="triagePending"
-          :loaded="triageLoaded"
-          :error="triageError"
+          v-model:query="triageQuery"
+          v-model:year-from="triageYearFrom"
+          v-model:year-to="triageYearTo"
+          :kind="searchKind"
+          :entries="triage.shown.value"
+          :counts="triage.counts.value"
+          :remaining="triage.remaining.value"
+          :pending="triage.pending.value"
+          :loaded="triage.loaded.value"
+          :loading-more="triage.loadingMore.value"
+          :error="triage.error.value"
+          @more="triage.showMore"
           @select="openFromTriage"
           @hide="triage.hide"
           @unhide="triage.unhide"
@@ -900,10 +930,10 @@
           <div class="rounded-lg border border-surface-200 dark:border-surface-700 bg-surface-0 dark:bg-surface-900 p-4 mb-4">
             <div class="flex flex-wrap items-center gap-1 mb-2 -ml-2">
               <Button label="Choose another entry" icon="pi pi-arrow-left" size="small" severity="secondary" text @click="backToList" />
-              <template v-if="fromTriage">
-                <Button label="Skip" size="small" severity="secondary" text class="ml-auto" aria-label="Skip to the next entry" @click="skipEntry" />
-                <Button label="Hide" size="small" severity="secondary" text aria-label="Hide this entry and open the next one" @click="hideEntry" />
-              </template>
+              <div v-if="preview.trackedDeckId == null" class="ml-auto flex gap-1">
+                <Button v-if="fromTriage" label="Skip" size="small" severity="secondary" text aria-label="Skip to the next entry" @click="skipEntry" />
+                <Button label="Hide" size="small" severity="secondary" text aria-label="Hide this entry" @click="hideEntry" />
+              </div>
             </div>
             <h3 class="font-semibold">
               <a :href="`https://jimaku.cc/entry/${preview.entry.id}`" target="_blank" rel="noopener" class="hover:underline">
@@ -925,6 +955,7 @@
 
           <Message v-if="blocker" severity="warn" :closable="false" class="mb-4">
             {{ blocker }}
+            <NuxtLink v-if="preview.entry.isMovie" :to="jimakuEntryPath(preview.entry.id, 'film')" class="underline ml-1">Import this film</NuxtLink>
             <NuxtLink v-if="preview.trackedDeckId != null" :to="`/dashboard/media/${preview.trackedDeckId}`" class="underline ml-1">Open deck {{ preview.trackedDeckId }}</NuxtLink>
           </Message>
           <Message v-else-if="preview.existingDeck && targetDeckId == null" severity="warn" :closable="false" class="mb-4">

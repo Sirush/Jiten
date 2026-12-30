@@ -3,15 +3,13 @@
   import InputNumber from 'primevue/inputnumber';
   import Button from 'primevue/button';
   import Checkbox from 'primevue/checkbox';
+  import Message from 'primevue/message';
   import { useToast } from 'primevue/usetoast';
   import InputText from 'primevue/inputtext';
   import InputGroup from 'primevue/inputgroup';
   import { formatFileSize } from '~/utils/formatBytes';
   import { naturalCompare } from '~/utils/naturalCompare';
-
-  useHead({
-    title: 'Add Media from Jimaku',
-  });
+  import { suggestFilmFile } from '~/utils/jimakuTriage';
 
   definePageMeta({
     middleware: ['auth'],
@@ -30,6 +28,7 @@
       name: string;
       japanese_name?: string | null;
       english_name?: string | null;
+      flags?: { movie?: boolean };
     };
     files: JimakuFileDto[] | null;
   }
@@ -40,11 +39,20 @@
   }
 
   const toast = useToast();
+  const route = useRoute();
+  /** Set when a single entry was opened from the tracking list; the page then never walks on to other ids. */
+  const linkedId = Number(route.query.id) || null;
+  const queuedTitle = ref<string | null>(null);
   const startId = ref(9000);
   const endId = ref(15000);
   const currentId = ref<number | null>(null);
   const jumpId = ref<number | null>(null);
   const jimakuData = ref<JimakuResult | null>(null);
+
+  useHead({
+    title: () => (linkedId && jimakuData.value ? `${jimakuData.value.entry.name}, import` : 'Add Media from Jimaku'),
+  });
+
   const files = ref<FileRow[]>([]);
   const prefix = ref('');
   const suffix = ref('');
@@ -62,11 +70,15 @@
       const response = (await $api(`admin/get-jimaku/${id}`)) as JimakuResult;
       jimakuData.value = response;
       files.value = (response.files || []).map((f) => ({ ...f, selected: false, title: null })).sort((a, b) => naturalCompare(a.name, b.name));
+      if (response.entry.flags?.movie) {
+        const suggested = suggestFilmFile(files.value.map((f) => f.name));
+        for (const file of files.value) file.selected = file.name === suggested;
+      }
     } catch (error) {
       console.error(error);
       toast.add({ severity: 'error', summary: 'Error', detail: extractApiError(error, `Failed to fetch Jimaku data for ID ${id}.`), life: 3000 });
       fetching.value = false;
-      if (id + 1 <= endId.value) await fetchId(id + 1); // Try next id
+      if (linkedId == null && id + 1 <= endId.value) await fetchId(id + 1); // Try next id
       return;
     }
     fetching.value = false;
@@ -107,7 +119,11 @@
     try {
       const response = await $api('admin/add-jimaku-deck', { method: 'POST', body: payload });
       toast.add({ severity: 'success', summary: 'Success', detail: `Deck '${response.title}' has been queued for processing.`, life: 3000 });
-      await fetchNext();
+      if (linkedId == null) await fetchNext();
+      else {
+        queuedTitle.value = response.title;
+        announceJimakuChange({ type: 'submitted', id: linkedId });
+      }
     } catch (error) {
       console.error(error);
       toast.add({ severity: 'error', summary: 'Error', detail: extractApiError(error, 'Failed to add media.'), life: 3000 });
@@ -253,6 +269,10 @@
     cancelTitleEdit();
   };
 
+  onMounted(() => {
+    if (linkedId != null) void fetchId(linkedId);
+  });
+
   const isArchive = (name: string) => /\.(zip|rar|7z)$/i.test(name);
 </script>
 
@@ -260,7 +280,7 @@
   <div class="container mx-auto p-4">
     <h1 class="text-3xl font-bold mb-6">Add Media from Jimaku</h1>
 
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6 max-w-xl">
+    <div v-if="linkedId == null" class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6 max-w-xl">
       <div>
         <label for="startId" class="block mb-2">Start ID</label>
         <InputNumber v-model="startId" input-id="startId" :use-grouping="false" />
@@ -271,7 +291,7 @@
       </div>
     </div>
 
-    <div class="flex flex-wrap items-center gap-4 mb-6">
+    <div v-if="linkedId == null" class="flex flex-wrap items-center gap-4 mb-6">
       <Button :label="currentId === null ? 'Start' : 'Next'" :loading="fetching" class="p-button-primary" @click="fetchNext" />
       <InputGroup class="!w-56">
         <InputNumber v-model="jumpId" placeholder="Jump to ID" :use-grouping="false" @keydown.enter="goToId" />
@@ -279,7 +299,10 @@
       </InputGroup>
     </div>
 
-    <div v-if="jimakuData">
+    <Message v-if="queuedTitle" severity="success" :closable="false" class="mb-4">{{ queuedTitle }} is queued for import. This tab can be closed.</Message>
+    <p v-else-if="linkedId != null && fetching" class="text-sm text-surface-600 dark:text-surface-300">Reading entry {{ linkedId }}…</p>
+
+    <div v-if="jimakuData && !queuedTitle">
       <h2 class="text-2xl font-bold mb-1">
         <a :href="`https://jimaku.cc/entry/${jimakuData.entry.id}`" target="_blank" rel="noopener" class="hover:underline">
           {{ jimakuData.entry.name }}
@@ -449,7 +472,7 @@
 
       <div class="flex gap-2 mt-6">
         <Button label="Submit" class="p-button-success" :loading="submitting" :disabled="!selectedCount" @click="submit" />
-        <Button label="Skip" class="p-button-warning" :disabled="submitting || fetching" @click="fetchNext" />
+        <Button v-if="linkedId == null" label="Skip" class="p-button-warning" :disabled="submitting || fetching" @click="fetchNext" />
       </div>
     </div>
   </div>

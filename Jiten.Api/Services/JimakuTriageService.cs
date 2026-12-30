@@ -1,3 +1,4 @@
+using System.Text;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Core.Data.Providers;
@@ -6,6 +7,14 @@ using Jiten.Core.Jimaku;
 using Microsoft.EntityFrameworkCore;
 
 namespace Jiten.Api.Services;
+
+public enum JimakuKind
+{
+    Anime,
+    Drama,
+    /// <summary>Animated and live-action films, which Jimaku lists among anime and drama</summary>
+    Film
+}
 
 public enum JimakuTriageView
 {
@@ -18,14 +27,31 @@ public enum JimakuTriageView
 
 /// <summary>SeasonUncertain marks a match resting on a TMDB link, which covers every season of a show.</summary>
 public sealed record JimakuDeckMatch(int DeckId, string OriginalTitle, string? RomajiTitle, string? EnglishTitle, string? CoverName,
-                                     int EpisodeCount, bool SeasonUncertain);
+                                     int EpisodeCount, bool SeasonUncertain, int? ReleaseYear);
 
 /// <summary>The request with the most votes when several ask for the show.</summary>
 public sealed record JimakuRequestMatch(int Id, int Votes);
 
 public sealed record JimakuTriageEntry(int Id, string Name, string? JapaneseName, string? EnglishName, DateTime LastModified, bool Hidden,
                                        JimakuTriageView View, ShowAiring? Airing, JimakuDeckMatch? Deck, bool DeckIncomplete,
-                                       JimakuRequestMatch? Request);
+                                       JimakuRequestMatch? Request)
+{
+    public const string HiddenView = "Hidden";
+
+    /// <summary>False while the lookup is outstanding; a known show can still have no airing data.</summary>
+    public bool AiringKnown { get; init; } = true;
+
+    public int? Year => Airing?.Year ?? Deck?.ReleaseYear;
+
+    /// <summary>The list the entry belongs in: a hidden entry leaves its view.</summary>
+    public string Listing => Hidden ? HiddenView : View.ToString();
+}
+
+/// <summary>Listing is a view name or "Hidden"; Ids, when given, picks the entries instead of the first Limit of the listing.</summary>
+public sealed record JimakuCatalogueFilter(string? Listing, string? Query, int? YearFrom, int? YearTo, int Limit, IReadOnlyCollection<int>? Ids = null);
+
+/// <summary>Counts are by listing. Pending counts the entries without a deck still being looked up; they are listed all the same.</summary>
+public sealed record JimakuCatalogueResult(List<JimakuTriageEntry> Entries, Dictionary<string, int> Counts, int Pending);
 
 /// <summary>Pending counts the entries left out because their airing state is still being looked up.</summary>
 public sealed record JimakuTriageResult(List<JimakuTriageEntry> Entries, int Pending);
@@ -33,31 +59,82 @@ public sealed record JimakuTriageResult(List<JimakuTriageEntry> Entries, int Pen
 /// <summary>Sorts untracked Jimaku entries by what an admin would do with them.</summary>
 public class JimakuTriageService(JitenDbContext context, JimakuAiringCache airingCache)
 {
-    public async Task<JimakuTriageResult> TriageAsync(IReadOnlyList<JimakuEntry> entries, MediaType mediaType)
+    public static bool IsOfKind(JimakuEntry entry, JimakuKind kind) => kind switch
+    {
+        JimakuKind.Film => entry.Flags.Movie,
+        JimakuKind.Anime => entry.Flags is { Movie: false, Anime: true },
+        _ => entry.Flags is { Movie: false, Anime: false }
+    };
+
+    public static MediaType MediaTypeOf(JimakuEntry entry) =>
+        entry.Flags.Anime ? MediaType.Anime : entry.Flags.Movie ? MediaType.Movie : MediaType.Drama;
+
+    public async Task<JimakuTriageResult> TriageAsync(IReadOnlyList<JimakuEntry> entries)
+    {
+        var (hidden, decks, requests) = await LoadMatchesAsync(entries);
+        var airing = await airingCache.GetAsync(ByLookupPriority(entries, requests));
+
+        var triaged = entries.Where(e => airing.ContainsKey(e.Id)).Select(e => Triage(e, hidden, decks, requests, airing));
+        return new JimakuTriageResult(Rank(triaged), entries.Count - airing.Count);
+    }
+
+    /// <summary>
+    /// The whole of Jimaku, filtered and cut to one page. Only shows without a deck and the rows being returned are
+    /// looked up: the thousands already on Jiten would cost AniList and TMDB requests for nothing.
+    /// </summary>
+    public async Task<JimakuCatalogueResult> CatalogueAsync(IReadOnlyList<JimakuEntry> entries, JimakuCatalogueFilter filter)
+    {
+        var (hidden, decks, requests) = await LoadMatchesAsync(entries);
+        var missing = entries.Where(e => !hidden.Contains(e.Id) && !decks.ContainsKey(e.Id)).ToList();
+        var airing = await airingCache.GetAsync(ByLookupPriority(missing, requests));
+        var pending = missing.Count - airing.Count;
+        foreach (var (id, show) in await airingCache.PeekAsync(entries.Where(e => hidden.Contains(e.Id) || decks.ContainsKey(e.Id)).ToList()))
+            airing[id] = show;
+
+        var query = Normalise(filter.Query);
+        var matching = entries.Where(e => query.Length == 0 || new[] { e.Name, e.JapaneseName, e.EnglishName }.Any(n => Normalise(n).Contains(query, StringComparison.Ordinal)))
+                              .Select(e => Triage(e, hidden, decks, requests, airing))
+                              .Where(e => (filter.YearFrom == null || e.Year >= filter.YearFrom) && (filter.YearTo == null || e.Year <= filter.YearTo))
+                              .ToList();
+
+        var page = filter.Ids is { } ids
+            ? matching.Where(e => ids.Contains(e.Id)).ToList()
+            : Rank(matching.Where(e => e.Listing == filter.Listing)).Take(filter.Limit).ToList();
+
+        var unknown = page.Where(e => !e.AiringKnown).Select(e => e.Id).ToHashSet();
+        if (unknown.Count > 0)
+            await airingCache.GetAsync(entries.Where(e => unknown.Contains(e.Id)).ToList());
+
+        return new JimakuCatalogueResult(page, matching.GroupBy(e => e.Listing).ToDictionary(g => g.Key, g => g.Count()), pending);
+    }
+
+    private static string Normalise(string? text) => text?.Trim().Normalize(NormalizationForm.FormKC).ToLowerInvariant() ?? "";
+
+    private async Task<(HashSet<int> Hidden, Dictionary<int, JimakuDeckMatch> Decks, Dictionary<int, JimakuRequestMatch> Requests)> LoadMatchesAsync(
+        IReadOnlyList<JimakuEntry> entries)
     {
         var hidden = (await context.JimakuHiddenEntries.Select(h => h.JimakuEntryId).ToListAsync()).ToHashSet();
-        var decks = await FindDecksAsync(entries, mediaType);
-        var requests = await FindRequestsAsync(entries, mediaType, decks);
+        var decks = await FindDecksAsync(entries);
+        return (hidden, decks, await FindRequestsAsync(entries, decks));
+    }
 
-        // AniList and TMDB ids grow over time, so the shows airing now are looked up in the first requests
-        var byPriority = entries.OrderByDescending(e => requests.ContainsKey(e.Id))
-                                .ThenByDescending(e => e.AnilistId ?? NumericTmdbId(e))
-                                .ToList();
-        var airing = await airingCache.GetAsync(byPriority);
+    /// <summary>AniList and TMDB ids grow over time, so the shows airing now are looked up in the first requests.</summary>
+    private static List<JimakuEntry> ByLookupPriority(IEnumerable<JimakuEntry> entries, IReadOnlyDictionary<int, JimakuRequestMatch> requests) =>
+        entries.OrderByDescending(e => requests.ContainsKey(e.Id))
+               .ThenByDescending(e => e.AnilistId ?? TmdbRef(e)?.Id)
+               .ToList();
 
-        var triaged = entries.Where(e => airing.ContainsKey(e.Id))
-                             .Select(e =>
-                             {
-                                 var show = airing[e.Id];
-                                 var deck = decks.GetValueOrDefault(e.Id);
-                                 if (deck is { SeasonUncertain: true } && show is { SeasonNumber: null })
-                                     deck = deck with { SeasonUncertain = false };
-                                 return new JimakuTriageEntry(e.Id, e.Name, e.JapaneseName, e.EnglishName, e.LastModified, hidden.Contains(e.Id),
-                                                              ViewOf(show, deck), show, deck, IsIncomplete(show, deck),
-                                                              requests.GetValueOrDefault(e.Id));
-                             });
+    private static JimakuTriageEntry Triage(JimakuEntry entry, IReadOnlySet<int> hidden, IReadOnlyDictionary<int, JimakuDeckMatch> decks,
+                                            IReadOnlyDictionary<int, JimakuRequestMatch> requests, IReadOnlyDictionary<int, ShowAiring?> airing)
+    {
+        var known = airing.TryGetValue(entry.Id, out var show);
+        var deck = decks.GetValueOrDefault(entry.Id);
+        if (deck is { SeasonUncertain: true } && show is { SeasonNumber: null })
+            deck = deck with { SeasonUncertain = false };
 
-        return new JimakuTriageResult(Rank(triaged), entries.Count - airing.Count);
+        return new JimakuTriageEntry(entry.Id, entry.Name, entry.JapaneseName, entry.EnglishName, entry.LastModified, hidden.Contains(entry.Id),
+                                     ViewOf(entry.Flags.Movie ? null : show, deck), show, deck, !entry.Flags.Movie && IsIncomplete(show, deck),
+                                     requests.GetValueOrDefault(entry.Id)) { AiringKnown = known };
     }
 
     internal static JimakuTriageView ViewOf(ShowAiring? show, JimakuDeckMatch? deck) =>
@@ -75,7 +152,7 @@ public class JimakuTriageService(JitenDbContext context, JimakuAiringCache airin
     internal static List<JimakuTriageEntry> Rank(IEnumerable<JimakuTriageEntry> entries) =>
         entries.OrderByDescending(e => e.Request?.Votes ?? -1)
                .ThenByDescending(e => e.View == JimakuTriageView.OnJiten && e.DeckIncomplete)
-               .ThenByDescending(e => e.Airing?.Year ?? 0)
+               .ThenByDescending(e => e.Year ?? 0)
                .ThenByDescending(e => SeasonOrder(e.Airing?.Season))
                .ThenByDescending(e => e.LastModified)
                .ToList();
@@ -84,15 +161,17 @@ public class JimakuTriageService(JitenDbContext context, JimakuAiringCache airin
 
     /// <summary>
     /// The deck of each entry, by catalogue link first and by Japanese title second. An exact title wins between
-    /// decks sharing a link, which happens when each season of a drama has its own deck.
+    /// decks sharing a link, which happens when each season of a drama has its own deck. A title only counts within
+    /// its own media type: a live-action film often shares one with a series.
     /// </summary>
-    public async Task<Dictionary<int, JimakuDeckMatch>> FindDecksAsync(IReadOnlyList<JimakuEntry> entries, MediaType mediaType)
+    public async Task<Dictionary<int, JimakuDeckMatch>> FindDecksAsync(IReadOnlyList<JimakuEntry> entries)
     {
         var keys = entries.ToDictionary(e => e.Id, KeyOf);
-        var linkType = mediaType == MediaType.Anime ? LinkType.Anilist : LinkType.Tmdb;
+        var types = LinkedTypes(entries);
 
         var linkQuery = context.Set<Link>().AsNoTracking()
-                               .Where(l => l.LinkType == linkType && l.Deck.ParentDeckId == null && l.Deck.MediaType == mediaType);
+                               .Where(l => (l.LinkType == LinkType.Anilist || l.LinkType == LinkType.Tmdb) &&
+                                           l.Deck.ParentDeckId == null && types.Contains(l.Deck.MediaType));
         if (entries.Count == 1 && keys[entries[0].Id]?.Token is { } token)
             linkQuery = linkQuery.Where(l => l.Url.Contains(token));
 
@@ -103,30 +182,29 @@ public class JimakuTriageService(JitenDbContext context, JimakuAiringCache airin
 
         var titles = entries.Select(e => e.JapaneseName).OfType<string>().Where(t => t.Length > 0).Distinct().ToList();
         var deckIdsByTitle = (await context.Decks.AsNoTracking()
-                                           .Where(d => d.ParentDeckId == null && d.MediaType == mediaType && titles.Contains(d.OriginalTitle))
-                                           .Select(d => new { d.DeckId, d.OriginalTitle })
+                                           .Where(d => d.ParentDeckId == null && types.Contains(d.MediaType) && titles.Contains(d.OriginalTitle))
+                                           .Select(d => new { d.DeckId, d.OriginalTitle, d.MediaType })
                                            .ToListAsync())
-            .ToLookup(d => d.OriginalTitle, d => d.DeckId);
+            .ToLookup(d => (d.OriginalTitle, d.MediaType), d => d.DeckId);
 
         var matches = new Dictionary<int, (int DeckId, bool SeasonUncertain)>();
         foreach (var entry in entries)
         {
             var byLink = keys[entry.Id] is { } key ? deckIdsByKey[key].Distinct().ToList() : [];
-            var byTitle = entry.JapaneseName is { Length: > 0 } title ? deckIdsByTitle[title].ToList() : [];
-            var both = byLink.Intersect(byTitle).ToList();
+            var byTitle = entry.JapaneseName is { Length: > 0 } title ? deckIdsByTitle[(title, MediaTypeOf(entry))].ToList() : [];
+            var best = byLink.Intersect(byTitle).ToList() is { Count: > 0 } both ? both : byLink.Count > 0 ? byLink : byTitle;
 
-            if (both.Count > 0)
-                matches[entry.Id] = (both.Max(), linkType == LinkType.Tmdb);
-            else if (byLink.Count > 0)
-                matches[entry.Id] = (byLink.Max(), linkType == LinkType.Tmdb);
-            else if (byTitle.Count > 0)
-                matches[entry.Id] = (byTitle.Max(), linkType == LinkType.Tmdb);
+            if (best.Count > 0)
+                matches[entry.Id] = (best.Max(), !entry.Flags.Movie && (!entry.Flags.Anime || keys[entry.Id] is { LinkType: LinkType.Tmdb }));
         }
 
         var deckIds = matches.Values.Select(m => m.DeckId).Distinct().ToList();
         var decks = await context.Decks.AsNoTracking()
                                  .Where(d => deckIds.Contains(d.DeckId))
-                                 .Select(d => new { d.DeckId, d.OriginalTitle, d.RomajiTitle, d.EnglishTitle, d.CoverName, EpisodeCount = d.Children.Count })
+                                 .Select(d => new
+                                 {
+                                     d.DeckId, d.OriginalTitle, d.RomajiTitle, d.EnglishTitle, d.CoverName, d.ReleaseDate, EpisodeCount = d.Children.Count
+                                 })
                                  .ToDictionaryAsync(d => d.DeckId);
 
         return matches.Where(m => decks.ContainsKey(m.Value.DeckId))
@@ -134,18 +212,21 @@ public class JimakuTriageService(JitenDbContext context, JimakuAiringCache airin
                       {
                           var d = decks[m.Value.DeckId];
                           return new JimakuDeckMatch(d.DeckId, d.OriginalTitle, d.RomajiTitle, d.EnglishTitle, d.CoverName, d.EpisodeCount,
-                                                     m.Value.SeasonUncertain);
+                                                     m.Value.SeasonUncertain, d.ReleaseDate == default ? null : d.ReleaseDate.Year);
                       });
     }
 
-    private async Task<Dictionary<int, JimakuRequestMatch>> FindRequestsAsync(IReadOnlyList<JimakuEntry> entries, MediaType mediaType,
+    private async Task<Dictionary<int, JimakuRequestMatch>> FindRequestsAsync(IReadOnlyList<JimakuEntry> entries,
                                                                               IReadOnlyDictionary<int, JimakuDeckMatch> decks)
     {
+        var types = LinkedTypes(entries);
         var requests = await context.MediaRequests.AsNoTracking()
-                                    .WhereActive(mediaType, fulfillableOnly: false)
+                                    .WhereActive(null, fulfillableOnly: false)
+                                    .Where(r => types.Contains(r.MediaType))
                                     .Select(r => new
                                     {
                                         r.Id,
+                                        r.MediaType,
                                         r.TargetDeckId,
                                         r.ExternalUrl,
                                         r.Title,
@@ -166,9 +247,10 @@ public class JimakuTriageService(JitenDbContext context, JimakuAiringCache airin
         var result = new Dictionary<int, JimakuRequestMatch>();
         foreach (var entry in entries)
         {
+            var type = MediaTypeOf(entry);
             var found = KeyOf(entry) is { } key ? byKey[key] : [];
             foreach (var name in new[] { entry.JapaneseName, entry.Name, entry.EnglishName }.OfType<string>())
-                found = found.Concat(byTitle[name.Trim()]);
+                found = found.Concat(byTitle[name.Trim()].Where(r => r.MediaType == type));
             if (decks.TryGetValue(entry.Id, out var deck))
                 found = found.Concat(byDeck[deck.DeckId]);
 
@@ -179,13 +261,24 @@ public class JimakuTriageService(JitenDbContext context, JimakuAiringCache airin
         return result;
     }
 
-    private static ExternalEntityKey? KeyOf(JimakuEntry entry)
+    /// <summary>Media types a catalogue link may sit on; an animated film is filed under either anime or film.</summary>
+    private static List<MediaType> LinkedTypes(IReadOnlyList<JimakuEntry> entries)
     {
-        if (entry.Flags.Anime)
-            return entry.AnilistId is { } id ? new ExternalEntityKey(LinkType.Anilist, ExternalUrlKind.Anime, id.ToString()) : null;
-        return NumericTmdbId(entry) is { } tmdbId ? new ExternalEntityKey(LinkType.Tmdb, ExternalUrlKind.Tv, tmdbId.ToString()) : null;
+        var types = entries.Select(MediaTypeOf).ToHashSet();
+        if (entries.Any(e => e.Flags.Movie))
+            types.UnionWith([MediaType.Anime, MediaType.Movie]);
+        return types.ToList();
     }
 
-    private static int? NumericTmdbId(JimakuEntry entry) =>
-        entry.TmdbId?.StartsWith("tv:", StringComparison.OrdinalIgnoreCase) == true && int.TryParse(entry.TmdbId.AsSpan(3), out var id) ? id : null;
+    private static ExternalEntityKey? KeyOf(JimakuEntry entry)
+    {
+        if (entry is { Flags.Anime: true, AnilistId: { } anilistId })
+            return new ExternalEntityKey(LinkType.Anilist, ExternalUrlKind.Anime, anilistId.ToString());
+        return TmdbRef(entry) is { } tmdb ? new ExternalEntityKey(LinkType.Tmdb, tmdb.Kind, tmdb.Id.ToString()) : null;
+    }
+
+    private static (ExternalUrlKind Kind, int Id)? TmdbRef(JimakuEntry entry) =>
+        entry.TmdbId?.Split(':') is [var kind, var id] && int.TryParse(id, out var number)
+            ? (kind == "movie" ? ExternalUrlKind.Movie : ExternalUrlKind.Tv, number)
+            : null;
 }

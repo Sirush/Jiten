@@ -308,8 +308,8 @@ namespace Jiten.Core.Migrations
                         .HasColumnType("real");
 
                     b.Property<string>("EnglishTitle")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<byte>("ExternalRating")
                         .HasColumnType("smallint");
@@ -344,8 +344,8 @@ namespace Jiten.Core.Migrations
 
                     b.Property<string>("OriginalTitle")
                         .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<int?>("ParentDeckId")
                         .HasColumnType("integer");
@@ -372,8 +372,8 @@ namespace Jiten.Core.Migrations
                         .HasColumnType("date");
 
                     b.Property<string>("RomajiTitle")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<int?>("RuntimeSeconds")
                         .HasColumnType("integer");
@@ -829,7 +829,7 @@ namespace Jiten.Core.Migrations
 
                     b.ToTable("DeckTitles", "jiten", t =>
                         {
-                            t.HasCheckConstraint("CK_DeckTitles_Title_Length", "length(\"Title\") <= 200");
+                            t.HasCheckConstraint("CK_DeckTitles_Title_Length", "length(\"Title\") <= 500");
                         });
                 });
 

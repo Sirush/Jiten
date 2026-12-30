@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergeTriageEntries, nextTriageId, triageDeckText, triageEpisodesText, triageSeasonText, triageViewOf, type JimakuTriageEntry } from '~/utils/jimakuTriage';
+import { extendTriageEntries, jimakuEntryPath, mergeTriageEntries, nextTriageId, suggestFilmFile, triageDeckText, triageEpisodesText, triageSeasonText, triageViewOf, type JimakuTriageEntry } from '~/utils/jimakuTriage';
 
 const airing = (over: Partial<NonNullable<JimakuTriageEntry['airing']>> = {}): JimakuTriageEntry['airing'] => ({
   episodes: { total: 12, aired: 8, finished: false },
@@ -28,6 +28,8 @@ const entry = (id: number, over: Partial<JimakuTriageEntry> = {}): JimakuTriageE
   hidden: false,
   view: 'Airing',
   airing: airing(),
+  airingKnown: true,
+  year: 2026,
   deck: null,
   deckIncomplete: false,
   request: null,
@@ -39,6 +41,29 @@ describe('jimaku triage', () => {
     const merged = mergeTriageEntries([entry(3), entry(1), entry(9)], [entry(1, { hidden: true }), entry(2), entry(3)]);
     expect(merged.map((e) => e.id)).toEqual([3, 1, 2]);
     expect(merged[1]!.hidden).toBe(true);
+  });
+
+  it('fills in shown rows without dropping any, and adds new ones below', () => {
+    const extended = extendTriageEntries([entry(3, { airingKnown: false }), entry(1)], [entry(5), entry(3)]);
+    expect(extended.map((e) => e.id)).toEqual([3, 1, 5]);
+    expect(extended[0]!.airingKnown).toBe(true);
+  });
+
+  it('links films to their import page and shows to the tracking form', () => {
+    expect(jimakuEntryPath(7, 'film')).toBe('/dashboard/add-jimaku?id=7');
+    expect(jimakuEntryPath(7, 'drama')).toBe('/dashboard/anime-drama?entry=7');
+  });
+
+  it('suggests the Japanese subtitle of a film', () => {
+    expect(suggestFilmFile(['Film.en.srt', 'Film.ja.ass', 'Film.ja[cc].srt', 'Film.zip'])).toBe('Film.ja[cc].srt');
+    expect(suggestFilmFile(['映画.srt', '映画.ja.forced.srt'])).toBe('映画.srt');
+    expect(suggestFilmFile(['Film.zip', 'Film.eng.srt'])).toBeNull();
+    expect(suggestFilmFile([])).toBeNull();
+  });
+
+  it('says when a row is still being looked up', () => {
+    expect(triageEpisodesText(entry(1, { airing: null, airingKnown: false }))).toBe('Looking up…');
+    expect(triageSeasonText(entry(1, { airing: null, year: 1999 }))).toBe('1999');
   });
 
   it('moves to the row below, or above from the last one', () => {

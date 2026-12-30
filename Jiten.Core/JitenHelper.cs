@@ -16,14 +16,12 @@ public static class JitenHelper
     // Cap concurrent PostgreSQL COPY operations to reduce server pressure/timeouts
     private static readonly SemaphoreSlim CopySemaphore = new SemaphoreSlim(6);
 
-    /// <summary>Mirrors CK_DeckTitles_Title_Length; longer provider aliases are dropped rather than failing the whole insert.</summary>
-    private const int DeckTitleMaxLength = 200;
-
     private static string? StripNul(string? value) =>
         value != null && value.Contains('\0') ? value.Replace("\0", "") : value;
 
     private static string? CleanText(string? value) => StripNul(value)?.Trim() is { Length: > 0 } cleaned ? cleaned : null;
 
+    /// <summary>Longer provider aliases are dropped rather than failing the whole insert on CK_DeckTitles_Title_Length.</summary>
     private static void SanitizeDeckStrings(Deck deck)
     {
         deck.OriginalTitle = CleanText(deck.OriginalTitle) ?? deck.OriginalTitle;
@@ -34,7 +32,7 @@ public static class JitenHelper
         foreach (var title in deck.Titles)
             title.Title = CleanText(title.Title) ?? "";
 
-        deck.Titles = deck.Titles.Where(t => t.Title.Length is > 0 and <= DeckTitleMaxLength)
+        deck.Titles = deck.Titles.Where(t => t.Title.Length is > 0 and <= DeckTitle.MaxLength)
                           .DistinctBy(t => (t.TitleType, t.Title))
                           .ToList();
 

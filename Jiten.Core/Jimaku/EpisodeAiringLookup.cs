@@ -18,6 +18,7 @@ public sealed record ShowAiring(EpisodeAiring Episodes, bool OnAir, int? Year, s
 public class EpisodeAiringLookup(HttpClient http, string tmdbApiKey, ILogger<EpisodeAiringLookup> logger)
 {
     public const int AnilistPageSize = 50;
+    private const string FilmPrefix = "movie:";
     private const int RecentlyAiredDays = 45;
     private const string TmdbImageBase = "https://image.tmdb.org/t/p/w154";
 
@@ -44,10 +45,14 @@ public class EpisodeAiringLookup(HttpClient http, string tmdbApiKey, ILogger<Epi
 
     public async Task<Dictionary<int, EpisodeAiring>> AnilistAsync(IReadOnlyCollection<int> anilistIds,
                                                                    CancellationToken cancellationToken = default) =>
-        (await AnilistShowsAsync(anilistIds, cancellationToken)).ToDictionary(x => x.Key, x => x.Value.Episodes);
+        (await LoadAnilistAsync(anilistIds, strict: false, cancellationToken)).ToDictionary(x => x.Key, x => x.Value.Episodes);
 
-    public async Task<Dictionary<int, ShowAiring>> AnilistShowsAsync(IReadOnlyCollection<int> anilistIds,
-                                                                     CancellationToken cancellationToken = default)
+    /// <summary>Shows missing from the result are unknown to AniList; a failed request throws.</summary>
+    public Task<Dictionary<int, ShowAiring>> AnilistShowsAsync(IReadOnlyCollection<int> anilistIds, CancellationToken cancellationToken = default) =>
+        LoadAnilistAsync(anilistIds, strict: true, cancellationToken);
+
+    private async Task<Dictionary<int, ShowAiring>> LoadAnilistAsync(IReadOnlyCollection<int> anilistIds, bool strict,
+                                                                     CancellationToken cancellationToken)
     {
         var result = new Dictionary<int, ShowAiring>();
         var chunks = anilistIds.Distinct().Chunk(AnilistPageSize).ToList();
@@ -59,7 +64,11 @@ public class EpisodeAiringLookup(HttpClient http, string tmdbApiKey, ILogger<Epi
 
             using var document = await PostAnilistAsync(chunks[i], cancellationToken);
             if (document == null)
+            {
+                if (strict)
+                    throw new HttpRequestException("AniList did not answer the show lookup.");
                 continue;
+            }
 
             foreach (var media in document.RootElement.GetProperty("data").GetProperty("Page").GetProperty("media").EnumerateArray())
                 result[media.GetProperty("id").GetInt32()] = ParseAnilist(media);
@@ -113,32 +122,50 @@ public class EpisodeAiringLookup(HttpClient http, string tmdbApiKey, ILogger<Epi
     /// <param name="tmdbId">Jimaku encoding, tv:1234</param>
     public async Task<EpisodeAiring?> TmdbAsync(string tmdbId, int? season, CancellationToken cancellationToken = default)
     {
-        using var document = await GetTmdbAsync(tmdbId, cancellationToken);
+        using var document = await GetTmdbAsync(tmdbId, strict: false, cancellationToken);
         return document == null ? null : ParseTmdb(document.RootElement, season);
     }
 
-    /// <param name="tmdbId">Jimaku encoding, tv:1234</param>
+    /// <summary>Null for a show TMDB does not have; a failed request throws.</summary>
+    /// <param name="tmdbId">Jimaku encoding, tv:1234 or movie:1234</param>
     public async Task<ShowAiring?> TmdbShowAsync(string tmdbId, CancellationToken cancellationToken = default)
     {
-        using var document = await GetTmdbAsync(tmdbId, cancellationToken);
-        return document == null ? null : ParseTmdbShow(document.RootElement, DateOnly.FromDateTime(DateTime.UtcNow));
+        using var document = await GetTmdbAsync(tmdbId, strict: true, cancellationToken);
+        if (document == null)
+            return null;
+
+        return IsFilm(tmdbId)
+            ? ParseTmdbFilm(document.RootElement)
+            : ParseTmdbShow(document.RootElement, DateOnly.FromDateTime(DateTime.UtcNow));
     }
 
-    private async Task<JsonDocument?> GetTmdbAsync(string tmdbId, CancellationToken cancellationToken)
+    private static bool IsFilm(string tmdbId) => tmdbId.StartsWith(FilmPrefix, StringComparison.OrdinalIgnoreCase);
+
+    private async Task<JsonDocument?> GetTmdbAsync(string tmdbId, bool strict, CancellationToken cancellationToken)
     {
-        var id = tmdbId.StartsWith("tv:", StringComparison.OrdinalIgnoreCase) ? tmdbId[3..] : tmdbId;
+        var film = IsFilm(tmdbId);
+        var id = film ? tmdbId[FilmPrefix.Length..] : tmdbId.StartsWith("tv:", StringComparison.OrdinalIgnoreCase) ? tmdbId[3..] : tmdbId;
         if (!int.TryParse(id, out var numericId))
             return null;
 
         await Task.Delay(TmdbSpacing, cancellationToken);
-        using var response = await http.GetAsync($"https://api.themoviedb.org/3/tv/{numericId}?api_key={tmdbApiKey}", cancellationToken);
+        using var response = await http.GetAsync($"https://api.themoviedb.org/3/{(film ? "movie" : "tv")}/{numericId}?api_key={tmdbApiKey}", cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
             logger.LogWarning("TMDB episode lookup for {TmdbId} failed with {Status}", tmdbId, (int)response.StatusCode);
+            if (strict && response.StatusCode != HttpStatusCode.NotFound)
+                throw new HttpRequestException($"TMDB answered {(int)response.StatusCode} for {tmdbId}.", null, response.StatusCode);
             return null;
         }
 
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+    }
+
+    internal static ShowAiring ParseTmdbFilm(JsonElement film)
+    {
+        var poster = Text(film, "poster_path");
+        return new ShowAiring(new EpisodeAiring(1, 1, true), false, Date(film, "release_date")?.Year, null, null,
+                              poster == null ? null : TmdbImageBase + poster);
     }
 
     /// <summary>TMDB keeps a dormant show "Returning" for years, so a show counts as on air only around its episode dates.</summary>

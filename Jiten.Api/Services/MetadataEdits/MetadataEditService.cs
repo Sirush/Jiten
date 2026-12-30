@@ -31,8 +31,8 @@ public sealed partial class MetadataEditService(
 {
     public const int MaxSources = 5;
     public const int MaxAliases = 15;
-    public const int MaxAliasLength = 200;
-    public const int MaxTitleLength = 300;
+    public const int MaxAliasLength = DeckTitle.MaxLength;
+    public const int MaxTitleLength = DeckTitle.MaxLength;
     public const int MaxNoteLength = 500;
     public const int MaxAddedCharacterNames = 30;
 

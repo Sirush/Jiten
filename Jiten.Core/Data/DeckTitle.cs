@@ -2,6 +2,9 @@ namespace Jiten.Core.Data;
 
 public class DeckTitle
 {
+        /// <summary>Shared by the deck's own title columns, which a database trigger copies into this table</summary>
+        public const int MaxLength = 500;
+
         public int DeckTitleId { get; set; }
         public int DeckId { get; set; }
 

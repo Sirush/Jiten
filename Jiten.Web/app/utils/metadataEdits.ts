@@ -189,7 +189,7 @@ export function aliasError(value: string, aliases: string[]): string | null {
   if (/https?:|www\./i.test(trimmed)) return "Aliases can't contain links.";
   if (aliases.includes(trimmed)) return 'That alias is already on this deck.';
   if (aliases.length >= MAX_ALIASES) return `This deck already has ${MAX_ALIASES} aliases. Remove one first.`;
-  if (trimmed.length > 200) return 'Keep aliases under 200 characters.';
+  if (trimmed.length > 500) return 'Keep aliases under 500 characters.';
   return null;
 }
 
