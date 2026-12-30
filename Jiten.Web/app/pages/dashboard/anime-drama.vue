@@ -53,6 +53,8 @@
     fileName: string;
     size: number;
     episodeNumber: number | null;
+    episodeNumberManual: boolean;
+    episodeTitle: string | null;
     status: 'Queued' | 'Imported' | 'Held' | 'Ignored';
     holdReason: string | null;
     childDeckId: number | null;
@@ -172,12 +174,39 @@
   };
 
   let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-  const refreshSoon = (deckId?: number) => {
+  const refreshSoon = (deckId?: number, attempts = 10) => {
     if (refreshTimer) clearTimeout(refreshTimer);
     refreshTimer = setTimeout(async () => {
       await loadTrackers();
       if (deckId != null && expandedId.value === deckId) await loadFiles(deckId);
+      const ingesting = trackers.value.some((t) => t.deckId === deckId && t.queued > 0);
+      if (ingesting && attempts > 1) refreshSoon(deckId, attempts - 1);
     }, 6000);
+  };
+
+  const checkDelayMs = 3000;
+  const pendingChecks = new Map<number, ReturnType<typeof setTimeout>>();
+
+  const runCheck = async (deckId: number) => {
+    clearTimeout(pendingChecks.get(deckId));
+    pendingChecks.delete(deckId);
+    await $api(`admin/jimaku-trackers/${deckId}/sync`, { method: 'POST' });
+  };
+
+  /** Waits for a pause between decisions, so a run of approvals costs Jimaku and AniList one check. */
+  const checkSoon = (deckId: number) => {
+    clearTimeout(pendingChecks.get(deckId));
+    pendingChecks.set(
+      deckId,
+      setTimeout(async () => {
+        try {
+          await runCheck(deckId);
+          refreshSoon(deckId);
+        } catch (error) {
+          toast.add({ severity: 'error', summary: 'Error', detail: extractApiError(error, 'The check could not be queued.'), life: 5000 });
+        }
+      }, checkDelayMs),
+    );
   };
 
   const expandedId = ref<number | null>(null);
@@ -206,6 +235,7 @@
     }
     expandedId.value = t.deckId;
     files.value = [];
+    editingFile.value = null;
     editPattern.value = t.filePattern;
     editExpected.value = t.expectedEpisodesOverride;
     editSeason.value = t.tmdbSeason;
@@ -242,15 +272,48 @@
     try {
       await $api(`admin/jimaku-trackers/${deckId}/files/status`, { method: 'POST', body: { fileName: file.fileName, status } });
       file.status = status;
+      if (status === 'Queued') {
+        file.holdReason = null;
+        checkSoon(deckId);
+      }
       await loadTrackers();
     } catch (error) {
       toast.add({ severity: 'error', summary: 'Error', detail: extractApiError(error, 'The file could not be updated.'), life: 5000 });
     }
   };
 
+  const editingFile = ref<string | null>(null);
+  const editNumber = ref<number | null>(null);
+  const editTitle = ref('');
+  const savingEpisode = ref(false);
+
+  const startEpisodeEdit = (file: TrackedFile) => {
+    editingFile.value = file.fileName;
+    editNumber.value = file.episodeNumber;
+    editTitle.value = file.episodeTitle ?? '';
+  };
+
+  const saveEpisode = async (deckId: number, file: TrackedFile) => {
+    savingEpisode.value = true;
+    const keepsReadNumber = !file.episodeNumberManual && editNumber.value === file.episodeNumber;
+    try {
+      const saved = await $api<Pick<TrackedFile, 'episodeNumber' | 'episodeNumberManual' | 'episodeTitle'>>(`admin/jimaku-trackers/${deckId}/files/episode`, {
+        method: 'POST',
+        body: { fileName: file.fileName, episodeNumber: keepsReadNumber ? null : editNumber.value, episodeTitle: editTitle.value.trim() || null },
+      });
+      Object.assign(file, { episodeNumber: saved.episodeNumber, episodeNumberManual: saved.episodeNumberManual, episodeTitle: saved.episodeTitle });
+      editingFile.value = null;
+      if (!keepsReadNumber) checkSoon(deckId);
+    } catch (error) {
+      toast.add({ severity: 'error', summary: 'Error', detail: extractApiError(error, 'The episode could not be updated.'), life: 5000 });
+    } finally {
+      savingEpisode.value = false;
+    }
+  };
+
   const checkNow = async (t: Tracker) => {
     try {
-      await $api(`admin/jimaku-trackers/${t.deckId}/sync`, { method: 'POST' });
+      await runCheck(t.deckId);
       toast.add({ severity: 'success', summary: 'Check queued', detail: 'The list refreshes in a few seconds.', life: 4000 });
       refreshSoon(t.deckId);
     } catch (error) {
@@ -573,6 +636,7 @@
   onBeforeUnmount(() => {
     if (refreshTimer) clearTimeout(refreshTimer);
     if (previewTimer) clearTimeout(previewTimer);
+    for (const deckId of [...pendingChecks.keys()]) void runCheck(deckId).catch(() => {});
   });
 </script>
 
@@ -699,16 +763,28 @@
               <div v-for="group in fileGroups" :key="group.status" class="mb-3 last:mb-0">
                 <h3 class="text-sm font-semibold mb-1">{{ groupTitles[group.status] }} ({{ group.items.length }})</h3>
                 <ul class="rounded border border-surface-200 dark:border-surface-700 bg-surface-0 dark:bg-surface-900 divide-y divide-surface-200 dark:divide-surface-700">
-                  <li v-for="file in group.items" :key="file.fileName" class="flex flex-col sm:flex-row sm:items-center gap-x-3 gap-y-1 px-3 py-2 text-sm first:rounded-t last:rounded-b row-hover">
+                  <li v-for="file in group.items" :key="file.fileName" class="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-3 gap-y-1 px-3 py-2 text-sm first:rounded-t last:rounded-b row-hover">
                     <span class="w-10 shrink-0 tabular-nums text-surface-600 dark:text-surface-300">{{ formatEpisode(file.episodeNumber) }}</span>
                     <div class="min-w-0 flex-1">
                       <div class="break-all">{{ file.fileName }}</div>
+                      <div v-if="file.episodeTitle && file.status !== 'Imported'" class="text-xs mt-0.5">
+                        <span class="font-semibold">Title:</span> <span v-bind="japaneseTextAttrs(file.episodeTitle)">{{ file.episodeTitle }}</span>
+                      </div>
                       <div v-if="splitReason(file.holdReason)" class="text-xs mt-0.5">
                         <span class="font-semibold">{{ splitReason(file.holdReason)!.label }}:</span>
                         {{ splitReason(file.holdReason)!.detail }}
                       </div>
                     </div>
                     <div class="flex items-center gap-2 shrink-0">
+                      <Button
+                        v-if="(file.status === 'Held' || file.status === 'Queued') && !file.holdReason?.startsWith('archive') && editingFile !== file.fileName"
+                        label="Edit"
+                        size="small"
+                        severity="secondary"
+                        text
+                        :aria-label="`Edit the episode number and title of ${file.fileName}`"
+                        @click="startEpisodeEdit(file)"
+                      />
                       <template v-if="file.status === 'Held'">
                         <Button
                           v-if="!file.holdReason?.startsWith('archive')"
@@ -737,6 +813,25 @@
                       />
                       <NuxtLink v-else-if="file.childDeckId" :to="`/dashboard/media/${file.childDeckId}`" class="text-xs underline">Subdeck {{ file.childDeckId }}</NuxtLink>
                     </div>
+                    <form
+                      v-if="editingFile === file.fileName && (file.status === 'Held' || file.status === 'Queued')"
+                      class="w-full basis-full grid grid-cols-1 sm:grid-cols-[9rem_minmax(0,1fr)_auto] gap-3 items-end py-2 sm:pl-13"
+                      @submit.prevent="saveEpisode(t.deckId, file)"
+                      @keydown.esc="editingFile = null"
+                    >
+                      <div>
+                        <label for="editEpisodeNumber" class="block text-sm font-medium mb-1">Episode number</label>
+                        <InputNumber v-model="editNumber" input-id="editEpisodeNumber" :min="0" :max="9999" :max-fraction-digits="1" locale="en-US" :use-grouping="false" placeholder="From name" autofocus fluid />
+                      </div>
+                      <div>
+                        <label for="editEpisodeTitle" class="block text-sm font-medium mb-1">Episode title</label>
+                        <InputText id="editEpisodeTitle" v-model="editTitle" maxlength="200" placeholder="Numbered by position" fluid />
+                      </div>
+                      <div class="flex gap-2">
+                        <Button type="submit" label="Save" size="small" :loading="savingEpisode" />
+                        <Button type="button" label="Cancel" size="small" severity="secondary" @click="editingFile = null" />
+                      </div>
+                    </form>
                   </li>
                 </ul>
                 <div v-if="group.status === 'Queued'" class="mt-2">
