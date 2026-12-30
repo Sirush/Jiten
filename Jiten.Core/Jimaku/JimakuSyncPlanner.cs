@@ -13,7 +13,8 @@ public sealed record JimakuRemoteFile(string Name, string Url, long Size, DateTi
                 : null);
 }
 
-public sealed record JimakuLedgerEntry(string FileName, JimakuFileStatus Status, double? Episode);
+/// <param name="Manual">The number was entered by an admin and wins over the one in the file name</param>
+public sealed record JimakuLedgerEntry(string FileName, JimakuFileStatus Status, double? Episode, bool Manual = false);
 
 public sealed record JimakuFileDecision(JimakuRemoteFile File, double? Episode, JimakuFileStatus Status, string? HoldReason);
 
@@ -45,6 +46,18 @@ public static class JimakuSyncPlanner
         return named.Count > 0 ? named : ordered.Take(subdeckCount).ToList();
     }
 
+    /// <summary>Episode number read from the name of every subtitle file the pattern matches.</summary>
+    public static Dictionary<string, double?> ReadEpisodes(string pattern, IReadOnlyList<JimakuRemoteFile> entryFiles)
+    {
+        var regex = JimakuFilePattern.Compile(pattern);
+        var names = entryFiles.Select(f => f.Name)
+                              .Where(n => n.Length <= JimakuTrackedFile.MaxFileNameLength && regex.IsMatch(n) && JimakuFilePattern.IsSubtitle(n))
+                              .Distinct(StringComparer.Ordinal)
+                              .ToList();
+        var detected = JimakuEpisodeNumbers.Detect(names);
+        return names.Select((n, i) => (Name: n, Episode: detected[i])).ToDictionary(x => x.Name, x => x.Episode, StringComparer.Ordinal);
+    }
+
     /// <summary>
     /// Decides every matching file that is new or still held. Imported, queued and ignored rows are final and only
     /// feed the checks: an episode number already present, a jump in the numbering and a count past the expected
@@ -62,15 +75,15 @@ public static class JimakuSyncPlanner
                       .DistinctBy(f => f.Name, StringComparer.Ordinal)
                       .ToList();
 
-        var subtitles = matched.Where(f => JimakuFilePattern.IsSubtitle(f.Name)).ToList();
-        var detected = JimakuEpisodeNumbers.Detect(subtitles.Select(f => f.Name).ToList());
-        var episodeByName = subtitles.Select((f, i) => (f.Name, Episode: detected[i]))
-                                     .ToDictionary(x => x.Name, x => x.Episode, StringComparer.Ordinal);
+        var episodeByName = ReadEpisodes(pattern, entryFiles);
+        var subtitleCount = episodeByName.Count;
+        foreach (var row in ledger.Where(l => l.Manual))
+            episodeByName[row.FileName] = row.Episode;
 
         var ledgerByName = ledger.ToDictionary(l => l.FileName, StringComparer.Ordinal);
         var settled = ledger.Where(l => l.Status is JimakuFileStatus.Imported or JimakuFileStatus.Queued).ToList();
 
-        var taken = settled.Select(l => l.Episode ?? episodeByName.GetValueOrDefault(l.FileName))
+        var taken = settled.Select(l => episodeByName.GetValueOrDefault(l.FileName) ?? l.Episode)
                            .OfType<double>()
                            .ToHashSet();
         var acceptedCount = settled.Count;
@@ -115,7 +128,7 @@ public static class JimakuSyncPlanner
                 return "archive: add its episodes by hand";
 
             if (episode is not { } number)
-                return acceptedCount == 0 && subtitles.Count == 1 ? null : "unnumbered: no episode number in the file name";
+                return acceptedCount == 0 && subtitleCount == 1 ? null : "unnumbered: no episode number in the file name";
 
             var label = JimakuEpisodeNumbers.Format(number);
             if (taken.Contains(number))

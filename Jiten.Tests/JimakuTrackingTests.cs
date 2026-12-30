@@ -56,6 +56,54 @@ public class JimakuTrackingTests
         JimakuEpisodeNumbers.Detect(["DanDaDan - 01 「それって恋のはじまりじゃんよ」 (TBS 1920x1080 x264 AAC).srt"]).Should().Equal(1);
     }
 
+    private static string Circle(int episode) => $"スピリットサークル.S01E{episode:D2}.{episode}輪目.WEBRip.Netflix.ja[cc].srt";
+
+    [Fact]
+    public void EpisodeNumbers_IgnoreADigitThatOpensTheTitle()
+    {
+        JimakuEpisodeNumbers.Detect([Circle(1), Circle(2), Circle(7)]).Should().Equal(1, 2, 7);
+        JimakuEpisodeNumbers.Detect(["Show.S01E02.2回目のデート.srt"]).Should().Equal(2);
+        JimakuEpisodeNumbers.Detect(["Show.S01E05.5 Centimeters.srt", "Show.S01E06.6 Feet.srt"]).Should().Equal(5, 6);
+    }
+
+    [Fact]
+    public void EpisodeNumbers_KeepSpecialsBetweenEpisodes()
+    {
+        JimakuEpisodeNumbers.Detect(["Show - 12.srt", "Show - 12.5.srt", "Show - 13.srt"]).Should().Equal(12, 12.5, 13);
+        JimakuEpisodeNumbers.Detect(["番組 第12話.srt", "番組 第12.5話.srt", "番組 第13話.srt"]).Should().Equal(12, 12.5, 13);
+        JimakuEpisodeNumbers.Detect(["Show - 07.5v2.srt"]).Should().Equal(7.5);
+    }
+
+    [Fact]
+    public void Plan_ReadsNumbersAgainForFilesStoredWithAWrongOne()
+    {
+        var files = Enumerable.Range(1, 3).Select(e => Remote(Circle(e))).ToList();
+        var ledger = new[]
+        {
+            new JimakuLedgerEntry(Circle(1), JimakuFileStatus.Imported, 1.1),
+            new JimakuLedgerEntry(Circle(2), JimakuFileStatus.Held, 2.2)
+        };
+
+        var decisions = JimakuSyncPlanner.Plan("スピリットサークル.S01E*.srt", files, ledger, 18);
+
+        decisions.Select(d => (d.Episode, d.Status)).Should().Equal((2, JimakuFileStatus.Queued), (3, JimakuFileStatus.Queued));
+    }
+
+    [Fact]
+    public void Plan_UsesTheNumberAnAdminEntered()
+    {
+        var files = new[] { "Show - 01.srt", "Show - 05.srt", "Show - Special.srt" }.Select(Remote).ToList();
+        var ledger = new[]
+        {
+            new JimakuLedgerEntry("Show - 01.srt", JimakuFileStatus.Imported, 1),
+            new JimakuLedgerEntry("Show - 05.srt", JimakuFileStatus.Held, 2, true),
+            new JimakuLedgerEntry("Show - Special.srt", JimakuFileStatus.Held, 3, true)
+        };
+
+        JimakuSyncPlanner.Plan("Show - *.srt", files, ledger, null).Select(d => (d.Episode, d.Status))
+                         .Should().Equal((2, JimakuFileStatus.Queued), (3, JimakuFileStatus.Queued));
+    }
+
     [Fact]
     public void EpisodeNumbers_FallBackToTheNumberAfterTheSharedPrefix()
     {

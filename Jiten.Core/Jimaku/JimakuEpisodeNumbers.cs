@@ -7,7 +7,9 @@ namespace Jiten.Core.Jimaku;
 public static class JimakuEpisodeNumbers
 {
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-    private const string Number = @"(\d{1,4}(?:\.\d)?)";
+
+    /// <summary>A decimal stands alone or carries a version or counter; in S01E02.2輪目 it opens the episode title.</summary>
+    private const string Number = @"(\d{1,4}(?:\.\d(?=v\d|[話回](?!目)|[^\p{L}\p{N}]|$))?)";
 
     private static readonly Regex[] Anchors =
     [
@@ -22,9 +24,18 @@ public static class JimakuEpisodeNumbers
     /// <summary>
     /// Episode number of each file name, read as a set: the marker style most of the names share wins, and names
     /// with no marker fall back to the first number after the text they all start with. A lone unmarked name has
-    /// no set to compare against and yields null.
+    /// no set to compare against and yields null. Decimals are for specials between episodes; when most names have one
+    /// it belongs to the titles and is dropped.
     /// </summary>
     public static double?[] Detect(IReadOnlyList<string> fileNames)
+    {
+        var numbers = Read(fileNames);
+        return numbers.Length > 1 && numbers.Count(n => n % 1 > 0) * 2 > numbers.Length
+            ? numbers.Select(n => n is { } value ? Math.Floor(value) : (double?)null).ToArray()
+            : numbers;
+    }
+
+    private static double?[] Read(IReadOnlyList<string> fileNames)
     {
         var names = fileNames.Select(n => Path.GetFileNameWithoutExtension(n).Normalize(NormalizationForm.FormKC)).ToList();
         if (names.Count == 0)

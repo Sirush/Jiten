@@ -387,6 +387,8 @@ public partial class AdminController
                                        f.Size,
                                        f.SourceModifiedAt,
                                        f.EpisodeNumber,
+                                       f.EpisodeNumberManual,
+                                       f.EpisodeTitle,
                                        Status = f.Status.ToString(),
                                        f.HoldReason,
                                        f.ChildDeckId,
@@ -479,6 +481,35 @@ public partial class AdminController
         return Ok(new { file.FileName, Status = file.Status.ToString() });
     }
 
+    /// <summary>Corrects what a file will be ingested as. An empty number is read from the file name again at the next check.</summary>
+    [HttpPost("jimaku-trackers/{deckId:int}/files/episode")]
+    public async Task<IActionResult> SetJimakuTrackedFileEpisode(int deckId, [FromBody] SetJimakuTrackedFileEpisodeRequest model)
+    {
+        if (model.EpisodeNumber is { } number && number is not (>= 0 and <= 9999))
+            return BadRequest(new { Message = "The episode number must be between 0 and 9999." });
+
+        var title = string.IsNullOrWhiteSpace(model.EpisodeTitle) ? null : model.EpisodeTitle.Trim();
+        if (title?.Length > JimakuTrackedFile.MaxEpisodeTitleLength)
+            return BadRequest(new { Message = $"The title is longer than {JimakuTrackedFile.MaxEpisodeTitleLength} characters." });
+
+        var file = await dbContext.JimakuTrackedFiles.FirstOrDefaultAsync(f => f.SourceDeckId == deckId && f.FileName == model.FileName);
+        if (file == null)
+            return NotFound();
+        if (file.Status == JimakuFileStatus.Imported)
+            return Conflict(new { Message = "This file is already in the deck. Edit its subdeck in the media editor instead." });
+
+        if (model.EpisodeNumber != null || file.EpisodeNumberManual)
+        {
+            file.EpisodeNumber = model.EpisodeNumber is { } entered ? Math.Round(entered, 1) : null;
+            file.EpisodeNumberManual = model.EpisodeNumber != null;
+        }
+
+        file.EpisodeTitle = title;
+        await dbContext.SaveChangesAsync();
+
+        return Ok(new { file.FileName, file.EpisodeNumber, file.EpisodeNumberManual, file.EpisodeTitle });
+    }
+
     /// <summary>Stops tracking; the deck and its episodes stay.</summary>
     [HttpDelete("jimaku-trackers/{deckId:int}")]
     public async Task<IActionResult> DeleteJimakuTracker(int deckId)
@@ -529,6 +560,13 @@ public class SetJimakuTrackerSettingsRequest
     public required string Pattern { get; set; }
     public int? TmdbSeason { get; set; }
     public int? ExpectedEpisodes { get; set; }
+}
+
+public class SetJimakuTrackedFileEpisodeRequest
+{
+    public required string FileName { get; set; }
+    public double? EpisodeNumber { get; set; }
+    public string? EpisodeTitle { get; set; }
 }
 
 public class SetJimakuTrackedFileStatusRequest

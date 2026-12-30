@@ -1986,6 +1986,13 @@ namespace Jiten.Core.Migrations
                     b.Property<double?>("EpisodeNumber")
                         .HasColumnType("double precision");
 
+                    b.Property<bool>("EpisodeNumberManual")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("EpisodeTitle")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<DateTimeOffset>("FirstSeenAt")
                         .HasColumnType("timestamp with time zone");
 

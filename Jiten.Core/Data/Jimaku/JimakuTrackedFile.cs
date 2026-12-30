@@ -8,6 +8,7 @@ namespace Jiten.Core.Data.Jimaku;
 public class JimakuTrackedFile
 {
     public const int MaxFileNameLength = 500;
+    public const int MaxEpisodeTitleLength = 200;
 
     public int SourceDeckId { get; set; }
 
@@ -21,8 +22,15 @@ public class JimakuTrackedFile
 
     public DateTimeOffset? SourceModifiedAt { get; set; }
 
-    /// <summary>Number read from the file name; orders the subdecks, never shown as the episode title</summary>
+    /// <summary>Number read from the file name or entered by an admin; orders the subdecks, never shown as the episode title</summary>
     public double? EpisodeNumber { get; set; }
+
+    /// <summary>The number was entered by an admin, so checks no longer read it from the file name</summary>
+    public bool EpisodeNumberManual { get; set; }
+
+    /// <summary>Subdeck title entered by an admin; null titles the episode by its position</summary>
+    [MaxLength(MaxEpisodeTitleLength)]
+    public string? EpisodeTitle { get; set; }
 
     public JimakuFileStatus Status { get; set; }
 

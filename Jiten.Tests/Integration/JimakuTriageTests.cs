@@ -1,12 +1,15 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Jiten.Api.Services;
 using Jiten.Core;
 using Jiten.Core.Data;
+using Jiten.Core.Data.Jimaku;
 using Jiten.Core.Data.Providers.Jimaku;
 using Jiten.Core.Jimaku;
 using Jiten.Parser.Tests.Integration.Infrastructure;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using StackExchange.Redis;
@@ -199,6 +202,50 @@ public class JimakuTriageTests(JitenWebApplicationFactory factory) : IClassFixtu
         _catalogue.Requests.Should().HaveCount(2);
         JsonDocument.Parse(_catalogue.Requests[1]).RootElement.GetProperty("variables").GetProperty("ids").EnumerateArray()
                     .Select(i => i.GetInt32()).Should().Equal(30);
+    }
+
+    [Fact]
+    public async Task AnAdminCanCorrectAFilesNumberAndTitleUntilItIsInTheDeck()
+    {
+        await SeedDeck(500, "番組", "https://anilist.co/anime/5", 1);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            db.JimakuSources.Add(new JimakuSource
+            {
+                DeckId = 500, JimakuEntryId = 5, FilePattern = "Show*.srt",
+                Files =
+                [
+                    new JimakuTrackedFile { FileName = "Show 1.srt", EpisodeNumber = 1, Status = JimakuFileStatus.Imported },
+                    new JimakuTrackedFile { FileName = "Show 2.srt", EpisodeNumber = 22, Status = JimakuFileStatus.Held }
+                ]
+            });
+            await db.SaveChangesAsync();
+        }
+
+        async Task<HttpResponseMessage> Edit(object body, bool admin = true)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "/api/admin/jimaku-trackers/500/files/episode") { Content = JsonContent.Create(body) };
+            return await _client.SendAsync(admin ? request.WithAdmin() : request.WithUser(TestUsers.UserA));
+        }
+
+        async Task<JimakuTrackedFile> Stored()
+        {
+            using var scope = factory.Services.CreateScope();
+            return await scope.ServiceProvider.GetRequiredService<JitenDbContext>().JimakuTrackedFiles.SingleAsync(f => f.FileName == "Show 2.srt");
+        }
+
+        (await Edit(new { fileName = "Show 2.srt", episodeNumber = 2 }, admin: false)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Edit(new { fileName = "Show 2.srt", episodeNumber = -1 })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Edit(new { fileName = "Show 1.srt", episodeNumber = 2 })).StatusCode.Should().Be(HttpStatusCode.Conflict);
+
+        (await Edit(new { fileName = "Show 2.srt", episodeTitle = " 二輪目 " })).StatusCode.Should().Be(HttpStatusCode.OK);
+        var titled = await Stored();
+        (titled.EpisodeNumber, titled.EpisodeNumberManual, titled.EpisodeTitle).Should().Be((22, false, "二輪目"));
+
+        (await Edit(new { fileName = "Show 2.srt", episodeNumber = 2 })).StatusCode.Should().Be(HttpStatusCode.OK);
+        var numbered = await Stored();
+        (numbered.EpisodeNumber, numbered.EpisodeNumberManual, numbered.EpisodeTitle).Should().Be((2, true, null));
     }
 
     [Fact]

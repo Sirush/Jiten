@@ -203,8 +203,9 @@ public partial class JimakuSyncJob(
                         ?? throw new InvalidOperationException($"Jimaku entry {source.JimakuEntryId} no longer exists.");
 
             var now = DateTimeOffset.UtcNow;
-            var ledger = source.Files.Select(f => new JimakuLedgerEntry(f.FileName, PlannerStatus(f), f.EpisodeNumber)).ToList();
-            var decisions = JimakuSyncPlanner.Plan(source.FilePattern, files.Select(JimakuRemoteFile.From).ToList(), ledger,
+            var ledger = source.Files.Select(f => new JimakuLedgerEntry(f.FileName, PlannerStatus(f), f.EpisodeNumber, f.EpisodeNumberManual)).ToList();
+            var remoteFiles = files.Select(JimakuRemoteFile.From).ToList();
+            var decisions = JimakuSyncPlanner.Plan(source.FilePattern, remoteFiles, ledger,
                                                    source.EffectiveExpectedEpisodes);
 
             foreach (var decision in decisions)
@@ -223,6 +224,10 @@ public partial class JimakuSyncJob(
                 row.Status = decision.Status;
                 row.HoldReason = decision.HoldReason;
             }
+
+            var episodeByName = JimakuSyncPlanner.ReadEpisodes(source.FilePattern, remoteFiles);
+            foreach (var row in source.Files.Where(f => !f.EpisodeNumberManual))
+                row.EpisodeNumber = episodeByName.GetValueOrDefault(row.FileName) ?? row.EpisodeNumber;
 
             source.LastCheckedAt = now;
             await context.SaveChangesAsync();
@@ -348,6 +353,8 @@ public partial class JimakuSyncJob(
                 episodeByChild[child] = file.EpisodeNumber;
 
             ArrangeEpisodes(parent.Children.ToList(), episodeByChild, added.Select(a => a.Child).ToHashSet());
+            foreach (var (file, child) in added)
+                child.OriginalTitle = file.EpisodeTitle ?? child.OriginalTitle;
 
             // The subdecks and their ledger rows land together, or a retry would ingest the same episodes twice
             await using var transaction = await context.Database.BeginTransactionAsync();
