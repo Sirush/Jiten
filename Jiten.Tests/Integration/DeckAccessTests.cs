@@ -72,7 +72,7 @@ public class DeckAccessTests(JitenWebApplicationFactory factory)
 
     private void SetQuotaResult(int result) =>
         Mock.Get(Redis).Setup(db => db.ScriptEvaluateAsync(It.IsAny<string>(), It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), It.IsAny<CommandFlags>()))
-            .ReturnsAsync(RedisResult.Create((RedisValue)result));
+            .ReturnsAsync(RedisResult.Create(new RedisValue[] { result, DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds() }));
 
     private HttpRequestMessage ListRequest(string route) => route switch
     {
@@ -105,7 +105,7 @@ public class DeckAccessTests(JitenWebApplicationFactory factory)
         response.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
         response.Headers.RetryAfter.Should().NotBeNull();
         Mock.Get(Redis).Verify(db => db.ScriptEvaluateAsync(It.IsAny<string>(), It.IsAny<RedisKey[]>(),
-                                                          It.Is<RedisValue[]>(a => a.Length == 4 && a[2] == 0 && a[3] == DeckId.ToString()), It.IsAny<CommandFlags>()));
+                                                          It.Is<RedisValue[]>(a => a[0] == DeckId.ToString() && a[8] == (route.EndsWith("download") ? 1 : 0) && a[10] == 0), It.IsAny<CommandFlags>()));
     }
 
     [Theory]
@@ -115,7 +115,7 @@ public class DeckAccessTests(JitenWebApplicationFactory factory)
     [InlineData("profile-download")]
     public async Task AGuestPastTheFreeDecks_IsAskedForTheCaptcha(string route)
     {
-        SetQuotaResult(2);
+        SetQuotaResult(3);
 
         var response = await _client.SendAsync(ListRequest(route));
 
@@ -124,7 +124,7 @@ public class DeckAccessTests(JitenWebApplicationFactory factory)
         body.GetProperty("guestCheck").GetBoolean().Should().BeTrue();
         body.GetProperty("message").GetString().Should().Contain("API key");
         Mock.Get(Redis).Verify(db => db.ScriptEvaluateAsync(It.IsAny<string>(), It.IsAny<RedisKey[]>(),
-                                                          It.Is<RedisValue[]>(a => a[2] == DeckAccessBudget.GuestDecksBeforeCheck), It.IsAny<CommandFlags>()));
+                                                          It.Is<RedisValue[]>(a => a[10] == DeckAccessBudget.GuestDecksBeforeCheck), It.IsAny<CommandFlags>()));
     }
 
     [Theory]
@@ -189,8 +189,8 @@ public class DeckAccessTests(JitenWebApplicationFactory factory)
         (await _client.SendAsync(ListRequest("kanji"))).StatusCode.Should().Be(HttpStatusCode.OK);
         (await _client.SendAsync(ListRequest("kanji").WithUser(TestUsers.UserA))).StatusCode.Should().Be(HttpStatusCode.OK);
         (await Redis.StringGetAsync(rowsKey)).Should().Be(before);
-        Mock.Get(Redis).Verify(db => db.ScriptEvaluateAsync(It.IsAny<string>(), It.Is<RedisKey[]>(k => k[0].ToString().StartsWith("kanjiquota:") && k[0].ToString().Contains(":ip:")),
-                                                          It.Is<RedisValue[]>(a => a[2] == 0 && a[3] == DeckId.ToString()), It.IsAny<CommandFlags>()));
+        Mock.Get(Redis).Verify(db => db.ScriptEvaluateAsync(It.IsAny<string>(), It.Is<RedisKey[]>(k => k[0].ToString().StartsWith("kanjiopens:") && k[0].ToString().Contains(":ip:")),
+                                                          It.Is<RedisValue[]>(a => a[0] == DeckId.ToString() && a[5] == 0 && a[8] == 0 && a[10] == 0), It.IsAny<CommandFlags>()));
 
         SetQuotaResult(1);
         (await _client.SendAsync(ListRequest("kanji"))).StatusCode.Should().Be(HttpStatusCode.TooManyRequests);

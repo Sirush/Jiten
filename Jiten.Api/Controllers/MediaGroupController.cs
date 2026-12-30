@@ -107,7 +107,8 @@ public class MediaGroupController(
         if (deckIds == null)
             return new PaginatedResponse<DeckVocabularyListDto?>(null, 0, pageSize, skip);
 
-        if (await deckAccess.ChargeDecksAsync(DeckAccessBudget.EntriesFor(deckIds, $"group:{(int)kind}:{id}")) is { } refusal)
+        var accessEntry = DeckAccessBudget.EntryFor(deckIds, $"group:{(int)kind}:{id}");
+        if (await deckAccess.ChargeDeckAsync(accessEntry, download: false) is { } refusal)
             return refusal.ToActionResult(HttpContext);
 
         frequencySource ??= (await frequencySourceResolver.Resolve()).MediaType;
@@ -122,7 +123,7 @@ public class MediaGroupController(
         dto.Words = await VocabularyWordListBuilder.BuildAsync(context, frequencySourceResolver, currentUserService,
                                                                page.Select(w => new VocabularyRow(w.WordId, w.ReadingIndex, w.Occurrences)).ToList(),
                                                                frequencySource);
-        await deckAccess.RecordRowsAsync(page.Count, deckIds.Count == 1 ? deckIds[0] : null);
+        await deckAccess.RecordRowsAsync(page.Count, accessEntry);
 
         return new PaginatedResponse<DeckVocabularyListDto?>(dto, totalCount, pageSize, skip);
     }

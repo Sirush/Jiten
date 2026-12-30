@@ -1463,7 +1463,7 @@ public partial class StudyController(
         if (studyDeck == null) return Results.NotFound();
 
         List<(int WordId, short ReadingIndex, int Occurrences)> allItems;
-        IReadOnlyList<int>? sourceDeckIds = null;
+        string? accessEntry = null;
 
         switch (studyDeck.DeckType)
         {
@@ -1474,10 +1474,10 @@ public partial class StudyController(
                     return Results.BadRequest("Media deck not linked.");
 
                 var source = await wordSources.ResolveAsync(studyDeck) ?? DeckWordSource.Merged([]);
-                sourceDeckIds = source.DeckIds;
+                accessEntry = DeckAccessBudget.EntryFor(source.DeckIds, $"study:{id}");
                 if (await deckAccess.CheckRowsAsync() is { } rowRefusal)
                     return rowRefusal.ToResult(HttpContext);
-                if (await deckAccess.ChargeDecksAsync(DeckAccessBudget.EntriesFor(source.DeckIds, $"study:{id}")) is { } deckRefusal)
+                if (await deckAccess.ChargeDeckAsync(accessEntry, download: false) is { } deckRefusal)
                     return deckRefusal.ToResult(HttpContext);
 
                 var taggedWords = VocabularyFilterHelper.ApplyPosFilter(context, deckWordResolver.QuerySource(source), studyDeck.PosFilter);
@@ -1746,8 +1746,8 @@ public partial class StudyController(
 
         int totalCount = allItems.Count;
         var pagedItems = allItems.Skip(offset).Take(pageSize).ToList();
-        if (sourceDeckIds != null)
-            await deckAccess.RecordRowsAsync(pagedItems.Count, sourceDeckIds.Count == 1 ? sourceDeckIds[0] : null);
+        if (accessEntry != null)
+            await deckAccess.RecordRowsAsync(pagedItems.Count, accessEntry);
 
         var pagedWordIds = pagedItems.Select(p => p.WordId).Distinct().ToList();
         var formDict = await WordFormHelper.LoadWordForms(context, pagedWordIds);
@@ -4492,7 +4492,7 @@ public partial class StudyController(
                     .Include(d => d.Children)
                     .FirstOrDefaultAsync(d => d.DeckId == studyDeck.DeckId.Value);
                 if (deck == null) return Results.NotFound("Linked media deck not found.");
-                if (await deckAccess.ChargeDecksAsync(DeckAccessBudget.EntriesFor([deck.DeckId], $"study:{id}")) is { } refusal)
+                if (await deckAccess.ChargeDeckAsync(DeckAccessBudget.EntryFor(deck.DeckId), download: true) is { } refusal)
                     return refusal.ToResult(HttpContext);
 
                 if (request.Format == DeckFormat.Yomitan)
@@ -4524,7 +4524,7 @@ public partial class StudyController(
             {
                 var source = await wordSources.ResolveAsync(studyDeck);
                 if (source == null) return Results.NotFound("Linked media group not found.");
-                if (await deckAccess.ChargeDecksAsync(DeckAccessBudget.EntriesFor(source.DeckIds, $"study:{id}")) is { } refusal)
+                if (await deckAccess.ChargeDeckAsync(DeckAccessBudget.EntryFor(source.DeckIds, $"study:{id}"), download: true) is { } refusal)
                     return refusal.ToResult(HttpContext);
 
                 var (words, error) = await deckWordResolver.ResolveDeckWords(new DeckWordResolveRequest(

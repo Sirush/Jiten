@@ -104,6 +104,7 @@
           Technical request logs and usage data tied to your account (IP address, browser identification, pages visited, features used, API calls and errors)
           are kept for 30 days for security, abuse prevention and debugging, then deleted or reduced to anonymous aggregates.
         </li>
+        <li>Records used to prevent abuse, which may include your IP address, are kept for up to 8 weeks.</li>
         <li>
           Accounting records relating to a purchase are retained for ten (10) years from the end of the financial year concerned, as required by article L123-22
           of the French Commercial Code. This retention survives deletion of your account: after account deletion the retained records are reduced to what the
@@ -220,8 +221,7 @@
           <b>Abuse prevention.</b> We use Google reCAPTCHA to block automated sign-ups and email requests on the registration, login and password reset pages. If you
           are not signed in, we may also use it when you open or download decks. reCAPTCHA is provided by Google LLC and processes
           technical and behavioural data, such as your IP address and interaction patterns, to distinguish humans from bots; this may involve transfers outside
-          the EU/EEA under Google's safeguards. It loads only on the pages that use it. After you
-          complete it for decks, we keep your IP address for 24 hours so we don't ask you again. Google's privacy policy:
+          the EU/EEA under Google's safeguards. It loads only on the pages that use it. Google's privacy policy:
           <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">https://policies.google.com/privacy</a>.
         </li>
         <li>

@@ -3406,7 +3406,7 @@ public partial class UserController(
         var access = RequestedProfile;
         var deckStatus = (DeckStatus)status;
         var sourceIds = await GetCategoryDisplayDeckIdsAsync(access, deckStatus);
-        if (await deckAccess.ChargeDecksAsync(DeckAccessBudget.EntriesFor(sourceIds, $"list:{access.UserId}:{status}")) is { } refusal)
+        if (await deckAccess.ChargeDeckAsync(DeckAccessBudget.EntryFor(sourceIds, $"list:{access.UserId}:{status}"), download: true) is { } refusal)
             return refusal.ToResult(HttpContext);
 
         var (deckWords, sentenceDeckIds, error) = await ResolveMergedCategoryAsync(access, deckStatus, request);

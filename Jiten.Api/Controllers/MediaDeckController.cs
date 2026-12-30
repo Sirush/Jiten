@@ -1553,7 +1553,7 @@ public class MediaDeckController(
         dto.Words = await VocabularyWordListBuilder.BuildAsync(context, frequencySourceResolver, currentUserService,
                                                                deckWordsList.Select(dw => new VocabularyRow(dw.WordId, dw.ReadingIndex, dw.Occurrences)).ToList(),
                                                                frequencySource);
-        await deckAccess.RecordRowsAsync(deckWordsList.Count, id);
+        await deckAccess.RecordRowsAsync(deckWordsList.Count, DeckAccessBudget.EntryFor(id));
 
         return new PaginatedResponse<DeckVocabularyListDto?>(dto, totalCount, pageSize, offset ?? 0);
     }
@@ -2005,7 +2005,7 @@ public class MediaDeckController(
     [HttpPost("{id}/download")]
     [RejectInvalidCredentials]
     [EnableRateLimiting("download")]
-    [ServiceFilter(typeof(DeckQuotaFilter))]
+    [ServiceFilter(typeof(DeckDownloadQuotaFilter))]
     [SwaggerOperation(Summary = "Download a deck",
                       Description = "Generate a deck file (Anki, CSV, TXT, Yomitan) with optional filters and ordering.")]
     [Produces("application/x-binary", "text/csv", "text/plain", "application/zip")]

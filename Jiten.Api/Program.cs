@@ -242,6 +242,7 @@ builder.Services.Configure<DeckAccessOptions>(builder.Configuration.GetSection(D
 builder.Services.PostConfigure<DeckAccessOptions>(o => o.GuestCheck &= RecaptchaValidator.IsConfigured(builder.Configuration));
 builder.Services.AddScoped<IDeckAccessBudget, DeckAccessBudget>();
 builder.Services.AddScoped<DeckQuotaFilter>();
+builder.Services.AddScoped<DeckDownloadQuotaFilter>();
 builder.Services.AddScoped<KanjiListQuotaFilter>();
 builder.Services.AddScoped<DeckRowBudgetFilter>();
 

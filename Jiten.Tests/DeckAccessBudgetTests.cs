@@ -46,10 +46,10 @@ public class DeckAccessBudgetTests
     {
         var budget = Budget(kind switch { "guest" => null, "key" => User(apiKey: true), _ => User() });
 
-        await budget.RecordRowsAsync(limit - 1);
+        await budget.RecordRowsAsync(limit - 1, "1");
         (await budget.CheckRowsAsync()).Should().BeNull();
 
-        await budget.RecordRowsAsync(1);
+        await budget.RecordRowsAsync(1, "1");
         var refusal = await budget.CheckRowsAsync();
         refusal!.Message.Should().Contain(limit.ToString("N0", System.Globalization.CultureInfo.InvariantCulture));
         refusal.RetryAfter.Should().BeGreaterThan(TimeSpan.Zero).And.BeLessThanOrEqualTo(TimeSpan.FromDays(1));
@@ -58,7 +58,7 @@ public class DeckAccessBudgetTests
     [Fact]
     public async Task AnApiKeyThatUsesUpItsRows_LeavesTheOwnersSessionAlone()
     {
-        await Budget(User(apiKey: true)).RecordRowsAsync(DeckAccessBudget.ApiKeyDailyRows);
+        await Budget(User(apiKey: true)).RecordRowsAsync(DeckAccessBudget.ApiKeyDailyRows, "1");
 
         (await Budget(User(apiKey: true)).CheckRowsAsync()).Should().NotBeNull();
         (await Budget(User()).CheckRowsAsync()).Should().BeNull();
@@ -68,7 +68,7 @@ public class DeckAccessBudgetTests
     [Fact]
     public async Task WithoutEnforcement_TheCallerIsServedAndTheTraceTagged()
     {
-        await Budget().RecordRowsAsync(DeckAccessBudget.AnonymousDailyRows);
+        await Budget().RecordRowsAsync(DeckAccessBudget.AnonymousDailyRows, "1");
         using var activity = new Activity("request").Start();
 
         (await Budget(enforce: false).CheckRowsAsync()).Should().BeNull();
@@ -83,7 +83,7 @@ public class DeckAccessBudgetTests
     {
         var budget = Budget(User(tier: tier));
 
-        await budget.RecordRowsAsync(1_000_000);
+        await budget.RecordRowsAsync(1_000_000, "1");
 
         (await budget.CheckRowsAsync()).Should().BeNull();
     }
@@ -96,7 +96,7 @@ public class DeckAccessBudgetTests
         for (var page = 0; page < 12; page++)
         {
             using var activity = new Activity("request").Start();
-            await budget.RecordRowsAsync(100, exportDeckId: 42);
+            await budget.RecordRowsAsync(100, "42");
             marks.Add(activity.GetTagItem("deck.export"));
         }
 
@@ -110,7 +110,7 @@ public class DeckAccessBudgetTests
         using var activity = new Activity("request").Start();
 
         for (var deck = 1; deck <= 20; deck++)
-            await budget.RecordRowsAsync(100, deck);
+            await budget.RecordRowsAsync(100, DeckAccessBudget.EntryFor(deck));
 
         activity.GetTagItem("deck.export").Should().BeNull();
     }
@@ -128,8 +128,8 @@ public class DeckAccessBudgetTests
         var budget = Budget(redis: mux.Object);
 
         (await budget.CheckRowsAsync()).Should().BeNull();
-        (await budget.ChargeDecksAsync(["1"])).Should().BeNull();
-        await budget.Invoking(b => b.RecordRowsAsync(10, 1)).Should().NotThrowAsync();
+        (await budget.ChargeDeckAsync("1", download: true)).Should().BeNull();
+        await budget.Invoking(b => b.RecordRowsAsync(10, "1")).Should().NotThrowAsync();
     }
 
     [Theory]
@@ -141,10 +141,29 @@ public class DeckAccessBudgetTests
     {
         var budget = Budget(kind switch { "guest" => null, "key" => User(apiKey: true), _ => User() }, guestCheck: guestCheck);
 
-        await budget.ChargeDecksAsync(["1"]);
+        await budget.ChargeDeckAsync("1", download: false);
 
         Mock.Get(_redis.GetDatabase()).Verify(db => db.ScriptEvaluateAsync(It.IsAny<string>(), It.IsAny<RedisKey[]>(),
-                                                                          It.Is<RedisValue[]>(a => a[2] == expected), It.IsAny<CommandFlags>()));
+                                                                          It.Is<RedisValue[]>(a => a[10] == expected), It.IsAny<CommandFlags>()));
+    }
+
+    [Theory]
+    [InlineData("guest", 1, 3600, false, "Guest deck limit reached. Log in for a higher limit, or try again tomorrow.")]
+    [InlineData("guest", 2, 864_000, true, "Guest download limit reached. Log in for a higher limit, or try again on ")]
+    [InlineData("session", 1, 864_000, false, "Deck limit reached. Try again on ")]
+    [InlineData("key", 2, 3600, true, "Download limit reached. Try again tomorrow.")]
+    [InlineData("session", 2, 864_000, false, "Deck limit reached. Try again on ")]
+    public async Task ARefusal_SaysWhenToComeBack(string kind, int outcome, int seconds, bool download, string message)
+    {
+        var retryAt = DateTimeOffset.UtcNow.AddSeconds(seconds).ToUnixTimeSeconds();
+        Mock.Get(_redis.GetDatabase()).Setup(db => db.ScriptEvaluateAsync(It.IsAny<string>(), It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), It.IsAny<CommandFlags>()))
+            .ReturnsAsync(RedisResult.Create(new RedisValue[] { outcome, retryAt }));
+
+        var refusal = await Budget(kind switch { "guest" => null, "key" => User(apiKey: true), _ => User() }).ChargeDeckAsync("1", download);
+
+        refusal!.Message.Should().StartWith(message);
+        refusal.NeedsGuestCheck.Should().BeFalse();
+        refusal.RetryAfter.Should().BeCloseTo(TimeSpan.FromSeconds(seconds), TimeSpan.FromSeconds(5));
     }
 
     [Theory]
@@ -159,8 +178,8 @@ public class DeckAccessBudgetTests
     [Fact]
     public void AMergedList_CountsAsOneDeck()
     {
-        DeckAccessBudget.EntriesFor([7], "group:1:9").Should().Equal("7");
-        DeckAccessBudget.EntriesFor([1, 2], "group:1:9").Should().Equal("group:1:9");
+        DeckAccessBudget.EntryFor([7], "group:1:9").Should().Be("7");
+        DeckAccessBudget.EntryFor([1, 2], "group:1:9").Should().Be("group:1:9");
     }
 
     private static IActionResult? Authorise(Action<HttpRequest> credential, Exception? failure, bool authenticated = false)

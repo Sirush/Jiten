@@ -5,12 +5,14 @@ using Microsoft.AspNetCore.Mvc.Filters;
 
 namespace Jiten.Api.Helpers;
 
-public sealed class DeckQuotaFilter(IDeckAccessBudget budget) : IAsyncActionFilter
+public abstract class DeckIdQuotaFilter : IAsyncActionFilter
 {
+    protected abstract Task<DeckAccessRefusal?> ChargeAsync(int deckId);
+
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
         if (context.ActionArguments.TryGetValue("id", out var idArgument) && idArgument is int deckId &&
-            await budget.ChargeDecksAsync([deckId.ToString(CultureInfo.InvariantCulture)]) is { } refusal)
+            await ChargeAsync(deckId) is { } refusal)
         {
             context.Result = refusal.ToActionResult(context.HttpContext);
             return;
@@ -20,19 +22,19 @@ public sealed class DeckQuotaFilter(IDeckAccessBudget budget) : IAsyncActionFilt
     }
 }
 
-public sealed class KanjiListQuotaFilter(IDeckAccessBudget budget) : IAsyncActionFilter
+public sealed class DeckQuotaFilter(IDeckAccessBudget budget) : DeckIdQuotaFilter
 {
-    public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
-    {
-        if (context.ActionArguments.TryGetValue("id", out var idArgument) && idArgument is int deckId &&
-            await budget.ChargeKanjiListAsync(deckId) is { } refusal)
-        {
-            context.Result = refusal.ToActionResult(context.HttpContext);
-            return;
-        }
+    protected override Task<DeckAccessRefusal?> ChargeAsync(int deckId) => budget.ChargeDeckAsync(DeckAccessBudget.EntryFor(deckId), download: false);
+}
 
-        await next();
-    }
+public sealed class DeckDownloadQuotaFilter(IDeckAccessBudget budget) : DeckIdQuotaFilter
+{
+    protected override Task<DeckAccessRefusal?> ChargeAsync(int deckId) => budget.ChargeDeckAsync(DeckAccessBudget.EntryFor(deckId), download: true);
+}
+
+public sealed class KanjiListQuotaFilter(IDeckAccessBudget budget) : DeckIdQuotaFilter
+{
+    protected override Task<DeckAccessRefusal?> ChargeAsync(int deckId) => budget.ChargeKanjiListAsync(deckId);
 }
 
 public sealed class DeckRowBudgetFilter(IDeckAccessBudget budget) : IAsyncActionFilter
