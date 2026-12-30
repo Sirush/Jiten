@@ -62,7 +62,10 @@
 
   const describeQuery = computed(() => readDescribeQuery(route.query.describe));
   const isDescribeMode = computed(() => describeQuery.value !== null);
-  const titleFilter = ref(describeQuery.value ?? (route.query.title ? (Array.isArray(route.query.title) ? route.query.title[0] : route.query.title) : null));
+  const urlSearchText = computed(
+    () => describeQuery.value ?? (route.query.title ? (Array.isArray(route.query.title) ? route.query.title[0] : route.query.title) : null)
+  );
+  const titleFilter = ref(urlSearchText.value);
   const debouncedTitleFilter = ref(titleFilter.value);
 
   const sortByOptions = ref(
@@ -525,8 +528,7 @@
     () => presets.value.find((preset) => presetQueryEquals(preset.query, currentPresetQuery.value, presetMatchIgnores.value))?.name ?? null
   );
 
-  const applyPreset = (preset: MediaFilterPreset) => {
-    const query = preset.query;
+  const applyFilterQuery = (query: PresetQuery) => {
     applyingPreset.value = true;
 
     titleFilter.value = query.title ?? null;
@@ -574,8 +576,50 @@
     nextTick(() => {
       applyingPreset.value = false;
     });
+  };
+
+  const applyPreset = (preset: MediaFilterPreset) => {
+    applyFilterQuery(preset.query);
     router.replace({ query: buildPresetQuery(route.query, preset) });
   };
+
+  const appliedFilterQuery = () => {
+    const filters = debouncedFilters.value;
+    return capturePresetQuery({
+      ...filters,
+      title: debouncedTitleFilter.value,
+      status: statusQuery.value,
+      genres: filters.includeGenres.join(','),
+      excludeGenres: filters.excludeGenres.join(','),
+      tags: filters.includeTags.join(','),
+      excludeTags: filters.excludeTags.join(','),
+      excludeSequels: filters.excludeSequels === true ? 'true' : null,
+      favourite: filters.favourite === true ? 'true' : null,
+    });
+  };
+
+  const urlFilterKeys = PRESET_QUERY_KEYS.filter((key) => !['mediaType', 'sortBy', 'sortOrder'].includes(key));
+
+  watch(
+    () => capturePresetQuery({ ...route.query, title: urlSearchText.value }),
+    (query, previous) => {
+      if (props.word != null) return;
+      if (Object.keys(route.query).length === 0) {
+        const preset = resolveDefaultPreset(presets.value, defaultPresetName.value);
+        if (preset) applyPreset(preset);
+        else applyFilterQuery(query);
+        return;
+      }
+      const applied = appliedFilterQuery();
+      const filtersChanged = urlFilterKeys.some((key) => query[key] !== previous[key] && query[key] !== applied[key]);
+      const sortChanged =
+        (query.sortBy !== previous.sortBy && query.sortBy !== sortBy.value) ||
+        (query.sortOrder !== previous.sortOrder && query.sortOrder !== String(sortOrder.value));
+      if (!filtersChanged && !sortChanged) return;
+      applyFilterQuery(query);
+      updateOptions();
+    }
+  );
 
   const { $api } = useNuxtApp();
   const toast = useToast();
@@ -675,16 +719,24 @@
   const updateDebounced = debounce(async (newValue: string | null) => {
     if (newValue !== titleFilter.value) return;
     debouncedTitleFilter.value = newValue;
+    if (sortBy.value !== 'filter') {
+      applyingPreset.value = true;
+      sortBy.value = 'filter';
+      sortOrder.value = deckSortMeta.filter?.default ?? SortOrder.Descending;
+      nextTick(() => {
+        applyingPreset.value = false;
+      });
+    }
     await router.replace({
       query: {
         ...route.query,
         title: newValue || undefined,
         describe: undefined,
         sortBy: 'filter',
+        sortOrder: sortOrder.value,
         offset: 0,
       },
     });
-    sortBy.value = 'filter';
   }, 500);
 
   const searchTitlesInstead = async () => {
@@ -711,6 +763,7 @@
         ...route.query,
         sortBy: sortBy.value,
         sortOrder: newValue,
+        offset: 0,
       },
     });
   });
@@ -726,6 +779,7 @@
         ...route.query,
         sortBy: newValue,
         sortOrder: sortOrder.value,
+        offset: 0,
       },
     });
   });
