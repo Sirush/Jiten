@@ -121,6 +121,7 @@
 
   // Card count preview
   const previewCount = ref<number | null>(null);
+  const excludedReviewedToday = ref(0);
   const isLoadingCount = ref(false);
   let countAbortController: AbortController | null = null;
   let countDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -160,10 +161,14 @@
     try {
       const signal = countAbortController.signal;
       params.set('sessionMode', sessionMode.value);
-      const { count } = await $api<{ count: number }>(`srs/study-more-count?${params}`, { signal });
-      previewCount.value = count;
+      const result = await $api<{ count: number; excludedReviewedToday: number }>(`srs/study-more-count?${params}`, { signal });
+      previewCount.value = result.count;
+      excludedReviewedToday.value = result.excludedReviewedToday;
     } catch (e) {
-      if ((e as { name?: string } | null)?.name !== 'AbortError') previewCount.value = null;
+      if ((e as { name?: string } | null)?.name !== 'AbortError') {
+        previewCount.value = null;
+        excludedReviewedToday.value = 0;
+      }
     } finally {
       isLoadingCount.value = false;
     }
@@ -171,6 +176,7 @@
 
   watch(selectedMode, () => {
     previewCount.value = null;
+    excludedReviewedToday.value = 0;
     fetchCount();
   });
   watch(sessionMode, fetchCount);
@@ -351,6 +357,13 @@
             />
             <span v-else-if="previewCount !== null">{{ previewCount }} {{ previewCount === 1 ? 'card' : 'cards' }} available</span>
             <span v-else>&nbsp;</span>
+          </div>
+
+          <div v-if="mode.id === 'ahead'" class="mt-1 min-h-4 flex items-start gap-1.5 text-xs tabular-nums text-surface-600 dark:text-surface-300">
+            <template v-if="excludedReviewedToday > 0">
+              <Icon name="material-symbols:info-outline" size="1rem" class="shrink-0 text-primary-500" />
+              Excludes {{ excludedReviewedToday }} {{ excludedReviewedToday === 1 ? 'card' : 'cards' }} already reviewed today
+            </template>
           </div>
 
           <template v-if="mode.id === 'extraNew'">
