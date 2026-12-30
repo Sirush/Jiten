@@ -340,5 +340,5 @@ public class AccountController : ControllerBase
             : user.DisplayNameChangedAt.Value + DisplayNameChangeCooldown;
 
     private Task<bool> ValidateRecaptcha(string recaptchaToken) =>
-        RecaptchaValidator.ValidateAsync(_configuration, _httpClientFactory, HttpContext.Connection.RemoteIpAddress?.ToString(), recaptchaToken);
+        RecaptchaValidator.ValidateAsync(_configuration, _httpClientFactory, ClientIp.Resolve(HttpContext), recaptchaToken);
 }

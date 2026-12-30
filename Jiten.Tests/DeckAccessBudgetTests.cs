@@ -22,12 +22,12 @@ public class DeckAccessBudgetTests
 {
     private readonly IConnectionMultiplexer _redis = InMemoryRedis.Create();
 
-    private DeckAccessBudget Budget(ClaimsPrincipal? user = null, bool enforce = true, IConnectionMultiplexer? redis = null, bool exempt = false)
+    private DeckAccessBudget Budget(ClaimsPrincipal? user = null, bool enforce = true, IConnectionMultiplexer? redis = null, bool exempt = false, bool guestCheck = true)
     {
         var http = new DefaultHttpContext { User = user ?? new ClaimsPrincipal(new ClaimsIdentity()) };
         http.Connection.RemoteIpAddress = System.Net.IPAddress.Parse("203.0.113.7");
         return new DeckAccessBudget(redis ?? _redis, new HttpContextAccessor { HttpContext = http }, new DeckQuotaExemption(_ => exempt),
-                                    Options.Create(new DeckAccessOptions { EnforceRowBudget = enforce }), NullLogger<DeckAccessBudget>.Instance);
+                                    Options.Create(new DeckAccessOptions { EnforceRowBudget = enforce, GuestCheck = guestCheck }), NullLogger<DeckAccessBudget>.Instance);
     }
 
     private static ClaimsPrincipal User(string id = "u1", bool apiKey = false, string? tier = null)
@@ -132,11 +132,35 @@ public class DeckAccessBudgetTests
         await budget.Invoking(b => b.RecordRowsAsync(10, 1)).Should().NotThrowAsync();
     }
 
-    [Fact]
-    public void AMergedList_ChargesItsDecksOnlyWhileTheyCanBeToldApart()
+    [Theory]
+    [InlineData("guest", true, DeckAccessBudget.GuestDecksBeforeCheck)]
+    [InlineData("guest", false, 0)]
+    [InlineData("session", true, 0)]
+    [InlineData("key", true, 0)]
+    public async Task OnlyGuests_AreHeldToTheFreeDecks_AndOnlyWhileTheCheckIsOn(string kind, bool guestCheck, int expected)
     {
-        DeckAccessBudget.EntriesFor([1, 2, 3, 4, 5], "group:1:9").Should().Equal("1", "2", "3", "4", "5");
-        DeckAccessBudget.EntriesFor([1, 2, 3, 4, 5, 6], "group:1:9").Should().Equal("group:1:9");
+        var budget = Budget(kind switch { "guest" => null, "key" => User(apiKey: true), _ => User() }, guestCheck: guestCheck);
+
+        await budget.ChargeDecksAsync(["1"]);
+
+        Mock.Get(_redis.GetDatabase()).Verify(db => db.ScriptEvaluateAsync(It.IsAny<string>(), It.IsAny<RedisKey[]>(),
+                                                                          It.Is<RedisValue[]>(a => a[2] == expected), It.IsAny<CommandFlags>()));
+    }
+
+    [Theory]
+    [InlineData(null, "anything.example", true)]
+    [InlineData("jiten.moe", "jiten.moe", true)]
+    [InlineData("jiten.moe, localhost", "beta.jiten.moe", true)]
+    [InlineData("jiten.moe", "notjiten.moe", false)]
+    [InlineData("jiten.moe", null, false)]
+    public void ACaptchaSolvedOnAnotherSite_IsRefused(string? allowed, string? hostname, bool accepted) =>
+        RecaptchaValidator.IsAllowedHostname(allowed, hostname).Should().Be(accepted);
+
+    [Fact]
+    public void AMergedList_CountsAsOneDeck()
+    {
+        DeckAccessBudget.EntriesFor([7], "group:1:9").Should().Equal("7");
+        DeckAccessBudget.EntriesFor([1, 2], "group:1:9").Should().Equal("group:1:9");
     }
 
     private static IActionResult? Authorise(Action<HttpRequest> credential, Exception? failure, bool authenticated = false)

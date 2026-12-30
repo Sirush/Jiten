@@ -95,6 +95,7 @@ export function useVocabularyListQuery(url: string, { extraQuery = {}, occurrenc
   });
 
   const pagination = usePagination(response);
+  const guestCheckRequired = computed(() => status.value === 'error' && isGuestCheckRequired(error.value));
 
   // The server fills the rank source from the account default when none is picked, so the label follows the response.
   const rankSourceName = computed(() => {
@@ -130,6 +131,7 @@ export function useVocabularyListQuery(url: string, { extraQuery = {}, occurrenc
     response,
     status,
     error,
+    guestCheckRequired,
     refresh,
     rankSourceLabel,
     visibleWords,

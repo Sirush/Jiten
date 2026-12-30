@@ -6,7 +6,8 @@
   "Google": {
     "ClientId": "",
     "ClientSecret": "",
-    "RecapatchaSecret": ""
+    "RecapatchaSecret": "",
+    "RecaptchaHostnames": ""
   },
   "Email": {
     "SmtpHost": "smtp.eu.mailgun.org",
@@ -77,7 +78,8 @@
   "SsrBypassKey": "",
   "RateLimitTrustedIps": "",
   "DeckAccess": {
-    "EnforceRowBudget": false
+    "EnforceRowBudget": false,
+    "GuestCheck": true
   },
   "RunPod": {
     "ApiKey": "your-api-key",

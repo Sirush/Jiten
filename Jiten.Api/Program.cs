@@ -239,8 +239,10 @@ static bool IsBrowserExtensionOrigin(string origin) =>
 
 builder.Services.AddSingleton(new DeckQuotaExemption(ctx => IsTrustedSsr(ctx) || IsTrustedIp(ctx)));
 builder.Services.Configure<DeckAccessOptions>(builder.Configuration.GetSection(DeckAccessOptions.SectionName));
+builder.Services.PostConfigure<DeckAccessOptions>(o => o.GuestCheck &= RecaptchaValidator.IsConfigured(builder.Configuration));
 builder.Services.AddScoped<IDeckAccessBudget, DeckAccessBudget>();
 builder.Services.AddScoped<DeckQuotaFilter>();
+builder.Services.AddScoped<KanjiListQuotaFilter>();
 builder.Services.AddScoped<DeckRowBudgetFilter>();
 
 // OpenTelemetry Configuration

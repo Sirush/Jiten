@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using FluentAssertions;
 using Jiten.Api.Dtos;
 using Jiten.Api.Dtos.Requests;
+using Jiten.Api.Services;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Core.Data.JMDict;
@@ -90,7 +91,6 @@ public class DeckAccessTests(JitenWebApplicationFactory factory)
 
     [Theory]
     [InlineData("deck")]
-    [InlineData("kanji")]
     [InlineData("group")]
     [InlineData("study")]
     [InlineData("study-download")]
@@ -105,12 +105,45 @@ public class DeckAccessTests(JitenWebApplicationFactory factory)
         response.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
         response.Headers.RetryAfter.Should().NotBeNull();
         Mock.Get(Redis).Verify(db => db.ScriptEvaluateAsync(It.IsAny<string>(), It.IsAny<RedisKey[]>(),
-                                                          It.Is<RedisValue[]>(a => a.Length == 3 && a[2] == DeckId.ToString()), It.IsAny<CommandFlags>()));
+                                                          It.Is<RedisValue[]>(a => a.Length == 4 && a[2] == 0 && a[3] == DeckId.ToString()), It.IsAny<CommandFlags>()));
+    }
+
+    [Theory]
+    [InlineData("deck")]
+    [InlineData("group")]
+    [InlineData("deck-download")]
+    [InlineData("profile-download")]
+    public async Task AGuestPastTheFreeDecks_IsAskedForTheCaptcha(string route)
+    {
+        SetQuotaResult(2);
+
+        var response = await _client.SendAsync(ListRequest(route));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var body = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        body.GetProperty("guestCheck").GetBoolean().Should().BeTrue();
+        body.GetProperty("message").GetString().Should().Contain("API key");
+        Mock.Get(Redis).Verify(db => db.ScriptEvaluateAsync(It.IsAny<string>(), It.IsAny<RedisKey[]>(),
+                                                          It.Is<RedisValue[]>(a => a[2] == DeckAccessBudget.GuestDecksBeforeCheck), It.IsAny<CommandFlags>()));
+    }
+
+    [Theory]
+    [InlineData("solved", HttpStatusCode.NoContent)]
+    [InlineData(StubRecaptchaHandler.ForeignSiteToken, HttpStatusCode.BadRequest)]
+    [InlineData("", HttpStatusCode.BadRequest)]
+    public async Task ASolvedCaptcha_SavesAPassForTheVisitor(string token, HttpStatusCode expected)
+    {
+        Mock.Get(Redis).Invocations.Clear();
+
+        var response = await _client.PostAsync("/api/guest-pass", System.Net.Http.Json.JsonContent.Create(new { recaptchaResponse = token }));
+
+        response.StatusCode.Should().Be(expected);
+        var saved = Mock.Get(Redis).Invocations.Count(i => i.Method.Name == nameof(IDatabase.StringSetAsync) && i.Arguments[0].ToString()!.StartsWith("deckpass:ip:"));
+        saved.Should().Be(expected == HttpStatusCode.NoContent ? 1 : 0);
     }
 
     [Theory]
     [InlineData("deck", 3)]
-    [InlineData("kanji", 1)]
     [InlineData("group", 3)]
     [InlineData("study", 3)]
     public async Task EveryPagedList_CountsItsRows_AndStopsAtTheRowBudget(string route, int rows)
@@ -145,5 +178,21 @@ public class DeckAccessTests(JitenWebApplicationFactory factory)
         (await _client.SendAsync(forged)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
         (await _client.SendAsync(ListRequest(route))).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task TheKanjiList_HasItsOwnDailyQuota_AndCountsNoRows()
+    {
+        var rowsKey = $"deckrowsday:{DateTime.UtcNow:yyyyMMdd}:user:user:{TestUsers.UserA}";
+        var before = await Redis.StringGetAsync(rowsKey);
+
+        (await _client.SendAsync(ListRequest("kanji"))).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await _client.SendAsync(ListRequest("kanji").WithUser(TestUsers.UserA))).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Redis.StringGetAsync(rowsKey)).Should().Be(before);
+        Mock.Get(Redis).Verify(db => db.ScriptEvaluateAsync(It.IsAny<string>(), It.Is<RedisKey[]>(k => k[0].ToString().StartsWith("kanjiquota:") && k[0].ToString().Contains(":ip:")),
+                                                          It.Is<RedisValue[]>(a => a[2] == 0 && a[3] == DeckId.ToString()), It.IsAny<CommandFlags>()));
+
+        SetQuotaResult(1);
+        (await _client.SendAsync(ListRequest("kanji"))).StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
     }
 }

@@ -5,10 +5,7 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace Jiten.Api.Helpers;
 
-/// <summary>
-/// Answers 401 on a public route when the request presents a credential that is not valid, instead of serving it as a guest.
-/// An expired session token still counts as a guest, so a reader whose session ended keeps the page.
-/// </summary>
+/// <summary>A 401 sends the site to the login page, so a reader whose session ended is let through instead.</summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
 public sealed class RejectInvalidCredentialsAttribute : Attribute, IAuthorizationFilter
 {

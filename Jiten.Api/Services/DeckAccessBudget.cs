@@ -14,24 +14,30 @@ public sealed class DeckAccessOptions
 {
     public const string SectionName = "DeckAccess";
 
-    /// <summary>When off, a caller past the row budget is still served and the request's trace is tagged instead.</summary>
     public bool EnforceRowBudget { get; set; }
+
+    public bool GuestCheck { get; set; } = true;
 }
 
-public sealed record DeckAccessRefusal(string Message, TimeSpan RetryAfter);
+public sealed record DeckAccessRefusal(string Message, TimeSpan RetryAfter)
+{
+    public bool NeedsGuestCheck { get; init; }
+}
 
 public interface IDeckAccessBudget
 {
-    /// <summary>Counts the entries against the caller's daily distinct-deck quota; a refused call counts none of them.</summary>
     Task<DeckAccessRefusal?> ChargeDecksAsync(IReadOnlyCollection<string> entries);
+
+    Task<DeckAccessRefusal?> ChargeKanjiListAsync(int deckId);
 
     Task<DeckAccessRefusal?> CheckRowsAsync();
 
-    /// <summary><paramref name="exportDeckId"/> is the deck whose word list the rows belong to, null for merged lists and kanji.</summary>
+    /// <summary><paramref name="exportDeckId"/> is the deck whose word list the rows belong to, null for merged lists.</summary>
     Task RecordRowsAsync(int rows, int? exportDeckId = null);
+
+    Task GrantGuestPassAsync();
 }
 
-/// <summary>Daily limits on the deck lists one caller can read, kept in Redis per account or IP and reset at midnight UTC.</summary>
 public sealed class DeckAccessBudget(
     IConnectionMultiplexer redis,
     IHttpContextAccessor httpContextAccessor,
@@ -42,27 +48,30 @@ public sealed class DeckAccessBudget(
     public const int AnonymousDailyDecks = 50;
     public const int SignedInDailyDecks = 100;
 
+    public const int GuestDecksBeforeCheck = 3;
+
+    public static readonly TimeSpan GuestPassLifetime = TimeSpan.FromHours(24);
+
     public const int AnonymousDailyRows = 5_000;
     public const int ApiKeyDailyRows = 20_000;
     public const int SessionDailyRows = 60_000;
 
-    /// <summary>Rows of one deck after which reading it page by page counts as exporting it.</summary>
     public const int ExportRows = 1_000;
-
-    /// <summary>A merged list of up to this many decks counts each of them; a larger one counts once, since single decks can't be told apart in it.</summary>
-    public const int MaxDecksChargedIndividually = 5;
 
     private static readonly TimeSpan DailyKeyLifetime = TimeSpan.FromHours(48);
     private static readonly TimeSpan ExportWindow = TimeSpan.FromDays(28);
 
     private const string CountDecksScript = """
         local added = 0
-        for i = 3, #ARGV do
+        for i = 4, #ARGV do
             if redis.call('SISMEMBER', KEYS[1], ARGV[i]) == 0 then added = added + 1 end
         end
         if added == 0 then return 0 end
-        if redis.call('SCARD', KEYS[1]) + added > tonumber(ARGV[1]) then return 1 end
-        for i = 3, #ARGV do redis.call('SADD', KEYS[1], ARGV[i]) end
+        local total = redis.call('SCARD', KEYS[1]) + added
+        if total > tonumber(ARGV[1]) then return 1 end
+        local unchecked = tonumber(ARGV[3])
+        if unchecked > 0 and total > unchecked and redis.call('EXISTS', KEYS[2]) == 0 then return 2 end
+        for i = 4, #ARGV do redis.call('SADD', KEYS[1], ARGV[i]) end
         redis.call('EXPIRE', KEYS[1], ARGV[2])
         return 0
         """;
@@ -70,7 +79,7 @@ public sealed class DeckAccessBudget(
     private sealed record Caller(string Subject, string Kind, int DailyDecks, int DailyRows);
 
     public static IReadOnlyCollection<string> EntriesFor(IReadOnlyCollection<int> deckIds, string mergedEntry) =>
-        deckIds.Count <= MaxDecksChargedIndividually ? deckIds.Select(id => id.ToString()).ToList() : [mergedEntry];
+        deckIds.Count == 1 ? [deckIds.First().ToString(CultureInfo.InvariantCulture)] : [mergedEntry];
 
     public async Task<DeckAccessRefusal?> ChargeDecksAsync(IReadOnlyCollection<string> entries)
     {
@@ -78,13 +87,23 @@ public sealed class DeckAccessBudget(
             return null;
 
         Activity.Current?.SetTag("deck.entries", string.Join(',', entries));
+        var uncheckedDecks = caller.Kind == "ip" && options.Value.GuestCheck ? GuestDecksBeforeCheck : 0;
+        return await ChargeAsync(caller, "deckquota", entries, uncheckedDecks);
+    }
+
+    public async Task<DeckAccessRefusal?> ChargeKanjiListAsync(int deckId) =>
+        ResolveCaller() is { } caller
+            ? await ChargeAsync(caller, "kanjiquota", [deckId.ToString(CultureInfo.InvariantCulture)], uncheckedDecks: 0)
+            : null;
+
+    private async Task<DeckAccessRefusal?> ChargeAsync(Caller caller, string quota, IReadOnlyCollection<string> entries, int uncheckedDecks)
+    {
         var now = DateTime.UtcNow;
+        int result;
         try
         {
-            RedisValue[] arguments = [caller.DailyDecks, (long)DailyKeyLifetime.TotalSeconds, .. entries.Distinct().Select(e => (RedisValue)e)];
-            var result = await redis.GetDatabase().ScriptEvaluateAsync(CountDecksScript, [$"deckquota:{now:yyyyMMdd}:{caller.Subject}"], arguments);
-            if ((int)result != 1)
-                return null;
+            RedisValue[] arguments = [caller.DailyDecks, (long)DailyKeyLifetime.TotalSeconds, uncheckedDecks, .. entries.Distinct().Select(e => (RedisValue)e)];
+            result = (int)await redis.GetDatabase().ScriptEvaluateAsync(CountDecksScript, [$"{quota}:{now:yyyyMMdd}:{caller.Subject}", GuestPassKey(caller)], arguments);
         }
         catch (RedisException ex)
         {
@@ -92,7 +111,18 @@ public sealed class DeckAccessBudget(
             return null;
         }
 
-        CountRejection("deck-quota", caller);
+        if (result == 0)
+            return null;
+
+        if (result == 2)
+        {
+            Activity.Current?.SetTag("deck.guest_check", "required");
+            CountRejection("guest-check", caller);
+            return new DeckAccessRefusal("Human check required. Complete it on jiten.moe, sign in, or send an API key.",
+                                         TimeSpan.Zero) { NeedsGuestCheck = true };
+        }
+
+        CountRejection(quota == "deckquota" ? "deck-quota" : "kanji-quota", caller);
         return new DeckAccessRefusal(caller.Kind == "ip"
                                          ? $"You've reached today's limit of {AnonymousDailyDecks} decks. Sign in to raise it to {SignedInDailyDecks}, or try again after midnight UTC."
                                          : $"You've reached today's limit of {SignedInDailyDecks} decks. Try again after midnight UTC.",
@@ -156,6 +186,22 @@ public sealed class DeckAccessBudget(
         }
     }
 
+    public async Task GrantGuestPassAsync()
+    {
+        if (ResolveCaller() is not { Kind: "ip" } caller)
+            return;
+
+        Activity.Current?.SetTag("deck.guest_check", "passed");
+        try
+        {
+            await redis.GetDatabase().StringSetAsync(GuestPassKey(caller), 1, GuestPassLifetime);
+        }
+        catch (RedisException ex)
+        {
+            logger.LogWarning(ex, "Guest pass not saved");
+        }
+    }
+
     /// <summary>The expiry is set on the first write only, so the window has a fixed end.</summary>
     private static async Task<long> AddAsync(IDatabase db, RedisKey key, int rows, TimeSpan lifetime)
     {
@@ -180,8 +226,9 @@ public sealed class DeckAccessBudget(
             : new Caller($"user:{userId}", "user", SignedInDailyDecks, SessionDailyRows);
     }
 
-    /// <summary>A key and the site count separately, so a tool that uses up its budget leaves the owner's own browsing alone.</summary>
     private static string RowsKey(Caller caller, DateTime now) => $"deckrowsday:{now:yyyyMMdd}:{caller.Kind}:{caller.Subject}";
+
+    private static RedisKey GuestPassKey(Caller caller) => $"deckpass:{caller.Subject}";
 
     private static void CountRejection(string policy, Caller caller) =>
         RateLimitTelemetry.Rejected.Add(1, new KeyValuePair<string, object?>("policy", policy),

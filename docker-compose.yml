@@ -50,6 +50,7 @@ services:
       - SsrBypassKey=${SSR_BYPASS_KEY:-}
       - RateLimitTrustedIps=${RATE_LIMIT_TRUSTED_IPS:-}
       - DeckAccess__EnforceRowBudget=${DECK_ENFORCE_ROW_BUDGET:-false}
+      - DeckAccess__GuestCheck=${DECK_GUEST_CHECK:-true}
       - StaticFilesPath=${STATIC_FILES_PATH:-/app/uploads}
       - UseBunnyCdn=${USE_BUNNYCDN:-false}
       - BunnyCdnSecret=${BUNNYCDN_SECRET:-}
@@ -79,6 +80,7 @@ services:
       - Google__ClientId=${GOOGLE_CLIENT_ID:-}
       - Google__ClientSecret=${GOOGLE_CLIENT_SECRET:-}
       - Google__RecapatchaSecret=${GOOGLE_RECAPTCHA_SECRET:-}
+      - Google__RecaptchaHostnames=${GOOGLE_RECAPTCHA_HOSTNAMES:-jiten.moe}
       - Email__SmtpHost=${SES_SMTP_HOST:-smtp.eu.mailgun.org}
       - Email__SmtpPort=${SES_SMTP_PORT:-587}
       - Email__Username=${SES_SMTP_USER:-}

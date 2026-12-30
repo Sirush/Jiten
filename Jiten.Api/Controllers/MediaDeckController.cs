@@ -1515,6 +1515,8 @@ public class MediaDeckController(
     /// <param name="limit">Page size, clamped to 1-200.</param>
     /// <returns>Paginated deck vocabulary list.</returns>
     [HttpGet("{id}/vocabulary")]
+    [RejectInvalidCredentials]
+    [ServiceFilter(typeof(DeckRowBudgetFilter))]
     [ServiceFilter(typeof(DeckQuotaFilter))]
     [SwaggerOperation(Summary = "Get deck vocabulary")]
     [ProducesResponseType(typeof(PaginatedResponse<DeckVocabularyListDto?>), StatusCodes.Status200OK)]
@@ -1526,7 +1528,8 @@ public class MediaDeckController(
                                                                                string? pos = null, string? excludePos = null,
                                                                                bool hideKanaOnly = false,
                                                                                int limit = 100,
-                                                                               MediaType? frequencySource = null)
+                                                                               MediaType? frequencySource = null,
+                                                                               [FromServices] IDeckAccessBudget deckAccess = null!)
     {
         int pageSize = Math.Clamp(limit, 1, 200);
 
@@ -1550,12 +1553,14 @@ public class MediaDeckController(
         dto.Words = await VocabularyWordListBuilder.BuildAsync(context, frequencySourceResolver, currentUserService,
                                                                deckWordsList.Select(dw => new VocabularyRow(dw.WordId, dw.ReadingIndex, dw.Occurrences)).ToList(),
                                                                frequencySource);
+        await deckAccess.RecordRowsAsync(deckWordsList.Count, id);
 
         return new PaginatedResponse<DeckVocabularyListDto?>(dto, totalCount, pageSize, offset ?? 0);
     }
 
     [HttpGet("{id:int}/kanji")]
-    [ServiceFilter(typeof(DeckQuotaFilter))]
+    [RejectInvalidCredentials]
+    [ServiceFilter(typeof(KanjiListQuotaFilter))]
     [SwaggerOperation(Summary = "List the kanji of a media deck",
                       Description = "A page of the kanji in the deck's vocabulary, most used first, each with its occurrences (a kanji counts once per occurrence of a word that holds it), meanings, school grade, JLPT level (5 = N5) and frequency rank. Kanji outside the deck's matched words are not listed, so the count can be lower than the deck's unique kanji. When authenticated, each kanji has the user's status and card state, and status filters the list. search takes kanji, a meaning, or a reading in kana; sortBy is frequency, jlpt, grade or kanken, anything else is occurrences; jlpt is comma-separated levels and jouyou is only or exclude.")]
     [ProducesResponseType(typeof(DeckKanjiListDto), StatusCodes.Status200OK)]
@@ -1998,6 +2003,7 @@ public class MediaDeckController(
     /// <param name="request">Download options.</param>
     /// <returns>File content result with the generated deck.</returns>
     [HttpPost("{id}/download")]
+    [RejectInvalidCredentials]
     [EnableRateLimiting("download")]
     [ServiceFilter(typeof(DeckQuotaFilter))]
     [SwaggerOperation(Summary = "Download a deck",

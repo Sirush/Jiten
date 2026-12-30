@@ -61,6 +61,7 @@
     response,
     status,
     error,
+    guestCheckRequired,
     refresh,
     rankSourceLabel,
     visibleWords,
@@ -103,83 +104,86 @@
 
 <template>
   <div class="flex flex-col gap-2">
-    <VocabularyFilters
-      v-model:sort-by="sortBy"
-      v-model:sort-descending="sortDescending"
-      v-model:display-tiers="displayTiers"
-      v-model:suspended="suspended"
-      v-model:redundant="redundant"
-      v-model:search="search"
-      v-model:include-pos="includePos"
-      v-model:exclude-pos="excludePos"
-      v-model:hide-kana-only="hideKanaOnly"
-      :sort-by-options="sortByOptions"
-      :show-display-filter="auth.isAuthenticated"
-    >
-      <div class="flex flex-wrap gap-2 max-md:w-full">
-        <MultiSelect
-          v-if="excludeOptions.length > 1"
-          v-model="excludeModel"
-          :options="excludeOptions"
-          option-label="label"
-          option-value="value"
-          placeholder="Exclude titles"
-          filter
-          filter-placeholder="Find a title"
-          :show-toggle-all="false"
-          :max-selected-labels="1"
-          selected-items-label="{0} titles excluded"
-          aria-label="Exclude titles from the vocabulary list"
-          class="w-full md:w-56"
-        />
-        <FrequencySourceSelect v-if="sortBy === 'globalFreq'" v-model="frequencySource" input-id="franchiseVocabRankSource" />
-      </div>
-    </VocabularyFilters>
-    <PaginationControls
-      v-if="response?.data?.words?.length"
-      :previous-link="previousLink"
-      :next-link="nextLink"
-      :current-page="currentPage"
-      :total-pages="totalPages"
-      :page-link-for="pageLinkFor"
-      :start="start"
-      :end="end"
-      :total-items="totalItems"
-      item-label="words"
-      :page-size="pageSize"
-      :page-size-options="[50, 100, 200]"
-      mobile-compact
-    />
-    <VocabularyList
-      :words="visibleWords"
-      :status="status === 'idle' ? 'pending' : status"
-      :error="error"
-      :list-context="listContext"
-      :rank-source-label="rankSourceLabel"
-      :empty-message="emptyMessage"
-    >
-      <template #error="{ error: err }">
-        <p v-if="apiStatusCode(err) === 429" class="py-8 text-center text-surface-600 dark:text-surface-300">
-          {{ apiErrorMessage(err, 'Too many requests. Please try again later.') }}
-        </p>
-        <div v-else class="flex flex-col items-center gap-3 py-8 text-center">
-          <p class="text-surface-600 dark:text-surface-300">The vocabulary list for this {{ kindWord.toLowerCase() }} failed to load.</p>
-          <Button label="Retry" icon="pi pi-refresh" size="small" @click="refresh()" />
+    <GuestDeckCheck v-if="guestCheckRequired" surface="franchise" class="my-6" @passed="refresh()" />
+    <template v-else>
+      <VocabularyFilters
+        v-model:sort-by="sortBy"
+        v-model:sort-descending="sortDescending"
+        v-model:display-tiers="displayTiers"
+        v-model:suspended="suspended"
+        v-model:redundant="redundant"
+        v-model:search="search"
+        v-model:include-pos="includePos"
+        v-model:exclude-pos="excludePos"
+        v-model:hide-kana-only="hideKanaOnly"
+        :sort-by-options="sortByOptions"
+        :show-display-filter="auth.isAuthenticated"
+      >
+        <div class="flex flex-wrap gap-2 max-md:w-full">
+          <MultiSelect
+            v-if="excludeOptions.length > 1"
+            v-model="excludeModel"
+            :options="excludeOptions"
+            option-label="label"
+            option-value="value"
+            placeholder="Exclude titles"
+            filter
+            filter-placeholder="Find a title"
+            :show-toggle-all="false"
+            :max-selected-labels="1"
+            selected-items-label="{0} titles excluded"
+            aria-label="Exclude titles from the vocabulary list"
+            class="w-full md:w-56"
+          />
+          <FrequencySourceSelect v-if="sortBy === 'globalFreq'" v-model="frequencySource" input-id="franchiseVocabRankSource" />
         </div>
-      </template>
-    </VocabularyList>
-    <PaginationControls
-      v-if="response?.data?.words?.length"
-      :previous-link="previousLink"
-      :next-link="nextLink"
-      :current-page="currentPage"
-      :total-pages="totalPages"
-      :page-link-for="pageLinkFor"
-      :start="start"
-      :end="end"
-      :total-items="totalItems"
-      :show-summary="false"
-      :scroll-to-top-on-navigate="true"
-    />
+      </VocabularyFilters>
+      <PaginationControls
+        v-if="response?.data?.words?.length"
+        :previous-link="previousLink"
+        :next-link="nextLink"
+        :current-page="currentPage"
+        :total-pages="totalPages"
+        :page-link-for="pageLinkFor"
+        :start="start"
+        :end="end"
+        :total-items="totalItems"
+        item-label="words"
+        :page-size="pageSize"
+        :page-size-options="[50, 100, 200]"
+        mobile-compact
+      />
+      <VocabularyList
+        :words="visibleWords"
+        :status="status === 'idle' ? 'pending' : status"
+        :error="error"
+        :list-context="listContext"
+        :rank-source-label="rankSourceLabel"
+        :empty-message="emptyMessage"
+      >
+        <template #error="{ error: err }">
+          <p v-if="apiStatusCode(err) === 429" class="py-8 text-center text-surface-600 dark:text-surface-300">
+            {{ apiErrorMessage(err, 'Too many requests. Please try again later.') }}
+          </p>
+          <div v-else class="flex flex-col items-center gap-3 py-8 text-center">
+            <p class="text-surface-600 dark:text-surface-300">The vocabulary list for this {{ kindWord.toLowerCase() }} failed to load.</p>
+            <Button label="Retry" icon="pi pi-refresh" size="small" @click="refresh()" />
+          </div>
+        </template>
+      </VocabularyList>
+      <PaginationControls
+        v-if="response?.data?.words?.length"
+        :previous-link="previousLink"
+        :next-link="nextLink"
+        :current-page="currentPage"
+        :total-pages="totalPages"
+        :page-link-for="pageLinkFor"
+        :start="start"
+        :end="end"
+        :total-items="totalItems"
+        :show-summary="false"
+        :scroll-to-top-on-navigate="true"
+      />
+    </template>
   </div>
 </template>

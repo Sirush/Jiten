@@ -65,6 +65,10 @@ public class JitenWebApplicationFactory : WebApplicationFactory<ApiProgram>, IAs
         Environment.SetEnvironmentVariable("Stripe__LifetimePriceId", "price_lifetime");
         Environment.SetEnvironmentVariable("Stripe__LifetimeWindowEnd", "2999-01-01T00:00:00Z");
 
+        Environment.SetEnvironmentVariable("DeckAccess__EnforceRowBudget", "true");
+        Environment.SetEnvironmentVariable("Google__RecapatchaSecret", "test-secret");
+        Environment.SetEnvironmentVariable("Google__RecaptchaHostnames", "jiten.moe");
+
         Environment.SetEnvironmentVariable("Discourse__Url", DiscourseUrl);
         Environment.SetEnvironmentVariable("Discourse__SsoSecret", DiscourseSsoSecret);
         Environment.SetEnvironmentVariable("Discourse__WebhookSecret", DiscourseWebhookSecret);

@@ -7,7 +7,7 @@
 <template>
   <div class="legal-doc mx-auto max-w-3xl px-6 py-10 leading-relaxed text-gray-800 dark:text-gray-200">
     <h1 class="mb-2 text-center text-3xl font-bold text-gray-900 dark:text-gray-100">Privacy Policy for Jiten.moe</h1>
-    <p class="mb-10 text-center italic text-gray-500 dark:text-gray-400">Last Updated: 2 December 2026</p>
+    <p class="mb-10 text-center italic text-gray-500 dark:text-gray-400">Last Updated: 30 December 2026</p>
 
     <p>
       Jiten.moe ("we", "our", "us") respects your privacy and is committed to protecting your personal data. This Privacy Policy explains how we collect, use,
@@ -170,7 +170,7 @@
           described in section 7).
         </li>
         <li><b>Email delivery</b> (Mailgun — Sinch group, EU region — for sending newsletters and transactional email).</li>
-        <li><b>Sign-in and abuse prevention</b> (Google LLC: optional Google sign-in, and reCAPTCHA on registration, as described in section 10).</li>
+        <li><b>Sign-in and abuse prevention</b> (Google LLC: optional Google sign-in, and reCAPTCHA to block automated use, as described in section 10).</li>
         <li>
           <b>Discord</b> (Discord Inc., USA): when you report an issue on a media page, the comment you write is delivered to our private staff channel through
           a Discord webhook, together with your internal account identifier — a random ID that is not your username or email address. Our internal operational
@@ -217,9 +217,11 @@
           anonymous aggregate statistics remain. No consent banner is required for this.
         </li>
         <li>
-          <b>Abuse prevention.</b> The registration page uses Google reCAPTCHA to block automated sign-ups. reCAPTCHA is provided by Google LLC and processes
+          <b>Abuse prevention.</b> We use Google reCAPTCHA to block automated sign-ups and email requests on the registration, login and password reset pages. If you
+          are not signed in, we may also use it when you open or download decks. reCAPTCHA is provided by Google LLC and processes
           technical and behavioural data, such as your IP address and interaction patterns, to distinguish humans from bots; this may involve transfers outside
-          the EU/EEA under Google's safeguards. It loads only on the pages that use it. Google's privacy policy:
+          the EU/EEA under Google's safeguards. It loads only on the pages that use it. After you
+          complete it for decks, we keep your IP address for 24 hours so we don't ask you again. Google's privacy policy:
           <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">https://policies.google.com/privacy</a>.
         </li>
         <li>
