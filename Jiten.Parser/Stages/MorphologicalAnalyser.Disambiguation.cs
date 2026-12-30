@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Parser.Scoring;
@@ -11,12 +12,6 @@ public partial class MorphologicalAnalyser
         for (int i = wordInfos.Count - 1; i >= 0; i--)
         {
             var word = wordInfos[i];
-            if (word.Text is "なん" or "フン" or "ふん")
-                word.PartOfSpeech = PartOfSpeech.Prefix;
-
-            if (word.Text == "そう")
-                word.PartOfSpeech = PartOfSpeech.Adverb;
-
             // Kana ツバ is 唾, or 鍔 near 刀の/帽子; both pinned, as the context-blind word cache reuses whichever was cached first.
             if (word.Text is "ツバ" or "つば" && word.PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun)
             {
@@ -25,17 +20,7 @@ public partial class MorphologicalAnalyser
                 bool hatContext = false;
                 for (int k = Math.Max(0, i - 2); k < Math.Min(wordInfos.Count, i + 5) && !hatContext; k++)
                     hatContext = wordInfos[k].Text.Contains("帽子", StringComparison.Ordinal);
-                word.PreMatchedWordId = swordContext || hatContext ? 1433790 : 1408410;
-            }
-
-            // Sudachi tags the noun 張り "tension" a suffix too (張りのある, 声に張りがない); a true suffix needs a noun host.
-            if (word is { Text: "張り", PartOfSpeech: PartOfSpeech.Suffix or PartOfSpeech.Noun or PartOfSpeech.CommonNoun, PreMatchedWordId: null }
-                && (i == 0 || (wordInfos[i - 1].PartOfSpeech is not (PartOfSpeech.Noun or PartOfSpeech.CommonNoun
-                        or PartOfSpeech.Name or PartOfSpeech.Pronoun or PartOfSpeech.Suffix)
-                    && wordInfos[i - 1].Text is not ("」" or "』" or "）" or ")"))))
-            {
-                word.PartOfSpeech = PartOfSpeech.Noun;
-                word.PreMatchedWordId = 1427760;
+                word.PinTo(swordContext || hatContext ? 1433790 : 1408410);
             }
 
             // Verb 連用形 + 方 is かた "way of doing", never ほう.
@@ -45,14 +30,9 @@ public partial class MorphologicalAnalyser
                 && TryGetRenyoukeiVerb(word.Text[..^1]) is { } stemVerb)
             {
                 var stemText = word.Text[..^1];
-                int cut = word.StartOffset >= 0 ? word.StartOffset + stemText.Length : -1;
-                wordInfos.Insert(i + 1, new WordInfo(word)
-                {
-                    Text = "方", DictionaryForm = "方", NormalizedForm = "方", Reading = "カタ",
-                    PartOfSpeech = PartOfSpeech.Noun, StartOffset = cut,
-                    PreMatchedWordId = 1516925, PreMatchedReadingIndex = 0,
-                });
-                word.Text = stemText;
+                int cut = word.At(stemText.Length);
+                wordInfos.Insert(i + 1, word.Recut("方", "カタ", pos: PartOfSpeech.Noun, start: cut).PinTo(1516925, 0));
+                word.SetText(stemText);
                 word.DictionaryForm = stemVerb;
                 word.NormalizedForm = stemVerb;
                 word.Reading = word.Reading is { Length: > 2 } r && r.EndsWith("カタ", StringComparison.Ordinal) ? r[..^2] : "";
@@ -66,8 +46,7 @@ public partial class MorphologicalAnalyser
                          || (wordInfos[i - 1].Text.EndsWith('た') && i + 1 < wordInfos.Count
                              && wordInfos[i + 1].Text is "は" or "です" or "へ" or "の")))
             {
-                word.PreMatchedWordId = 1516925;
-                word.PreMatchedReadingIndex = 0;
+                word.PinTo(1516925, 0);
             }
 
             // The user-dic やしない makes Sudachi misread the ichidan stem before it (バレ[地名]); it only follows a 連用形.
@@ -76,22 +55,12 @@ public partial class MorphologicalAnalyser
                 && word.Text.Length >= 2 && HasVerbOrAdjectiveLookup?.Invoke(NormalizeToHiragana(word.Text) + "る") == true)
             {
                 word.PartOfSpeech = PartOfSpeech.Verb;
-                ClearPosSections(word);
+                word.ClearSections();
                 word.DictionaryForm = word.Text + "る";
                 word.NormalizedForm = word.Text + "る";
             }
 
             ApplyWordChoicePins(wordInfos, i);
-
-            // Kana うら in a noun slot (舞台のうらで) is 裏; the archaic pronoun only heads a clause (うらは).
-            if (word is { Text: "うら", PartOfSpeech: PartOfSpeech.Pronoun, PreMatchedWordId: null }
-                && ((i > 0 && wordInfos[i - 1].Text == "の")
-                    || (i + 1 < wordInfos.Count && wordInfos[i + 1].Text is "に" or "で" or "から" or "へ" or "の" or "を" or "側")))
-            {
-                word.PartOfSpeech = PartOfSpeech.Noun;
-                word.PreMatchedWordId = 1550190;
-                word.PreMatchedReadingIndex = 1;
-            }
 
             // "Ouch" あいた stands alone; before a noun or まま it is 開く's past (あいたままの扉).
             if (word is { Text: "あいた", PartOfSpeech: PartOfSpeech.Interjection, PreMatchedWordId: null }
@@ -103,9 +72,7 @@ public partial class MorphologicalAnalyser
                 word.PartOfSpeech = PartOfSpeech.Verb;
                 word.DictionaryForm = "あく";
                 word.NormalizedForm = "開く";
-                word.PreMatchedWordId = 1586270;
-                word.PreMatchedReadingIndex = 3;
-                word.PreMatchedConjugations = PinnedConjugationProcess(word.Text, "あく");
+                word.PinTo(1586270, 3, conjugations: PinnedConjugationProcess(word.Text, "あく"));
             }
 
             // Kana さらう defaults to 攫う (さらわれた, 話題をさらう); 浚う needs a dredging object, 復習う a memory/lines one.
@@ -119,67 +86,14 @@ public partial class MorphologicalAnalyser
                         or "記憶" or "情報" or "復習" or "稽古" or "練習" or "台詞" or "セリフ" or "楽譜" or "曲" or "資料" or "内容")
                         contextWord = wordInfos[k].Text;
 
-                (word.PreMatchedWordId, word.PreMatchedReadingIndex) = contextWord switch
+                var (sarauId, sarauReading) = contextWord switch
                 {
                     null => (1593870, (byte)3),
                     "記憶" or "情報" or "復習" or "稽古" or "練習" or "台詞" or "セリフ" or "楽譜" or "曲" or "資料" or "内容" => (1500810, (byte)2),
                     _ => (1593865, (byte)2),
                 };
-                word.PreMatchedConjugations = PinnedConjugationProcess(word.Text, "さらう");
+                word.PinTo(sarauId, sarauReading, PinnedConjugationProcess(word.Text, "さらう"));
             }
-
-            // Sudachi's tag settles bare や: 形状詞 is kana 嫌 (やだ), 助動詞 the Kansai copula (んやけど), never 矢.
-            if (word.Text == "や" && word.PreMatchedWordId == null)
-            {
-                if (word.PartOfSpeech == PartOfSpeech.NaAdjective && i > 0 && wordInfos[i - 1].Text is "」" or "』" or "）")
-                {
-                    word.PartOfSpeech = PartOfSpeech.Particle;
-                    word.PreMatchedWordId = 2028960;
-                }
-                else if (word.PartOfSpeech == PartOfSpeech.NaAdjective)
-                {
-                    word.PreMatchedWordId = 1587610;
-                    word.PreMatchedReadingIndex = 3;
-                }
-                else if (word.PartOfSpeech == PartOfSpeech.Auxiliary)
-                    word.PreMatchedWordId = 2028960;
-            }
-
-            // Kana し/した/して lemmatised as する is that verb, not 詩/舌; the conjunction して keeps its own lemma.
-            if (word.Text is "し" or "した" or "して"
-                && word.PartOfSpeech is PartOfSpeech.Verb or PartOfSpeech.Unknown
-                && word.DictionaryForm is "する" or "為る" or "した" && word.PreMatchedWordId == null)
-            {
-                word.PreMatchedWordId = 1157170;
-                word.PreMatchedConjugations = PinnedConjugationProcess(word.Text, "する");
-            }
-
-            // Clause-initial ようは is 要は "in short", not 様+は.
-            if (word.Text == "よう" && word.PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun
-                && i + 1 < wordInfos.Count && wordInfos[i + 1] is { Text: "は", PartOfSpeech: PartOfSpeech.Particle }
-                && (i == 0 || wordInfos[i - 1].PartOfSpeech == PartOfSpeech.SupplementarySymbol))
-            {
-                AbsorbNext(wordInfos, i, "ヨウハ");
-                word.DictionaryForm = "ようは";
-                word.NormalizedForm = "ようは";
-                word.PartOfSpeech = PartOfSpeech.Conjunction;
-                word.PreMatchedWordId = 1914670;
-            }
-
-            // きった/きって after a 連用形 is the completion auxiliary 切る (落ちきった); Sudachi lemmatises it as 来る.
-            if (word.Text is "きった" or "きって" && word.PartOfSpeech == PartOfSpeech.Verb
-                && word.PreMatchedWordId == null
-                && i > 0 && wordInfos[i - 1].PartOfSpeech == PartOfSpeech.Verb
-                && !wordInfos[i - 1].Text.EndsWith('て') && !wordInfos[i - 1].Text.EndsWith('で'))
-                PinVerb(word, 1384830, "切る", word.Text, "きる");
-
-            // くれ (or shouted くれえ) after を/て/で is くれる's imperative (許してくれえ), not 暮れ or くらい.
-            if (word.Text is "くれ" or "くれえ" or "くれぇ" or "くれー" && i > 0
-                && (wordInfos[i - 1].Text is "を" or "て" or "で"
-                    || wordInfos[i - 1].Text.EndsWith("て", StringComparison.Ordinal)
-                    || wordInfos[i - 1].Text.EndsWith("で", StringComparison.Ordinal))
-                && word.PreMatchedWordId == null)
-                PinVerb(word, 1269130, "くれる", "くれ");
 
             // Utterance-initial ねえ before a pause or name is "hey" (ねえ、悟); the negation ねえ follows content (金なんてねえ).
             if (word.Text == "ねえ" && word.PartOfSpeech == PartOfSpeech.Interjection
@@ -193,18 +107,8 @@ public partial class MorphologicalAnalyser
             {
                 word.DictionaryForm = "ねえ";
                 word.NormalizedForm = "ねえ";
-                word.PreMatchedWordId = 2029080;
+                word.PinTo(2029080);
             }
-
-            // Kana いった after a place/direction word is 行く "went" (どこいった), not 言う.
-            if (word.Text == "いった" && i > 0
-                && wordInfos[i - 1].Text is "どこ" or "どっか" or "こっち" or "あっち" or "そっち" or "どこか")
-                PinVerb(word, 1578850, "行く", "いった", "いく");
-
-            // Clause-initial kana いけ before a pause is 行く's command (いけ、ブリガロン), like kanji 行け below.
-            if (word is { Text: "いけ" or "いけー", PartOfSpeech: PartOfSpeech.Verb, PreMatchedWordId: null }
-                && AtClauseStart(wordInfos, i) && FollowedByPunctuationOrEnd(wordInfos, i))
-                PinVerb(word, 1578850, "行く", "いけ", "いく");
 
             // Kana いける read as 行く's potential is 行ける "to be good", not 生ける; いけない is its own entry, imperatives stay 行く.
             if (word.PartOfSpeech == PartOfSpeech.Verb && word.PreMatchedWordId == null
@@ -222,36 +126,6 @@ public partial class MorphologicalAnalyser
                     PinVerb(word, 1631370, "いける", word.Text);
             }
 
-            // Kana ふう after a predicate or demonstrative is 風 "manner" (気づくふうもなく, こんなふうに), never 封 "seal".
-            if (word is { Text: "ふう", PreMatchedWordId: null } && i > 0
-                && word.PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun or PartOfSpeech.Suffix
-                && (wordInfos[i - 1].PartOfSpeech is PartOfSpeech.Verb or PartOfSpeech.IAdjective or PartOfSpeech.Adnominal
-                    || wordInfos[i - 1].Text is "た" or "ない" or "だ" or "な" or "という" or "って"))
-            {
-                word.PreMatchedWordId = 1499730;
-                word.PreMatchedReadingIndex = 1;
-            }
-
-            // Clause-initial フウ before a pause or a predicate is the sigh ふう (フウ、よかった); before a particle it is a name.
-            if (word is { Text: "フウ" or "フゥ", PreMatchedWordId: null } && AtClauseStart(wordInfos, i)
-                && (i + 1 >= wordInfos.Count || wordInfos[i + 1].PartOfSpeech is not PartOfSpeech.Particle))
-            {
-                word.PartOfSpeech = PartOfSpeech.Interjection;
-                word.PreMatchedWordId = 2828104;
-                word.PreMatchedReadingIndex = 0;
-            }
-
-            // Kana へん before な/に/だ is 変 "strange"; the negating へん follows a verb stem and Sudachi tags it 助動詞.
-            if (word.Text is "へん" or "へんな" or "へんに" or "へんだ"
-                && word.PartOfSpeech is not PartOfSpeech.Auxiliary
-                && word.PreMatchedWordId == null
-                && (i == 0 || wordInfos[i - 1].PartOfSpeech is not PartOfSpeech.Verb)
-                && (word.Text.Length > 2 || (i + 1 < wordInfos.Count && wordInfos[i + 1].Text is "な" or "に" or "だ" or "です" or "なの")))
-            {
-                word.PreMatchedWordId = 1510640;
-                word.PreMatchedReadingIndex = 2;
-            }
-
             // Kana いった/いったら right after quotative って reports speech (しばらくっていったら), so it is 言う, not 行く.
             if (word.Text.StartsWith("いっ", StringComparison.Ordinal) && word.Text.Length > 2
                 && word.DictionaryForm is "いく" or "行く"
@@ -264,16 +138,16 @@ public partial class MorphologicalAnalyser
             if (word.Text == "いって" && word.DictionaryForm is "いく" or "行く"
                 && i > 0 && wordInfos[i - 1] is { Text: "な", PartOfSpeech: PartOfSpeech.Auxiliary } naAux)
             {
-                naAux.Text = "ない";
+                naAux.SetText("ない");
                 naAux.DictionaryForm = "ない";
                 naAux.NormalizedForm = "ない";
                 naAux.Reading = "ナイ";
-                word.Text = "って";
+                word.SetText("って");
                 word.DictionaryForm = "って";
                 word.NormalizedForm = "って";
                 word.Reading = "ッテ";
                 word.PartOfSpeech = PartOfSpeech.Particle;
-                word.PreMatchedWordId = null;
+                word.PinTo(null);
             }
 
             // A single kanji clipped in an exclamation (痛ぇぇ！, 暗っ！) is the i-adjective, not the noun/suffix homograph.
@@ -294,39 +168,7 @@ public partial class MorphologicalAnalyser
                 word.PartOfSpeech = PartOfSpeech.IAdjective;
                 word.DictionaryForm = word.Text + "い";
                 word.NormalizedForm = word.Text + "い";
-                word.PreMatchedWordId = clippedAdjId;
-            }
-
-            // 来 before やがる is the verb stem (来やがる stays split by convention), not the suffix らい.
-            if (word is { Text: "来", PartOfSpeech: PartOfSpeech.Verb } && i + 1 < wordInfos.Count
-                && wordInfos[i + 1].DictionaryForm == "やがる")
-            {
-                word.PreMatchedWordId = 1547720;
-            }
-
-            // Clause-final 行け is 行く's imperative (先に行け！), not the potential 行ける.
-            if (word.Text is "行け" or "行けー" && FollowedByPunctuationOrEnd(wordInfos, i))
-                PinVerb(word, 1578850, "行く", "行け");
-
-            // Suffix 宛 is 宛て "addressed to".
-            if (word is { Text: "宛", PartOfSpeech: PartOfSpeech.Suffix } && i > 0
-                && word.PreMatchedWordId == null)
-            {
-                word.PreMatchedWordId = 1448820;
-            }
-
-            // ばっか right after a te-form or noun is ばかり (仕事ばっか), not 馬鹿 (あんたはばっか); pinned as 麦価/幕下 share the kana.
-            if (word is { Text: "ばっか", PreMatchedWordId: null } && i > 0
-                && ((wordInfos[i - 1] is { PartOfSpeech: PartOfSpeech.Verb } vprev
-                     && (vprev.Text.EndsWith('て') || vprev.Text.EndsWith('で')))
-                    || wordInfos[i - 1] is { PartOfSpeech: PartOfSpeech.Particle, Text: "て" or "で" }
-                    || wordInfos[i - 1].PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun
-                        or PartOfSpeech.Pronoun or PartOfSpeech.Name))
-            {
-                word.PreMatchedWordId = 2857403;
-                word.DictionaryForm = "ばっか";
-                word.NormalizedForm = "ばっか";
-                word.PartOfSpeech = PartOfSpeech.Particle;
+                word.PinTo(clippedAdjId);
             }
 
             // Single kanji listed with another (仁も義も智も) are concepts Sudachi name-tags (智→サトシ); a name partner (太郎と智) is not.
@@ -342,7 +184,7 @@ public partial class MorphologicalAnalyser
                         && wordInfos[i + 2].Text.Length == 1
                         && JapaneseTextHelper.IsKanji(wordInfos[i + 2].Text[0])
                         && wordInfos[i + 2].PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun)))
-                ClearPosSections(word);
+                word.ClearSections();
 
             // A trailing kanji that is no word alone is a stolen compound tail (敵陣|営 → 敵|陣営); a standalone one stays (東京|都).
             if (word.PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun
@@ -359,13 +201,13 @@ public partial class MorphologicalAnalyser
                     && HasNonNameCompoundLookup(word.Text[1..] + tail.Text))
                 {
                     string newTail = word.Text[1..] + tail.Text;
-                    tail.Text = newTail;
+                    tail.SetText(newTail);
                     tail.DictionaryForm = newTail;
                     tail.NormalizedForm = newTail;
                     // The stolen cut's readings are wrong on both sides; empty lets JMDict matching supply them.
                     tail.Reading = "";
                     tail.PartOfSpeech = PartOfSpeech.Noun;
-                    word.Text = word.Text[..1];
+                    word.SetText(word.Text[..1]);
                     word.DictionaryForm = word.Text;
                     word.NormalizedForm = word.Text;
                     word.Reading = "";
@@ -386,19 +228,10 @@ public partial class MorphologicalAnalyser
                         || wordInfos[i + 2].DictionaryForm.EndsWith("回る", StringComparison.Ordinal)
                         || wordInfos[i + 2].DictionaryForm.EndsWith("散る", StringComparison.Ordinal));
                 if (movementFollows)
-                    word.PreMatchedWordId = 1584105;
+                    word.PinTo(1584105);
                 else if (i > 0 && (wordInfos[i - 1].Text == "の"
                                    || wordInfos[i - 1].PartOfSpeech == PartOfSpeech.PrenounAdjectival))
-                    word.PreMatchedWordId = 1584100;
-            }
-
-            // Clause-final だい (何がだい) is the question particle, not 代 (Sudachi tags it Prefix).
-            if (word.Text == "だい" && word.PartOfSpeech == PartOfSpeech.Prefix
-                && FollowedByPunctuationOrEnd(wordInfos, i))
-            {
-                word.PartOfSpeech = PartOfSpeech.Particle;
-                word.DictionaryForm = "だい";
-                word.PreMatchedWordId = 2097680;
+                    word.PinTo(1584100);
             }
 
             // Kana reciprocal 〜あう (憎みあって) can't reach its 合う entry and drops; surfaces that resolve (つきあって) skip the pin.
@@ -409,8 +242,7 @@ public partial class MorphologicalAnalyser
                 && !KanaSurfaceResolvesViaLookup(word)
                 && GetNonNameCompoundWordId?.Invoke(word.NormalizedForm) is { } reciprocalAuId)
             {
-                word.PreMatchedWordId = reciprocalAuId;
-                word.PreMatchedConjugations = PinnedConjugationProcess(word.Text, word.DictionaryForm);
+                word.PinTo(reciprocalAuId, conjugations: PinnedConjugationProcess(word.Text, word.DictionaryForm));
             }
 
             // あって after a verb 連用形 is reciprocal 合う (読みあって); ある follows a noun or idiom frame (実りあって, 命あっての).
@@ -423,8 +255,7 @@ public partial class MorphologicalAnalyser
             {
                 word.DictionaryForm = "あう";
                 word.NormalizedForm = "合う";
-                word.PreMatchedWordId = 1284430;
-                word.PreMatchedConjugations = PinnedConjugationProcess(word.Text, word.DictionaryForm);
+                word.PinTo(1284430, conjugations: PinnedConjugationProcess(word.Text, word.DictionaryForm));
             }
 
             // CombineInflections glues quotative って onto i-adjectives (硬いって); only 〜くって (嬉しくって) is a real te-form.
@@ -433,62 +264,20 @@ public partial class MorphologicalAnalyser
                 && word.Text[^3] != 'く'
                 && HasNonNameCompoundLookup?.Invoke(word.Text[..^2]) == true)
             {
-                int mid = word.EndOffset >= 0 ? word.EndOffset - 2 : -1;
-                var tte = new WordInfo(word)
-                {
-                    Text = "って",
-                    DictionaryForm = "って",
-                    NormalizedForm = "って",
-                    Reading = "ッテ",
-                    PartOfSpeech = PartOfSpeech.Particle,
-                    PreMatchedWordId = 2086960,
-                    StartOffset = mid,
-                    EndOffset = word.EndOffset
-                };
-                word.Text = word.Text[..^2];
+                int mid = word.FromEnd(2);
+                var tte = word.Recut("って", "ッテ", pos: PartOfSpeech.Particle, start: mid).PinTo(2086960);
+                word.SetText(word.Text[..^2]);
                 word.EndOffset = mid;
                 if (word.Reading.EndsWith("ッテ", StringComparison.Ordinal))
                     word.Reading = word.Reading[..^2];
                 wordInfos.Insert(i + 1, tte);
             }
 
-            // もんか after a predicate is rhetorical "as if" (あるもんか), not 門下 (剣の門下); ものか stays ambiguous (どうしたものか).
-            bool prevIsPredicate = i > 0
-                && wordInfos[i - 1].PartOfSpeech is PartOfSpeech.Verb or PartOfSpeech.IAdjective or PartOfSpeech.Auxiliary;
-            if (prevIsPredicate && word.Text == "もん"
-                && i + 1 < wordInfos.Count && wordInfos[i + 1].Text == "か")
-                AbsorbNext(wordInfos, i, "モンカ");
-            if (prevIsPredicate && word.Text == "もんか")
-            {
-                word.PartOfSpeech = PartOfSpeech.Particle;
-                word.DictionaryForm = "ものか";
-                word.NormalizedForm = "ものか";
-                word.PreMatchedWordId = 2130440;
-            }
-
-            if (word.Text == "おい")
-                word.PartOfSpeech = PartOfSpeech.Interjection;
-
             ApplyCounterPins(wordInfos, i);
-
-            // 家 before a case particle is the noun いえ, not the suffix け.
-            if (word is { Text: "家", PartOfSpeech: PartOfSpeech.Suffix } &&
-                i + 1 < wordInfos.Count &&
-                wordInfos[i + 1] is { PartOfSpeech: PartOfSpeech.Particle, Text: "から" or "を" or "が" or "に" or "で" or "へ" or "の" or "は" or "も" })
-                word.PartOfSpeech = PartOfSpeech.Noun;
-
-            if (word is { Text: "山", PartOfSpeech: PartOfSpeech.Suffix })
-                word.PartOfSpeech = PartOfSpeech.Noun;
-
-            if (word is { Text: "だろう" or "だろ", PartOfSpeech: PartOfSpeech.Auxiliary })
-            {
-                word.PartOfSpeech = PartOfSpeech.Expression;
-                word.DictionaryForm = word.Text;
-            }
 
             if (word.Text == "だあ")
             {
-                word.Text = "だ";
+                word.SetText("だ");
                 word.DictionaryForm = "です";
                 word.Reading = "ダ";
                 word.PartOfSpeech = PartOfSpeech.Auxiliary;
@@ -497,17 +286,6 @@ public partial class MorphologicalAnalyser
             {
                 word.DictionaryForm = "です";
                 word.PartOfSpeech = PartOfSpeech.Auxiliary;
-            }
-
-            // したり after を/が is する + ～たり (キスをしたり), not the interjection; an interjection never follows a case particle.
-            if (word.Text == "したり" && i > 0 && wordInfos[i - 1].Text is "を" or "が")
-            {
-                word.PartOfSpeech = PartOfSpeech.Verb;
-                word.DictionaryForm = "する";
-                word.NormalizedForm = "為る";
-                word.PreMatchedWordId = 1157170;
-                word.PreMatchedReadingIndex = 1;
-                word.PreMatchedConjugations = ["tari", "(unstressed infinitive)"];
             }
         }
 
@@ -527,39 +305,30 @@ public partial class MorphologicalAnalyser
 
     private static readonly string[] IkenaiNegativeHeads = ["いけな", "いけね", "いけぬ", "いけん", "いけへん", "いけませ"];
 
-    private void PinVerb(WordInfo word, int wordId, string lemma, string conjugationSurface, string? conjugationBase = null)
+    private void PinVerb(WordInfo word, int wordId, string lemma, string conjugationSurface, string? conjugationBase = null,
+                         byte? readingIndex = null, [CallerMemberName] string source = "")
     {
         word.PartOfSpeech = PartOfSpeech.Verb;
         word.DictionaryForm = lemma;
         word.NormalizedForm = lemma;
-        word.PreMatchedWordId = wordId;
-        word.PreMatchedConjugations = PinnedConjugationProcess(conjugationSurface, conjugationBase ?? lemma);
+        word.PinTo(wordId, readingIndex, PinnedConjugationProcess(conjugationSurface, conjugationBase ?? lemma), source: source);
     }
 
     private static void AbsorbNext(List<WordInfo> wordInfos, int i, string reading)
     {
         var word = wordInfos[i];
         var next = wordInfos[i + 1];
-        word.Text += next.Text;
+        word.SetText(word.Text + next.Text);
         word.Reading = reading;
         word.EndOffset = next.EndOffset;
         wordInfos.RemoveAt(i + 1);
     }
 
-    private static void ClearPosSections(WordInfo word)
-    {
-        word.PartOfSpeechSection1 = PartOfSpeechSection.None;
-        word.PartOfSpeechSection2 = PartOfSpeechSection.None;
-        word.PartOfSpeechSection3 = PartOfSpeechSection.None;
-    }
-
     private static bool AtClauseStart(List<WordInfo> wordInfos, int i) =>
         IsClauseBoundary(i > 0 ? wordInfos[i - 1] : null);
 
-    // Unlike IsClauseBoundary, a following space does not end the clause here.
     private static bool FollowedByPunctuationOrEnd(List<WordInfo> wordInfos, int i) =>
-        i + 1 >= wordInfos.Count
-        || wordInfos[i + 1].PartOfSpeech is PartOfSpeech.SupplementarySymbol or PartOfSpeech.Symbol;
+        IsClauseEnd(i + 1 < wordInfos.Count ? wordInfos[i + 1] : null);
 
     private static int NextNonSplitMarker(List<WordInfo> wordInfos, int i)
     {
@@ -613,13 +382,6 @@ public partial class MorphologicalAnalyser
         {
             var word = wordInfos[i];
 
-            if (word is { Text: "何", Reading: "ナン" })
-            {
-                var next = i + 1 < wordInfos.Count ? wordInfos[i + 1] : null;
-                if (next == null || next.Text is "を" or "が" or "も")
-                    word.Reading = "ナニ";
-            }
-
             // Suffix ばり binds to an adjacent nominal (漱石張り); after a particle or clause start it is はり (声に張りがある).
             if (word is { Text: "張り", Reading: "バリ" })
             {
@@ -634,16 +396,6 @@ public partial class MorphologicalAnalyser
                         or PartOfSpeech.Name or PartOfSpeech.Pronoun or PartOfSpeech.Numeral
                         or PartOfSpeech.Suffix))
                     word.Reading = "ハリ";
-            }
-
-            // 寒気 is サムケ "chills" when felt (寒気がする, 寒気を覚える); 寒気が南下する stays カンキ "cold air".
-            if (word is { Text: "寒気", Reading: "カンキ" } &&
-                i + 2 < wordInfos.Count &&
-                ((wordInfos[i + 1].Text == "が" && wordInfos[i + 2].DictionaryForm == "する")
-                 || (wordInfos[i + 1].Text == "を"
-                     && wordInfos[i + 2].DictionaryForm is "覚える" or "感じる" or "催す")))
-            {
-                word.Reading = "サムケ";
             }
 
             FixNumeralReadings(wordInfos, ref i);
@@ -677,7 +429,7 @@ public partial class MorphologicalAnalyser
                 }
 
                 if (swingContext)
-                    word.PreMatchedWordId = 1749550;
+                    word.PinTo(1749550);
             }
 
             // Sudachi drops っ from some lemmas (かっこつけ→かこつける); onbin chains (言って→言う) keep their lemma.
@@ -751,28 +503,9 @@ public partial class MorphologicalAnalyser
                     word.Reading = "カク";
             }
 
-            // 額 is ヒタイ in body-contact context (額にキスをした, 額の傷).
-            if (word is { Text: "額", Reading: "ガク" })
-            {
-                var next = i + 1 < wordInfos.Count ? wordInfos[i + 1] : null;
-                var next2 = i + 2 < wordInfos.Count ? wordInfos[i + 2] : null;
-
-                bool isBodyContext = next is { Text: "に" or "を" or "の" } && next2 != null &&
-                    (next2.DictionaryForm is "キス" or "触れる" or "当てる" or "押す" or "押さえる"
-                         or "叩く" or "撫でる" or "拭く"
-                     || next2.Text is "手" or "キス" or "汗" or "傷" or "皺" or "シワ");
-
-                if (isBodyContext)
-                    word.Reading = "ヒタイ";
-            }
-
             // いだく is literary; modern standalone 抱く is overwhelmingly だく.
             if (word is { DictionaryForm: "抱く", Reading: { } r } && r.StartsWith("イダ", StringComparison.Ordinal))
                 word.Reading = r.Replace("イダ", "ダ");
-
-            // Kana よう as 形状詞/助動詞語幹 is 様 "manner", not 陽 "positive".
-            if (word is { Text: "よう", Reading: "ヨウ", DictionaryForm: "よう" })
-                word.PreMatchedWordId = 1605840;
 
             // ジ only occurs inside kango compounds (仕事); an orphaned 事 is the nominaliser こと.
             if (word is { Text: "事", Reading: "ジ", WasReclassifiedFromSuffix: true })
@@ -789,9 +522,8 @@ public partial class MorphologicalAnalyser
                                               || prev.Text.EndsWith('間');
                     if (precedingIsTimeUnit)
                     {
-                        word.PreMatchedWordId = 1251100;
+                        word.PinTo(1251100, conjugations: ["past"]);
                         word.DictionaryForm = "たつ";
-                        word.PreMatchedConjugations = ["past"];
                     }
                 }
             }
@@ -813,16 +545,6 @@ public partial class MorphologicalAnalyser
                 word.DictionaryForm = word.Text + "る";
             }
 
-            // 露 before になる is あらわ "exposed" (服が露になった); Sudachi's ロ reading drags scoring to dew/Russia.
-            if (word is { Text: "露", PartOfSpeech: PartOfSpeech.Noun }
-                && i + 2 < wordInfos.Count
-                && wordInfos[i + 1].Text == "に"
-                && wordInfos[i + 2].DictionaryForm is "なる" or "成る")
-            {
-                word.Reading = "アラワ";
-                word.NormalizedForm = "露わ";
-            }
-
             // Clause-final あり after に/と is classical ある (貴女と共にあり――); the ant 蟻 takes が/は/を.
             if (word is { Text: "あり", PartOfSpeech: PartOfSpeech.Noun }
                 && i > 0 && (wordInfos[i - 1].Text.EndsWith('に') || wordInfos[i - 1].Text.EndsWith('と'))
@@ -836,23 +558,6 @@ public partial class MorphologicalAnalyser
             if (word.DictionaryForm == "捩る" && word.Reading.StartsWith("モジ", StringComparison.Ordinal))
                 word.Reading = word.Reading.Replace("モジ", "ネジ");
 
-            // 大勢 is オオゼイ "many people"; タイセイ "trend" only in set phrases (大勢に影響がない).
-            if (word is { Text: "大勢", Reading: "タイセイ" })
-            {
-                var next = i + 1 < wordInfos.Count ? wordInfos[i + 1] : null;
-                var next2 = i + 2 < wordInfos.Count ? wordInfos[i + 2] : null;
-                bool isTaiseiContext = next is { Text: "に" } && next2 is { DictionaryForm: "影響" };
-                if (!isTaiseiContext)
-                    word.Reading = "オオゼイ";
-            }
-
-            // Sudachi maps katakana イキ to 生きる, which is never written イキ; it is slang 行く (イキました).
-            if (word.DictionaryForm == "イキる" && word.Text.StartsWith("イキ", StringComparison.Ordinal))
-            {
-                word.DictionaryForm = "行く";
-                word.NormalizedForm = "行く";
-            }
-
             // Kana いける is 行ける "go well" unless a flower object precedes (花をいける → 生ける).
             if (word is { Text: "いける", DictionaryForm: "いける" })
             {
@@ -862,30 +567,23 @@ public partial class MorphologicalAnalyser
                     (prevTok != null && (prevTok.Text.Contains('花') || prevTok.Text.Contains('華')))
                     || (prev2Tok != null && (prev2Tok.Text.Contains('花') || prev2Tok.Text.Contains('華')));
                 // DictionaryForm splits the context-blind DeckWord cache key; else the first sense parsed wins every いける.
-                word.PreMatchedWordId = flowerContext ? 1587190 : 1631370;
+                word.PinTo(flowerContext ? 1587190 : 1631370);
                 word.DictionaryForm = flowerContext ? "生ける" : "行ける";
             }
 
             // Katakana ツイてる is 付いてる "lucky"; ついて "about" is never written in katakana.
             if (word.Text.StartsWith("ツイて", StringComparison.Ordinal))
             {
-                word.PreMatchedWordId = 1894260;
                 word.DictionaryForm = "ツイてる";
                 // The pin skips deconjugation; without an explicit chain ツイてた renders as the bare lemma.
-                word.PreMatchedConjugations = word.Text["ツイて".Length..] switch
+                string[]? chain = word.Text["ツイて".Length..] switch
                 {
                     "なかった" => ["negative", "past"],
                     "ない" => ["negative"],
                     "た" => ["past"],
-                    _ => word.PreMatchedConjugations
+                    _ => null
                 };
-            }
-
-            // Sudachi lemmatises 弾く's potential as 弾ける too; reading ヒケ* marks the potential.
-            if (word.DictionaryForm == "弾ける" && word.Reading.StartsWith("ヒケ", StringComparison.Ordinal))
-            {
-                word.DictionaryForm = "弾く";
-                word.NormalizedForm = "弾く";
+                word.PinTo(1894260, conjugations: chain);
             }
 
             // A キタ reading on 来 (来た, or Sudachi's 文語 来たる) makes ReadingMatchScore pick きたる; 来り is genuinely きたる.
@@ -899,15 +597,6 @@ public partial class MorphologicalAnalyser
                      && word.DictionaryForm == "来る" && word.Reading.StartsWith("キタ", StringComparison.Ordinal))
             {
                 word.Reading = "ク" + word.Reading[2..];
-            }
-
-            // Clause-initial よって、 is "therefore"; 場合によって keeps the verb. DictionaryForm splits the context-blind cache key.
-            if (word is { Text: "よって" } && word.DictionaryForm is "依る" or "因る" or "よる"
-                && AtClauseStart(wordInfos, i)
-                && i + 1 < wordInfos.Count && wordInfos[i + 1].Text is "、" or "，")
-            {
-                word.PreMatchedWordId = 1605970;
-                word.DictionaryForm = "よって";
             }
         }
 

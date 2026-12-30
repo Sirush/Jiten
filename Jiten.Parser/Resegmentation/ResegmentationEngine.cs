@@ -472,15 +472,12 @@ internal static class ResegmentationEngine
     private static readonly Dictionary<string, int> SegmentSurfacePins = new() { ["ナシ"] = 1529560, ["オラ"] = 2080360 };
 
     /// <summary>Beside an implausible piece only long pieces are trusted (ボロ|アパート keeps アパート); a short one stays unknown, whatever it matches.</summary>
-    private static WordInfo UnknownKatakanaPiece(string text) => new()
+    private static WordInfo UnknownKatakanaPiece(string text)
     {
-        Text = text,
-        DictionaryForm = text,
-        NormalizedForm = text,
-        PartOfSpeech = PartOfSpeech.Noun,
-        Reading = KanaConverter.ToHiragana(text),
-        IsUnknownWordPiece = true,
-    };
+        var piece = WordInfo.Fresh(text, KanaConverter.ToHiragana(text), PartOfSpeech.Noun, source: "Resegmentation");
+        piece.IsUnknownWordPiece = true;
+        return piece;
+    }
 
     private static void ReplaceSpan(SentenceInfo sentence, UncertainSpan span, SpanPath path,
         Dictionary<string, List<int>> lookups, Dictionary<int, int> frequencyRanks, Dictionary<int, JmDictWordMeta> wordMeta,
@@ -509,18 +506,8 @@ internal static class ResegmentationEngine
             if (shedShortKatakanaPieces && seg.Length < MinUnlistedKatakanaSegmentLength && !surfacePinned && !isTrueName)
                 return (UnknownKatakanaPiece(text), span.Position + seg.StartChar, seg.Length);
 
-            var replacement = new WordInfo
-            {
-                Text                       = text,
-                DictionaryForm             = text,
-                NormalizedForm             = text,
-                PartOfSpeech               = pos,
-                Reading                    = text.All(IsKana) ? KanaConverter.ToHiragana(text) : string.Empty,
-                PreMatchedWordId           = bestWordId,
-                PreMatchedCandidateWordIds = surfacePinned && bestWordId.HasValue
-                    ? [bestWordId.Value]
-                    : seg.WordIds,
-            };
+            var replacement = WordInfo.Fresh(text, text.All(IsKana) ? KanaConverter.ToHiragana(text) : string.Empty, pos, source: "Resegmentation")
+                .ConstrainTo(surfacePinned && bestWordId.HasValue ? [bestWordId.Value] : seg.WordIds, bestWordId, "Resegmentation");
 
             // An unattested compound's tail is a nominalised verb (逆回し → 回す) unless the noun is nearly as frequent (越し).
             if (segIdx > 0 && !surfacePinned

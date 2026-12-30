@@ -36,17 +36,10 @@ public partial class MorphologicalAnalyser
     private static bool IsMasenVerbForm(IReadOnlyList<DeconjugationForm> forms) =>
         forms.Any(f => f.Tags.Length > 0 && f.Tags.Any(t => t.StartsWith('v')) && !f.Text.EndsWith("ます", StringComparison.Ordinal));
 
-    private static WordInfo CreateNToken() => new()
-                                              {
-                                                  Text = "ん", DictionaryForm = "", NormalizedForm = "ん", Reading = "ん",
-                                                  PartOfSpeech = PartOfSpeech.Auxiliary, PartOfSpeechSection1 = PartOfSpeechSection.None
-                                              };
+    private static WordInfo CreateNToken() =>
+        WordInfo.Fresh("ん", "ん", PartOfSpeech.Auxiliary, lemma: "", normalized: "ん");
 
-    private static WordInfo CreateDaToken() => new()
-                                               {
-                                                   Text = "だ", DictionaryForm = "だ", NormalizedForm = "だ", Reading = "だ",
-                                                   PartOfSpeech = PartOfSpeech.Auxiliary, PartOfSpeechSection1 = PartOfSpeechSection.None
-                                               };
+    private static WordInfo CreateDaToken() => WordInfo.Fresh("だ", "だ", PartOfSpeech.Auxiliary);
 
     private static string BuildCandidateText(List<WordInfo> words, int lookback, string suffix)
     {
@@ -139,14 +132,8 @@ public partial class MorphologicalAnalyser
                 var baseWord = result[^lookback];
                 var candidateReading = BuildCandidateReading(result, lookback, suffixReading);
                 RemoveLastN(result, lookback);
-                combined = new WordInfo(baseWord)
-                {
-                    Text = candidateText, PartOfSpeech = PartOfSpeech.Verb,
-                    NormalizedForm = candidateText, Reading = KanaConverter.ToHiragana(candidateReading),
-                    PartOfSpeechSection1 = PartOfSpeechSection.None,
-                    PartOfSpeechSection2 = PartOfSpeechSection.None,
-                    PartOfSpeechSection3 = PartOfSpeechSection.None
-                };
+                combined = baseWord.WithSurface(candidateText, KanaConverter.ToHiragana(candidateReading),
+                    pos: PartOfSpeech.Verb, normalized: candidateText, source: nameof(RepairNTokenisation)).ClearSections();
                 return true;
             }
         }

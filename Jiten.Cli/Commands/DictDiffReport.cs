@@ -17,6 +17,7 @@ public static class DictDiffReport
         public int Occ;
         public readonly HashSet<int> Decks = [];
         public readonly Dictionary<string, int> Surfaces = new();
+        public readonly Dictionary<string, int> Choices = new();
         public string? Context;
     }
 
@@ -58,8 +59,11 @@ public static class DictDiffReport
                 new Column("total", "Total occ.", numeric: true),
                 new Column("decks", "Decks", numeric: true),
                 new Column("kind", "Kind", html: true),
+                new Column("cause", "Chosen by"),
                 new Column("context", "Context"),
             ]);
+        bool hasChoices = before.HasChoices && after.HasChoices;
+        var movedByCause = new Dictionary<string, (int Occurrences, List<(string Surface, int Moved)> Surfaces)>();
         foreach (var surface in surfB.Keys.Union(surfA.Keys))
         {
             var b = surfB.GetValueOrDefault(surface) ?? new Dictionary<(int, byte), Agg>();
@@ -80,6 +84,15 @@ public static class DictDiffReport
             else kinds.Add(Badge("no longer resolved", "del"));
 
             var decks = b.Values.SelectMany(x => x.Decks).Union(a.Values.SelectMany(x => x.Decks)).Count();
+            var cause = "";
+            if (hasChoices)
+            {
+                cause = TokenDiff.Cause(MovedChoices(b, a), MovedChoices(a, b));
+                var entry = movedByCause.GetValueOrDefault(cause, (0, []));
+                entry.Surfaces.Add((surface, moved));
+                movedByCause[cause] = (entry.Occurrences + moved, entry.Surfaces);
+            }
+
             remap.Rows.Add(new Dictionary<string, object?>
             {
                 ["surface"] = surface,
@@ -89,12 +102,35 @@ public static class DictDiffReport
                 ["total"] = Math.Max(b.Values.Sum(x => x.Occ), a.Values.Sum(x => x.Occ)),
                 ["decks"] = decks,
                 ["kind"] = string.Join(" ", kinds),
+                ["cause"] = cause,
                 ["context"] = a.Values.Select(x => x.Context).FirstOrDefault(c => c != null)
                               ?? b.Values.Select(x => x.Context).FirstOrDefault(c => c != null) ?? "",
             });
         }
         remap.Rows.Sort((x, y) => ((int)y["moved"]!).CompareTo((int)x["moved"]!));
         sections.Add(remap);
+
+        // ---- remaps grouped by the rule behind them
+        if (hasChoices)
+        {
+            var causes = new Section("causes", "Remaps by rule",
+                "The remapped surfaces grouped by the rule or stage behind them. A plus marks one that now applies and a minus one that stopped applying.",
+                [
+                    new Column("cause", "Chosen by"),
+                    new Column("occ", "Moved occ.", numeric: true),
+                    new Column("count", "Surfaces", numeric: true),
+                    new Column("surfaces", "Most moved"),
+                ]);
+            foreach (var (cause, (occurrences, surfaces)) in movedByCause.OrderByDescending(kv => kv.Value.Occurrences))
+                causes.Rows.Add(new Dictionary<string, object?>
+                {
+                    ["cause"] = cause,
+                    ["occ"] = occurrences,
+                    ["count"] = surfaces.Count,
+                    ["surfaces"] = string.Join(", ", surfaces.OrderByDescending(s => s.Moved).Take(12).Select(s => $"{s.Surface} ({s.Moved})")),
+                });
+            sections.Add(causes);
+        }
 
         // ---- words gone
         var gone = new Section("gone", "Words gone",
@@ -327,12 +363,18 @@ public static class DictDiffReport
                 if (!surfaces.TryGetValue(row.S, out var bySurface)) surfaces[row.S] = bySurface = new Dictionary<(int, byte), Agg>();
                 if (!bySurface.TryGetValue(key, out var sagg)) bySurface[key] = sagg = new Agg();
                 sagg.Occ += row.O;
+                foreach (var (label, count) in row.C ?? [])
+                    sagg.Choices[label] = sagg.Choices.GetValueOrDefault(label) + count;
                 sagg.Decks.Add(deck.DeckId);
                 sagg.Context ??= deck.Context.GetValueOrDefault($"{row.W}:{row.R}");
             }
         }
         return (keys, surfaces);
     }
+
+    /// <summary>Choice labels of the words that lost occurrences between <paramref name="from"/> and <paramref name="to"/>.</summary>
+    private static IEnumerable<string> MovedChoices(Dictionary<(int, byte), Agg> from, Dictionary<(int, byte), Agg> to) =>
+        from.Where(kv => kv.Value.Occ > (to.GetValueOrDefault(kv.Key)?.Occ ?? 0)).SelectMany(kv => kv.Value.Choices.Keys);
 
     private static string KeyList(Dictionary<(int, byte), Agg> byKey, Func<int, byte, string> word)
     {

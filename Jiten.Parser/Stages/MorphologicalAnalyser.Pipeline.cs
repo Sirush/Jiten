@@ -91,6 +91,7 @@ public partial class MorphologicalAnalyser
 
         Stage(TokenStageGroup.Cleanup, ApplyTokenRewriteRulesCleanup),
         Stage(TokenStageGroup.Cleanup, RepairDanTobashi, TokenFeatures.TextTobashi),
+        Stage(TokenStageGroup.Cleanup, ApplyTokenRewriteRulesContext),
         Stage(TokenStageGroup.Cleanup, ApplyContextPins),
         Stage(TokenStageGroup.Disambiguation, ApplyTokenRewriteRulesReading),
         Stage(TokenStageGroup.Disambiguation, FixReadingAmbiguity),

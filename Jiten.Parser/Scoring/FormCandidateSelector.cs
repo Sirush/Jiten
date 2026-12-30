@@ -62,7 +62,8 @@ internal static class FormCandidateSelector
             }
         }
 
-        best = RefineBest(best, allCandidates, context);
+        List<string>? refinements = diagnostics != null ? [] : null;
+        best = RefineBest(best, allCandidates, context, refinements);
 
         // POS-incompatible runners-up are skipped (unless all are) so their -15 penalty can't fake a low margin.
         int? margin = null;
@@ -129,7 +130,8 @@ internal static class FormCandidateSelector
                                         WordId = best.Word.WordId,
                                         ReadingIndex = best.ReadingIndex,
                                         Candidates = topCandidates,
-                                        MarginToSecond = margin
+                                        MarginToSecond = margin,
+                                        Refinements = refinements is { Count: > 0 } ? refinements : null
                                     });
         }
 
@@ -138,17 +140,24 @@ internal static class FormCandidateSelector
 
     /// <summary>Order matters: each pass sees the previous pass's pick, and null keeps it.</summary>
     public static FormCandidate? RefineBest(
-        FormCandidate? best, List<FormCandidate> allCandidates, FormScoringContext context)
+        FormCandidate? best, List<FormCandidate> allCandidates, FormScoringContext context, List<string>? applied = null)
     {
         if (best == null) return null;
-        best = WordFrequencyPriors.Apply(best, allCandidates, context) ?? best;
-        best = ApplyKanjiHomographPriorityCap(best, allCandidates, context) ?? best;
-        best = ApplyArchaicExactSurfaceRescue(best, allCandidates, context) ?? best;
-        best = ApplySentenceFinalInterjection(best, allCandidates, context) ?? best;
-        best = ApplyJitenMinorKanaReadingCap(best, allCandidates, context) ?? best;
-        best = ApplyContractedCopulaExactSurface(best, allCandidates, context) ?? best;
-        best = ApplyKanaSurfaceKanjiFormRemap(best, allCandidates, context) ?? best;
+        best = Prefer(WordFrequencyPriors.Apply(best, allCandidates, context), best, "WordFrequencyPriors", applied);
+        best = Prefer(ApplyKanjiHomographPriorityCap(best, allCandidates, context), best, "KanjiHomographPriorityCap", applied);
+        best = Prefer(ApplyArchaicExactSurfaceRescue(best, allCandidates, context), best, "ArchaicExactSurfaceRescue", applied);
+        best = Prefer(ApplySentenceFinalInterjection(best, allCandidates, context), best, "SentenceFinalInterjection", applied);
+        best = Prefer(ApplyJitenMinorKanaReadingCap(best, allCandidates, context), best, "JitenMinorKanaReadingCap", applied);
+        best = Prefer(ApplyContractedCopulaExactSurface(best, allCandidates, context), best, "ContractedCopulaExactSurface", applied);
+        best = Prefer(ApplyKanaSurfaceKanjiFormRemap(best, allCandidates, context), best, "KanaSurfaceKanjiFormRemap", applied);
         return best;
+    }
+
+    private static FormCandidate Prefer(FormCandidate? pick, FormCandidate best, string step, List<string>? applied)
+    {
+        if (pick != null && pick != best)
+            applied?.Add(step);
+        return pick ?? best;
     }
 
     /// <summary>A kana surface reached via a kanji NormalizedForm (ちょっとぉ → 一寸) gets its primary kana form.</summary>

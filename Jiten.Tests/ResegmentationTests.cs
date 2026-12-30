@@ -114,7 +114,7 @@ public class ResegmentationTests
     {
         var lookups = Dict(("大学生", [42]));
 
-        var preMatched = new WordInfo { Text = "学校生活", PartOfSpeech = PartOfSpeech.Noun, PreMatchedWordId = 99 };
+        var preMatched = new WordInfo { Text = "学校生活", PartOfSpeech = PartOfSpeech.Noun }.PinTo(99);
         var inLookup   = new WordInfo { Text = "大学生",   PartOfSpeech = PartOfSpeech.Noun };
         var sentence   = new SentenceInfo("学校生活大学生");
         sentence.Words.Add((preMatched, 0, 4));
@@ -339,7 +339,7 @@ public class ResegmentationTests
         var lookups = Dict(("あ", [99]), ("い", [88]));   // "あい" absent from lookups
         var freqs = new Dictionary<int, int> { [99] = 1, [88] = 2 };
 
-        var resegmented = new WordInfo { Text = "あい", PartOfSpeech = PartOfSpeech.Noun, PreMatchedWordId = 1 };
+        var resegmented = new WordInfo { Text = "あい", PartOfSpeech = PartOfSpeech.Noun }.PinTo(1);
         var sentence = new SentenceInfo("あい");
         sentence.Words.Add((resegmented, 0, 2));
 
@@ -493,7 +493,7 @@ public class ResegmentationTests
         var lookups = Dict(("あい", [1]), ("うえ", [2]));
         var freqs = new Dictionary<int, int> { [1] = 100, [2] = 200 };
 
-        var word = new WordInfo { Text = "あいうえ", PartOfSpeech = PartOfSpeech.Noun, PreMatchedWordId = 99 };
+        var word = new WordInfo { Text = "あいうえ", PartOfSpeech = PartOfSpeech.Noun }.PinTo(99);
         var sentence = new SentenceInfo("あいうえ");
         sentence.Words.Add((word, 0, 4));
 

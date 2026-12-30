@@ -61,8 +61,6 @@ internal static class VerbStemLookup
         word.PartOfSpeech = PartOfSpeech.Verb;
         word.DictionaryForm = verb.DictionaryForm;
         word.NormalizedForm = verb.DictionaryForm;
-        word.PreMatchedWordId = verb.WordId;
-        word.PreMatchedCandidateWordIds = null;
-        word.PreMatchedConjugations = ["(infinitive)"];
+        word.PinTo(verb.WordId, conjugations: ["(infinitive)"]);
     }
 }

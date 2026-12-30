@@ -5,7 +5,7 @@ using Jiten.Core.Data;
 
 namespace Jiten.Parser;
 
-public class WordInfo
+public partial class WordInfo
 {
     public string Text { get; set; } = string.Empty;
     public int StartOffset { get; set; } = -1;
@@ -22,10 +22,22 @@ public class WordInfo
 
     /// <summary>Resolves to a name entry or to nothing, and bypasses DeckWordCache, whose key cannot tell it from a literal use of the same surface.</summary>
     public bool IsDiscoveredName { get; set; }
-    public int? PreMatchedWordId { get; set; }
-    public byte? PreMatchedReadingIndex { get; set; }
-    public List<string>? PreMatchedConjugations { get; set; }
-    public List<int>? PreMatchedCandidateWordIds { get; set; }
+
+    /// <summary>Set through <see cref="PinTo"/> and <see cref="ConstrainTo"/> only, so a pin is always replaced as a whole.</summary>
+    public WordPin? Pin { get; private set; }
+    public int? PreMatchedWordId => Pin?.WordId;
+    public byte? PreMatchedReadingIndex => Pin?.ReadingIndex;
+    public IReadOnlyList<string>? PreMatchedConjugations => Pin?.Conjugations;
+    public IReadOnlyList<int>? PreMatchedCandidateWordIds => Pin?.CandidateWordIds;
+    public bool PinnedByRewriteRule => Pin != null && (Pin.Guards & PinGuards.MisparseGates) != 0;
+    public bool HardPinned => Pin != null && (Pin.Guards & PinGuards.Compounds) != 0;
+
+    /// <summary>Last stage or rewrite rule to set the surface; null when Sudachi's own segmentation stands.</summary>
+    public string? ShapedBy { get; private set; }
+
+    /// <summary>Null until adjacent scoring ran, and for tokens that resolved to nothing.</summary>
+    public WordChoice? Choice { get; set; }
+
     public bool IsImperative { get; set; }
 
     /// <summary>Merged ん was Sudachi's negative ぬ (認め+られ+ん); the deconjugator prefers the slurred-る path (してん).</summary>
@@ -51,12 +63,6 @@ public class WordInfo
     /// <summary>Sudachi's original katakana-noun tag, kept across POS rewrites; blocks kanji deconjugation (ハガナ → 剥ぐ).</summary>
     public bool IsKatakanaNounSurface { get; set; }
 
-    /// <summary>Misparse gates must not overrule it (え|っつった); PreMatchedWordId is also set by compound matches.</summary>
-    public bool PinnedByRewriteRule { get; set; }
-
-    /// <summary>Compounds must not absorb it (ordinal 目); soft pins stay absorbable by attested spans (そうした).</summary>
-    public bool HardPinned { get; set; }
-
     /// <summary>Extra cost of the cheapest rival lattice path; 99999 = no rival, null = not requested.</summary>
     public int? SudachiBoundaryMargin { get; set; }
 
@@ -77,10 +83,9 @@ public class WordInfo
         IsInvalid = other.IsInvalid;
         IsPersonNameContext = other.IsPersonNameContext;
         IsDiscoveredName = other.IsDiscoveredName;
-        PreMatchedWordId = other.PreMatchedWordId;
-        PreMatchedReadingIndex = other.PreMatchedReadingIndex;
-        PreMatchedConjugations = other.PreMatchedConjugations?.ToList();
-        PreMatchedCandidateWordIds = other.PreMatchedCandidateWordIds?.ToList();
+        Pin = other.Pin;
+        ShapedBy = other.ShapedBy;
+        Choice = other.Choice;
         IsImperative = other.IsImperative;
         IsSlurredNegative = other.IsSlurredNegative;
         WasReclassifiedFromSuffix = other.WasReclassifiedFromSuffix;
@@ -92,8 +97,6 @@ public class WordInfo
         SudachiBoundaryMargin = other.SudachiBoundaryMargin;
         IsKanaExclamation = other.IsKanaExclamation;
         IsKatakanaNounSurface = other.IsKatakanaNounSurface;
-        PinnedByRewriteRule = other.PinnedByRewriteRule;
-        HardPinned = other.HardPinned;
     }
 
     /// <summary>Parses one UTF-8 Sudachi output line, drawing the string fields from <paramref name="strings"/>.</summary>

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Collections.Frozen;
 using Jiten.Core;
 using Jiten.Core.Data;
@@ -71,8 +72,7 @@ public partial class MorphologicalAnalyser
         if (word is { Text: "度", PreMatchedWordId: null } &&
             i > 0 && AdjacentWordScorer.IsNumericSurface(wordInfos[i - 1].Text))
         {
-            word.PreMatchedWordId = 1445160;
-            word.PreMatchedReadingIndex = 0;
+            word.PinTo(1445160, 0);
         }
 
         // Suffix 色 is いろ (空色) except after a numeral (三色); しょく compounds (特色) are matched whole.
@@ -94,7 +94,7 @@ public partial class MorphologicalAnalyser
             word.Reading = "ジュウ";
             word.DictionaryForm = "重";
             word.NormalizedForm = "重";
-            word.PreMatchedWordId = 2108240;
+            word.PinTo(2108240);
         }
 
         // Kana め after a counted number (２回め) is ordinal 目, which the suffix filter drops; 奴/め follows plain nouns (馬鹿め).
@@ -142,7 +142,7 @@ public partial class MorphologicalAnalyser
         // 項 after a numeral is the counter こう (第２項), not うなじ "nape".
         if (word is { Text: "項", Reading: "コウ" } && i > 0 && IsNumeralToken(wordInfos[i - 1]))
         {
-            word.PreMatchedWordId = 1282980;
+            word.PinTo(1282980);
         }
 
         // 体 between 何/a numeral and 目 is the counter たい (何体目), not からだ.
@@ -150,7 +150,7 @@ public partial class MorphologicalAnalyser
             && (wordInfos[i - 1].Text == "何" || IsNumeralToken(wordInfos[i - 1]))
             && wordInfos[i + 1].Text == "目")
         {
-            word.PreMatchedWordId = 1409150;
+            word.PinTo(1409150);
         }
 
         // Numeral+分/日/月 before a temporal anchor is a duration (十分後 = じっぷん); punctuation blocks it (十分、間を置いて).
@@ -168,14 +168,13 @@ public partial class MorphologicalAnalyser
             {
                 if (TemporalDurationPins.TryGetValue(word.Text, out var durationPin))
                 {
-                    word.PreMatchedWordId = durationPin.WordId;
-                    word.PreMatchedReadingIndex = durationPin.ReadingIndex;
+                    word.PinTo(durationPin.WordId, durationPin.ReadingIndex);
                 }
                 else if (word.Text is "分" or "日" or "月" && i > 0
                          && TemporalDurationPins.TryGetValue(wordInfos[i - 1].Text + word.Text, out var pairPin))
                 {
-                    AbsorbPreviousNumeral(wordInfos, i, wordInfos[i - 1].Reading + word.Reading, pairPin.WordId);
-                    word.PreMatchedReadingIndex = pairPin.ReadingIndex;
+                    AbsorbPreviousNumeral(wordInfos, i, wordInfos[i - 1].Reading + word.Reading, pairPin.WordId,
+                        pairPin.ReadingIndex);
                     i--;
                 }
             }
@@ -202,16 +201,8 @@ public partial class MorphologicalAnalyser
                 : reading.EndsWith("プン", StringComparison.Ordinal) || reading.EndsWith("フン", StringComparison.Ordinal)
                     ? reading[..^2]
                     : "";
-            var numeral = new WordInfo(word)
-            {
-                Text = numeralText,
-                DictionaryForm = numeralText,
-                NormalizedForm = numeralText,
-                Reading = numeralReading,
-                EndOffset = word.StartOffset >= 0 ? word.StartOffset + numeralText.Length : -1,
-                PartOfSpeech = PartOfSpeech.Noun,
-            };
-            word.Text = "分";
+            var numeral = word.Recut(numeralText, numeralReading, pos: PartOfSpeech.Noun, end: word.At(numeralText.Length));
+            word.SetText("分");
             word.DictionaryForm = "分";
             word.NormalizedForm = "分";
             word.StartOffset = numeral.EndOffset;
@@ -234,30 +225,28 @@ public partial class MorphologicalAnalyser
     {
         word.DictionaryForm = "目";
         word.NormalizedForm = "目";
-        word.PreMatchedWordId = 1604890;
-        word.PreMatchedReadingIndex = 0;
-        word.HardPinned = true;
+        word.PinTo(1604890, 0, guards: PinGuards.Compounds);
     }
 
     private static void PinFractionBun(WordInfo word)
     {
         word.Reading = "ブン";
-        word.PreMatchedWordId = 1502860;
-        word.HardPinned = true;
+        word.PinTo(1502860, guards: PinGuards.Compounds);
     }
 
     // The caller must step i back.
-    private static void AbsorbPreviousNumeral(List<WordInfo> wordInfos, int i, string reading, int wordId)
+    private static void AbsorbPreviousNumeral(List<WordInfo> wordInfos, int i, string reading, int wordId,
+                                              byte? readingIndex = null, [CallerMemberName] string source = "")
     {
         var word = wordInfos[i];
         var numeral = wordInfos[i - 1];
-        word.Text = numeral.Text + word.Text;
+        word.SetText(numeral.Text + word.Text);
         word.Reading = reading;
         word.StartOffset = numeral.StartOffset;
         word.PartOfSpeech = PartOfSpeech.Noun;
         word.DictionaryForm = word.Text;
         word.NormalizedForm = word.Text;
-        word.PreMatchedWordId = wordId;
+        word.PinTo(wordId, readingIndex, source: source);
         wordInfos.RemoveAt(i - 1);
     }
 

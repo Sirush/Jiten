@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Core.Utils;
@@ -116,11 +117,7 @@ public partial class MorphologicalAnalyser
                 if (isSuruNoun && (isModernSuru || isLiterarySuru) && !KanjiCompoundsWithPrevious(wordInfos, i))
                 {
                     newList ??= CopyAccumulatorUpTo(wordInfos, i);
-                    WordInfo combinedWord = new WordInfo(currentWord);
-                    combinedWord.Text += nextWord.Text;
-                    combinedWord.EndOffset = nextWord.EndOffset;
-                    combinedWord.Reading += nextWord.Reading;
-                    newList.Add(combinedWord);
+                    newList.Add(new WordInfo(currentWord).Absorb(nextWord));
                     i += 2;
                     continue;
                 }
@@ -154,11 +151,7 @@ public partial class MorphologicalAnalyser
                     TeFormAuxChainVerbs.Contains(nextWord2.DictionaryForm))
                 {
                     newList ??= CopyAccumulatorUpTo(wordInfos, i);
-                    WordInfo combinedWord = new WordInfo(currentWord);
-                    combinedWord.Text += nextWord1.Text + nextWord2.Text;
-                    combinedWord.EndOffset = nextWord2.EndOffset;
-                    combinedWord.Reading += nextWord1.Reading + nextWord2.Reading;
-                    newList.Add(combinedWord);
+                    newList.Add(new WordInfo(currentWord).Absorb(nextWord1).Absorb(nextWord2));
                     i += 3;
                     continue;
                 }
@@ -211,11 +204,7 @@ public partial class MorphologicalAnalyser
                     if (isKnownSubsidiary)
                     {
                         newList ??= CopyAccumulatorUpTo(wordInfos, i);
-                        WordInfo combinedWord = new WordInfo(currentWord);
-                        combinedWord.Text += nextWord.Text;
-                        combinedWord.EndOffset = nextWord.EndOffset;
-                        combinedWord.Reading += nextWord.Reading;
-                        newList.Add(combinedWord);
+                        newList.Add(new WordInfo(currentWord).Absorb(nextWord));
                         i += 2;
                         continue;
                     }
@@ -248,11 +237,7 @@ public partial class MorphologicalAnalyser
                     if (isTeOruForm)
                     {
                         newList ??= CopyAccumulatorUpTo(wordInfos, i);
-                        WordInfo combinedWord = new WordInfo(currentWord);
-                        combinedWord.Text += nextWord.Text;
-                        combinedWord.EndOffset = nextWord.EndOffset;
-                        combinedWord.Reading += nextWord.Reading;
-                        newList.Add(combinedWord);
+                        newList.Add(new WordInfo(currentWord).Absorb(nextWord));
                         i += 2;
                         continue;
                     }
@@ -276,7 +261,8 @@ public partial class MorphologicalAnalyser
     }
 
     // Copy-on-write; shouldMerge sees the accumulator with earlier merges applied. Returns the input list when nothing merges.
-    private static List<WordInfo> MergeAdjacentWhere(List<WordInfo> wordInfos, Func<WordInfo, WordInfo, bool> shouldMerge)
+    private static List<WordInfo> MergeAdjacentWhere(List<WordInfo> wordInfos, Func<WordInfo, WordInfo, bool> shouldMerge,
+                                                     [CallerMemberName] string source = "")
     {
         if (wordInfos.Count < 2)
             return wordInfos;
@@ -293,9 +279,7 @@ public partial class MorphologicalAnalyser
             {
                 newList ??= CopyAccumulatorUpTo(wordInfos, i - 1);
                 if (!isCopy) { currentWord = new WordInfo(currentWord); isCopy = true; }
-                currentWord.Text += nextWord.Text;
-                currentWord.EndOffset = nextWord.EndOffset;
-                currentWord.Reading += nextWord.Reading;
+                currentWord.Absorb(nextWord, source);
             }
             else
             {

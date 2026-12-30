@@ -79,7 +79,7 @@ public partial class MorphologicalAnalyser
                     {
                         if (result == null) result = CopyAccumulatorUpTo(wordInfos, baseIndex);
                         if (!isCopy) { currentWord = new WordInfo(currentWord); isCopy = true; }
-                        currentWord.Text = stealCandidate;
+                        currentWord.SetText(stealCandidate);
                         currentWord.Reading += JapaneseTextHelper.ToKatakana("そう");
                         if (currentPOS == PartOfSpeech.Noun)
                         {
@@ -91,12 +91,8 @@ public partial class MorphologicalAnalyser
                         currentDictForm = currentWord.DictionaryForm;
 
                         string remainder = nextWord.Text == "そうだ" ? "だ" : "か";
-                        wordInfos[i + 1] = new WordInfo
-                                           {
-                                               Text = remainder, DictionaryForm = remainder,
-                                               PartOfSpeech = remainder == "だ" ? PartOfSpeech.Auxiliary : PartOfSpeech.Particle,
-                                               Reading = remainder
-                                           };
+                        wordInfos[i + 1] = WordInfo.Fresh(remainder, remainder,
+                            remainder == "だ" ? PartOfSpeech.Auxiliary : PartOfSpeech.Particle, normalized: "");
                         // i is not advanced: the remainder is processed as its own token by the outer loop.
                         break;
                     }
@@ -117,9 +113,7 @@ public partial class MorphologicalAnalyser
                     {
                         if (result == null) result = CopyAccumulatorUpTo(wordInfos, baseIndex);
                         if (!isCopy) { currentWord = new WordInfo(currentWord); isCopy = true; }
-                        currentWord.Text = stealCandidate;
-                        currentWord.EndOffset = nextWord.EndOffset;
-                        currentWord.Reading += nextWord.Reading;
+                        currentWord.Absorb(nextWord);
                         if (currentPOS == PartOfSpeech.Noun)
                         {
                             currentWord.DictionaryForm = currentDictForm + "する";
@@ -254,9 +248,7 @@ public partial class MorphologicalAnalyser
                 {
                     if (result == null) result = CopyAccumulatorUpTo(wordInfos, baseIndex);
                     if (!isCopy) { currentWord = new WordInfo(currentWord); isCopy = true; }
-                    currentWord.Text = currentWord.Text + nextWord.Text;
-                    currentWord.EndOffset = nextWord.EndOffset;
-                    currentWord.Reading += nextWord.Reading;
+                    currentWord.Absorb(nextWord);
                     currentWord.PartOfSpeech = currentPOS;
                     currentWord.IsMergedInflection = true;
                     if (newDictForm != null)
@@ -437,14 +429,9 @@ public partial class MorphologicalAnalyser
                         HasCompoundLookup(combinedText) &&
                         !CompletesCompoundWithFollowing(wordInfos, i))
                     {
-                        var prefixStart = currentWord.StartOffset;
-                        currentWord = new WordInfo(nextWord);
-                        currentWord.Text = combinedText;
-                        currentWord.DictionaryForm = combinedText;
-                        currentWord.NormalizedForm = combinedText;
-                        currentWord.StartOffset = prefixStart;
-                        if (nextWord.PartOfSpeech is PartOfSpeech.Verb or PartOfSpeech.IAdjective)
-                            currentWord.PartOfSpeech = PartOfSpeech.Noun;
+                        currentWord = nextWord.Recut(combinedText, nextWord.Reading,
+                            pos: nextWord.PartOfSpeech is PartOfSpeech.Verb or PartOfSpeech.IAdjective ? PartOfSpeech.Noun : null,
+                            start: currentWord.StartOffset);
                         newList ??= CopyAccumulatorUpTo(wordInfos, i);
                         newList.Add(currentWord);
                         i += 2;
@@ -460,12 +447,8 @@ public partial class MorphologicalAnalyser
                         if (!PrefixCombineExclusions.Contains(dictionaryCombined)
                             && HasVerbOrAdjectiveLookup?.Invoke(dictionaryCombined) == true)
                         {
-                            var prefixStart = currentWord.StartOffset;
-                            currentWord = new WordInfo(nextWord);
-                            currentWord.Text = combinedText;
-                            currentWord.DictionaryForm = dictionaryCombined;
-                            currentWord.NormalizedForm = dictionaryCombined;
-                            currentWord.StartOffset = prefixStart;
+                            currentWord = nextWord.Recut(combinedText, nextWord.Reading, lemma: dictionaryCombined,
+                                start: currentWord.StartOffset);
                             newList ??= CopyAccumulatorUpTo(wordInfos, i);
                             newList.Add(currentWord);
                             i += 2;
@@ -482,12 +465,8 @@ public partial class MorphologicalAnalyser
                         if (!PrefixCombineExclusions.Contains(normalizedCombined)
                             && HasCompoundLookup(normalizedCombined))
                         {
-                            var prefixStart = currentWord.StartOffset;
-                            currentWord = new WordInfo(nextWord);
-                            currentWord.Text = combinedText;
-                            currentWord.DictionaryForm = normalizedCombined;
-                            currentWord.NormalizedForm = normalizedCombined;
-                            currentWord.StartOffset = prefixStart;
+                            currentWord = nextWord.Recut(combinedText, nextWord.Reading, lemma: normalizedCombined,
+                                start: currentWord.StartOffset);
                             newList ??= CopyAccumulatorUpTo(wordInfos, i);
                             newList.Add(currentWord);
                             i += 2;
@@ -505,12 +484,8 @@ public partial class MorphologicalAnalyser
                             var readingCombined = currentWord.Text + readingHira;
                             if (!PrefixCombineExclusions.Contains(readingCombined) && HasCompoundLookup(readingCombined))
                             {
-                                var prefixStart = currentWord.StartOffset;
-                                currentWord = new WordInfo(nextWord);
-                                currentWord.Text = combinedText;
-                                currentWord.DictionaryForm = readingCombined;
-                                currentWord.NormalizedForm = readingCombined;
-                                currentWord.StartOffset = prefixStart;
+                                currentWord = nextWord.Recut(combinedText, nextWord.Reading, lemma: readingCombined,
+                                    start: currentWord.StartOffset);
                                 newList ??= CopyAccumulatorUpTo(wordInfos, i);
                                 newList.Add(currentWord);
                                 i += 2;
@@ -533,17 +508,10 @@ public partial class MorphologicalAnalyser
                                 (HasCompoundLookup(nextWord.Text[len..])
                                  || (nextWord.Text.Length - len == 1 && JapaneseTextHelper.IsKana(nextWord.Text[len]))))
                             {
-                                var combinedWord = new WordInfo(nextWord);
-                                combinedWord.Text = partialText;
-                                combinedWord.StartOffset = currentWord.StartOffset;
-                                combinedWord.EndOffset = nextWord.StartOffset >= 0 ? nextWord.StartOffset + len : -1;
                                 newList ??= CopyAccumulatorUpTo(wordInfos, i);
-                                newList.Add(combinedWord);
-
-                                var remainder = new WordInfo(nextWord);
-                                remainder.Text = nextWord.Text[len..];
-                                remainder.StartOffset = nextWord.StartOffset >= 0 ? nextWord.StartOffset + len : -1;
-                                newList.Add(remainder);
+                                newList.Add(nextWord.WithSurface(partialText, nextWord.Reading,
+                                    start: currentWord.StartOffset, end: nextWord.At(len)));
+                                newList.Add(nextWord.WithSurface(nextWord.Text[len..], nextWord.Reading, start: nextWord.At(len)));
 
                                 i += 2;
                                 partialMatch = true;
@@ -581,13 +549,8 @@ public partial class MorphologicalAnalyser
                 AmountCombinations.Combinations.Contains((currentWord.Text, nextWord.Text)))
             {
                 if (newList == null) { newList = CopyAccumulatorUpTo(wordInfos, i - 1); }
-                var text = currentWord.Text + nextWord.Text;
-                var startOff = currentWord.StartOffset;
-                currentWord = new WordInfo(nextWord);
-                currentWord.Text = text;
-                currentWord.DictionaryForm = text;
-                currentWord.StartOffset = startOff;
-                currentWord.PartOfSpeech = PartOfSpeech.Noun;
+                currentWord = nextWord.Recut(currentWord.Text + nextWord.Text, nextWord.Reading, pos: PartOfSpeech.Noun,
+                    normalized: nextWord.NormalizedForm, start: currentWord.StartOffset);
             }
             else
             {
@@ -637,15 +600,7 @@ public partial class MorphologicalAnalyser
             {
                 newList ??= CopyAccumulatorUpTo(wordInfos, i);
                 var iu = wordInfos[i + 1];
-                newList.Add(new WordInfo(word)
-                {
-                    Text = "っていう",
-                    DictionaryForm = "っていう",
-                    NormalizedForm = "っていう",
-                    Reading = "ッテイウ",
-                    PartOfSpeech = PartOfSpeech.Conjunction,
-                    EndOffset = iu.EndOffset
-                });
+                newList.Add(word.Recut("っていう", "ッテイウ", pos: PartOfSpeech.Conjunction, end: iu.EndOffset));
                 i++;
                 continue;
             }
@@ -660,21 +615,9 @@ public partial class MorphologicalAnalyser
                 newList ??= CopyAccumulatorUpTo(wordInfos, i);
                 var iu = wordInfos[i + 1];
                 var stem = word.Text[..^2];
-                int mid = word.EndOffset >= 0 ? word.EndOffset - 2 : -1;
-                newList.Add(new WordInfo(word)
-                {
-                    Text = stem, DictionaryForm = stem, NormalizedForm = stem, EndOffset = mid
-                });
-                newList.Add(new WordInfo(iu)
-                {
-                    Text = "っていう",
-                    DictionaryForm = "っていう",
-                    NormalizedForm = "っていう",
-                    Reading = "ッテイウ",
-                    PartOfSpeech = PartOfSpeech.Conjunction,
-                    StartOffset = mid,
-                    EndOffset = iu.EndOffset
-                });
+                int mid = word.FromEnd(2);
+                newList.Add(word.Recut(stem, word.Reading, end: mid));
+                newList.Add(iu.Recut("っていう", "ッテイウ", pos: PartOfSpeech.Conjunction, start: mid));
                 i++;
                 continue;
             }
@@ -726,9 +669,7 @@ public partial class MorphologicalAnalyser
                 previousWord.PartOfSpeech is PartOfSpeech.Verb or PartOfSpeech.IAdjective or PartOfSpeech.Auxiliary)
             {
                 newList ??= CopyAccumulatorUpTo(wordInfos, i);
-                previousWord.Text += currentWord.Text;
-                previousWord.EndOffset = currentWord.EndOffset;
-                previousWord.Reading += currentWord.Reading;
+                previousWord.Absorb(currentWord);
                 combined = true;
             }
 
@@ -767,7 +708,7 @@ public partial class MorphologicalAnalyser
                 if (previousWord is { Text: "で", DictionaryForm: "だ" } &&
                     currentWord.DictionaryForm is "ある" or "有る")
                 {
-                    previousWord.Text = "で" + currentWord.Text;
+                    previousWord.SetText("で" + currentWord.Text);
                     previousWord.EndOffset = currentWord.EndOffset;
                     previousWord.Reading += currentWord.Reading;
                     previousWord.PartOfSpeech = currentWord.PartOfSpeech;
@@ -826,9 +767,7 @@ public partial class MorphologicalAnalyser
                )
             {
                 var stemText = previousWord.Text;
-                previousWord.Text += currentWord.Text;
-                previousWord.EndOffset = currentWord.EndOffset;
-                previousWord.Reading += currentWord.Reading;
+                previousWord.Absorb(currentWord);
                 if (currentWord.DictionaryForm is "ちまう" or "じまう" or "しまう"
                     && HasCompoundLookup != null)
                 {
@@ -843,9 +782,7 @@ public partial class MorphologicalAnalyser
                           && currentWord.DictionaryForm == "た"
                           && (previousWord.Text[^1] is 'て' or 'で'))
             {
-                previousWord.Text += currentWord.Text;
-                previousWord.EndOffset = currentWord.EndOffset;
-                previousWord.Reading += currentWord.Reading;
+                previousWord.Absorb(currentWord);
                 combined = true;
             }
 
@@ -881,16 +818,8 @@ public partial class MorphologicalAnalyser
                 && HasCompoundLookup(word.Text + aux.DictionaryForm))
             {
                 result ??= CopyAccumulatorUpTo(wordInfos, i);
-                result.Add(new WordInfo(word)
-                {
-                    Text = word.Text + aux.Text,
-                    DictionaryForm = word.Text + aux.DictionaryForm,
-                    NormalizedForm = word.Text + aux.DictionaryForm,
-                    Reading = word.Reading + aux.Reading,
-                    PartOfSpeech = PartOfSpeech.Verb,
-                    IsMergedInflection = true,
-                    EndOffset = aux.EndOffset
-                });
+                result.Add(word.Recut(word.Text + aux.Text, word.Reading + aux.Reading, pos: PartOfSpeech.Verb,
+                    lemma: word.Text + aux.DictionaryForm, end: aux.EndOffset).AsMergedInflection());
                 i++;
                 continue;
             }
@@ -931,9 +860,7 @@ public partial class MorphologicalAnalyser
             {
                 newList ??= CopyAccumulatorUpTo(wordInfos, i - 1);
                 if (!isCopy) { currentWord = new WordInfo(currentWord); isCopy = true; }
-                currentWord.Text += nextWord.Text;
-                currentWord.EndOffset = nextWord.EndOffset;
-                currentWord.Reading += nextWord.Reading;
+                currentWord.Absorb(nextWord);
             }
             else
             {
@@ -977,9 +904,7 @@ public partial class MorphologicalAnalyser
                 if (!isCopy) { currentWord = new WordInfo(currentWord); isCopy = true; }
                 if (wordInfos[i].DictionaryForm == "がる")
                     LemmatiseAsGaruVerb(currentWord);
-                currentWord.Text += nextWord.Text;
-                currentWord.EndOffset = nextWord.EndOffset;
-                currentWord.Reading += nextWord.Reading;
+                currentWord.Absorb(nextWord);
             }
             else if (wordInfos[i].DictionaryForm == "ぶる"
                      && (wordInfos[i].PartOfSpeech == PartOfSpeech.Suffix || wordInfos[i].HasPartOfSpeechSection(PartOfSpeechSection.Suffix))
@@ -990,9 +915,7 @@ public partial class MorphologicalAnalyser
                 if (!isCopy) { currentWord = new WordInfo(currentWord); isCopy = true; }
                 currentWord.DictionaryForm += "ぶる";
                 currentWord.PartOfSpeech = PartOfSpeech.Verb;
-                currentWord.Text += nextWord.Text;
-                currentWord.EndOffset = nextWord.EndOffset;
-                currentWord.Reading += nextWord.Reading;
+                currentWord.Absorb(nextWord);
             }
             // Sudachi misparses がったり after an adjective stem as an adverb (怖|がったり).
             else if (nextWord is { PartOfSpeech: PartOfSpeech.Adverb, Text: "がったり" }
@@ -1003,9 +926,7 @@ public partial class MorphologicalAnalyser
                 newList ??= CopyAccumulatorUpTo(wordInfos, i - 1);
                 if (!isCopy) { currentWord = new WordInfo(currentWord); isCopy = true; }
                 LemmatiseAsGaruVerb(currentWord);
-                currentWord.Text += nextWord.Text;
-                currentWord.EndOffset = nextWord.EndOffset;
-                currentWord.Reading += nextWord.Reading;
+                currentWord.Absorb(nextWord);
             }
             else
             {
@@ -1111,10 +1032,7 @@ public partial class MorphologicalAnalyser
                 (wordInfos[i + 2].Text.StartsWith("しれ", StringComparison.Ordinal) ||
                  wordInfos[i + 2].Text.StartsWith("しんな", StringComparison.Ordinal) || wordInfos[i + 2].Text.StartsWith("しんね", StringComparison.Ordinal)))
             {
-                WordInfo combinedWord = new WordInfo(currentWord);
-                combinedWord.Text = currentWord.Text + wordInfos[i + 1].Text + wordInfos[i + 2].Text;
-                combinedWord.EndOffset = wordInfos[i + 2].EndOffset;
-                combinedWord.Reading = currentWord.Reading + wordInfos[i + 1].Reading + wordInfos[i + 2].Reading;
+                WordInfo combinedWord = new WordInfo(currentWord).Absorb(wordInfos[i + 1]).Absorb(wordInfos[i + 2]);
                 combinedWord.PartOfSpeech = PartOfSpeech.Expression;
                 newList ??= CopyAccumulatorUpTo(wordInfos, i);
                 newList.Add(combinedWord);
@@ -1129,10 +1047,7 @@ public partial class MorphologicalAnalyser
                  wordInfos[i + 1].Text.StartsWith("しんな", StringComparison.Ordinal) ||
                  wordInfos[i + 1].Text.StartsWith("しんね", StringComparison.Ordinal)))
             {
-                WordInfo combinedWord = new WordInfo(currentWord);
-                combinedWord.Text = currentWord.Text + wordInfos[i + 1].Text;
-                combinedWord.EndOffset = wordInfos[i + 1].EndOffset;
-                combinedWord.Reading = currentWord.Reading + wordInfos[i + 1].Reading;
+                WordInfo combinedWord = new WordInfo(currentWord).Absorb(wordInfos[i + 1]);
                 combinedWord.PartOfSpeech = PartOfSpeech.Expression;
                 newList ??= CopyAccumulatorUpTo(wordInfos, i);
                 newList.Add(combinedWord);
@@ -1146,10 +1061,7 @@ public partial class MorphologicalAnalyser
                 currentWord.DictionaryForm is "じゃない" or "ではない" &&
                 wordInfos[i + 1].Text == "か")
             {
-                WordInfo combinedWord = new WordInfo(currentWord);
-                combinedWord.Text += "か";
-                combinedWord.EndOffset = wordInfos[i + 1].EndOffset;
-                combinedWord.Reading += wordInfos[i + 1].Reading;
+                WordInfo combinedWord = new WordInfo(currentWord).Absorb(wordInfos[i + 1]);
                 combinedWord.DictionaryForm += "か";
                 newList ??= CopyAccumulatorUpTo(wordInfos, i);
                 newList.Add(combinedWord);
@@ -1169,28 +1081,21 @@ public partial class MorphologicalAnalyser
 
                 if (!string.IsNullOrEmpty(combinedText))
                 {
-                    WordInfo combinedWord = new WordInfo(currentWord);
-                    combinedWord.Text = combinedText;
-                    combinedWord.EndOffset = nextWord.EndOffset;
-                    combinedWord.Reading = currentWord.Reading + nextWord.Reading;
+                    WordInfo combinedWord = new WordInfo(currentWord).Absorb(nextWord);
 
                     if (combinedText == "では" && i + 2 < wordInfos.Count)
                     {
                         var lookAhead = wordInfos[i + 2];
                         if (lookAhead.DictionaryForm is "ない" or "無い")
                         {
-                            combinedWord.Text += lookAhead.Text;
-                            combinedWord.EndOffset = lookAhead.EndOffset;
-                            combinedWord.Reading += lookAhead.Reading;
+                            combinedWord.Absorb(lookAhead);
                             combinedWord.DictionaryForm = "ではない";
                             combinedWord.PartOfSpeech = PartOfSpeech.Expression;
                             int consumed = 3;
 
                             if (i + 3 < wordInfos.Count && wordInfos[i + 3].Text == "か")
                             {
-                                combinedWord.Text += "か";
-                                combinedWord.EndOffset = wordInfos[i + 3].EndOffset;
-                                combinedWord.Reading += wordInfos[i + 3].Reading;
+                                combinedWord.Absorb(wordInfos[i + 3]);
                                 combinedWord.DictionaryForm = "ではないか";
                                 consumed = 4;
                             }
@@ -1280,11 +1185,7 @@ public partial class MorphologicalAnalyser
             if (nextWord.Text == "ば" && currentWord.PartOfSpeech == PartOfSpeech.Verb)
             {
                 newList ??= CopyAccumulatorUpTo(wordInfos, i);
-                var merged = new WordInfo(currentWord);
-                merged.Text += nextWord.Text;
-                merged.EndOffset = nextWord.EndOffset;
-                merged.Reading += nextWord.Reading;
-                newList.Add(merged);
+                newList.Add(new WordInfo(currentWord).Absorb(nextWord));
                 i++;
                 continue;
             }
@@ -1306,13 +1207,8 @@ public partial class MorphologicalAnalyser
                     if (nextWord.Text == sc.Second)
                     {
                         newList ??= CopyAccumulatorUpTo(wordInfos, i);
-                        var merged = new WordInfo(currentWord)
-                        {
-                            Text = currentWord.Text + nextWord.Text,
-                            EndOffset = nextWord.EndOffset,
-                            Reading = currentWord.Reading + nextWord.Reading,
-                            DictionaryForm = currentWord.Text + nextWord.Text
-                        };
+                        var merged = currentWord.Recut(currentWord.Text + nextWord.Text, currentWord.Reading + nextWord.Reading,
+                            normalized: currentWord.NormalizedForm, end: nextWord.EndOffset);
                         if (sc.Pos != null) merged.PartOfSpeech = sc.Pos.Value;
                         newList.Add(merged);
                         i++;
@@ -1334,13 +1230,9 @@ public partial class MorphologicalAnalyser
                     if (nextWord.Text == sc.Item2 && thirdMatch && !(nextWord.Text == "の" && IsNominaliserBeforeCopula(wordInfos, i + 2, beforeAru: false)))
                     {
                         newList ??= CopyAccumulatorUpTo(wordInfos, i);
-                        var merged = new WordInfo(currentWord)
-                        {
-                            Text = currentWord.Text + nextWord.Text + sc.Third,
-                            EndOffset = thirdWord.EndOffset,
-                            Reading = currentWord.Reading + nextWord.Reading + thirdWord.Reading,
-                            DictionaryForm = currentWord.Text + nextWord.Text + sc.Third
-                        };
+                        var merged = currentWord.Recut(currentWord.Text + nextWord.Text + sc.Third,
+                            currentWord.Reading + nextWord.Reading + thirdWord.Reading, normalized: currentWord.NormalizedForm,
+                            end: thirdWord.EndOffset);
                         if (sc.Pos != null) merged.PartOfSpeech = sc.Pos.Value;
                         newList.Add(merged);
                         i += 2;
@@ -1390,15 +1282,8 @@ public partial class MorphologicalAnalyser
 
                     if (prevIsNounLike)
                     {
-                        var merged = new WordInfo(next)
-                        {
-                            Text = word.Text + next.Text,
-                            StartOffset = word.StartOffset,
-                            EndOffset = next.EndOffset,
-                            Reading = word.Reading + next.Reading,
-                            DictionaryForm = "となる",
-                            NormalizedForm = "なる"
-                        };
+                        var merged = next.Recut(word.Text + next.Text, word.Reading + next.Reading, lemma: "となる",
+                            normalized: "なる", start: word.StartOffset);
                         newList.Add(merged);
                         i++;
                         changed = true;
