@@ -44,7 +44,7 @@ public partial class MorphologicalAnalyser
                      && wordInfos[i - 1].PartOfSpeech == PartOfSpeech.Verb
                      && (TryGetRenyoukeiVerb(wordInfos[i - 1].Text) != null
                          || (wordInfos[i - 1].Text.EndsWith('た') && i + 1 < wordInfos.Count
-                             && wordInfos[i + 1].Text is "は" or "です" or "へ" or "の")))
+                             && wordInfos[i + 1].Text is "は" or "です" or "の")))
             {
                 word.PinTo(1516925, 0);
             }

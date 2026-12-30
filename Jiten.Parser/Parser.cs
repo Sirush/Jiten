@@ -73,6 +73,9 @@ namespace Jiten.Parser
             await runtime.JmDictPrefillTask;
         }
 
+        internal static Task<ParserRuntimeSnapshot> GetRuntimeSnapshotAsync(IDbContextFactory<JitenDbContext> contextFactory) =>
+            _parserRuntime.EnsureInitializedAsync(contextFactory);
+
         private static async Task EnsureInitializedAsync(IDbContextFactory<JitenDbContext> contextFactory, Action<string>? log = null)
         {
             _contextFactory = contextFactory;
@@ -579,6 +582,29 @@ namespace Jiten.Parser
                    .ToList();
         }
 
+        private const int MaxLoadAttempts = 3;
+
+        /// <summary>Throws once the retries run out: read as "no match", a failed load picks another word and caches it for weeks.</summary>
+        private static async Task<Dictionary<int, JmDictWord>> LoadWords(IEnumerable<int> wordIds)
+        {
+            for (int attempt = 1;; attempt++)
+            {
+                try
+                {
+                    return await JmDictCache.GetWordsAsync(wordIds);
+                }
+                catch (Exception ex) when (attempt < MaxLoadAttempts)
+                {
+                    Console.WriteLine($"[Warning] Dictionary load failed, attempt {attempt} of {MaxLoadAttempts}: {ex.Message}");
+                    await Task.Delay(TimeSpan.FromMilliseconds(250 * attempt));
+                }
+                catch (Exception ex)
+                {
+                    throw new DictionaryLoadException($"Dictionary load failed after {MaxLoadAttempts} attempts: {ex.Message}", ex);
+                }
+            }
+        }
+
         private static async Task<Dictionary<int, JmDictWord>> GetWordsWithCache(
             IEnumerable<int> wordIds,
             ConcurrentDictionary<int, JmDictWord>? batchCache)
@@ -586,7 +612,7 @@ namespace Jiten.Parser
             if (batchCache == null)
             {
                 // PriorityOverrides are applied once at insert into the in-process JmDict cache.
-                return await JmDictCache.GetWordsAsync(wordIds);
+                return await LoadWords(wordIds);
             }
 
             var distinct = wordIds.Distinct().ToList();
@@ -603,7 +629,7 @@ namespace Jiten.Parser
 
             if (needed.Count > 0)
             {
-                var fetched = await JmDictCache.GetWordsAsync(needed);
+                var fetched = await LoadWords(needed);
                 foreach (var (id, word) in fetched)
                 {
                     result[id] = word;

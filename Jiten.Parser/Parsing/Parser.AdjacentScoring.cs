@@ -538,17 +538,9 @@ namespace Jiten.Parser
 
             if (timing) ParserCounters.Lap(ParserCounters.Section.AdjPass1, ref mark);
 
-            Dictionary<int, JmDictWord> wordCache;
-            try
-            {
-                wordCache = allWordIds.Count > 0
-                    ? await JmDictCache.GetWordsAsync(allWordIds)
-                    : new Dictionary<int, JmDictWord>();
-            }
-            catch
-            {
-                wordCache = new Dictionary<int, JmDictWord>();
-            }
+            var wordCache = allWordIds.Count > 0
+                ? await LoadWords(allWordIds)
+                : new Dictionary<int, JmDictWord>();
 
             if (timing) ParserCounters.Lap(ParserCounters.Section.AdjWordFetch, ref mark);
 
@@ -789,6 +781,10 @@ namespace Jiten.Parser
                         int cleanIdx = wsdOrigToClean![i];
                         if (cleanIdx >= 0)
                             wsdPrediction = WsdScorer.Predict(wsdTokens, cleanIdx);
+                        if (wsdPrediction.HasValue
+                            && FindCandidate(candidates, currentResult.WordId, currentResult.ReadingIndex) is { } firstPick
+                            && !WsdScorer.MayOverrideKanaPick(wsdPrediction.Value, firstPick, candidates))
+                            wsdPrediction = null;
                     }
 
                     bool wsdOverrode = false;

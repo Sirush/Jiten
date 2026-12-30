@@ -317,8 +317,8 @@ internal sealed class ParserRuntimeSnapshot(
     Task jmDictPrefillTask)
 {
     public Task JmDictPrefillTask { get; } = jmDictPrefillTask;
-    public IDeckWordCache DeckWordCache { get; } = deckWordCache;
-    public IJmDictCache JmDictCache { get; } = jmDictCache;
+    public IDeckWordCache DeckWordCache { get; set; } = deckWordCache;
+    public IJmDictCache JmDictCache { get; set; } = jmDictCache;
     public Dictionary<string, List<int>> Lookups { get; } = lookups;
     public Dictionary<int, int> WordFrequencyRanks { get; } = wordFrequencyRanks;
 

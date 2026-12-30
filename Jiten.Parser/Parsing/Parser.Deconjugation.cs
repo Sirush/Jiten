@@ -91,17 +91,7 @@ namespace Jiten.Parser
             {
                 candidates.Sort();
 
-                Dictionary<int, JmDictWord> wordCache;
-                try
-                {
-                    wordCache = await GetWordsWithCache(candidates, batchWordCache);
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"Error retrieving word cache: {ex.Message}");
-                    return (false, null, null);
-                }
-
+                var wordCache = await GetWordsWithCache(candidates, batchWordCache);
                 if (wordCache.Count == 0)
                 {
                     return (false, null, null);
@@ -350,21 +340,9 @@ namespace Jiten.Parser
             if (allCandidateIds.Count == 0)
                 return (false, null, null);
 
-            Dictionary<int, JmDictWord> wordCache;
-            try
-            {
-                wordCache = await GetWordsWithCache(allCandidateIds, batchWordCache);
-
-                if (wordCache.Count == 0)
-                {
-                    return (false, null, null);
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error retrieving verb/adjective word cache: {ex.Message}");
+            var wordCache = await GetWordsWithCache(allCandidateIds, batchWordCache);
+            if (wordCache.Count == 0)
                 return (false, null, null);
-            }
 
             var (matches, filteredSuruNounIds) = await FilterAndMatchCandidates(
                 wordInfo, deconjugated, candidates, wordCache, fromReadingChannel, normalizedText,
@@ -723,9 +701,10 @@ namespace Jiten.Parser
             if (lookupIds is not { Count: > 0 })
                 return;
 
+            var wordCache = await GetWordsWithCache(lookupIds, batchWordCache);
+
             try
             {
-                var wordCache = await GetWordsWithCache(lookupIds, batchWordCache);
                 var recoveredProcess = deconjugated
                     .Where(d => d.Process.Length > 0 &&
                                 (d.Text.StartsWith(formHiragana, StringComparison.Ordinal) ||

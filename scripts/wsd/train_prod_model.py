@@ -2,10 +2,10 @@
 Trains the unified pure-C# M1+DirectDense (128d) WSD model on the full production training corpus:
   - Top 100k lemma PCA-128d float16 static embeddings (from fastText cc.ja.300.bin)
   - Contextual Kanji Homograph models (with dense-book Bayes prior-shift debiasing, gamma=0.75)
-  - Contextual Kana Homophone models (from masked unambiguous non-uk kanji in tokenized corpus)
   - Long-tail JMDict-valid unigram base priors for Pass 1
 Exports Shared/resources/wsd_model.bin (JWSD v1 binary format, CC BY-SA 4.0)
 and parity_samples.json for C# unit-test verification.
+The kana homophone section is left empty: run train_kana_models.py afterwards to fill it.
 """
 import collections
 from concurrent.futures import ThreadPoolExecutor
@@ -261,7 +261,27 @@ def pack_model_record(key, classes, bias, pass1_scores, clf, vec):
     }
 
 
-def write_binary(path, vocab, emb_f16, kanji_models, kana_models, unigram_priors):
+def pack_model_bytes(m):
+    def text(t):
+        b = t.encode("utf-8")
+        return struct.pack("<H", len(b)) + b
+
+    out = [
+        text(m["key"]),
+        struct.pack("<B", len(m["classes"])),
+        *(text(c) for c in m["classes"]),
+        np.ascontiguousarray(m["bias"], dtype="<f4").tobytes(),
+        np.ascontiguousarray(m["pass1"], dtype="<f4").tobytes(),
+        np.ascontiguousarray(m["dense"], dtype="<f2").tobytes(),
+        struct.pack("<I", len(m["hashes"])),
+    ]
+    if len(m["hashes"]) > 0:
+        out.append(np.ascontiguousarray(m["hashes"], dtype="<u8").tobytes())
+        out.append(np.ascontiguousarray(m["sweights"], dtype="<f2").tobytes())
+    return b"".join(out)
+
+
+def write_binary(path, vocab, emb_f16, kanji_models, unigram_priors):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         # Header
@@ -272,7 +292,7 @@ def write_binary(path, vocab, emb_f16, kanji_models, kana_models, unigram_priors
             EMB_DIM,                 # emb_dim = 128
             len(vocab),              # vocab_count
             len(kanji_models),       # kanji_model_count
-            len(kana_models),        # kana_model_count
+            0,                       # kana_model_count, filled by train_kana_models.py
             len(unigram_priors),     # unigram_count
             DEFAULT_TAU,             # default_tau
             1.0,                     # dense_scale (pre-baked into weights)
@@ -285,28 +305,8 @@ def write_binary(path, vocab, emb_f16, kanji_models, kana_models, unigram_priors
             f.write(b)
         f.write(np.ascontiguousarray(emb_f16, dtype="<f2").tobytes())
 
-        # Helper to write a model section
-        def write_models(models):
-            for m in models:
-                kb = m["key"].encode("utf-8")
-                f.write(struct.pack("<H", len(kb)))
-                f.write(kb)
-                n_cls = len(m["classes"])
-                f.write(struct.pack("<B", n_cls))
-                for c in m["classes"]:
-                    cb = c.encode("utf-8")
-                    f.write(struct.pack("<H", len(cb)))
-                    f.write(cb)
-                f.write(np.ascontiguousarray(m["bias"], dtype="<f4").tobytes())
-                f.write(np.ascontiguousarray(m["pass1"], dtype="<f4").tobytes())
-                f.write(np.ascontiguousarray(m["dense"], dtype="<f2").tobytes())
-                f.write(struct.pack("<I", len(m["hashes"])))
-                if len(m["hashes"]) > 0:
-                    f.write(np.ascontiguousarray(m["hashes"], dtype="<u8").tobytes())
-                    f.write(np.ascontiguousarray(m["sweights"], dtype="<f2").tobytes())
-
-        write_models(kanji_models)
-        write_models(kana_models)
+        for m in kanji_models:
+            f.write(pack_model_bytes(m))
 
         # Section 4: Long-tail unigram base priors
         for key, pairs in unigram_priors:
@@ -321,18 +321,11 @@ def write_binary(path, vocab, emb_f16, kanji_models, kana_models, unigram_priors
                 f.write(struct.pack("<f", float(sc)))
 
     sz_mb = os.path.getsize(path) / 1024 / 1024
-    print(f"Wrote {path}: {sz_mb:.2f} MB (vocab={len(vocab):,}, kanji={len(kanji_models):,}, kana={len(kana_models):,}, unigrams={len(unigram_priors):,})")
+    print(f"Wrote {path}: {sz_mb:.2f} MB (vocab={len(vocab):,}, kanji={len(kanji_models):,}, unigrams={len(unigram_priors):,})")
 
 
-def load_clean_kana_homophones_and_unigrams():
-    """Queries Postgres JMDict for:
-    1) Clean POS-scoped kana homophone groups keyed by "{reading}|{coarse_pos}" (V / ADJ / N)
-       with DISTINCT WordIds, disambiguated by (kanji_form, primary_reading) so multi-reading
-       kanji like 弾く(ひく), 吐く(はく), 後(あと), 端(はし) are cleanly included, and mapping
-       all unique kanji forms of each WordId (e.g. 穿く->履く, 聴く->聞く, 利く->効く) to its
-       canonical class.
-    2) Valid non-name kanji->readings map for cleaning long-tail unigrams from ruby_reading_priors.msgpack.
-    """
+def load_clean_unigrams():
+    """Valid non-name kanji->readings map for cleaning long-tail unigrams from ruby_reading_priors.msgpack."""
     import psycopg2, msgpack
     s = json.load(open("Shared/sharedsettings.json", encoding="utf-8-sig"))
     parts = dict(x.split("=", 1) for x in s["ConnectionStrings"]["JitenDatabase"].split(";") if "=" in x)
@@ -350,12 +343,6 @@ def load_clean_kana_homophones_and_unigrams():
     """)
 
     NAME_TAGS = {"name", "name-fem", "name-masc", "surname", "place", "person", "given", "unclass"}
-    # High-frequency grammatical / pure-kana-dominant readings that should never be overridden by kana WSD
-    STOP_KANA_READINGS = {
-        "こと", "もの", "ため", "わけ", "はず", "ほど", "ところ", "とき", "よう",
-        "いる", "ある", "なる", "する", "いく", "くる", "おく", "しまう", "くれる", "もらう",
-        "つく", "みる", "あう",
-    }
 
     def to_hira(t):
         return "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in t)
@@ -364,15 +351,6 @@ def load_clean_kana_homophones_and_unigrams():
         if wid >= 5_000_000 or "name" in pri:
             return True
         return any(p in NAME_TAGS or p.startswith("name-") for p in pos)
-
-    def coarse_pos(pos_list):
-        if any(p.startswith(("v1", "v5", "vk", "vs-s", "vs-i", "vz")) for p in pos_list):
-            return "V"
-        if any(p in ("adj-i", "adj-ix") for p in pos_list):
-            return "ADJ"
-        if any(p in ("n", "n-adv", "n-t", "adj-na") for p in pos_list):
-            return "N"
-        return "O"
 
     kanji_w = collections.defaultdict(list)
     kana_w = collections.defaultdict(list)
@@ -388,9 +366,6 @@ def load_clean_kana_homophones_and_unigrams():
     conn.close()
 
     all_kanji_readings = collections.defaultdict(set)
-    pure_kana_guarded = set()  # (reading, cp) where a prioritized pure-kana word exists
-    kanji_rd_to_wids = collections.defaultdict(set)  # (kanji_text, reading) -> set of wids
-    word_entries = {}
 
     for wid in set(kanji_w) | set(kana_w):
         pos = pos_w.get(wid, [])
@@ -401,59 +376,8 @@ def load_clean_kana_homophones_and_unigrams():
         kanas = kana_w.get(wid, [])
         if not kanas:
             continue
-        cp = coarse_pos(pos)
-        has_pri = bool(pri)
-        if not kanjis and has_pri:
-            for k in kanas:
-                pure_kana_guarded.add((k, cp))
         for kt in kanjis:
             all_kanji_readings[kt].update(kanas)
-            for rd in kanas:
-                kanji_rd_to_wids[(kt, rd)].add(wid)
-        if kanjis:
-            word_entries[wid] = (kanjis, kanas[0], cp, has_pri)
-
-    # Group by (primary_rd, cp) -> distinct WordIds with at least one unique (kanji, primary_rd) form
-    by_grp = collections.defaultdict(list)
-    for wid, (kanjis, primary_rd, cp, has_pri) in word_entries.items():
-        if cp == "O" or len(primary_rd) < 2 or primary_rd in STOP_KANA_READINGS:
-            continue
-        if (primary_rd, cp) in pure_kana_guarded:
-            continue
-        canon_k = kanjis[0]
-        if not KANJI_RE.search(canon_k):
-            continue
-        uniq_forms = [
-            kt for kt in kanjis
-            if KANJI_RE.search(kt) and len(kanji_rd_to_wids[(kt, primary_rd)]) == 1
-        ]
-        if not uniq_forms:
-            continue
-        by_grp[(primary_rd, cp)].append((wid, canon_k, uniq_forms))
-
-    # Map (kanji_form, cp) -> list of (rd_prefix, exact_rd, grp_key, canon_k)
-    # For V/ADJ, Sudachi emits conjugated readings (e.g. はいた/はいて for 吐く/履く), so we match on
-    # stem reading prefix (rd[:-1]); for N we match exact rd.
-    kanji_cp_to_kana = collections.defaultdict(list)
-    for (rd, cp), entries in by_grp.items():
-        canon_set = {e[1] for e in entries}
-        if len(canon_set) < 2:
-            continue
-        grp_key = f"{rd}|{cp}"
-        rd_prefix = rd[:-1] if cp in ("V", "ADJ") and len(rd) >= 2 else rd
-        for wid, canon_k, uniq_forms in entries:
-            for kf in uniq_forms:
-                kanji_cp_to_kana[(kf, cp)].append((rd_prefix, rd, grp_key, canon_k))
-
-    # Deduplicate (kf, cp) entries with identical prefix to avoid ambiguous mapping
-    clean_kanji_cp = {}
-    for key_kcp, lst in kanji_cp_to_kana.items():
-        by_pref = collections.defaultdict(list)
-        for item in lst:
-            by_pref[item[0]].append(item)
-        uniq_items = [items[0] for items in by_pref.values() if len(items) == 1]
-        if uniq_items:
-            clean_kanji_cp[key_kcp] = uniq_items
 
     # Extract clean JMDict-valid long-tail unigrams from existing ruby_reading_priors.msgpack
     clean_unigrams = {}
@@ -469,7 +393,7 @@ def load_clean_kana_homophones_and_unigrams():
             if filtered:
                 clean_unigrams[k] = filtered
 
-    return clean_kanji_cp, clean_unigrams
+    return clean_unigrams
 
 
 def main():
@@ -478,39 +402,27 @@ def main():
     valid_kanji = {k: set(v) for k, v in meta["ambig_kanji"].items()}
     dense_srcs = set(meta["dense_srcs"])
 
-    print("Loading POS-scoped distinct-WordId kana homophones & clean long-tail unigrams...")
-    kanji_rd_to_kana_grp, clean_unigrams = load_clean_kana_homophones_and_unigrams()
+    print("Loading clean long-tail unigrams...")
+    clean_unigrams = load_clean_unigrams()
     # Merge with ruby_report.txt long-tail unigrams
     long_tail_unigrams = dict(meta["long_tail_unigrams"])
     for k, rc in clean_unigrams.items():
         if k not in long_tail_unigrams:
             long_tail_unigrams[k] = rc
-    print(f"  Clean POS-scoped kana homophone (kanji,rd,pos) mappings: {len(kanji_rd_to_kana_grp):,}; long-tail unigrams: {len(long_tail_unigrams):,}")
-
-    def tok_coarse_pos(pos):
-        if pos == "Verb":
-            return "V"
-        if pos == "IAdjective":
-            return "ADJ"
-        if pos in ("Noun", "CommonNoun", "NaAdjective"):
-            return "N"
-        return "O"
+    print(f"  long-tail unigrams: {len(long_tail_unigrams):,}")
 
     raw_path = os.path.join(PROD_DIR, "prod_train_raw.jsonl")
     tok_path = os.path.join(PROD_DIR, "prod_train_tokens.jsonl")
 
-    print("Pass 1: stream-joining raw annotations + tokenized corpus for vocab, kanji & kana examples...")
+    print("Pass 1: stream-joining raw annotations + tokenized corpus for vocab & kanji examples...")
     vocab_counts = collections.Counter()
     kanji_exs = collections.defaultdict(list)
     kanji_seen = collections.Counter()
     kanji_dense_seen = collections.Counter()
     kanji_dense_book_seen = collections.Counter()  # (src, b, r) -> cap per book to prevent Bible skew!
     kanji_dense_books = collections.defaultdict(set)  # b -> set of distinct dense book hashes
-    kana_exs = collections.defaultdict(list)
-    kana_seen = collections.Counter()
     MAX_KANJI_PER_PAIR = 5000
     MAX_DENSE_PER_PAIR = 2500
-    MAX_KANA_PER_FORM = 5000
 
     def slice_window(ctoks, idx):
         lo = max(0, idx - 6)
@@ -566,37 +478,8 @@ def main():
                 win, widx = slice_window(ctoks, idxs[0])
                 kanji_exs[b].append((win, widx, r, is_dense))
 
-            # Kana homophone examples (unambiguous (kanji, stem-reading, coarse_pos) tokens -> mask surface!)
-            for idx, ct in enumerate(ctoks):
-                surf, df, rd, pos = ct
-                if not KANJI_RE.search(surf):
-                    continue
-                cp = tok_coarse_pos(pos)
-                if cp == "O":
-                    continue
-                # Skip auxiliary-verb constructions like てみる / ていく
-                if cp == "V" and idx > 0 and ctoks[idx - 1][1] in ("て", "で"):
-                    continue
-                cands = kanji_rd_to_kana_grp.get((df, cp))
-                if not cands:
-                    continue
-                hit = None
-                for rd_pref, exact_rd, grp_key, canon_k in cands:
-                    if (cp == "N" and rd == exact_rd) or (cp != "N" and rd.startswith(rd_pref)):
-                        hit = (grp_key, canon_k)
-                        break
-                if hit is None:
-                    continue
-                grp_key, canon_k = hit
-                if kana_seen[(grp_key, canon_k)] >= MAX_KANA_PER_FORM:
-                    continue
-                kana_seen[(grp_key, canon_k)] += 1
-                win, widx = slice_window(ctoks, idx)
-                kana_exs[grp_key].append((win, widx, canon_k))
-
     print(f"Loaded {n_tok_lines:,} lines in {time.time() - t0:.1f}s: "
-          f"{sum(len(v) for v in kanji_exs.values()):,} kanji exs ({len(kanji_exs)} targets), "
-          f"{sum(len(v) for v in kana_exs.values()):,} kana exs")
+          f"{sum(len(v) for v in kanji_exs.values()):,} kanji exs ({len(kanji_exs)} targets)")
 
     # Build top 100k lemma float16 PCA-128d embeddings from cc.ja.300.bin
     emb_cache_path = os.path.join(PROD_DIR, "prod_emb_100k_128d.npz")
@@ -720,82 +603,6 @@ def main():
 
     print(f"Trained {len(kanji_models):,} kanji homograph models in {time.time() - t_k:.1f}s")
 
-    # Train Kana Homophone Contextual Models (parallelized across 8 threads)
-    print("\nTraining Kana Homophone M1+DirectDense (128d) models (8 threads)...")
-    t_kn = time.time()
-    kana_models = []
-    # Balance kana homophone budget: up to 200 V/ADJ groups (min 40) + up to 200 N groups (min 80)
-    va_cands, n_cands = [], []
-    for grp, exs in kana_exs.items():
-        cc = collections.Counter(e[2] for e in exs)
-        is_n = grp.endswith("|N")
-        min_c = 80 if is_n else 40
-        valid_cls = [c for c, cnt in cc.most_common() if cnt >= min_c]
-        if len(valid_cls) >= 2:
-            entry = (cc[valid_cls[1]], len(exs), grp, valid_cls)
-            (n_cands if is_n else va_cands).append(entry)
-    va_cands.sort(reverse=True)
-    n_cands.sort(reverse=True)
-    kana_candidates = va_cands[:200] + n_cands[:200]
-    print(f"  Selected {len(kana_candidates)} high-support POS-scoped kana homophone groups ({min(len(va_cands),200)} V/ADJ + {min(len(n_cands),200)} N)")
-    parity_kana_set = {"きく|V", "ひく|V", "あと|N", "はし|N", "はく|V", "かえる|V"}
-
-    def train_one_kana(item):
-        _, _, grp, classes = item
-        c2i = {c: i for i, c in enumerate(classes)}
-        nc = len(classes)
-        exs = [e for e in kana_exs[grp] if e[2] in c2i]
-        y = np.array([c2i[e[2]] for e in exs], dtype=np.int32)
-
-        min_df = 3 if len(exs) >= 300 else 2
-        vec, X = fit_pruned_vectorizer([extract_features(e[0], e[1], False, False) for e in exs], min_df=min_df)
-        vl, vr = zip(*(extract_context_vectors(e[0], e[1], w2i, mat128) for e in exs))
-        D = np.hstack([np.vstack(vl), np.vstack(vr)]) * DENSE_SCALE
-
-        clf = LogisticRegression(C=0.7, max_iter=200, solver="lbfgs").fit(
-            sparse.hstack([X, sparse.csr_matrix(D)], format="csr"), y
-        )
-        intercept = clf.intercept_
-        if intercept.shape[0] == 1:
-            intercept = np.array([-0.5 * intercept[0], 0.5 * intercept[0]], dtype=np.float64)
-        pass1 = [0.0] * nc
-
-        rec = pack_model_record(grp, classes, intercept, pass1, clf, vec)
-        psamp = None
-        if grp in parity_kana_set:
-            ctoks, idx, _ = exs[0]
-            fdict = extract_features(ctoks, idx, False, False)
-            v_l, v_r = extract_context_vectors(ctoks, idx, w2i, mat128)
-            h_to_row = {int(h): r_i for r_i, h in enumerate(rec["hashes"])}
-            logits = rec["bias"].astype(np.float64).copy()
-            for fn in fdict.keys():
-                h = fnv1a_64(fn)
-                ri = h_to_row.get(h)
-                if ri is not None:
-                    logits += rec["sweights"][ri].astype(np.float64)
-            dw = rec["dense"].astype(np.float64)
-            for c_i in range(nc):
-                logits[c_i] += float(np.dot(v_l, dw[c_i, :EMB_DIM]) + np.dot(v_r, dw[c_i, EMB_DIM:]))
-            psamp = {
-                "kind": "kana",
-                "key": grp,
-                "idx": idx,
-                "toks": [[c[0], c[1], c[2], c[3]] for c in ctoks],
-                "classes": classes,
-                "logits": [round(float(x), 5) for x in logits],
-            }
-        return rec, psamp
-
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        for rec, psamp in ex.map(train_one_kana, kana_candidates):
-            kana_models.append(rec)
-            if psamp is not None:
-                parity_samples.append(psamp)
-            if len(kana_models) % 50 == 0:
-                print(f"  ... trained {len(kana_models)} kana models ({time.time() - t_kn:.1f}s)")
-
-    print(f"Trained {len(kana_models):,} kana homophone models in {time.time() - t_kn:.1f}s")
-
     # Long-tail unigram base priors (for reading-ambiguous kanji not covered by a contextual model)
     unigram_priors = []
     for k, rc in sorted(long_tail_unigrams.items()):
@@ -809,7 +616,7 @@ def main():
         scores = compute_pass1_scores(probs, tot, max_bonus=18, max_penalty=12)
         unigram_priors.append((k, [(r, s) for (r, _), s in zip(items, scores)]))
 
-    write_binary(OUTPUT_BIN, vocab, emb_f16, kanji_models, kana_models, unigram_priors)
+    write_binary(OUTPUT_BIN, vocab, emb_f16, kanji_models, unigram_priors)
 
     parity_path = os.path.join(PROD_DIR, "parity_samples.json")
     with open(parity_path, "w", encoding="utf-8") as f:

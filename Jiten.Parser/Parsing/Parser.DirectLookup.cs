@@ -71,7 +71,7 @@ namespace Jiten.Parser
                 if (!_lookups.TryGetValue(wordNormalized, out var matchesIds) || matchesIds.Count == 0)
                     continue;
 
-                var wordCache = await JmDictCache.GetWordsAsync(matchesIds);
+                var wordCache = await LoadWords(matchesIds);
                 if (wordCache == null || wordCache.Count == 0)
                     continue;
 

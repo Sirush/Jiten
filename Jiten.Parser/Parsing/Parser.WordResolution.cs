@@ -33,12 +33,13 @@ namespace Jiten.Parser
             {
                 var batch = words.GetRange(i, Math.Min(batchSize, words.Count - i));
                 var batchWordCache = new ConcurrentDictionary<int, JmDictWord>();
+                using var loadFailed = new CancellationTokenSource();
 
                 var batchResults = UseCache && diagnostics == null
-                    ? await ProcessBatchWithCache(batch, deconjugator, batchWordCache)
+                    ? await ProcessBatchWithCache(batch, deconjugator, batchWordCache, loadFailed)
                     : await Task.WhenAll(batch.Select(word => word.IsDiscoveredName
                         ? Task.FromResult(ProcessWordResult.FilteredOut)
-                        : ProcessWord(word, deconjugator, null, diagnostics, batchWordCache)));
+                        : ProcessWord(word, deconjugator, loadFailed, null, diagnostics, batchWordCache)));
 
                 if (UseCache && diagnostics == null)
                 {
@@ -110,7 +111,8 @@ namespace Jiten.Parser
 
         /// <summary>Process-local cache hits resolve inline; misses and pinned words go through ProcessWord in their original relative order.</summary>
         private static async Task<ProcessWordResult[]> ProcessBatchWithCache(List<WordInfo> batch, Deconjugator deconjugator,
-                                                                             ConcurrentDictionary<int, JmDictWord> batchWordCache)
+                                                                             ConcurrentDictionary<int, JmDictWord> batchWordCache,
+                                                                             CancellationTokenSource loadFailed)
         {
             var results = new ProcessWordResult[batch.Count];
             var localHits = new DeckWord?[batch.Count];
@@ -159,7 +161,7 @@ namespace Jiten.Parser
                 Console.WriteLine($"[Warning] Failed to pre-fetch DeckWordCache: {ex.Message}");
             }
 
-            var uncachedResults = await Task.WhenAll(uncached.Select(j => ProcessWord(batch[j], deconjugator, prefetchedCache, null, batchWordCache)));
+            var uncachedResults = await Task.WhenAll(uncached.Select(j => ProcessWord(batch[j], deconjugator, loadFailed, prefetchedCache, null, batchWordCache)));
             for (int k = 0; k < uncached.Count; k++)
                 results[uncached[k]] = uncachedResults[k];
 
@@ -249,7 +251,9 @@ namespace Jiten.Parser
         private static string CacheKeyReading(WordInfo wordInfo) =>
             string.IsNullOrEmpty(wordInfo.Reading) ? wordInfo.SuffixReading ?? string.Empty : wordInfo.Reading;
 
+        /// <summary>A failed load cancels <paramref name="loadFailed"/>, so the batch's queued words stop instead of each waiting out a dead database.</summary>
         private static async Task<ProcessWordResult> ProcessWord(WordInfo wordInfo, Deconjugator deconjugator,
+                                                                 CancellationTokenSource loadFailed,
                                                                  Dictionary<DeckWordCacheKey, DeckWord?>? prefetchedCache = null,
                                                                  ParserDiagnostics? diagnostics = null,
                                                                  ConcurrentDictionary<int, JmDictWord>? batchWordCache = null)
@@ -259,6 +263,8 @@ namespace Jiten.Parser
 
             try
             {
+                loadFailed.Token.ThrowIfCancellationRequested();
+
                 if (IsNumberOrSingleLetter(wordInfo.Text))
                     return ProcessWordResult.FilteredOut;
 
@@ -388,7 +394,7 @@ namespace Jiten.Parser
                             isProcessed = true;
                         }
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (ex is not DictionaryLoadException)
                     {
                         Console.WriteLine($"[Error] Failed to process word '{wordInfo.Text}': {ex.Message}");
                         isProcessed = true;
@@ -427,6 +433,11 @@ namespace Jiten.Parser
                                 };
 
                 return ProcessWordResult.FromResolved(processedWord, cacheKey, cacheWord, resolvedMargin);
+            }
+            catch (DictionaryLoadException)
+            {
+                loadFailed.Cancel();
+                throw;
             }
             finally
             {

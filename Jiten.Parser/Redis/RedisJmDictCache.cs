@@ -18,7 +18,8 @@ public class RedisJmDictCache : IJmDictCache
     internal const string InitializedKey = "jmdict:initialized";
     private readonly IDbContextFactory<JitenDbContext> _contextFactory;
 
-    private static readonly SemaphoreSlim DbSemaphore = new SemaphoreSlim(10, 10);
+    internal static readonly SemaphoreSlim DbSemaphore = new SemaphoreSlim(10, 10);
+    internal static TimeSpan DbSlotWait { get; set; } = TimeSpan.FromSeconds(30);
 
     public RedisJmDictCache(IConfiguration configuration, IDbContextFactory<JitenDbContext> contextFactory)
     {
@@ -218,10 +219,8 @@ public class RedisJmDictCache : IJmDictCache
             {
                 var batchIds = missedIds.Skip(i).Take(batchSize).ToList();
 
-                if (!await DbSemaphore.WaitAsync(TimeSpan.FromSeconds(5)))
-                {
-                    continue;
-                }
+                if (!await DbSemaphore.WaitAsync(DbSlotWait))
+                    throw new TimeoutException($"No database slot for {batchIds.Count} dictionary words within {DbSlotWait.TotalSeconds:0} seconds");
 
                 try
                 {

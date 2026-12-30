@@ -9,7 +9,7 @@ Reference for parser work. The `/fix-misparses`, `/add-user-dictionary` and `/sc
 3. **JMDict Lookup** (`Jiten.Parser/Parser.cs`): Queries Lookups table → matches by POS compatibility → priority scoring for ambiguous matches
 4. **Result** (`Jiten.Core/Data/DeckWord.cs`): WordId, ReadingIndex, OriginalText, Conjugations, Occurrences
 
-**Caching**: Redis-backed word cache by (Text, POS, DictionaryForm) tuples. JMDict cache populated in 10K batches. Cache failures are non-fatal. **You MUST flush Redis after parser changes** (`dotnet run --project Jiten.Cli -- --flush-redis`).
+**Caching**: Redis-backed word cache by (Text, POS, DictionaryForm) tuples. JMDict cache populated in 10K batches. Failures of the resolved-word cache are non-fatal; a dictionary load that still fails after 3 attempts throws `DictionaryLoadException` and fails the parse. **You MUST flush Redis after parser changes** (`dotnet run --project Jiten.Cli -- --flush-redis`).
 
 ## Editing Tokens
 

@@ -47,7 +47,7 @@ namespace Jiten.Parser
             if (corrected.Count == 0) return corrected;
 
             var wordIds = corrected.Select(w => w.WordId).Distinct();
-            var wordData = await JmDictCache.GetWordsAsync(wordIds);
+            var wordData = await LoadWords(wordIds);
 
             var flatTokens = new List<WordInfo>();
             var sentenceInitial = new List<bool>();

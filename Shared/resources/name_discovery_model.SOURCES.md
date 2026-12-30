@@ -17,7 +17,7 @@ for discovering unknown and common-word-colliding proper names (katakana and kan
 
 2. **Meta fastText Japanese Word Vectors (`cc.ja.300.bin`, via `wsd_model.bin`)**
    - Source: https://fasttext.cc/docs/en/crawl-vectors.html (Grave et al., 2018, *Learning Word Vectors for 157 Languages*, LREC)
-   - Upstream license: **CC BY-SA 3.0** (shipped via `Shared/resources/wsd_model.bin` under **CC BY-SA 4.0**)
+   - Upstream license: **CC BY-SA 3.0**, https://creativecommons.org/licenses/by-sa/3.0/ (shipped via `Shared/resources/wsd_model.bin` under **CC BY-SA 4.0**)
    - Usage: 128d `float16` lemma embeddings averaged over ±4 content-word context windows to fit three 128d projection vectors (`wsd_linear_w`, `wsd_pos_centroid`, `wsd_neg_centroid`).
 
 3. **Sudachi / SudachiDict**

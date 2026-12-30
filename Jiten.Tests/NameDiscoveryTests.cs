@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Text.Json;
 using FluentAssertions;
 using Jiten.Core.Data;
@@ -178,6 +179,32 @@ public class NameDiscoveryTests
     public void IsLiteralOccurrenceVeto_SeparatesLiteralNounsFromNames(string sentence, int pos, int len, bool expectedVeto)
     {
         NameCandidateExtractor.IsLiteralOccurrenceVeto(sentence, pos, len).Should().Be(expectedVeto);
+    }
+
+    [Theory]
+    [InlineData("ねえ、子", "リス", true)]
+    [InlineData("ねえ、羽島", "リン", false)]
+    [InlineData("ねえ、", "リン", false)]
+    public void IsPrefixedDictionaryWord_SeparatesPrefixedWordsFromSurnamedPeople(string before, string span, bool expected)
+    {
+        var wordInfo = new KataLexInfo(5_000, HasPubPriority: true, IsDerogOrSlang: false, IsUk: true, IsPronoun: false, IsExcludedPos: false);
+        var lexicon = new NameLexicon(
+            new Dictionary<string, KataLexInfo> { [span] = wordInfo }.ToFrozenDictionary(StringComparer.Ordinal),
+            FrozenDictionary<string, KataLexInfo>.Empty,
+            FrozenDictionary<string, int>.Empty,
+            FrozenSet<string>.Empty,
+            FrozenSet<string>.Empty);
+        var sentences = Enumerable.Range(0, 200)
+            .Select(_ => new SentenceInfo($"{before}{span}ちゃんが笑った。")
+            {
+                Words = [(new WordInfo { Text = span, PartOfSpeech = PartOfSpeech.Noun }, before.Length, span.Length)]
+            })
+            .ToList();
+
+        var candidate = NameCandidateExtractor.Extract([sentences], lexicon, NamePhonotactics.Empty, FranchiseSpanDfCache.Empty)
+            .Should().ContainSingle(c => c.Span == span).Subject;
+
+        NameDiscoveryRuntime.IsPrefixedDictionaryWord(candidate).Should().Be(expected);
     }
 
     [Fact]

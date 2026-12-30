@@ -1473,7 +1473,8 @@ public partial class MorphologicalAnalyser
                     }
 
                     // Lookback stops at られん and strands the stem (認め|られん); loops for chains (食べ+させられん).
-                    while (VerbIndicatingAuxiliaries.Contains(negativeWord.DictionaryForm) && result.Count > 0 &&
+                    while ((VerbIndicatingAuxiliaries.Contains(negativeWord.DictionaryForm) || negativeWord.DictionaryForm is "てる" or "でる")
+                           && result.Count > 0 &&
                            (result[^1].PartOfSpeech == PartOfSpeech.Verb ||
                             (result[^1].PartOfSpeech == PartOfSpeech.Auxiliary &&
                              VerbIndicatingAuxiliaries.Contains(result[^1].DictionaryForm))))

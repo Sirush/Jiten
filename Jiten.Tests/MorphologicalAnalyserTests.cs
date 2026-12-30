@@ -922,6 +922,8 @@ public class MorphologicalAnalyserTests
         yield return ["いっしょに遊ぼう", new[] { "いっしょに", "遊ぼう" }];
         // Repeated verb phrases — CombineVerbDependant must not merge identical tokens
         yield return ["ししてないしてない", new[] { "してない", "してない" }];
+        yield return ["えーと言う声", new[] { "えー", "と", "言う", "声" }];
+        yield return ["まだ寝てません", new[] { "まだ", "寝てません" }];
         // RepairOrphanedAuxiliary — Sudachi merges noun+verb into compound noun, orphaning the conjugation
         yield return ["足蹴られた", new[] { "足", "蹴られた" }];  // 足蹴(noun) + られた(aux) → 足 + 蹴られた(passive past)
         yield return ["肉食う", new[] { "肉", "食う" }];  // 肉食(noun) + う(filler) → 肉 + 食う(verb)
@@ -1038,6 +1040,8 @@ public class MorphologicalAnalyserTests
         // not a counter shred to re-cut as 言+って.
         yield return ["いいって、何言ってんだ？", new[] { "いい", "って", "何", "言って", "んだ" }];
         // Bare す before explanatory ん is contracted する — never a slurred-negative merge (すん)
+        yield return ["どうすんだ？", new[] { "どう", "す", "んだ" }];
+        yield return ["大事にならずにすんだ。", new[] { "大事", "に", "ならずに", "すんだ" }];
         yield return ["なんでロボット相手に八つ当たりなんかすんだよ！", new[] { "なんで", "ロボット", "相手", "に", "八つ当たり", "なんか", "す", "んだ", "よ" }];
         // Bare-りゃ contracted conditionals survive on single-mora stems, including kana-written
         // 売りゃ (the bare-りゃ deconjugation rule)

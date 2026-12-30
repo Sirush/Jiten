@@ -16,6 +16,7 @@ public static class NameDiscoveryRuntime
     private const int MaxKanjiNameTokens = 4;
     private const int CommonKatakanaPieceMaxRank = 50_000;
     private const double SplitKatakanaMaxKeptWholeRate = 0.25;
+    private const double PrefixedWordMinRate = 0.75;
 
     private static readonly int HonorificRateFeature = FeatureIndex("hon_rate");
     private static readonly int IntroNamingRateFeature = FeatureIndex("intro_naming_rate");
@@ -125,7 +126,7 @@ public static class NameDiscoveryRuntime
                 continue;
             if (!model.IsPredictedName(cand.Class, cand.Features, out _))
                 continue;
-            if (IsSplitLoanwordCompound(cand, lexicon))
+            if (IsSplitLoanwordCompound(cand, lexicon) || IsPrefixedDictionaryWord(cand))
                 continue;
 
             predicted.TryAdd(cand.Span, cand.Class);
@@ -153,6 +154,10 @@ public static class NameDiscoveryRuntime
         && cand.Features[HumanVerbRateFeature] == 0.0
         && cand.Features[HumanPossessiveRateFeature] == 0.0
         && IsAllCommonKatakanaCompound(cand.Span, lexicon);
+
+    /// <summary>A katakana dictionary word nearly always seen behind a one-kanji prefix keeps its meaning (子リス, 白ウサギ), honorific or not; a surname or title before a name is longer (羽島リン).</summary>
+    internal static bool IsPrefixedDictionaryWord(ExtractedNameCandidate cand) =>
+        cand.Class == NameCandidateClass.ExactKataCommon && cand.LoneKanjiPrefixRate >= PrefixedWordMinRate;
 
     internal static bool IsAllCommonKatakanaCompound(string span, NameLexicon lexicon)
     {
