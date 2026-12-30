@@ -25,13 +25,14 @@
   const SrsKanjiStudyCard = defineAsyncComponent({ loader: loadKanjiStudyCard, loadingComponent: SrsStudyCardPlaceholder, delay: 0 });
 
   definePageMeta({ middleware: ['auth'] });
+  const { mode: screenMode, compact, noticePending, cardWidth: cardWidthIndex, theme: studyTheme, settle, setMode, keepCompact, setCardWidth, setTheme } = useStudyScreen();
   const bottomBarHeight = ref(0);
   useHead({
     title: 'Study',
     htmlAttrs: {
-      class: 'stable-gutter',
+      class: computed(() => (compact.value ? 'stable-gutter study-compact' : 'stable-gutter')),
       style: computed(() =>
-        bottomBarHeight.value ? `--study-bar-height: ${bottomBarHeight.value}px; --undo-toast-bottom: ${bottomBarHeight.value + 12}px` : undefined
+        bottomBarHeight.value ? `--study-bar-height: ${bottomBarHeight.value}px; --undo-toast-bottom: ${bottomBarHeight.value + (compact.value ? 62 : 12)}px` : undefined
       ),
     },
   });
@@ -160,7 +161,6 @@
     }
   });
 
-  const { mode: screenMode, compact, noticePending, cardWidth: cardWidthIndex, theme: studyTheme, settle, setMode, keepCompact, setCardWidth, setTheme } = useStudyScreen();
   const isMono = computed(() => studyTheme.value === 'mono');
   const cardWidthClass = computed(() => studyCardWidthClass(screenMode.value, cardWidthIndex.value));
   function selectStudyTheme(id: string) {
