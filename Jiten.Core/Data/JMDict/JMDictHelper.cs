@@ -652,7 +652,8 @@ public static class JmDictHelper
 
         wordInfos.AddRange(GetCustomWords());
 
-        var furiganas = await JsonSerializer.DeserializeAsync<List<JMDictFurigana>>(File.OpenRead(furiganaPath));
+        await using var furiganaStream = File.OpenRead(furiganaPath);
+        var furiganas = await JsonSerializer.DeserializeAsync<List<JMDictFurigana>>(furiganaStream);
         Dictionary<string, List<JMDictFurigana>> furiganaDict = new();
         foreach (var f in furiganas!)
         {
@@ -1938,6 +1939,13 @@ public static class JmDictHelper
 
                 foreach (var form in wordInfo.Forms)
                     form.Text = form.Text.Replace("ゎ", "わ").Replace("ヮ", "わ");
+
+                var seen = new HashSet<(JmDictFormType, string)>();
+                if (wordInfo.Forms.RemoveAll(form => !seen.Add((form.FormType, form.Text))) > 0)
+                {
+                    for (var i = 0; i < wordInfo.Forms.Count; i++)
+                        wordInfo.Forms[i].ReadingIndex = (short)i;
+                }
 
                 wordInfos.Add(wordInfo);
 
@@ -3429,6 +3437,9 @@ public static class JmDictHelper
                         kf.Text = kf.Text.Replace("ゎ", "わ").Replace("ヮ", "わ");
                     foreach (var rf in entry.KanaForms)
                         rf.Text = rf.Text.Replace("ゎ", "わ").Replace("ヮ", "わ");
+
+                    entry.KanjiForms = entry.KanjiForms.DistinctBy(f => f.Text).ToList();
+                    entry.KanaForms = entry.KanaForms.DistinctBy(f => f.Text).ToList();
 
                     entries.Add(entry);
                     break;
