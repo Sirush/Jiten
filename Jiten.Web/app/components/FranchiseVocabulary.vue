@@ -75,6 +75,7 @@
     pageSize,
   } = useVocabularyListQuery('media-group/vocabulary', {
     occurrenceSortLabel: `${kindWord} Frequency`,
+    server: false,
     extraQuery: {
       kind: computed(() => props.group.kind),
       id: computed(() => props.group.id),
@@ -151,14 +152,17 @@
     />
     <VocabularyList
       :words="visibleWords"
-      :status="status"
+      :status="status === 'idle' ? 'pending' : status"
       :error="error"
       :list-context="listContext"
       :rank-source-label="rankSourceLabel"
       :empty-message="emptyMessage"
     >
-      <template #error>
-        <div class="flex flex-col items-center gap-3 py-8 text-center">
+      <template #error="{ error: err }">
+        <p v-if="apiStatusCode(err) === 429" class="py-8 text-center text-surface-600 dark:text-surface-300">
+          {{ apiErrorMessage(err, 'Too many requests. Please try again later.') }}
+        </p>
+        <div v-else class="flex flex-col items-center gap-3 py-8 text-center">
           <p class="text-surface-600 dark:text-surface-300">The vocabulary list for this {{ kindWord.toLowerCase() }} failed to load.</p>
           <Button label="Retry" icon="pi pi-refresh" size="small" @click="refresh()" />
         </div>

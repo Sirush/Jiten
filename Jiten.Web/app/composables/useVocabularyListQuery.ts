@@ -5,9 +5,10 @@ import { parseStringArray, toBooleanOrNull } from '~/utils/queryParams';
 interface VocabularyListQueryOptions {
   extraQuery?: Record<string, Ref<unknown>>;
   occurrenceSortLabel?: string;
+  server?: boolean;
 }
 
-export function useVocabularyListQuery(url: string, { extraQuery = {}, occurrenceSortLabel = 'Deck Frequency' }: VocabularyListQueryOptions = {}) {
+export function useVocabularyListQuery(url: string, { extraQuery = {}, occurrenceSortLabel = 'Deck Frequency', server = true }: VocabularyListQueryOptions = {}) {
   const route = useRoute();
   const router = useRouter();
 
@@ -76,6 +77,7 @@ export function useVocabularyListQuery(url: string, { extraQuery = {}, occurrenc
     error,
     refresh,
   } = useApiFetchPaginated<DeckVocabularyList>(url, {
+    server,
     query: {
       offset: offset,
       sortBy: sortBy,

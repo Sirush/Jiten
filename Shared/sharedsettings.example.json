@@ -76,6 +76,9 @@
   },
   "SsrBypassKey": "",
   "RateLimitTrustedIps": "",
+  "DeckAccess": {
+    "EnforceRowBudget": false
+  },
   "RunPod": {
     "ApiKey": "your-api-key",
     "NovelsEndpointId": "endpoint-id-for-novels",

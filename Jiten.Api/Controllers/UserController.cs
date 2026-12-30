@@ -3399,10 +3399,16 @@ public partial class UserController(
     [AllowAnonymous]
     [EnableRateLimiting("download")]
     [ProfileAccess(ProfileSection.Library)]
-    public async Task<IResult> DownloadMediaList(string username, int status, [FromBody] DeckDownloadRequest request)
+    [RejectInvalidCredentials]
+    public async Task<IResult> DownloadMediaList(string username, int status, [FromBody] DeckDownloadRequest request,
+                                                 [FromServices] IDeckAccessBudget deckAccess)
     {
         var access = RequestedProfile;
         var deckStatus = (DeckStatus)status;
+        var sourceIds = await GetCategoryDisplayDeckIdsAsync(access, deckStatus);
+        if (await deckAccess.ChargeDecksAsync(DeckAccessBudget.EntriesFor(sourceIds, $"list:{access.UserId}:{status}")) is { } refusal)
+            return refusal.ToResult(HttpContext);
+
         var (deckWords, sentenceDeckIds, error) = await ResolveMergedCategoryAsync(access, deckStatus, request);
         if (error != null)
             return error;

@@ -238,7 +238,10 @@ static bool IsBrowserExtensionOrigin(string origin) =>
     origin.StartsWith("safari-web-extension://", StringComparison.Ordinal);
 
 builder.Services.AddSingleton(new DeckQuotaExemption(ctx => IsTrustedSsr(ctx) || IsTrustedIp(ctx)));
+builder.Services.Configure<DeckAccessOptions>(builder.Configuration.GetSection(DeckAccessOptions.SectionName));
+builder.Services.AddScoped<IDeckAccessBudget, DeckAccessBudget>();
 builder.Services.AddScoped<DeckQuotaFilter>();
+builder.Services.AddScoped<DeckRowBudgetFilter>();
 
 // OpenTelemetry Configuration
 var otelConfig = builder.Configuration.GetSection("OpenTelemetry");
