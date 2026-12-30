@@ -1546,6 +1546,10 @@ namespace Jiten.Core.Migrations
                         .IsUnique()
                         .HasDatabaseName("IX_WordForms_WordId_FormType_Text");
 
+                    b.HasIndex(new[] { "Text" }, "IX_WordForms_Text");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Text" }, "IX_WordForms_Text"), new[] { "WordId", "FormType" });
+
                     b.ToTable("WordForms", "jmdict");
                 });
 
@@ -1883,6 +1887,19 @@ namespace Jiten.Core.Migrations
                         .HasDatabaseName("IX_WordKanji_WordId_ReadingIndex");
 
                     b.ToTable("WordKanji", "jmdict");
+                });
+
+            modelBuilder.Entity("Jiten.Core.Data.Jimaku.JimakuHiddenEntry", b =>
+                {
+                    b.Property<int>("JimakuEntryId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("HiddenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("JimakuEntryId");
+
+                    b.ToTable("JimakuHiddenEntries", "jiten");
                 });
 
             modelBuilder.Entity("Jiten.Core.Data.Jimaku.JimakuSource", b =>

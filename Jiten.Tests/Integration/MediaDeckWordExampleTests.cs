@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Jiten.Api.Enums;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Parser.Tests.Integration.Infrastructure;
@@ -75,6 +76,32 @@ public class MediaDeckWordExampleTests(JitenWebApplicationFactory factory)
         decks[novel].GetProperty("exampleSentence").GetProperty("text").GetString().Should().Be("小説");
         decks[novel].GetProperty("exampleSentence").GetProperty("wordPosition").GetInt32().Should().Be(2);
         decks[bare].GetProperty("exampleSentence").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task WordFilter_SortsTitlesByOccurrencesInBothDirections()
+    {
+        var (series, novel, bare) = await SeedAsync();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            db.DeckWords.First(dw => dw.DeckId == novel && dw.WordId == Target).Occurrences = 9;
+            await db.SaveChangesAsync();
+        }
+
+        async Task<List<(int, int)>> Browse(SortOrder order, int offset = 0)
+        {
+            var body = await _client.GetFromJsonAsync<JsonElement>(
+                $"/api/media-deck/get-media-decks?wordId={Target}&readingIndex=0&sortBy=occurrences&sortOrder={(int)order}&offset={offset}");
+            body.GetProperty("totalItems").GetInt32().Should().Be(3);
+            return body.GetProperty("data").EnumerateArray()
+                       .Select(d => (d.GetProperty("deckId").GetInt32(), d.GetProperty("selectedWordOccurrences").GetInt32()))
+                       .ToList();
+        }
+
+        (await Browse(SortOrder.Descending)).Should().Equal((novel, 9), (series, 1), (bare, 1));
+        (await Browse(SortOrder.Ascending)).Should().Equal((series, 1), (bare, 1), (novel, 9));
+        (await Browse(SortOrder.Descending, offset: 1)).Should().Equal((series, 1), (bare, 1));
     }
 
     [Fact]

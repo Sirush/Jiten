@@ -1,5 +1,6 @@
 using Hangfire;
 using Jiten.Api.Jobs;
+using Jiten.Api.Services;
 using Jiten.Core.Data;
 using Jiten.Core.Data.Jimaku;
 using Jiten.Core.Data.Providers.Jimaku;
@@ -35,9 +36,10 @@ public partial class AdminController
         }
     }
 
-    /// <summary>Entries with a recent upload that are not tracked yet, newest first.</summary>
+    /// <summary>Untracked entries with a recent upload, sorted into views by airing state and by presence on Jiten.</summary>
     [HttpGet("jimaku-trackers/recent")]
     public async Task<IActionResult> GetRecentJimakuEntries([FromQuery] bool anime, [FromServices] JimakuClient client,
+                                                            [FromServices] JimakuTriageService triage,
                                                             [FromServices] IMemoryCache cache)
     {
         List<JimakuEntry> entries;
@@ -55,21 +57,60 @@ public partial class AdminController
         }
 
         var tracked = (await dbContext.JimakuSources.Select(s => s.JimakuEntryId).ToListAsync()).ToHashSet();
+        var untracked = entries.Where(e => !e.Flags.Movie && !tracked.Contains(e.Id)).DistinctBy(e => e.Id).ToList();
 
-        return Ok(entries.Where(e => !e.Flags.Movie && !tracked.Contains(e.Id))
-                         .OrderByDescending(e => e.LastModified)
-                         .Take(300)
-                         .Select(e => new { e.Id, e.Name, e.JapaneseName, e.EnglishName, e.LastModified }));
+        var result = await triage.TriageAsync(untracked, anime ? MediaType.Anime : MediaType.Drama);
+        return Ok(new
+        {
+            result.Pending,
+            Entries = result.Entries.Select(e => new
+            {
+                e.Id,
+                e.Name,
+                e.JapaneseName,
+                e.EnglishName,
+                e.LastModified,
+                e.Hidden,
+                View = e.View.ToString(),
+                e.Airing,
+                e.Deck,
+                e.DeckIncomplete,
+                e.Request
+            })
+        });
+    }
+
+    [HttpPut("jimaku-trackers/hidden/{jimakuId:int}")]
+    public async Task<IActionResult> HideJimakuEntry(int jimakuId)
+    {
+        if (!await dbContext.JimakuHiddenEntries.AnyAsync(h => h.JimakuEntryId == jimakuId))
+        {
+            dbContext.JimakuHiddenEntries.Add(new JimakuHiddenEntry { JimakuEntryId = jimakuId, HiddenAt = DateTimeOffset.UtcNow });
+            await dbContext.SaveChangesAsync();
+        }
+
+        return NoContent();
+    }
+
+    [HttpDelete("jimaku-trackers/hidden/{jimakuId:int}")]
+    public async Task<IActionResult> UnhideJimakuEntry(int jimakuId)
+    {
+        await dbContext.JimakuHiddenEntries.Where(h => h.JimakuEntryId == jimakuId).ExecuteDeleteAsync();
+        return NoContent();
     }
 
     /// <summary>
     /// What a pattern would do to an entry today, without writing anything. The entry is cached so typing a
-    /// pattern costs Jimaku one listing, not one per keystroke.
+    /// pattern costs Jimaku one listing, not one per keystroke. With autoTarget the deck found for the entry becomes
+    /// the target when none is given.
     /// </summary>
     [HttpGet("jimaku-trackers/preview")]
     public async Task<IActionResult> PreviewJimakuTracker([FromQuery] int jimakuId, [FromQuery] string? pattern, [FromQuery] int? deckId,
                                                           [FromQuery] int? tmdbSeason, [FromQuery] int? expectedEpisodes,
+                                                          [FromQuery] bool autoTarget,
                                                           [FromServices] JimakuClient client,
+                                                          [FromServices] JimakuTriageService triage,
+                                                          [FromServices] JimakuAiringCache airingCache,
                                                           [FromServices] EpisodeAiringLookup airingLookup,
                                                           [FromServices] IMemoryCache cache)
     {
@@ -89,27 +130,25 @@ public partial class AdminController
         var entry = snapshot.Entry;
         var mediaType = entry.Flags.Anime ? MediaType.Anime : MediaType.Drama;
 
-        var airing = await cache.GetOrCreateAsync($"jimaku-airing:{jimakuId}:{tmdbSeason}", async cacheEntry =>
-        {
-            cacheEntry.AbsoluteExpirationRelativeToNow = JimakuPreviewCacheDuration;
-            if (entry.Flags.Anime && entry.AnilistId is { } anilistId)
-                return (await airingLookup.AnilistAsync([anilistId])).GetValueOrDefault(anilistId);
-            return entry.TmdbId != null ? await airingLookup.TmdbAsync(entry.TmdbId, tmdbSeason) : null;
-        });
+        var show = await airingCache.GetOneAsync(entry);
+        var airing = entry.Flags.Anime && entry.AnilistId != null
+            ? show?.Episodes
+            : await cache.GetOrCreateAsync($"jimaku-airing:{jimakuId}:{tmdbSeason}", async cacheEntry =>
+            {
+                cacheEntry.AbsoluteExpirationRelativeToNow = JimakuPreviewCacheDuration;
+                return entry.TmdbId != null ? await airingLookup.TmdbAsync(entry.TmdbId, tmdbSeason) : null;
+            });
 
         var trackedDeckId = await dbContext.JimakuSources.Where(s => s.JimakuEntryId == jimakuId)
                                            .Select(s => (int?)s.DeckId)
                                            .FirstOrDefaultAsync();
 
-        var providerUrl = entry.Flags.Anime && entry.AnilistId != null
-            ? $"https://anilist.co/anime/{entry.AnilistId}"
-            : entry.TmdbId != null ? $"https://www.themoviedb.org/tv/{entry.TmdbId.Replace("tv:", "")}" : null;
-        var existingDeck = await dbContext.Decks.AsNoTracking()
-                                          .Where(d => d.ParentDeckId == null && d.MediaType == mediaType &&
-                                                      ((providerUrl != null && d.Links.Any(l => l.Url == providerUrl)) ||
-                                                       (entry.JapaneseName != null && d.OriginalTitle == entry.JapaneseName)))
-                                          .Select(d => new { d.DeckId, d.OriginalTitle })
-                                          .FirstOrDefaultAsync();
+        var existingDeck = (await triage.FindDecksAsync([entry], mediaType)).GetValueOrDefault(entry.Id);
+        if (existingDeck is { SeasonUncertain: true } && show is { SeasonNumber: null })
+            existingDeck = existingDeck with { SeasonUncertain = false };
+
+        if (autoTarget && deckId == null && existingDeck is { SeasonUncertain: false })
+            deckId = existingDeck.DeckId;
 
         var targetDeck = deckId is { } id
             ? await dbContext.Decks.AsNoTracking()
@@ -121,6 +160,7 @@ public partial class AdminController
                                  d.MediaType,
                                  d.ParentDeckId,
                                  d.CharacterCount,
+                                 IsTracked = dbContext.JimakuSources.Any(s => s.DeckId == d.DeckId),
                                  Children = d.Children.Select(c => c.OriginalFileName).ToList()
                              })
                              .FirstOrDefaultAsync()
@@ -130,6 +170,8 @@ public partial class AdminController
 
         var inDeck = targetDeck?.Children.OfType<string>().ToHashSet(StringComparer.Ordinal) ?? [];
         var expected = expectedEpisodes ?? airing?.Total;
+
+        var groups = JimakuPatternSuggester.Suggest(snapshot.Files, inDeck, expected);
 
         var patternValid = JimakuFilePattern.IsValid(pattern);
         var alreadyIngested = patternValid && targetDeck != null
@@ -156,7 +198,7 @@ public partial class AdminController
                                     f.Size,
                                     f.ModifiedAt,
                                     Matched = regex?.IsMatch(f.Name) == true,
-                                    InDeck = ingestedNames.Contains(f.Name),
+                                    InDeck = ingestedNames.Contains(f.Name) || inDeck.Contains(f.Name),
                                     Episode = decision?.Episode,
                                     Position = positionByName.TryGetValue(f.Name, out var p) ? p : (int?)null,
                                     Status = decision?.Status.ToString(),
@@ -180,7 +222,7 @@ public partial class AdminController
             },
             Airing = airing,
             TrackedDeckId = trackedDeckId,
-            ExistingDeck = existingDeck,
+            ExistingDeck = existingDeck == null ? null : new { existingDeck.DeckId, existingDeck.OriginalTitle, existingDeck.SeasonUncertain },
             TargetDeck = targetDeck == null
                 ? null
                 : new
@@ -189,10 +231,12 @@ public partial class AdminController
                     targetDeck.OriginalTitle,
                     MediaType = targetDeck.MediaType.ToString(),
                     IsSubdeck = targetDeck.ParentDeckId != null,
+                    targetDeck.IsTracked,
                     EpisodeCount = targetDeck.Children.Count,
                     HoldsTextDirectly = targetDeck.Children.Count == 0 && targetDeck.CharacterCount > 0,
                     NamedEpisodeCount = inDeck.Count
                 },
+            Groups = groups,
             PatternValid = patternValid,
             Files = files
         });

@@ -209,6 +209,8 @@ builder.Services.AddSingleton<EpisodeAiringLookup>(sp =>
     new EpisodeAiringLookup(sp.GetRequiredService<IHttpClientFactory>().CreateClient(),
                             builder.Configuration["TmdbApiKey"] ?? string.Empty,
                             sp.GetRequiredService<ILogger<EpisodeAiringLookup>>()));
+builder.Services.AddSingleton<JimakuAiringCache>();
+builder.Services.AddScoped<JimakuTriageService>();
 builder.Services.AddScoped<Jiten.Api.Controllers.IngestKeyFilter>();
 
 // Shared secret sent by the Nuxt SSR server (X-Internal-Ssr-Key) so first-party server

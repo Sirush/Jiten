@@ -75,6 +75,7 @@ public class JitenDbContext : DbContext
     public DbSet<YouTubeRegistration> YouTubeRegistrations { get; set; }
     public DbSet<JimakuSource> JimakuSources { get; set; }
     public DbSet<JimakuTrackedFile> JimakuTrackedFiles { get; set; }
+    public DbSet<JimakuHiddenEntry> JimakuHiddenEntries { get; set; }
     public DbSet<DeckSubtitleTrack> DeckSubtitleTracks { get; set; }
 
     public DbSet<WordSet> WordSets { get; set; }
@@ -482,6 +483,13 @@ public class JitenDbContext : DbContext
                   .OnDelete(DeleteBehavior.Cascade);
         });
 
+        modelBuilder.Entity<JimakuHiddenEntry>(entity =>
+        {
+            entity.ToTable("JimakuHiddenEntries", "jiten");
+            entity.HasKey(h => h.JimakuEntryId);
+            entity.Property(h => h.JimakuEntryId).ValueGeneratedNever();
+        });
+
         modelBuilder.Entity<YouTubeRegistration>(entity =>
         {
             entity.ToTable("YouTubeRegistrations", "jiten");
@@ -720,6 +728,9 @@ public class JitenDbContext : DbContext
                 entity.HasIndex(e => e.Text)
                       .HasFilter("\"IsActiveInLatestSource\" AND \"Priorities\" IS NOT NULL")
                       .HasDatabaseName("IX_WordForms_Text_ActivePriority");
+
+                entity.HasIndex(e => e.Text, "IX_WordForms_Text")
+                      .IncludeProperties(e => new { e.WordId, e.FormType });
             }
             else
             {
