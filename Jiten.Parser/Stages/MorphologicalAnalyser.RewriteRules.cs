@@ -13,8 +13,10 @@ internal enum RewritePhase
     Early,
     // Runs after RepairQuotativeTte/RecombineHiraganaTokens, where the mora-theft repairs live.
     Late,
-    // Runs immediately before ApplyContextPins (surface-keyed disambiguation pins near the pipeline end).
+    // First of the near-final passes (surface-keyed disambiguation pins near the pipeline end).
     Cleanup,
+    // Runs right before ApplyContextPins; its neighbour conditions see what Cleanup retagged.
+    Context,
     // Runs immediately before FixReadingAmbiguity (reading/pin-only 1:1 remaps).
     Reading,
 }
@@ -34,6 +36,7 @@ internal sealed record TokenPattern(
     string? TextStartsWith = null,
     string? TextEndsWith = null,
     PartOfSpeech[]? Pos = null,
+    PartOfSpeech[]? NotPos = null,
     string[]? DictFormAnyOf = null,
     string[]? NormalizedFormAnyOf = null,
     string? ReadingPrefix = null,
@@ -52,9 +55,19 @@ internal sealed record TokenTemplate(
     byte? PinReadingIndex = null,
     // Final word decision: lookup-time compound matching must not swallow the token into a longer span.
     bool HardPin = false,
-    bool RecoverConjugations = false);
+    // The pin stays open to the misparse gates, which kana homographs need (し, や, そう).
+    bool KeepGates = false,
+    // A template without a Pin clears the token's pin unless this is set.
+    bool KeepPin = false,
+    // ConjugationSurface/ConjugationBase stand in for a surface or DictForm the deconjugator cannot follow (いけー, 切る for きった).
+    bool RecoverConjugations = false,
+    string? ConjugationSurface = null,
+    string? ConjugationBase = null,
+    // Drops the sections and flags of the matched token, for a part that is no longer the same kind of word.
+    bool Fresh = false);
 
 // Constraints AND, Negate flips; ClauseBoundary = a Symbol/SupplementarySymbol/BlankSpace neighbour or the list edge.
+// ClauseEnd is for Next only and is the same without BlankSpace.
 // Numeral also matches Sudachi's 名詞-数詞 nouns (百, ５０), which PosAnyOf: [Numeral] misses.
 internal sealed record ContextCond(
     string[]? TextAnyOf = null,
@@ -64,15 +77,19 @@ internal sealed record ContextCond(
     bool ClauseBoundary = false,
     bool Numeral = false,
     bool Negate = false,
-    PartOfSpeechSection[]? SectionAnyOf = null);
+    PartOfSpeechSection[]? SectionAnyOf = null,
+    bool ClauseEnd = false);
 
 // Some token in [From, To] relative to the match start satisfies the constraints (帽子 near ツバ = brim); Negate flips.
+// Without constraints it tests that a token is there at all.
 internal sealed record WindowCond(
     int From,
     int To,
     string[]? TextAnyOf = null,
     PartOfSpeech[]? PosAnyOf = null,
-    bool Negate = false);
+    bool Negate = false,
+    string[]? TextEndsWithAnyOf = null,
+    string[]? DictFormAnyOf = null);
 
 // Pattern expands over matched surfaces ("{0}{1}", "{0}い", literal "貸りる"); no lambdas, so rules stay pure data.
 internal sealed record LookupGuard(LookupGuardKind Kind, string Pattern, int? Rank = null);
@@ -105,7 +122,86 @@ public partial class MorphologicalAnalyser
     private static readonly TokenPattern[] OkureSplitShape =
         [new(Text: "お", Pos: [PartOfSpeech.Prefix]), new(Text: "くれ", Pos: [PartOfSpeech.Verb], DictFormAnyOf: ["くれる", "呉れる"])];
 
-    // Kana-surface pins stay in ApplyContextPins: a rule pin sets PinnedByRewriteRule, exempting the token from misparse gates.
+    private static readonly WindowCond HasPrevious = new(-1, -1);
+    private static readonly WindowCond NoNext = new(1, 1, Negate: true);
+    private static readonly WindowCond NoPrevious = new(-1, -1, Negate: true);
+    private static readonly TokenTemplate UraNoun = new("", Pos: PartOfSpeech.Noun, Pin: 1550190, PinReadingIndex: 1, KeepGates: true);
+    private static readonly TokenPattern[] YouWaShape =
+        [new(Text: "よう", Pos: [PartOfSpeech.Noun, PartOfSpeech.CommonNoun], RequireUnpinned: false),
+         new(Text: "は", Pos: [PartOfSpeech.Particle], RequireUnpinned: false)];
+    private static readonly TokenTemplate YouWaMerge =
+        new("ようは", DictForm: "ようは", NormalizedForm: "ようは", Pos: PartOfSpeech.Conjunction, Reading: "ヨウハ", Pin: 1914670, KeepGates: true);
+    private static readonly TokenPattern FuuManner =
+        new(Text: "ふう", Pos: [PartOfSpeech.Noun, PartOfSpeech.CommonNoun, PartOfSpeech.Suffix]);
+    private static readonly TokenTemplate FuuMannerPin = new("", Pin: 1499730, PinReadingIndex: 1, KeepGates: true);
+    private static readonly TokenTemplate HenStrange = new("", Pin: 1510640, PinReadingIndex: 2, KeepGates: true);
+    private static readonly TokenTemplate KataPerson = new("", Reading: "カタ", Pin: 1516925, PinReadingIndex: 0);
+    private static readonly TokenTemplate HouSide = new("", Reading: "ホウ", Pin: 1516930, PinReadingIndex: 0);
+    private static readonly TokenPattern HouOrKata = new(Text: "方");
+    private static readonly TokenPattern PrenounAno = new(Text: "あの", Pos: [PartOfSpeech.PrenounAdjectival]);
+    private static readonly TokenTemplate KeepPrenoun = new("", Pos: PartOfSpeech.PrenounAdjectival);
+    /// <summary>Openings that make ハイ the noun "high" (ハイになる, ハイな) or half of a loanword (ハイ・スクール) instead of the answer はい.</summary>
+    private static readonly string[] HighNotYes =
+        [.. Enumerable.Range('ァ', 'ヺ' - 'ァ' + 1).Select(c => ((char)c).ToString()), "に", "な", "って", "は", "が", "の", "で", "と", "を", "も"];
+    private static readonly TokenTemplate AmariniTooMuch =
+        new("あまりに", DictForm: "あまりに", NormalizedForm: "あまりに", Pos: PartOfSpeech.Adverb, Reading: "アマリニ", Pin: 1543890, PinReadingIndex: 1);
+    private static readonly TokenTemplate AmarinimoTooMuch =
+        new("あまりにも", DictForm: "あまりにも", NormalizedForm: "あまりにも", Pos: PartOfSpeech.Adverb, Reading: "アマリニモ", Pin: 1543895, PinReadingIndex: 1);
+    private static readonly TokenTemplate EttoFiller =
+        new("えっと", DictForm: "えっと", NormalizedForm: "えーと", Pos: PartOfSpeech.Interjection, Reading: "エット", Pin: 1001150, PinReadingIndex: 0);
+    /// <summary>Verbs that quote or describe a cry (えっと驚く, えーと言う), where と is the particle and not part of the filler.</summary>
+    private static readonly ContextCond NotQuotedCry =
+        new(TextStartsWithAnyOf: ["言", "いう", "いっ", "いい", "思", "おも", "叫", "さけ", "呟", "つぶや", "驚", "おどろ", "声", "呻", "唸", "聞き返", "訊き返", "なる", "なっ", "なり"], Negate: true);
+    private static readonly ContextCond MidClause = new(ClauseBoundary: true, Negate: true);
+    /// <summary>Sudachi tags every sentence-final なんだ as the interjection 何だ, which it only is on its own or as a question.</summary>
+    private static readonly TokenPattern InterjectionNanda = new(Text: "なんだ", Pos: [PartOfSpeech.Interjection]);
+    private static readonly TokenTemplate ExplanatoryNanda =
+        new("", DictForm: "なんだ", NormalizedForm: "なのだ", Pos: PartOfSpeech.Auxiliary, Pin: 2140410, PinReadingIndex: 1);
+    private static readonly TokenPattern DrawnOutSa = new(TextAnyOf: ["さあ", "さぁ"], Pos: [PartOfSpeech.Interjection, PartOfSpeech.Particle]);
+    private static readonly TokenTemplate SentenceParticleSa =
+        new("", DictForm: "さ", NormalizedForm: "さ", Pos: PartOfSpeech.Particle, Pin: 2029120, PinReadingIndex: 0);
+    /// <summary>Subtitles drop punctuation, so さあ after a finished clause opens the next one (頼まれました さあどうぞ).</summary>
+    private static readonly WindowCond NotAfterFinishedClause =
+        new(-1, -1, Negate: true, TextEndsWithAnyOf: ["さあ", "さぁ", "ああ", "あぁ", "え", "へ", "た", "ます", "です", "る", "だ", "よ", "ね", "わ", "ぞ", "ぜ", "かな"]);
+    private static readonly TokenPattern AccentAru = new(Text: "アル", Pos: [PartOfSpeech.Noun, PartOfSpeech.CommonNoun, PartOfSpeech.Name]);
+    private static readonly TokenTemplate AccentAruPin =
+        new("", Pos: PartOfSpeech.Auxiliary, Pin: 2835284, PinReadingIndex: 0);
+    private static readonly ContextCond NotAName =
+        new(TextAnyOf: ["さん", "くん", "君", "ちゃん", "様", "さま", "の", "は", "が", "を", "に", "と", "も"], Negate: true);
+    private static readonly ContextCond NotAfterVerb = new(PosAnyOf: [PartOfSpeech.Verb], Negate: true);
+    private static readonly TokenTemplate BakkaOnly =
+        new("", DictForm: "ばっか", NormalizedForm: "ばっか", Pos: PartOfSpeech.Particle, Pin: 2857403, KeepGates: true);
+    private static readonly ContextCond AfterPredicate =
+        new(PosAnyOf: [PartOfSpeech.Verb, PartOfSpeech.IAdjective, PartOfSpeech.Auxiliary]);
+    private static readonly TokenTemplate MonkaRhetorical =
+        new("", DictForm: "ものか", NormalizedForm: "ものか", Pos: PartOfSpeech.Particle, Pin: 2130440, KeepGates: true);
+    private static readonly TokenPattern[] NareruShape =
+        [new(TextStartsWith: "なれ", Pos: [PartOfSpeech.Verb], DictFormAnyOf: ["なれる"])];
+    private static readonly TokenTemplate NaruPotential =
+        new("", DictForm: "なる", NormalizedForm: "なる", Pos: PartOfSpeech.Verb, Pin: 1375610, PinReadingIndex: 2, KeepGates: true,
+            RecoverConjugations: true);
+    /// <summary>Things a person gets used to, where Xになれる stays 慣れる.</summary>
+    private static readonly WindowCond NotGotUsedTo =
+        new(-2, -2, TextAnyOf: ["環境", "生活", "状況", "雰囲気", "暮らし", "仕事", "扱い", "暑さ", "寒さ", "空気", "味", "匂い", "音", "手"],
+            Negate: true);
+    private static readonly TokenPattern GakuAmount = new(Text: "額", ReadingPrefix: "ガク", RequireUnpinned: false);
+    private static readonly TokenTemplate Hitai = new("", Reading: "ヒタイ", KeepPin: true);
+    private static readonly ContextCond HitaiParticle = new(TextAnyOf: ["に", "を", "の"]);
+    private static readonly TokenPattern KankiColdAir = new(Text: "寒気", ReadingPrefix: "カンキ", RequireUnpinned: false);
+    private static readonly TokenTemplate Samuke = new("", Reading: "サムケ", KeepPin: true);
+    private static readonly TokenPattern TaiseiTrend = new(Text: "大勢", ReadingPrefix: "タイセイ", RequireUnpinned: false);
+    private static readonly TokenTemplate Oozei = new("", Reading: "オオゼイ", KeepPin: true);
+    private static readonly TokenPattern NanWhat = new(Text: "何", ReadingPrefix: "ナン", RequireUnpinned: false);
+    private static readonly TokenTemplate Nani = new("", Reading: "ナニ", KeepPin: true);
+    private static readonly TokenPattern KureShape = new(TextAnyOf: ["くれ", "くれえ", "くれぇ", "くれー"]);
+    private static readonly TokenTemplate KureRequest =
+        new("", DictForm: "くれる", NormalizedForm: "くれる", Pos: PartOfSpeech.Verb, Pin: 1269130, KeepGates: true,
+            RecoverConjugations: true, ConjugationSurface: "くれ");
+    private static readonly TokenTemplate IkuCommand =
+        new("", DictForm: "行く", NormalizedForm: "行く", Pos: PartOfSpeech.Verb, Pin: 1578850, KeepGates: true,
+            RecoverConjugations: true);
+
+    // A rule pin exempts the token from the misparse gates; pins on short kana surfaces are KeepGates so the gates can still drop them.
     private static readonly RewriteRule[] RewriteRulesTable =
     [
         new RewriteRule("karada-before-word", RewritePhase.Reading,
@@ -203,6 +299,27 @@ public partial class MorphologicalAnalyser
             [new TokenPattern(Text: "クズ", Pos: [PartOfSpeech.Noun, PartOfSpeech.CommonNoun], RequireUnpinned: false)],
             [new TokenTemplate("", Pin: 1246510)]),
 
+        new RewriteRule("nanda-explanatory", RewritePhase.Cleanup,
+            [InterjectionNanda], [ExplanatoryNanda],
+            Prev: new ContextCond(PosAnyOf: [PartOfSpeech.Noun, PartOfSpeech.CommonNoun, PartOfSpeech.NounSuffix, PartOfSpeech.Suffix,
+                PartOfSpeech.NaAdjective, PartOfSpeech.Name, PartOfSpeech.Pronoun, PartOfSpeech.Counter]),
+            Window: new WindowCond(-1, -1, TextAnyOf: ["一体", "いったい", "だいたい", "大体"], Negate: true)),
+        new RewriteRule("nanda-explanatory-other", RewritePhase.Cleanup,
+            [InterjectionNanda], [ExplanatoryNanda],
+            Prev: new ContextCond(TextAnyOf: ["そう", "そー", "どう", "どー", "どうして", "なぜ", "だけ", "それだけ", "から", "ばかり", "まで", "くらい", "ぐらい", "ほど", "まま", "一番", "初めて", "少し"])),
+        new RewriteRule("sa-particle", RewritePhase.Cleanup,
+            [DrawnOutSa], [SentenceParticleSa],
+            Prev: MidClause,
+            Next: new ContextCond(TextStartsWithAnyOf: ["い", "ー", "〜", "さあ", "さぁ", "ああ", "あぁ"], Negate: true),
+            Window: NotAfterFinishedClause),
+        new RewriteRule("aru-accent", RewritePhase.Cleanup,
+            [AccentAru], [AccentAruPin],
+            Prev: MidClause, Next: NotAName,
+            Window: new WindowCond(-1, -1, PosAnyOf: [PartOfSpeech.Particle], Negate: true)),
+        new RewriteRule("aru-accent-after-particle", RewritePhase.Cleanup,
+            [AccentAru], [AccentAruPin],
+            Prev: new ContextCond(TextAnyOf: ["な", "だけ", "ばかり", "ね", "か", "から"]), Next: NotAName),
+
         // あるある = the "I can relate" expression, not doubled ある.
         new RewriteRule("aruaru", RewritePhase.Cleanup,
             [new TokenPattern(TextAnyOf: ["あるある", "アルアル"], RequireUnpinned: false)],
@@ -237,6 +354,14 @@ public partial class MorphologicalAnalyser
             [new TokenPattern(Text: "す", Pos: [PartOfSpeech.Verb], DictFormAnyOf: ["する", "為る"])],
             [new TokenTemplate("", Pin: 1157170, PinReadingIndex: 1, HardPin: true)],
             Next: new ContextCond(TextAnyOf: ["ん", "んだ", "んで"])),
+
+        new RewriteRule("sunda-contracted-suru", RewritePhase.Cleanup,
+            [new TokenPattern(Text: "すんだ", Pos: [PartOfSpeech.Verb], DictFormAnyOf: ["すむ"])],
+            [new TokenTemplate("す", DictForm: "する", NormalizedForm: "為る", Pos: PartOfSpeech.Verb, Reading: "ス",
+                Pin: 1157170, PinReadingIndex: 1, HardPin: true),
+             new TokenTemplate("んだ", DictForm: "んだ", NormalizedForm: "んだ", Pos: PartOfSpeech.Auxiliary, Reading: "ンダ",
+                Pin: 2849387, PinReadingIndex: 1, Fresh: true)],
+            Prev: new ContextCond(TextAnyOf: ["どう", "どー", "なに", "何", "を"])),
 
         // Sudachi's fused すん (すんの, すんな) is する; unpinned it can only resolve to 済む/住む lookalikes.
         new RewriteRule("sun-contracted-suru", RewritePhase.Cleanup,
@@ -1666,6 +1791,41 @@ public partial class MorphologicalAnalyser
             [new TokenPattern(Text: "金", ReadingPrefix: "キン")],
             [new TokenTemplate("", Reading: "カネ", Pin: 1242590)],
             Next: new ContextCond(TextAnyOf: ["を", "が", "も"])),
+        new RewriteRule("kin-golden", RewritePhase.Reading,
+            [new TokenPattern(Text: "金")],
+            [new TokenTemplate("", Reading: "キン", Pin: 1242600, PinReadingIndex: 0)],
+            Next: new ContextCond(TextAnyOf: ["の"]),
+            Window: new WindowCond(2, 2, TextAnyOf: ["髪", "髪の毛", "巻き毛", "結い髪", "前髪", "瞳", "眼", "両目", "睫毛", "まつげ", "毛並み",
+                "糸", "鎖", "指輪", "首飾り", "耳飾り", "腕輪", "腕時計", "時計", "冠", "王冠", "燭台", "玉座", "香壇", "壺", "杯", "盃", "斧",
+                "帯", "刺繍", "装飾", "被膜", "包み紙", "粉", "粒", "粒子", "小鳥", "女神", "仏像", "像", "卵", "延べ棒", "含有量", "含有率"])),
+        new RewriteRule("kata-that-person", RewritePhase.Reading, [HouOrKata], [KataPerson],
+            Prev: new ContextCond(TextAnyOf: ["あの"])),
+        new RewriteRule("kata-this-person", RewritePhase.Reading, [HouOrKata], [KataPerson],
+            Prev: new ContextCond(TextAnyOf: ["この", "その"]),
+            Next: new ContextCond(TextAnyOf: ["が"], Negate: true)),
+        new RewriteRule("hou-better-not", RewritePhase.Reading, [HouOrKata], [HouSide],
+            Prev: new ContextCond(TextEndsWithAnyOf: ["ない"]),
+            Next: new ContextCond(TextAnyOf: ["が", "って"])),
+        new RewriteRule("kata-someone-exists", RewritePhase.Reading, [HouOrKata], [KataPerson],
+            Next: new ContextCond(TextAnyOf: ["が", "も"]),
+            Window: new WindowCond(2, 2, DictFormAnyOf: ["いる", "居る", "いらっしゃる", "おられる"])),
+        new RewriteRule("kata-someone-like", RewritePhase.Reading, [HouOrKata], [KataPerson],
+            Prev: new ContextCond(TextEndsWithAnyOf: ["ような"]),
+            Next: new ContextCond(TextAnyOf: ["に"], Negate: true)),
+        new RewriteRule("hou-of-place", RewritePhase.Reading, [HouOrKata], [HouSide],
+            Prev: new ContextCond(TextAnyOf: ["の"]),
+            Window: new WindowCond(-2, -2, TextAnyOf: ["右", "左", "右側", "左側", "東", "西", "南", "北", "上", "下", "前", "後ろ", "うしろ", "奥",
+                "向こう", "むこう", "手前", "先頭", "こっち", "そっち", "あっち", "どっち", "森", "海", "山", "空", "川上", "川下", "入口", "出口", "裏口"])),
+        new RewriteRule("hou-toward", RewritePhase.Reading, [HouOrKata], [HouSide],
+            Prev: new ContextCond(TextAnyOf: ["の"]),
+            Next: new ContextCond(TextAnyOf: ["へ"])),
+        new RewriteRule("hou-look-toward", RewritePhase.Reading, [HouOrKata], [HouSide],
+            Prev: new ContextCond(PosAnyOf: [PartOfSpeech.Noun, PartOfSpeech.CommonNoun, PartOfSpeech.Name, PartOfSpeech.Suffix], Negate: true),
+            Next: new ContextCond(TextAnyOf: ["を"]),
+            Window: new WindowCond(2, 2, DictFormAnyOf: ["見る", "向く", "眺める", "振り返る", "振り向く", "指す", "指さす", "指差す", "見やる"])),
+        new RewriteRule("hou-source-of-sound", RewritePhase.Reading, [HouOrKata], [HouSide],
+            Prev: new ContextCond(TextAnyOf: ["した", "する"]),
+            Window: new WindowCond(-3, -3, TextAnyOf: ["声", "音", "物音", "足音", "悲鳴", "銃声", "気配", "匂い", "臭い"])),
         // Kanji 行けない is the potential of 行く; the expression "must not" is written in kana.
         new RewriteRule("ikenai-kanji", RewritePhase.Cleanup,
             [new TokenPattern(TextStartsWith: "行けな")],
@@ -1674,12 +1834,283 @@ public partial class MorphologicalAnalyser
         new RewriteRule("ano-prenoun", RewritePhase.Reading,
             [new TokenPattern(Text: "あの", Pos: [PartOfSpeech.Interjection])],
             [new TokenTemplate("", Pos: PartOfSpeech.PrenounAdjectival)]),
+        new RewriteRule("ano-before-bound-noun", RewritePhase.Reading, [PrenounAno], [KeepPrenoun],
+            Next: new ContextCond(TextAnyOf: ["くらい", "ぐらい", "まま", "よう", "ような", "ように", "やろう", "男の人", "女の人"])),
+        new RewriteRule("ano-before-relative-clause", RewritePhase.Reading, [PrenounAno], [KeepPrenoun],
+            Next: new ContextCond(PosAnyOf: [PartOfSpeech.Verb, PartOfSpeech.Expression], TextEndsWithAnyOf: ["た", "だ", "る", "く", "う", "い", "べき", "の"]),
+            Window: new WindowCond(2, 2, PosAnyOf: [PartOfSpeech.Noun, PartOfSpeech.CommonNoun, PartOfSpeech.Name,
+                PartOfSpeech.IAdjective, PartOfSpeech.NaAdjective])),
         new RewriteRule("ano-filler", RewritePhase.Reading,
             [new TokenPattern(Text: "あの", Pos: [PartOfSpeech.PrenounAdjectival])],
             [new TokenTemplate("", Pos: PartOfSpeech.Interjection)],
             Next: new ContextCond(PosAnyOf: [PartOfSpeech.Noun, PartOfSpeech.CommonNoun, PartOfSpeech.Name, PartOfSpeech.Pronoun,
                 PartOfSpeech.NaAdjective, PartOfSpeech.IAdjective, PartOfSpeech.PrenounAdjectival, PartOfSpeech.Prefix,
                 PartOfSpeech.Counter, PartOfSpeech.Numeral], Negate: true)),
+
+        new RewriteRule("nan-fun-prefix", RewritePhase.Context,
+            [new TokenPattern(TextAnyOf: ["なん", "フン", "ふん"], RequireUnpinned: false)],
+            [new TokenTemplate("", Pos: PartOfSpeech.Prefix, KeepPin: true)]),
+        new RewriteRule("sou-adverb", RewritePhase.Context,
+            [new TokenPattern(Text: "そう", RequireUnpinned: false)],
+            [new TokenTemplate("", Pos: PartOfSpeech.Adverb, KeepPin: true)]),
+        new RewriteRule("oi-interjection", RewritePhase.Context,
+            [new TokenPattern(Text: "おい", RequireUnpinned: false)],
+            [new TokenTemplate("", Pos: PartOfSpeech.Interjection, KeepPin: true)]),
+
+        // Sudachi tags the noun 張り "tension" a suffix too (張りのある, 声に張りがない); a true suffix needs a noun host.
+        new RewriteRule("hari-tension", RewritePhase.Context,
+            [new TokenPattern(Text: "張り", Pos: [PartOfSpeech.Suffix, PartOfSpeech.Noun, PartOfSpeech.CommonNoun])],
+            [new TokenTemplate("", Pos: PartOfSpeech.Noun, Pin: 1427760, KeepGates: true)],
+            Prev: new ContextCond(PosAnyOf: [PartOfSpeech.Noun, PartOfSpeech.CommonNoun, PartOfSpeech.Name, PartOfSpeech.Pronoun,
+                PartOfSpeech.Suffix], Negate: true),
+            Window: new WindowCond(-1, -1, TextAnyOf: ["」", "』", "）", ")"], Negate: true)),
+
+        // やれ before って is the order "do it", not the sigh.
+        new RewriteRule("yare-order", RewritePhase.Context,
+            [new TokenPattern(Text: "やれ")],
+            [new TokenTemplate("", DictForm: "やる", NormalizedForm: "やる", Pos: PartOfSpeech.Verb, Pin: 1012980, KeepGates: true,
+                RecoverConjugations: true)],
+            Next: new ContextCond(TextStartsWithAnyOf: ["って"])),
+        // Kana なれ- after に, a く adverb or そう is the potential of 成る (素直になれない), not 慣れる.
+        new RewriteRule("nareru-potential", RewritePhase.Context, NareruShape, [NaruPotential],
+            Prev: new ContextCond(TextAnyOf: ["に", "には", "にも", "そう"]), Window: NotGotUsedTo),
+        new RewriteRule("nareru-potential-ku", RewritePhase.Context, NareruShape, [NaruPotential],
+            Prev: new ContextCond(TextEndsWithAnyOf: ["く"], PosAnyOf: [PartOfSpeech.IAdjective]), Window: NotGotUsedTo),
+        // Verb-tagged いこう is 行こう, never 以降.
+        new RewriteRule("ikou-volitional", RewritePhase.Context,
+            [new TokenPattern(Text: "いこう", Pos: [PartOfSpeech.Verb], DictFormAnyOf: ["いく"])],
+            [new TokenTemplate("", DictForm: "いく", NormalizedForm: "いく", Pin: 1578850, PinReadingIndex: 2, KeepGates: true,
+                RecoverConjugations: true)]),
+        // やろう after an object or 一緒に is "let's do", not the copula.
+        new RewriteRule("yarou-volitional", RewritePhase.Context,
+            [new TokenPattern(Text: "やろう", Pos: [PartOfSpeech.Verb])],
+            [new TokenTemplate("", DictForm: "やる", NormalizedForm: "やる", Pin: 1012980, KeepGates: true, RecoverConjugations: true)],
+            Prev: new ContextCond(TextAnyOf: ["を", "一緒に"])),
+
+        // Kana うら in a noun slot (舞台のうらで) is 裏; the archaic pronoun only heads a clause (うらは).
+        new RewriteRule("ura-after-no", RewritePhase.Context, [new TokenPattern(Text: "うら", Pos: [PartOfSpeech.Pronoun])], [UraNoun],
+            Prev: new ContextCond(TextAnyOf: ["の"])),
+        new RewriteRule("ura-before-particle", RewritePhase.Context, [new TokenPattern(Text: "うら", Pos: [PartOfSpeech.Pronoun])],
+            [UraNoun],
+            Next: new ContextCond(TextAnyOf: ["に", "で", "から", "へ", "の", "を", "側"])),
+
+        // Sudachi's tag settles bare や: 形状詞 is kana 嫌 (やだ), 助動詞 the Kansai copula (んやけど), never 矢.
+        new RewriteRule("ya-after-quote", RewritePhase.Context, [new TokenPattern(Text: "や", Pos: [PartOfSpeech.NaAdjective])],
+            [new TokenTemplate("", Pos: PartOfSpeech.Particle, Pin: 2028960, KeepGates: true)],
+            Prev: new ContextCond(TextAnyOf: ["」", "』", "）"])),
+        new RewriteRule("ya-iya", RewritePhase.Context, [new TokenPattern(Text: "や", Pos: [PartOfSpeech.NaAdjective])],
+            [new TokenTemplate("", Pin: 1587610, PinReadingIndex: 3, KeepGates: true)]),
+        new RewriteRule("ya-copula", RewritePhase.Context, [new TokenPattern(Text: "や", Pos: [PartOfSpeech.Auxiliary])],
+            [new TokenTemplate("", Pin: 2028960, KeepGates: true)]),
+
+        // Kana し/した/して lemmatised as する is that verb, not 詩/舌; the conjunction して keeps its own lemma.
+        new RewriteRule("shi-suru", RewritePhase.Context,
+            [new TokenPattern(TextAnyOf: ["し", "した", "して"], Pos: [PartOfSpeech.Verb, PartOfSpeech.Unknown],
+                DictFormAnyOf: ["する", "為る", "した"])],
+            [new TokenTemplate("", Pin: 1157170, KeepGates: true, RecoverConjugations: true, ConjugationBase: "する")]),
+        // したり after を/が is する + ～たり (キスをしたり), not the interjection; an interjection never follows a case particle.
+        new RewriteRule("shitari-suru", RewritePhase.Context, [new TokenPattern(Text: "したり", RequireUnpinned: false)],
+            [new TokenTemplate("", DictForm: "する", NormalizedForm: "為る", Pos: PartOfSpeech.Verb, Pin: 1157170, PinReadingIndex: 1,
+                KeepGates: true, RecoverConjugations: true)],
+            Prev: new ContextCond(TextAnyOf: ["を", "が"])),
+
+        // Clause-initial ようは is 要は "in short", not 様+は.
+        new RewriteRule("you-wa-after-punctuation", RewritePhase.Context, YouWaShape, [YouWaMerge],
+            Prev: new ContextCond(PosAnyOf: [PartOfSpeech.SupplementarySymbol])),
+        new RewriteRule("you-wa-at-start", RewritePhase.Context, YouWaShape, [YouWaMerge], Window: NoPrevious),
+
+        // きった/きって after a 連用形 is the completion auxiliary 切る (落ちきった); Sudachi lemmatises it as 来る.
+        new RewriteRule("kitta-completion", RewritePhase.Context,
+            [new TokenPattern(TextAnyOf: ["きった", "きって"], Pos: [PartOfSpeech.Verb])],
+            [new TokenTemplate("", DictForm: "切る", NormalizedForm: "切る", Pin: 1384830, KeepGates: true,
+                RecoverConjugations: true, ConjugationBase: "きる")],
+            Prev: new ContextCond(PosAnyOf: [PartOfSpeech.Verb]),
+            Window: new WindowCond(-1, -1, TextEndsWithAnyOf: ["て", "で"], Negate: true)),
+
+        // Kana いった after a place/direction word is 行く "went" (どこいった), not 言う.
+        new RewriteRule("itta-went", RewritePhase.Context, [new TokenPattern(Text: "いった", RequireUnpinned: false)],
+            [IkuCommand with { ConjugationBase = "いく" }],
+            Prev: new ContextCond(TextAnyOf: ["どこ", "どっか", "こっち", "あっち", "そっち", "どこか"])),
+        // Clause-initial kana いけ before a pause is 行く's command (いけ、ブリガロン), like clause-final 行け (先に行け！), not a potential.
+        new RewriteRule("ike-command", RewritePhase.Context,
+            [new TokenPattern(TextAnyOf: ["いけ", "いけー"], Pos: [PartOfSpeech.Verb])],
+            [IkuCommand with { ConjugationSurface = "いけ", ConjugationBase = "いく" }],
+            Prev: new ContextCond(ClauseBoundary: true), Next: new ContextCond(ClauseEnd: true)),
+        new RewriteRule("ike-command-kanji", RewritePhase.Context,
+            [new TokenPattern(TextAnyOf: ["行け", "行けー"], RequireUnpinned: false)],
+            [IkuCommand with { ConjugationSurface = "行け" }],
+            Next: new ContextCond(ClauseEnd: true)),
+
+        // Kana ふう after a predicate or demonstrative is 風 "manner" (気づくふうもなく, こんなふうに), never 封 "seal".
+        new RewriteRule("fuu-manner-after-predicate", RewritePhase.Context, [FuuManner], [FuuMannerPin],
+            Prev: new ContextCond(PosAnyOf: [PartOfSpeech.Verb, PartOfSpeech.IAdjective, PartOfSpeech.Adnominal])),
+        new RewriteRule("fuu-manner-after-word", RewritePhase.Context, [FuuManner], [FuuMannerPin],
+            Prev: new ContextCond(TextAnyOf: ["た", "ない", "だ", "な", "という", "って"])),
+        // Clause-initial フウ before a pause or a predicate is the sigh ふう (フウ、よかった); before a particle it is a name.
+        new RewriteRule("fuu-sigh", RewritePhase.Context, [new TokenPattern(TextAnyOf: ["フウ", "フゥ"])],
+            [new TokenTemplate("", Pos: PartOfSpeech.Interjection, Pin: 2828104, PinReadingIndex: 0, KeepGates: true)],
+            Prev: new ContextCond(ClauseBoundary: true),
+            Next: new ContextCond(PosAnyOf: [PartOfSpeech.Particle], Negate: true)),
+
+        new RewriteRule("hen-strange-katakana", RewritePhase.Context, [new TokenPattern(TextAnyOf: ["ヘン", "ヘンな", "ヘンに", "ヘンだ"])],
+            [new TokenTemplate("", Pin: 1510640, PinReadingIndex: 3)]),
+        new RewriteRule("anata-feminine", RewritePhase.Context, [new TokenPattern(Text: "貴女")],
+            [new TokenTemplate("", Reading: "アナタ", Pin: 1223615, PinReadingIndex: 1)]),
+        new RewriteRule("kimi-katakana", RewritePhase.Context, [new TokenPattern(Text: "キミ")],
+            [new TokenTemplate("", Pin: 1247250, PinReadingIndex: 3)]),
+        new RewriteRule("gama-toad", RewritePhase.Context, [new TokenPattern(Text: "ガマ")],
+            [new TokenTemplate("", Pin: 1572180, PinReadingIndex: 10)]),
+        new RewriteRule("ori-cage", RewritePhase.Context, [new TokenPattern(Text: "オリ")],
+            [new TokenTemplate("", Pin: 1568410, PinReadingIndex: 1)]),
+        new RewriteRule("hai-yes", RewritePhase.Context, [new TokenPattern(Text: "ハイ")],
+            [new TokenTemplate("", Pos: PartOfSpeech.Interjection, Pin: 1010080, PinReadingIndex: 0)],
+            Prev: new ContextCond(ClauseBoundary: true),
+            Next: new ContextCond(TextStartsWithAnyOf: HighNotYes, Negate: true),
+            Window: new WindowCond(-2, -2, TextAnyOf: ["ナチュラル"], Negate: true)),
+        new RewriteRule("jiisan-drawn-out", RewritePhase.Context,
+            [new TokenPattern(Text: "じ"), new TokenPattern(Text: "ー"), new TokenPattern(Text: "さん")],
+            [new TokenTemplate("じーさん", DictForm: "じいさん", NormalizedForm: "じいさん", Pos: PartOfSpeech.Noun, Reading: "ジイサン",
+                Pin: 2231000, PinReadingIndex: 2, HardPin: true)]),
+        new RewriteRule("neechan-drawn-out", RewritePhase.Context,
+            [new TokenPattern(Text: "ねー", RequireUnpinned: false), new TokenPattern(Text: "ちゃん")],
+            [new TokenTemplate("ねーちゃん", DictForm: "ねえちゃん", NormalizedForm: "姉ちゃん", Pos: PartOfSpeech.Noun, Reading: "ネエチャン",
+                Pin: 2190820, PinReadingIndex: 1, HardPin: true)]),
+        new RewriteRule("amarinimo-too-much", RewritePhase.Context,
+            [new TokenPattern(Text: "あまりに"), new TokenPattern(Text: "も")], [AmarinimoTooMuch]),
+        new RewriteRule("amarinimo-too-much-split", RewritePhase.Context,
+            [new TokenPattern(Text: "あまり"), new TokenPattern(Text: "に", RequireUnpinned: false), new TokenPattern(Text: "も")], [AmarinimoTooMuch]),
+        new RewriteRule("amarini-too-much", RewritePhase.Context,
+            [new TokenPattern(Text: "あまり"), new TokenPattern(Text: "に", RequireUnpinned: false)], [AmariniTooMuch],
+            Prev: new ContextCond(PosAnyOf: [PartOfSpeech.Verb, PartOfSpeech.Auxiliary, PartOfSpeech.IAdjective], Negate: true),
+            Window: new WindowCond(-1, -1, TextAnyOf: ["の"], Negate: true)),
+        new RewriteRule("eeto-filler", RewritePhase.Context,
+            [new TokenPattern(Text: "えー", RequireUnpinned: false), new TokenPattern(Text: "と")],
+            [new TokenTemplate("えーと", DictForm: "えーと", NormalizedForm: "えーと", Pos: PartOfSpeech.Interjection, Reading: "エート",
+                Pin: 1001150, PinReadingIndex: 1)],
+            Next: NotQuotedCry),
+        new RewriteRule("etto-filler", RewritePhase.Context,
+            [new TokenPattern(Text: "えっ", RequireUnpinned: false), new TokenPattern(Text: "と")], [EttoFiller], Next: NotQuotedCry),
+        new RewriteRule("etto-filler-geminate", RewritePhase.Context,
+            [new TokenPattern(Text: "え", RequireUnpinned: false), new TokenPattern(Text: "っと")], [EttoFiller], Next: NotQuotedCry),
+        new RewriteRule("etto-filler-drawn-out", RewritePhase.Context,
+            [new TokenPattern(Text: "えっ", RequireUnpinned: false), new TokenPattern(Text: "とぉ")], [EttoFiller with { Text = "えっとぉ" }]),
+        new RewriteRule("sateha-so-then", RewritePhase.Context,
+            [new TokenPattern(Text: "さて", RequireUnpinned: false), new TokenPattern(Text: "は")],
+            [new TokenTemplate("さては", DictForm: "さては", NormalizedForm: "さては", Pos: PartOfSpeech.Conjunction, Reading: "サテハ",
+                Pin: 2008290, PinReadingIndex: 0)]),
+        new RewriteRule("konosai-while-at-it", RewritePhase.Context,
+            [new TokenPattern(Text: "この", RequireUnpinned: false), new TokenPattern(Text: "際", RequireUnpinned: false)],
+            [new TokenTemplate("この際", DictForm: "この際", NormalizedForm: "この際", Pos: PartOfSpeech.Adverb, Reading: "コノサイ",
+                Pin: 1725370, PinReadingIndex: 0)],
+            Next: new ContextCond(TextAnyOf: ["に", "の", "限"], Negate: true)),
+        new RewriteRule("chi-someones-home", RewritePhase.Context, [new TokenPattern(Text: "家")],
+            [new TokenTemplate("", Reading: "チ", Pin: 2858378, PinReadingIndex: 0)],
+            Prev: new ContextCond(TextAnyOf: ["さん", "ちゃん", "くん", "ん"])),
+
+        // Kana へん before な/に/だ is 変 "strange"; the negating へん follows a verb stem and Sudachi tags it 助動詞.
+        new RewriteRule("hen-strange", RewritePhase.Context,
+            [new TokenPattern(TextAnyOf: ["へんな", "へんに", "へんだ"], NotPos: [PartOfSpeech.Auxiliary])], [HenStrange],
+            Prev: NotAfterVerb),
+        new RewriteRule("hen-strange-split", RewritePhase.Context,
+            [new TokenPattern(Text: "へん", NotPos: [PartOfSpeech.Auxiliary])], [HenStrange],
+            Prev: NotAfterVerb, Next: new ContextCond(TextAnyOf: ["な", "に", "だ", "だあ", "です", "なの"])),
+
+        // 来 before やがる is the verb stem (来やがる stays split by convention), not the suffix らい.
+        new RewriteRule("ki-yagaru", RewritePhase.Context,
+            [new TokenPattern(Text: "来", Pos: [PartOfSpeech.Verb], RequireUnpinned: false)],
+            [new TokenTemplate("", Pin: 1547720, KeepGates: true)],
+            Window: new WindowCond(1, 1, DictFormAnyOf: ["やがる"])),
+        // Suffix 宛 is 宛て "addressed to".
+        new RewriteRule("ate-addressed", RewritePhase.Context, [new TokenPattern(Text: "宛", Pos: [PartOfSpeech.Suffix])],
+            [new TokenTemplate("", Pin: 1448820, KeepGates: true)],
+            Window: HasPrevious),
+
+        // ばっか right after a te-form or noun is ばかり (仕事ばっか), not 馬鹿 (あんたはばっか); pinned as 麦価/幕下 share the kana.
+        new RewriteRule("bakka-after-te", RewritePhase.Context, [new TokenPattern(Text: "ばっか")], [BakkaOnly],
+            Prev: new ContextCond(TextAnyOf: ["て", "で"], PosAnyOf: [PartOfSpeech.Particle])),
+        new RewriteRule("bakka-after-noun", RewritePhase.Context, [new TokenPattern(Text: "ばっか")], [BakkaOnly],
+            Prev: new ContextCond(PosAnyOf: [PartOfSpeech.Noun, PartOfSpeech.CommonNoun, PartOfSpeech.Pronoun, PartOfSpeech.Name])),
+
+        // Clause-final だい (何がだい) is the question particle, not 代 (Sudachi tags it Prefix).
+        new RewriteRule("dai-question", RewritePhase.Context,
+            [new TokenPattern(Text: "だい", Pos: [PartOfSpeech.Prefix], RequireUnpinned: false)],
+            [new TokenTemplate("", DictForm: "だい", Pos: PartOfSpeech.Particle, Pin: 2097680, KeepGates: true)],
+            Next: new ContextCond(ClauseEnd: true)),
+        // もんか after a predicate is rhetorical "as if" (あるもんか), not 門下 (剣の門下); ものか stays ambiguous (どうしたものか).
+        new RewriteRule("monka", RewritePhase.Context, [new TokenPattern(Text: "もんか", RequireUnpinned: false)], [MonkaRhetorical],
+            Prev: AfterPredicate),
+        new RewriteRule("mon-ka", RewritePhase.Context,
+            [new TokenPattern(Text: "もん", RequireUnpinned: false), new TokenPattern(Text: "か", RequireUnpinned: false)],
+            [MonkaRhetorical with { Text = "もんか", Reading = "モンカ" }],
+            Prev: AfterPredicate),
+
+        // くれ (or shouted くれえ) after を/て/で is くれる's imperative (許してくれえ), not 暮れ or くらい.
+        // In the reading phase because RetagBeforeTte marks くれって as an imperative first.
+        new RewriteRule("kure-request-te", RewritePhase.Reading, [KureShape], [KureRequest],
+            Prev: new ContextCond(TextEndsWithAnyOf: ["て", "で"])),
+        new RewriteRule("kure-request-wo", RewritePhase.Reading, [KureShape], [KureRequest],
+            Prev: new ContextCond(TextAnyOf: ["を"])),
+        // 家 before a case particle is the noun いえ, not the suffix け. Counters (一家, ひと山) are retagged in ApplyCounterPins first.
+        new RewriteRule("ie-noun", RewritePhase.Reading,
+            [new TokenPattern(Text: "家", Pos: [PartOfSpeech.Suffix], RequireUnpinned: false)],
+            [new TokenTemplate("", Pos: PartOfSpeech.Noun, KeepPin: true)],
+            Next: new ContextCond(TextAnyOf: ["から", "を", "が", "に", "で", "へ", "の", "は", "も"], PosAnyOf: [PartOfSpeech.Particle])),
+        new RewriteRule("yama-noun", RewritePhase.Reading,
+            [new TokenPattern(Text: "山", Pos: [PartOfSpeech.Suffix], RequireUnpinned: false)],
+            [new TokenTemplate("", Pos: PartOfSpeech.Noun, KeepPin: true)]),
+        new RewriteRule("darou-expression", RewritePhase.Reading,
+            [new TokenPattern(Text: "だろう", Pos: [PartOfSpeech.Auxiliary], RequireUnpinned: false)],
+            [new TokenTemplate("", DictForm: "だろう", Pos: PartOfSpeech.Expression, KeepPin: true)]),
+        new RewriteRule("daro-expression", RewritePhase.Reading,
+            [new TokenPattern(Text: "だろ", Pos: [PartOfSpeech.Auxiliary], RequireUnpinned: false)],
+            [new TokenTemplate("", DictForm: "だろ", Pos: PartOfSpeech.Expression, KeepPin: true)]),
+
+        // Clause だし after other text is copula だ + listing し, not 出汁.
+        new RewriteRule("da-shi", RewritePhase.Early,
+            [new TokenPattern(Text: "だし", NotPos: [PartOfSpeech.Verb], RequireUnpinned: false)],
+            [new TokenTemplate("だ", DictForm: "だ", NormalizedForm: "", Pos: PartOfSpeech.Auxiliary, Reading: "だ", Fresh: true),
+             new TokenTemplate("し", DictForm: "し", NormalizedForm: "", Pos: PartOfSpeech.Conjunction, Reading: "し", Fresh: true)],
+            Window: HasPrevious),
+
+        new RewriteRule("nani-object", RewritePhase.Reading, [NanWhat], [Nani], Next: new ContextCond(TextAnyOf: ["を", "が", "も"])),
+        new RewriteRule("nani-final", RewritePhase.Reading, [NanWhat], [Nani], Window: NoNext),
+        // 寒気 is サムケ "chills" when felt (寒気がする, 寒気を覚える); 寒気が南下する stays カンキ "cold air".
+        new RewriteRule("samuke-ga-suru", RewritePhase.Reading, [KankiColdAir], [Samuke],
+            Next: new ContextCond(TextAnyOf: ["が"]), Window: new WindowCond(2, 2, DictFormAnyOf: ["する"])),
+        new RewriteRule("samuke-wo-feel", RewritePhase.Reading, [KankiColdAir], [Samuke],
+            Next: new ContextCond(TextAnyOf: ["を"]), Window: new WindowCond(2, 2, DictFormAnyOf: ["覚える", "感じる", "催す"])),
+        // 額 is ヒタイ in body-contact context (額にキスをした, 額の傷).
+        new RewriteRule("hitai-touched", RewritePhase.Reading, [GakuAmount], [Hitai], Next: HitaiParticle,
+            Window: new WindowCond(2, 2, DictFormAnyOf: ["キス", "触れる", "当てる", "押す", "押さえる", "叩く", "撫でる", "拭く"])),
+        new RewriteRule("hitai-body", RewritePhase.Reading, [GakuAmount], [Hitai], Next: HitaiParticle,
+            Window: new WindowCond(2, 2, TextAnyOf: ["手", "キス", "汗", "傷", "皺", "シワ"])),
+        // 大勢 is オオゼイ "many people"; タイセイ "trend" only in set phrases (大勢に影響がない).
+        new RewriteRule("oozei-not-ni", RewritePhase.Reading, [TaiseiTrend], [Oozei],
+            Next: new ContextCond(TextAnyOf: ["に"], Negate: true)),
+        new RewriteRule("oozei-not-influence", RewritePhase.Reading, [TaiseiTrend], [Oozei],
+            Window: new WindowCond(2, 2, DictFormAnyOf: ["影響"], Negate: true)),
+        // 露 before になる is あらわ "exposed" (服が露になった); Sudachi's ロ reading drags scoring to dew/Russia.
+        new RewriteRule("arawa-ni-naru", RewritePhase.Reading,
+            [new TokenPattern(Text: "露", Pos: [PartOfSpeech.Noun], RequireUnpinned: false)],
+            [new TokenTemplate("", NormalizedForm: "露わ", Reading: "アラワ", KeepPin: true)],
+            Next: new ContextCond(TextAnyOf: ["に"]), Window: new WindowCond(2, 2, DictFormAnyOf: ["なる", "成る"])),
+        // Kana よう as 形状詞/助動詞語幹 is 様 "manner", not 陽 "positive".
+        new RewriteRule("you-manner", RewritePhase.Reading,
+            [new TokenPattern(Text: "よう", DictFormAnyOf: ["よう"], ReadingPrefix: "ヨウ", RequireUnpinned: false)],
+            [new TokenTemplate("", Pin: 1605840, KeepGates: true)]),
+        // Clause-initial よって、 is "therefore"; 場合によって keeps the verb. DictForm splits the context-blind cache key.
+        new RewriteRule("yotte-therefore", RewritePhase.Reading,
+            [new TokenPattern(Text: "よって", DictFormAnyOf: ["依る", "因る", "よる"], RequireUnpinned: false)],
+            [new TokenTemplate("", DictForm: "よって", Pin: 1605970, KeepGates: true)],
+            Prev: new ContextCond(ClauseBoundary: true), Next: new ContextCond(TextAnyOf: ["、", "，"])),
+        // Sudachi maps katakana イキ to 生きる, which is never written イキ; it is slang 行く (イキました).
+        new RewriteRule("iki-iku", RewritePhase.Reading,
+            [new TokenPattern(TextStartsWith: "イキ", DictFormAnyOf: ["イキる"], RequireUnpinned: false)],
+            [new TokenTemplate("", DictForm: "行く", NormalizedForm: "行く", KeepPin: true)]),
+        // Sudachi lemmatises 弾く's potential as 弾ける too; reading ヒケ* marks the potential.
+        new RewriteRule("hikeru-hiku", RewritePhase.Reading,
+            [new TokenPattern(DictFormAnyOf: ["弾ける"], ReadingPrefix: "ヒケ", RequireUnpinned: false)],
+            [new TokenTemplate("", DictForm: "弾く", NormalizedForm: "弾く", KeepPin: true)]),
     ];
 
     private sealed class RewriteIndex(FrozenDictionary<string, List<RewriteRule>> byFirstText, List<RewriteRule> residual)
@@ -1750,6 +2181,9 @@ public partial class MorphologicalAnalyser
                         $"Rewrite rule '{rule.Id}' does not conserve surface text: '{matched}' -> '{produced}'.");
             }
 
+            if (Array.Exists(rule.Replace, r => r.KeepPin && r.Pin != null))
+                throw new InvalidOperationException($"Rewrite rule '{rule.Id}' both keeps and sets a pin.");
+
             // Splits/merges need an explicit reading per output.
             bool isRewrite = rule.Replace.Length != 1 || rule.Replace[0].Text.Length > 0;
             if (isRewrite)
@@ -1768,6 +2202,9 @@ public partial class MorphologicalAnalyser
 
     private List<WordInfo> ApplyTokenRewriteRulesCleanup(List<WordInfo> wordInfos) =>
         ApplyTokenRewriteRules(wordInfos, RewritePhase.Cleanup);
+
+    private List<WordInfo> ApplyTokenRewriteRulesContext(List<WordInfo> wordInfos) =>
+        ApplyTokenRewriteRules(wordInfos, RewritePhase.Context);
 
     private List<WordInfo> ApplyTokenRewriteRulesReading(List<WordInfo> wordInfos) =>
         ApplyTokenRewriteRules(wordInfos, RewritePhase.Reading);
@@ -1849,6 +2286,7 @@ public partial class MorphologicalAnalyser
         if (p.TextStartsWith != null && !token.Text.StartsWith(p.TextStartsWith, StringComparison.Ordinal)) return false;
         if (p.TextEndsWith != null && !token.Text.EndsWith(p.TextEndsWith, StringComparison.Ordinal)) return false;
         if (p.Pos != null && Array.IndexOf(p.Pos, token.PartOfSpeech) < 0) return false;
+        if (p.NotPos != null && Array.IndexOf(p.NotPos, token.PartOfSpeech) >= 0) return false;
         if (p.DictFormAnyOf != null && Array.IndexOf(p.DictFormAnyOf, token.DictionaryForm) < 0) return false;
         if (p.NormalizedFormAnyOf != null && Array.IndexOf(p.NormalizedFormAnyOf, token.NormalizedForm) < 0) return false;
         if (p.ReadingPrefix != null && !token.Reading.StartsWith(p.ReadingPrefix, StringComparison.Ordinal)) return false;
@@ -1875,12 +2313,17 @@ public partial class MorphologicalAnalyser
             ok &= neighbour != null && IsNumeralToken(neighbour);
         if (cond.ClauseBoundary)
             ok &= IsClauseBoundary(neighbour);
+        if (cond.ClauseEnd)
+            ok &= IsClauseEnd(neighbour);
         return cond.Negate ? !ok : ok;
     }
 
     private static bool IsClauseBoundary(WordInfo? neighbour) =>
         neighbour == null
         || neighbour.PartOfSpeech is PartOfSpeech.Symbol or PartOfSpeech.SupplementarySymbol or PartOfSpeech.BlankSpace;
+
+    private static bool IsClauseEnd(WordInfo? next) =>
+        next == null || next.PartOfSpeech is PartOfSpeech.Symbol or PartOfSpeech.SupplementarySymbol;
 
     private static bool MatchesWindow(List<WordInfo> tokens, int matchStart, WindowCond cond)
     {
@@ -1891,6 +2334,9 @@ public partial class MorphologicalAnalyser
         {
             var t = tokens[j];
             if ((cond.TextAnyOf == null || Array.IndexOf(cond.TextAnyOf, t.Text) >= 0)
+                && (cond.TextEndsWithAnyOf == null
+                    || Array.Exists(cond.TextEndsWithAnyOf, s => t.Text.EndsWith(s, StringComparison.Ordinal)))
+                && (cond.DictFormAnyOf == null || Array.IndexOf(cond.DictFormAnyOf, t.DictionaryForm) >= 0)
                 && (cond.PosAnyOf == null || Array.IndexOf(cond.PosAnyOf, t.PartOfSpeech) >= 0))
             {
                 found = true;
@@ -1951,25 +2397,21 @@ public partial class MorphologicalAnalyser
             string surface = t.Text.Length == 0 ? source.Text : t.Text;
             bool surfaceChanged = t.Text.Length > 0;
 
-            var w = new WordInfo(source)
-            {
-                Text = surface,
-                // Unset template fields keep the source's value, so a 1:1 pin setting only DictForm keeps NormalizedForm.
-                DictionaryForm = t.DictForm ?? (surfaceChanged ? surface : source.DictionaryForm),
-                NormalizedForm = t.NormalizedForm ?? (surfaceChanged ? surface : source.NormalizedForm),
-                PartOfSpeech = t.Pos ?? source.PartOfSpeech,
-                Reading = t.Reading ?? source.Reading,
-                PreMatchedWordId = t.Pin,
-                PreMatchedReadingIndex = t.Pin != null ? t.PinReadingIndex : null,
-                PreMatchedCandidateWordIds = null,
-                PreMatchedConjugations = null,
-                PinnedByRewriteRule = t.Pin != null,
-                HardPinned = t.Pin != null && t.HardPin,
-            };
-            if (t.PosSection != null)
-                w.PartOfSpeechSection1 = t.PosSection.Value;
-            if (t.RecoverConjugations && t.Pin != null)
-                w.PreMatchedConjugations = PinnedConjugationProcess(surface, w.DictionaryForm);
+            // Unset template fields keep the source's value, so a 1:1 pin setting only DictForm keeps NormalizedForm.
+            string dictForm = t.DictForm ?? (surfaceChanged ? surface : source.DictionaryForm);
+            string reading = t.Reading ?? source.Reading;
+            string normalized = t.NormalizedForm ?? (surfaceChanged ? surface : source.NormalizedForm);
+            var w = t.Fresh
+                ? WordInfo.Fresh(surface, reading, t.Pos ?? source.PartOfSpeech, lemma: dictForm, normalized: normalized,
+                    section: t.PosSection ?? default, source: rule.Id)
+                : source.Recut(surface, reading, t.Pos, dictForm, normalized, t.PosSection, source: rule.Id);
+            if (!t.KeepPin)
+                w.PinTo(t.Pin, t.PinReadingIndex,
+                    t.RecoverConjugations && t.Pin != null
+                        ? PinnedConjugationProcess(t.ConjugationSurface ?? surface, t.ConjugationBase ?? dictForm)
+                        : null,
+                    (t.KeepGates ? PinGuards.None : PinGuards.MisparseGates) | (t.HardPin ? PinGuards.Compounds : PinGuards.None),
+                    rule.Id);
 
             outputs.Add(w);
         }
@@ -2004,6 +2446,9 @@ public partial class MorphologicalAnalyser
         }
         outputs[^1].EndOffset = spanEnd;
     }
+
+    // Test hook: runs one phase of the real table.
+    internal List<WordInfo> ApplyRewriteRulesForTesting(List<WordInfo> input, RewritePhase phase) => ApplyTokenRewriteRules(input, phase);
 
     // Test hook: runs a synthetic rule table (validated) instead of the static one.
     internal List<WordInfo> ApplyRewriteRulesForTesting(List<WordInfo> input, RewriteRule[] rules, RewritePhase phase)

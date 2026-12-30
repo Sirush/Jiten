@@ -10,7 +10,7 @@ public class RewriteRuleEngineTests
 {
     private static WordInfo Tok(string text, PartOfSpeech pos = PartOfSpeech.Noun,
         string? dict = null, string? reading = null, int start = -1, int end = -1, int? pin = null) =>
-        new()
+        new WordInfo
         {
             Text = text,
             PartOfSpeech = pos,
@@ -19,8 +19,7 @@ public class RewriteRuleEngineTests
             Reading = reading ?? text,
             StartOffset = start,
             EndOffset = end,
-            PreMatchedWordId = pin,
-        };
+        }.PinTo(pin);
 
     private static List<WordInfo> Run(RewriteRule rule, List<WordInfo> input, RewritePhase phase = RewritePhase.Early) =>
         new MorphologicalAnalyser().ApplyRewriteRulesForTesting(input, [rule], phase);
@@ -220,5 +219,122 @@ public class RewriteRuleEngineTests
             [new TokenTemplate("a"), new TokenTemplate("b")]);
         var act = () => new MorphologicalAnalyser().ApplyRewriteRulesForTesting([Tok("ab")], [bad], RewritePhase.Early);
         act.Should().Throw<InvalidOperationException>().WithMessage("*must specify a Reading*");
+    }
+
+    private static List<WordInfo> RunTable(RewritePhase phase, params WordInfo[] input) =>
+        new MorphologicalAnalyser().ApplyRewriteRulesForTesting([.. input], phase);
+
+    [Fact]
+    public void KeepGates_LeavesTheTokenOpenToMisparseGates()
+    {
+        RewriteRule Rule(bool soft) => new("pin", RewritePhase.Context, [new TokenPattern(Text: "x")], [new TokenTemplate("", Pin: 1, KeepGates: soft)]);
+
+        Run(Rule(false), [Tok("x")], RewritePhase.Context)[0].PinnedByRewriteRule.Should().BeTrue();
+        Run(Rule(true), [Tok("x")], RewritePhase.Context)[0].PinnedByRewriteRule.Should().BeFalse();
+    }
+
+    [Fact]
+    public void KeepPin_KeepsAnEarlierPin_WhichIsOtherwiseCleared()
+    {
+        RewriteRule Rule(bool keep) => new("pos", RewritePhase.Context, [new TokenPattern(Text: "x", RequireUnpinned: false)],
+            [new TokenTemplate("", Pos: PartOfSpeech.Adverb, KeepPin: keep)]);
+
+        Run(Rule(true), [Tok("x", pin: 7)], RewritePhase.Context)[0].PreMatchedWordId.Should().Be(7);
+        Run(Rule(false), [Tok("x", pin: 7)], RewritePhase.Context)[0].PreMatchedWordId.Should().BeNull();
+    }
+
+    [Fact]
+    public void Validation_RejectsKeepingAndSettingAPin()
+    {
+        var bad = new RewriteRule("both", RewritePhase.Early, [new TokenPattern(Text: "x")], [new TokenTemplate("", Pin: 1, KeepPin: true)]);
+        var act = () => Run(bad, [Tok("x")]);
+        act.Should().Throw<InvalidOperationException>().WithMessage("*both*pin*");
+    }
+
+    [Fact]
+    public void Fresh_DropsTheSectionsOfTheMatchedToken()
+    {
+        var noun = Tok("だし", start: 4, end: 6);
+        noun.PartOfSpeechSection2 = PartOfSpeechSection.Common;
+
+        var output = RunTable(RewritePhase.Early, Tok("雨"), noun);
+
+        output.Select(w => w.Text).Should().Equal("雨", "だ", "し");
+        output.Skip(1).Should().OnlyContain(w => w.PartOfSpeechSection2 == default);
+        output.Skip(1).Select(w => (w.StartOffset, w.EndOffset)).Should().Equal((4, 5), (5, 6));
+        RunTable(RewritePhase.Early, noun).Should().ContainSingle("nothing precedes it");
+    }
+
+    [Fact]
+    public void ClauseEnd_IsNotMetByASpace()
+    {
+        var rule = new RewriteRule("end", RewritePhase.Context, [new TokenPattern(Text: "x")], [new TokenTemplate("", Pin: 1)],
+            Next: new ContextCond(ClauseEnd: true));
+
+        Run(rule, [Tok("x")], RewritePhase.Context)[0].PreMatchedWordId.Should().Be(1);
+        Run(rule, [Tok("x"), Tok("。", PartOfSpeech.SupplementarySymbol)], RewritePhase.Context)[0].PreMatchedWordId.Should().Be(1);
+        Run(rule, [Tok("x"), Tok(" ", PartOfSpeech.BlankSpace)], RewritePhase.Context)[0].PreMatchedWordId.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("いけ", "いけー")]
+    [InlineData("行け", "行けー")]
+    public void ShoutedCommand_HasTheConjugationOfThePlainOne(string plain, string shouted)
+    {
+        var expected = RunTable(RewritePhase.Context, Tok(plain, PartOfSpeech.Verb))[0];
+        var output = RunTable(RewritePhase.Context, Tok(shouted, PartOfSpeech.Verb))[0];
+
+        output.PreMatchedWordId.Should().Be(1578850);
+        output.PreMatchedConjugations.Should().NotBeNullOrEmpty().And.Equal(expected.PreMatchedConjugations);
+    }
+
+    [Fact]
+    public void ShoutedRequest_HasTheConjugationOfThePlainOne()
+    {
+        var expected = RunTable(RewritePhase.Reading, Tok("許して", PartOfSpeech.Verb), Tok("くれ", PartOfSpeech.Verb))[1];
+        var output = RunTable(RewritePhase.Reading, Tok("許して", PartOfSpeech.Verb), Tok("くれえ"))[1];
+
+        output.PreMatchedWordId.Should().Be(1269130);
+        output.PreMatchedConjugations.Should().NotBeNullOrEmpty().And.Equal(expected.PreMatchedConjugations);
+    }
+
+    [Fact]
+    public void YouWa_MergesAtTheStartOfTheText()
+    {
+        var output = RunTable(RewritePhase.Context, Tok("よう", start: 0, end: 2), Tok("は", PartOfSpeech.Particle, start: 2, end: 3), Tok("金"));
+
+        output.Select(w => w.Text).Should().Equal("ようは", "金");
+        output[0].PreMatchedWordId.Should().Be(1914670);
+        output[0].EndOffset.Should().Be(3);
+    }
+
+    [Fact]
+    public void Bakka_AfterParticleTe_IsBakari()
+    {
+        RunTable(RewritePhase.Context, Tok("て", PartOfSpeech.Particle), Tok("ばっか"))[1].PreMatchedWordId.Should().Be(2857403);
+        RunTable(RewritePhase.Context, Tok("は", PartOfSpeech.Particle), Tok("ばっか"))[1].PreMatchedWordId.Should().BeNull();
+    }
+
+    [Fact]
+    public void Monka_NeedsAPredicateBeforeIt()
+    {
+        RunTable(RewritePhase.Context, Tok("ある", PartOfSpeech.Verb), Tok("もんか"))[1].PreMatchedWordId.Should().Be(2130440);
+        RunTable(RewritePhase.Context, Tok("の", PartOfSpeech.Particle), Tok("もんか"))[1].PreMatchedWordId.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("何", "ナン", null, null, "ナニ")]
+    [InlineData("何", "ナン", "です", null, "ナン")]
+    [InlineData("寒気", "カンキ", "を", "覚える", "サムケ")]
+    [InlineData("寒気", "カンキ", "が", "南下", "カンキ")]
+    [InlineData("大勢", "タイセイ", "に", "囲む", "オオゼイ")]
+    [InlineData("大勢", "タイセイ", "に", "影響", "タイセイ")]
+    public void ReadingRules_DependOnTheNextWords(string text, string reading, string? next, string? afterNext, string expected)
+    {
+        var input = new List<WordInfo> { Tok(text, reading: reading) };
+        if (next != null) input.Add(Tok(next, PartOfSpeech.Particle));
+        if (afterNext != null) input.Add(Tok(afterNext));
+
+        RunTable(RewritePhase.Reading, [.. input])[0].Reading.Should().Be(expected);
     }
 }

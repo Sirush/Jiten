@@ -16,6 +16,7 @@ public static class NameDiscoveryRuntime
     private const int MaxKanjiNameTokens = 4;
     private const int CommonKatakanaPieceMaxRank = 50_000;
     private const double SplitKatakanaMaxKeptWholeRate = 0.25;
+    private const double PrefixedWordMinRate = 0.75;
 
     private static readonly int HonorificRateFeature = FeatureIndex("hon_rate");
     private static readonly int IntroNamingRateFeature = FeatureIndex("intro_naming_rate");
@@ -125,7 +126,7 @@ public static class NameDiscoveryRuntime
                 continue;
             if (!model.IsPredictedName(cand.Class, cand.Features, out _))
                 continue;
-            if (IsSplitLoanwordCompound(cand, lexicon))
+            if (IsSplitLoanwordCompound(cand, lexicon) || IsPrefixedDictionaryWord(cand))
                 continue;
 
             predicted.TryAdd(cand.Span, cand.Class);
@@ -153,6 +154,10 @@ public static class NameDiscoveryRuntime
         && cand.Features[HumanVerbRateFeature] == 0.0
         && cand.Features[HumanPossessiveRateFeature] == 0.0
         && IsAllCommonKatakanaCompound(cand.Span, lexicon);
+
+    /// <summary>A katakana dictionary word nearly always seen behind a one-kanji prefix keeps its meaning (子リス, 白ウサギ), honorific or not; a surname or title before a name is longer (羽島リン).</summary>
+    internal static bool IsPrefixedDictionaryWord(ExtractedNameCandidate cand) =>
+        cand.Class == NameCandidateClass.ExactKataCommon && cand.LoneKanjiPrefixRate >= PrefixedWordMinRate;
 
     internal static bool IsAllCommonKatakanaCompound(string span, NameLexicon lexicon)
     {
@@ -370,17 +375,9 @@ public static class NameDiscoveryRuntime
 
             var first = words[start];
             var last = words[start + count - 1];
-            var merged = new WordInfo(first.word)
-            {
-                Text = span,
-                DictionaryForm = span,
-                NormalizedForm = span,
-                PartOfSpeech = PartOfSpeech.Noun,
-                Reading = span,
-                EndOffset = last.word.EndOffset,
-                IsPersonNameContext = true,
-                IsDiscoveredName = true
-            };
+            var merged = first.word.Recut(span, span, pos: PartOfSpeech.Noun, end: last.word.EndOffset);
+            merged.IsPersonNameContext = true;
+            merged.IsDiscoveredName = true;
             words[start] = (merged, charPos, charLen);
             words.RemoveRange(start + 1, count - 1);
         }
@@ -465,17 +462,9 @@ public static class NameDiscoveryRuntime
             var (start, count, span) = matches[m];
             var first = words[start];
             var last = words[start + count - 1];
-            var merged = new WordInfo(first.word)
-            {
-                Text = span,
-                DictionaryForm = span,
-                NormalizedForm = span,
-                PartOfSpeech = PartOfSpeech.Noun,
-                Reading = string.Empty,
-                EndOffset = last.word.EndOffset,
-                IsPersonNameContext = true,
-                IsDiscoveredName = true
-            };
+            var merged = first.word.Recut(span, string.Empty, pos: PartOfSpeech.Noun, end: last.word.EndOffset);
+            merged.IsPersonNameContext = true;
+            merged.IsDiscoveredName = true;
             words[start] = (merged, first.position, last.position + last.length - first.position);
             words.RemoveRange(start + 1, count - 1);
         }
@@ -501,27 +490,11 @@ public static class NameDiscoveryRuntime
 
             int headLen = cur.length - 1;
             bool hasOffsets = cur.word.StartOffset >= 0;
-            var headWord = new WordInfo(cur.word)
-            {
-                Text = headPart,
-                DictionaryForm = headPart,
-                NormalizedForm = headPart,
-                PartOfSpeech = PartOfSpeech.Noun,
-                Reading = string.Empty,
-                EndOffset = hasOffsets ? cur.word.StartOffset + headLen : cur.word.EndOffset
-            };
+            var headWord = cur.word.Recut(headPart, string.Empty, pos: PartOfSpeech.Noun,
+                end: hasOffsets ? cur.word.StartOffset + headLen : cur.word.EndOffset);
             var tailText = tail.ToString();
-            var tailWord = new WordInfo
-            {
-                Text = tailText,
-                DictionaryForm = tailText,
-                NormalizedForm = tailText,
-                PartOfSpeech = PartOfSpeech.Suffix,
-                PartOfSpeechSection1 = PartOfSpeechSection.None,
-                Reading = string.Empty,
-                StartOffset = hasOffsets ? cur.word.StartOffset + headLen : -1,
-                EndOffset = cur.word.EndOffset
-            };
+            var tailWord = WordInfo.Fresh(tailText, string.Empty, PartOfSpeech.Suffix,
+                start: hasOffsets ? cur.word.StartOffset + headLen : -1, end: cur.word.EndOffset);
 
             words[s] = (headWord, cur.position, headLen);
             words.Insert(s + 1, (tailWord, cur.position + headLen, 1));

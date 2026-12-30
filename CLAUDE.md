@@ -75,7 +75,7 @@ Controllers are under `Jiten.Api/Controllers/`, services under `Jiten.Api/Servic
 
 ## Parser
 
-Sudachi tokenises (`MorphologicalAnalyser`), `Deconjugator` applies `Shared/resources/deconjugator.json`, then `Parser.cs` matches against JMDict lookups. Results are cached in Redis.
+Sudachi tokenises (`MorphologicalAnalyser`), `Deconjugator` applies `Shared/resources/deconjugator.json`, then `Parser` (`Parser.cs` and `Parsing/`) matches against JMDict lookups. Results are cached in Redis.
 
 - **Flush Redis after any parser change:** `dotnet run --project Jiten.Cli -- --flush-redis`.
 - A new single-surface lexical fix is a `RewriteRule` row in `Jiten.Parser/Stages/MorphologicalAnalyser.RewriteRules.cs`, not a hand-rolled `if`-block. Add a pipeline stage only for a pattern-general mechanism.

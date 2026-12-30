@@ -673,6 +673,16 @@ html.dark-mode .prose .shiki span {
   }
 }
 
+/** The compact study screen has its word at the top, so notices sit above the bottom bar; an open dialog keeps its buttons there. */
+:root.study-compact:not(:has(.p-dialog-mask)) .p-toast-top-right {
+  top: auto !important;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--undo-toast-bottom, 0.75rem) + var(--toast-lift, 0px)) !important;
+}
+
+:root.study-compact:has(.p-toast-bottom-center .p-toast-message) {
+  --toast-lift: 4.75rem;
+}
+
 /* Marks the row a list restored its scroll position to, so the jump is legible
    rather than looking like a mis-scroll. */
 @keyframes list-anchor-flash {

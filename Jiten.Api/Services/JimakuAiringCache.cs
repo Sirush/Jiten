@@ -18,7 +18,12 @@ public class JimakuAiringCache(EpisodeAiringLookup lookup, IConnectionMultiplexe
     private static readonly TimeSpan UnknownLifetime = TimeSpan.FromDays(7);
     private static readonly TimeSpan FailedLifetime = TimeSpan.FromMinutes(30);
 
+    /// <summary>Failures in a row after which the rest of a batch waits for <see cref="FailedLifetime"/> instead of being tried.</summary>
+    private const int MaxTmdbFailures = 5;
+
     private readonly ConcurrentDictionary<string, byte> _inFlight = new();
+
+    /// <summary>Taken per request, so a page that needs one lookup is not stuck behind a whole catalogue.</summary>
     private readonly SemaphoreSlim _anilistGate = new(1, 1);
     private readonly SemaphoreSlim _tmdbGate = new(1, 1);
 
@@ -57,6 +62,22 @@ public class JimakuAiringCache(EpisodeAiringLookup lookup, IConnectionMultiplexe
         return known;
     }
 
+    /// <summary>Known states only; nothing is looked up.</summary>
+    public async Task<Dictionary<int, ShowAiring?>> PeekAsync(IReadOnlyList<JimakuEntry> entries)
+    {
+        var cached = await ReadAsync(entries.Select(KeyOf).OfType<string>());
+        var known = new Dictionary<int, ShowAiring?>();
+        foreach (var entry in entries)
+        {
+            if (KeyOf(entry) is not { } key)
+                known[entry.Id] = null;
+            else if (cached.TryGetValue(key, out var airing))
+                known[entry.Id] = airing;
+        }
+
+        return known;
+    }
+
     /// <summary>The state of one entry, looked up on the spot when it is not known yet.</summary>
     public async Task<ShowAiring?> GetOneAsync(JimakuEntry entry)
     {
@@ -67,10 +88,21 @@ public class JimakuAiringCache(EpisodeAiringLookup lookup, IConnectionMultiplexe
         if (cached.TryGetValue(key, out var known))
             return known;
 
-        var show = UsesAnilist(entry)
-            ? (await lookup.AnilistShowsAsync([entry.AnilistId!.Value])).GetValueOrDefault(entry.AnilistId.Value)
-            : await lookup.TmdbShowAsync(entry.TmdbId!);
-        await StoreAsync(key, show, failed: show == null);
+        ShowAiring? show = null;
+        var failed = false;
+        try
+        {
+            show = UsesAnilist(entry)
+                ? (await lookup.AnilistShowsAsync([entry.AnilistId!.Value])).GetValueOrDefault(entry.AnilistId.Value)
+                : await lookup.TmdbShowAsync(entry.TmdbId!);
+        }
+        catch (Exception ex)
+        {
+            failed = true;
+            logger.LogWarning(ex, "Jimaku triage: lookup of {Key} failed", key);
+        }
+
+        await StoreAsync(key, show, failed);
         return show;
     }
 
@@ -96,26 +128,34 @@ public class JimakuAiringCache(EpisodeAiringLookup lookup, IConnectionMultiplexe
 
     private async Task LoadAnilistAsync(List<int> ids)
     {
-        await _anilistGate.WaitAsync();
         try
         {
             var known = await ReadAsync(ids.Select(AnilistKey));
+            var failed = false;
             foreach (var chunk in ids.Where(id => !known.ContainsKey(AnilistKey(id))).Chunk(EpisodeAiringLookup.AnilistPageSize))
             {
                 Dictionary<int, ShowAiring> shows = [];
-                try
+                if (!failed)
                 {
-                    shows = await lookup.AnilistShowsAsync(chunk);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogWarning(ex, "Jimaku triage: AniList lookup of {Count} shows failed", chunk.Length);
+                    await _anilistGate.WaitAsync();
+                    try
+                    {
+                        shows = await lookup.AnilistShowsAsync(chunk);
+                    }
+                    catch (Exception ex)
+                    {
+                        failed = true;
+                        logger.LogWarning(ex, "Jimaku triage: AniList lookup of {Count} shows failed, the rest waits too", chunk.Length);
+                    }
+                    finally
+                    {
+                        await Task.Delay(EpisodeAiringLookup.AnilistSpacing);
+                        _anilistGate.Release();
+                    }
                 }
 
                 foreach (var id in chunk)
-                    await StoreAsync(AnilistKey(id), shows.GetValueOrDefault(id), failed: shows.Count == 0);
-
-                await Task.Delay(EpisodeAiringLookup.AnilistSpacing);
+                    await StoreAsync(AnilistKey(id), shows.GetValueOrDefault(id), failed);
             }
         }
         catch (Exception ex)
@@ -126,28 +166,39 @@ public class JimakuAiringCache(EpisodeAiringLookup lookup, IConnectionMultiplexe
         {
             foreach (var id in ids)
                 _inFlight.TryRemove(AnilistKey(id), out _);
-            _anilistGate.Release();
         }
     }
 
     private async Task LoadTmdbAsync(List<string> ids)
     {
-        await _tmdbGate.WaitAsync();
         try
         {
+            var failures = 0;
             foreach (var id in ids)
             {
                 ShowAiring? show = null;
-                try
+                var failed = failures >= MaxTmdbFailures;
+                if (!failed)
                 {
-                    show = await lookup.TmdbShowAsync(id);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogWarning(ex, "Jimaku triage: TMDB lookup of {TmdbId} failed", id);
+                    await _tmdbGate.WaitAsync();
+                    try
+                    {
+                        show = await lookup.TmdbShowAsync(id);
+                        failures = 0;
+                    }
+                    catch (Exception ex)
+                    {
+                        failed = true;
+                        failures++;
+                        logger.LogWarning(ex, "Jimaku triage: TMDB lookup of {TmdbId} failed", id);
+                    }
+                    finally
+                    {
+                        _tmdbGate.Release();
+                    }
                 }
 
-                await StoreAsync(TmdbKey(id), show, failed: show == null);
+                await StoreAsync(TmdbKey(id), show, failed);
             }
         }
         catch (Exception ex)
@@ -158,7 +209,6 @@ public class JimakuAiringCache(EpisodeAiringLookup lookup, IConnectionMultiplexe
         {
             foreach (var id in ids)
                 _inFlight.TryRemove(TmdbKey(id), out _);
-            _tmdbGate.Release();
         }
     }
 

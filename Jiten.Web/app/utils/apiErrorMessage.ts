@@ -26,6 +26,25 @@ export function apiErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+export function isGuestCheckRequired(error: unknown): boolean {
+  const data = (error as { data?: unknown } | null)?.data;
+  return apiStatusCode(error) === 403 && (data as { guestCheck?: boolean } | null)?.guestCheck === true;
+}
+
+/** Reads the JSON body of a failed request that asked for a file, whose error data arrives as a Blob. */
+export async function withParsedBlobBody(error: unknown): Promise<unknown> {
+  const e = error as { data?: unknown } | null;
+  if (!(e?.data instanceof Blob)) return error;
+  const text = (await e.data.text()).trim();
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = text;
+  }
+  return { statusCode: apiStatusCode(error), data };
+}
+
 export function apiStatusCode(error: unknown): number | undefined {
   return (error as { statusCode?: number } | null)?.statusCode;
 }

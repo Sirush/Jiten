@@ -12,6 +12,8 @@ namespace Jiten.Parser.Scoring;
 /// </summary>
 internal sealed class WsdHeadwordModel
 {
+    /// <summary>Headword without its "|V" / "|ADJ" / "|N" scope; the hiragana reading for kana models.</summary>
+    public readonly string Headword;
     public readonly string[] Classes;
     public readonly float[] Bias;
     public readonly int[] Pass1Scores;
@@ -22,6 +24,7 @@ internal sealed class WsdHeadwordModel
     public readonly Half[] SparseWeights;
 
     public WsdHeadwordModel(
+        string key,
         string[] classes,
         float[] bias,
         int[] pass1Scores,
@@ -29,6 +32,7 @@ internal sealed class WsdHeadwordModel
         ulong[] featureHashes,
         Half[] sparseWeights)
     {
+        Headword = key.Split('|')[0];
         Classes = classes;
         Bias = bias;
         Pass1Scores = pass1Scores;
@@ -209,7 +213,7 @@ internal sealed class WsdModel
                 ReadHalfArray(span, ref pos, sparseWeights);
             }
 
-            dict[key] = new WsdHeadwordModel(classes, bias, pass1Scores, denseWeights, featureHashes, sparseWeights);
+            dict[key] = new WsdHeadwordModel(key, classes, bias, pass1Scores, denseWeights, featureHashes, sparseWeights);
         }
 
         return dict;

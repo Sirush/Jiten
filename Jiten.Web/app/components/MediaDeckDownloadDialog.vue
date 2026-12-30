@@ -187,6 +187,7 @@
 
   const { isDismissed, dismiss, authLink } = useGuestPrompt();
   const guestDownloadResult = ref<{ title: string; count: number | null } | null>(null);
+  const guestCheckRequired = ref(false);
   const showsGuestDownloadPrompt = computed(() => !authStore.isAuthenticated && !!props.deck && !isStudyDeckMode.value && !isMediaListMode.value);
 
   function onGuestDownloadSignup() {
@@ -339,7 +340,10 @@
     () => props.visible,
     (newVal) => {
       localVisible.value = newVal;
-      if (newVal) guestDownloadResult.value = null;
+      if (newVal) {
+        guestDownloadResult.value = null;
+        guestCheckRequired.value = false;
+      }
     }
   );
 
@@ -742,9 +746,13 @@
         URL.revokeObjectURL(blobUrl);
       }
     } catch (err) {
+      const failure = await withParsedBlobBody(err);
+      if (isGuestCheckRequired(failure)) {
+        guestCheckRequired.value = true;
+        return;
+      }
       console.error('Error:', err);
-      const body = (err as { data?: unknown })?.data;
-      const limitMessage = apiStatusCode(err) === 429 && body instanceof Blob ? (await body.text()).trim() : '';
+      const limitMessage = apiStatusCode(failure) === 429 ? apiErrorMessage(failure, '') : '';
       toast.add({
         severity: 'error',
         summary: 'Download failed',
@@ -755,6 +763,11 @@
       downloading.value = false;
       downloadStatusMessage.value = '';
     }
+  };
+
+  const onGuestCheckPassed = () => {
+    guestCheckRequired.value = false;
+    void downloadFile();
   };
 
   const applyLearn = async () => {
@@ -841,6 +854,9 @@
         <Button label="Not now" text severity="secondary" @click="closeGuestDownloadResult" />
         <Button as="router-link" :to="authLink('/register')" label="Create an account" @click="onGuestDownloadSignup" />
       </div>
+    </div>
+    <div v-else-if="guestCheckRequired" class="p-5">
+      <GuestDeckCheck surface="download" class="!border-0 !p-0" @passed="onGuestCheckPassed" />
     </div>
     <div v-else class="flex flex-col min-h-0">
       <!-- Scrollable content -->

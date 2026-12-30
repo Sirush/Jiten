@@ -83,9 +83,11 @@ public class MediaGroupController(
     /// </summary>
     [HttpGet("vocabulary")]
     [AllowAnonymous]
+    [RejectInvalidCredentials]
+    [ServiceFilter(typeof(DeckRowBudgetFilter))]
     [SwaggerOperation(Summary = "Get media group vocabulary")]
     [ProducesResponseType(typeof(PaginatedResponse<DeckVocabularyListDto?>), StatusCodes.Status200OK)]
-    public async Task<PaginatedResponse<DeckVocabularyListDto?>> GetVocabulary(MediaGroupKind kind, int id, string? sortBy = "",
+    public async Task<ActionResult<PaginatedResponse<DeckVocabularyListDto?>>> GetVocabulary(MediaGroupKind kind, int id, string? sortBy = "",
                                                                                SortOrder sortOrder = SortOrder.Ascending,
                                                                                int? offset = 0, string displayFilter = "all",
                                                                                string? suspended = null, string? redundant = null,
@@ -95,7 +97,8 @@ public class MediaGroupController(
                                                                                int limit = 100,
                                                                                MediaType? frequencySource = null,
                                                                                string? mediaTypes = null,
-                                                                               string? excludeDeckIds = null)
+                                                                               string? excludeDeckIds = null,
+                                                                               [FromServices] IDeckAccessBudget deckAccess = null!)
     {
         int pageSize = Math.Clamp(limit, 1, 200);
         int skip = Math.Max(offset ?? 0, 0);
@@ -103,6 +106,10 @@ public class MediaGroupController(
         var deckIds = await ResolveAsync(kind, id, mediaTypes, excludeDeckIds);
         if (deckIds == null)
             return new PaginatedResponse<DeckVocabularyListDto?>(null, 0, pageSize, skip);
+
+        var accessEntry = DeckAccessBudget.EntryFor(deckIds, $"group:{(int)kind}:{id}");
+        if (await deckAccess.ChargeDeckAsync(accessEntry, download: false) is { } refusal)
+            return refusal.ToActionResult(HttpContext);
 
         frequencySource ??= (await frequencySourceResolver.Resolve()).MediaType;
 
@@ -116,6 +123,7 @@ public class MediaGroupController(
         dto.Words = await VocabularyWordListBuilder.BuildAsync(context, frequencySourceResolver, currentUserService,
                                                                page.Select(w => new VocabularyRow(w.WordId, w.ReadingIndex, w.Occurrences)).ToList(),
                                                                frequencySource);
+        await deckAccess.RecordRowsAsync(page.Count, accessEntry);
 
         return new PaginatedResponse<DeckVocabularyListDto?>(dto, totalCount, pageSize, skip);
     }

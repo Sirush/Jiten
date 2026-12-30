@@ -15,6 +15,7 @@ public sealed record ExtractedNameCandidate(
     float[] ContextVector,
     bool HasNamingAnchor,
     int TotalHonorifics,
+    double LoneKanjiPrefixRate,
     string Snippet1,
     string Snippet2);
 
@@ -126,6 +127,7 @@ public static partial class NameCandidateExtractor
         public bool IsPlace;
         public bool IsBoundPrev;
         public bool IsBoundNext;
+        public bool HasLoneKanjiPrefix;
         public bool IsAnchor;
         public bool KeptWholeBySudachi;
         public bool IsNounOrUnknownPos;
@@ -321,6 +323,7 @@ public static partial class NameCandidateExtractor
                     IsPlace = outer.IsPlace,
                     IsBoundPrev = outer.IsBoundPrev,
                     IsBoundNext = outer.IsBoundNext,
+                    HasLoneKanjiPrefix = outer.HasLoneKanjiPrefix,
                     IsAnchor = outer.IsAnchor,
                     KeptWholeBySudachi = p.KeptWhole,
                     IsNounOrUnknownPos = p.IsNounPos,
@@ -425,6 +428,8 @@ public static partial class NameCandidateExtractor
                            || KanjiOkuriPrefixRegex().IsMatch(prev10)
                            || OGoPrefixRegex().IsMatch(prev10);
         bool isBoundNext = JapaneseTextHelper.IsKanji(nextCh) && !isHon && !isPlace;
+        bool hasLoneKanjiPrefix = JapaneseTextHelper.IsKanji(prevCh)
+                                  && (startPos < 2 || !JapaneseTextHelper.IsKanji(text[startPos - 2]));
         bool isAnchor = isIntro || (isNakaPerson && hasUnlistedPartner);
 
         var lemmas = new List<string>(2 * ContextWindowTokens);
@@ -455,6 +460,7 @@ public static partial class NameCandidateExtractor
             IsPlace = isPlace,
             IsBoundPrev = isBoundPrev,
             IsBoundNext = isBoundNext,
+            HasLoneKanjiPrefix = hasLoneKanjiPrefix,
             IsAnchor = isAnchor,
             ContextLemmas = lemmas.ToArray(),
             Snippet = snippet,
@@ -562,6 +568,7 @@ public static partial class NameCandidateExtractor
 
         bool hasAnchor = occs.Any(o => o.IsAnchor);
         int totalHon = occs.Count(o => o.IsHon);
+        double loneKanjiPrefixRate = (double)occs.Count(o => o.HasLoneKanjiPrefix) / rawCnt;
 
         var featOccs = occs;
         if (maskAnchors)
@@ -662,7 +669,7 @@ public static partial class NameCandidateExtractor
         string snip1 = occs[0].Snippet;
         string snip2 = occs.Count > 1 ? occs[occs.Count / 2].Snippet : "";
 
-        return new ExtractedNameCandidate(span, cls, rawCnt, features, ctxVec, hasAnchor, totalHon, snip1, snip2);
+        return new ExtractedNameCandidate(span, cls, rawCnt, features, ctxVec, hasAnchor, totalHon, loneKanjiPrefixRate, snip1, snip2);
     }
 
     private static float[] ComputeWsdContextVector(List<OccRecord> occs, WsdModel? wsd)

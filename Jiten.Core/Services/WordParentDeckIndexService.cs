@@ -149,6 +149,22 @@ public static class WordParentDeckIndexService
             GROUP BY dw."DeckId"
             """, deckIds, wordIds, readingIndexes, weights, minOccurrences).ToListAsync(ct);
 
+    private const string RemoveMissingFormsQuery = """
+        DELETE FROM "jiten"."WordParentDeckIndex" w
+        WHERE NOT EXISTS (SELECT 1 FROM _wpdi_new n WHERE n."WordId" = w."WordId" AND n."ReadingIndex" = w."ReadingIndex");
+        """;
+
+    /// <summary>Writes only the forms that differ: word pages read this table during a rebuild, so it must never be truncated or locked.</summary>
+    private const string WriteChangedFormsQuery = """
+        INSERT INTO "jiten"."WordParentDeckIndex" ("WordId", "ReadingIndex", "DeckIds", "Occurrences")
+        SELECT n."WordId", n."ReadingIndex", n."DeckIds", n."Occurrences"
+        FROM _wpdi_new n
+        LEFT JOIN "jiten"."WordParentDeckIndex" w ON w."WordId" = n."WordId" AND w."ReadingIndex" = n."ReadingIndex"
+        WHERE w."DeckIds" IS DISTINCT FROM n."DeckIds" OR w."Occurrences" IS DISTINCT FROM n."Occurrences"
+        ON CONFLICT ("WordId", "ReadingIndex") DO UPDATE
+        SET "DeckIds" = EXCLUDED."DeckIds", "Occurrences" = EXCLUDED."Occurrences";
+        """;
+
     /// <summary>Rebuilds the index from DeckWords in one transaction, serialised on an advisory lock; a rebuild that landed after <paramref name="skipIfBuiltAfter"/> makes this one a no-op.</summary>
     public static async Task RebuildAsync(DbContext db, ILogger logger, DateTime? skipIfBuiltAfter = null)
     {
@@ -180,11 +196,9 @@ public static class WordParentDeckIndexService
             WHERE d."ParentDeckId" IS NULL
             GROUP BY dw."WordId", dw."ReadingIndex";
             """);
-        await db.Database.ExecuteSqlRawAsync("""TRUNCATE "jiten"."WordParentDeckIndex";""");
-        await db.Database.ExecuteSqlRawAsync("""
-            INSERT INTO "jiten"."WordParentDeckIndex" ("WordId", "ReadingIndex", "DeckIds", "Occurrences")
-            SELECT "WordId", "ReadingIndex", "DeckIds", "Occurrences" FROM _wpdi_new;
-            """);
+        await db.Database.ExecuteSqlRawAsync("ANALYZE _wpdi_new;");
+        await db.Database.ExecuteSqlRawAsync(RemoveMissingFormsQuery);
+        await db.Database.ExecuteSqlRawAsync(WriteChangedFormsQuery);
         await db.Database.ExecuteSqlRawAsync("""
             INSERT INTO "jiten"."WordParentDeckIndexBuild" ("Id", "BuiltAt", "DeckIds")
             SELECT 1, now(), COALESCE(array_agg("DeckId"), ARRAY[]::int[])

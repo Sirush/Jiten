@@ -1437,6 +1437,7 @@ public partial class StudyController(
     [SwaggerOperation(Summary = "Browse study deck vocabulary with full word details")]
     [ProducesResponseType(typeof(PaginatedResponse<List<WordDto>>), StatusCodes.Status200OK)]
     public async Task<IResult> GetStudyDeckVocabulary(
+        [FromServices] IDeckAccessBudget deckAccess,
         int id,
         [FromQuery] int offset = 0,
         [FromQuery] string sortBy = "",
@@ -1462,6 +1463,7 @@ public partial class StudyController(
         if (studyDeck == null) return Results.NotFound();
 
         List<(int WordId, short ReadingIndex, int Occurrences)> allItems;
+        string? accessEntry = null;
 
         switch (studyDeck.DeckType)
         {
@@ -1472,6 +1474,12 @@ public partial class StudyController(
                     return Results.BadRequest("Media deck not linked.");
 
                 var source = await wordSources.ResolveAsync(studyDeck) ?? DeckWordSource.Merged([]);
+                accessEntry = DeckAccessBudget.EntryFor(source.DeckIds, $"study:{id}");
+                if (await deckAccess.CheckRowsAsync() is { } rowRefusal)
+                    return rowRefusal.ToResult(HttpContext);
+                if (await deckAccess.ChargeDeckAsync(accessEntry, download: false) is { } deckRefusal)
+                    return deckRefusal.ToResult(HttpContext);
+
                 var taggedWords = VocabularyFilterHelper.ApplyPosFilter(context, deckWordResolver.QuerySource(source), studyDeck.PosFilter);
                 var query = taggedWords;
 
@@ -1738,6 +1746,8 @@ public partial class StudyController(
 
         int totalCount = allItems.Count;
         var pagedItems = allItems.Skip(offset).Take(pageSize).ToList();
+        if (accessEntry != null)
+            await deckAccess.RecordRowsAsync(pagedItems.Count, accessEntry);
 
         var pagedWordIds = pagedItems.Select(p => p.WordId).Distinct().ToList();
         var formDict = await WordFormHelper.LoadWordForms(context, pagedWordIds);
@@ -2880,7 +2890,7 @@ public partial class StudyController(
 
     [HttpGet("study-more-count")]
     [SwaggerOperation(Summary = "Preview card count for study-more options",
-                      Description = "With sessionMode, the counts of the card types that study mode reviews, summed; without it, one card type.")]
+                      Description = "With sessionMode, the counts of the card types that study mode reviews, summed; without it, one card type. excludedReviewedToday is only non-zero for mode=ahead: cards due in the period that are left out because they were already reviewed today.")]
     public async Task<IResult> GetStudyMoreCount(
         [FromQuery] string mode,
         [FromQuery] int? extraNewCards = null,
@@ -2896,18 +2906,25 @@ public partial class StudyController(
         var now = DateTime.UtcNow;
         var settings = await LoadStudySettings(userId);
         var count = 0;
+        var excludedReviewedToday = 0;
         foreach (var type in sessionMode is { } m ? SessionCardTypes(m) : new[] { cardType })
-            count += await CountStudyMore(userId, type, settings, now, mode, extraNewCards, extraReviews, aheadMinutes, mistakeDays);
+        {
+            var counted = await CountStudyMore(userId, type, settings, now, mode, extraNewCards, extraReviews, aheadMinutes, mistakeDays);
+            count += counted.Count;
+            excludedReviewedToday += counted.ExcludedReviewedToday;
+        }
 
-        return Results.Ok(new { count });
+        return Results.Ok(new { count, excludedReviewedToday });
     }
 
-    private async Task<int> CountStudyMore(string userId, CardType cardType, StudySettingsDto settings, DateTime now, string mode, int? extraNewCards,
-                                           int? extraReviews, int? aheadMinutes, int? mistakeDays)
+    private async Task<(int Count, int ExcludedReviewedToday)> CountStudyMore(
+        string userId, CardType cardType, StudySettingsDto settings, DateTime now, string mode, int? extraNewCards,
+        int? extraReviews, int? aheadMinutes, int? mistakeDays)
     {
         var (todayStart, _) = ResolveTimezone(now, settings.Timezone);
         var dueCutoff = GetDueCutoff(now, settings);
         var count = 0;
+        var excludedReviewedToday = 0;
 
         switch (mode)
         {
@@ -2937,10 +2954,10 @@ public partial class StudyController(
             case "ahead":
             {
                 var aheadCutoff = dueCutoff.AddMinutes(Math.Clamp(aheadMinutes ?? 1440, 60, 10080));
-                var ahead = ReviewableCards(userId, cardType)
-                    .Where(c => c.State != FsrsState.New && c.Due <= aheadCutoff)
-                    .Where(ReviewNotServedEarlySameDay(now, todayStart));
+                var inPeriod = ReviewableCards(userId, cardType).Where(c => c.State != FsrsState.New && c.Due <= aheadCutoff);
+                var ahead = inPeriod.Where(ReviewNotServedEarlySameDay(now, todayStart));
                 count = (await CountInReviewScope(userId, cardType, settings, ahead)).Count;
+                excludedReviewedToday = (await CountInReviewScope(userId, cardType, settings, inPeriod)).Count - count;
                 break;
             }
 
@@ -2952,7 +2969,7 @@ public partial class StudyController(
             }
         }
 
-        return count;
+        return (count, excludedReviewedToday);
     }
 
     [HttpGet("review-forecast")]
@@ -4454,7 +4471,7 @@ public partial class StudyController(
     [HttpPost("study-decks/{id:int}/download")]
     [EnableRateLimiting("download")]
     [SwaggerOperation(Summary = "Download a study deck")]
-    public async Task<IResult> DownloadStudyDeck(int id, [FromBody] DeckDownloadRequest request)
+    public async Task<IResult> DownloadStudyDeck(int id, [FromBody] DeckDownloadRequest request, [FromServices] IDeckAccessBudget deckAccess)
     {
         var userId = currentUserService.UserId;
         if (userId == null) return Results.Unauthorized();
@@ -4482,6 +4499,8 @@ public partial class StudyController(
                     .Include(d => d.Children)
                     .FirstOrDefaultAsync(d => d.DeckId == studyDeck.DeckId.Value);
                 if (deck == null) return Results.NotFound("Linked media deck not found.");
+                if (await deckAccess.ChargeDeckAsync(DeckAccessBudget.EntryFor(deck.DeckId), download: true) is { } refusal)
+                    return refusal.ToResult(HttpContext);
 
                 if (request.Format == DeckFormat.Yomitan)
                 {
@@ -4512,6 +4531,8 @@ public partial class StudyController(
             {
                 var source = await wordSources.ResolveAsync(studyDeck);
                 if (source == null) return Results.NotFound("Linked media group not found.");
+                if (await deckAccess.ChargeDeckAsync(DeckAccessBudget.EntryFor(source.DeckIds, $"study:{id}"), download: true) is { } refusal)
+                    return refusal.ToResult(HttpContext);
 
                 var (words, error) = await deckWordResolver.ResolveDeckWords(new DeckWordResolveRequest(
                     source,

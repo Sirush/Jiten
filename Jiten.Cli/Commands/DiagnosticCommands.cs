@@ -56,9 +56,20 @@ public class DiagnosticCommands(CliContext context)
             Console.WriteLine($"Injecting {dictEntries.Count} user-dict name(s): {string.Join(", ", names)}");
         }
 
-        var deckWords = dictEntries != null
-            ? (await Jiten.Parser.Parser.ParseTextToDeck(context.ContextFactory, text, diagnostics: diagnostics, dictionaryEntries: dictEntries)).DeckWords?.Select(dw => dw).Cast<DeckWord>().ToList() ?? []
-            : await Jiten.Parser.Parser.ParseText(context.ContextFactory, text, diagnostics: diagnostics);
+        List<DeckWord> deckWords;
+        var occurrences = new List<ParsedOccurrence>();
+        if (dictEntries != null)
+        {
+            var sink = new List<List<ParsedOccurrence>>();
+            var decks = await Jiten.Parser.Parser.ParseTextsToDeck(context.ContextFactory, [text], diagnostics: diagnostics,
+                                                                   dictionaryEntries: dictEntries, occurrenceSink: sink);
+            deckWords = decks.FirstOrDefault()?.DeckWords?.ToList() ?? [];
+            occurrences = sink.FirstOrDefault() ?? [];
+        }
+        else
+        {
+            deckWords = await Jiten.Parser.Parser.ParseText(context.ContextFactory, text, diagnostics: diagnostics, occurrenceSink: occurrences);
+        }
 
         sw.Stop();
         diagnostics.TotalElapsedMs = sw.ElapsedMilliseconds;
@@ -71,13 +82,18 @@ public class DiagnosticCommands(CliContext context)
             Sudachi = diagnostics.Sudachi,
             TokenStages = diagnostics.TokenStages,
             RunSummary = diagnostics.RunSummary,
-            Tokens = deckWords.Select(w => new
+            Tokens = deckWords.Select((w, i) => (Word: w, Occurrence: dictEntries == null
+                                          ? occurrences[i]
+                                          : occurrences.First(o => o.WordId == w.WordId && o.ReadingIndex == w.ReadingIndex)))
+                              .Select(t => new
             {
-                w.OriginalText,
-                w.WordId,
-                w.ReadingIndex,
-                PartsOfSpeech = w.PartsOfSpeech?.Select(p => p.ToString()).ToList(),
-                w.Conjugations
+                t.Word.OriginalText,
+                t.Word.WordId,
+                t.Word.ReadingIndex,
+                ChosenBy = t.Occurrence.Choice.ToString(),
+                t.Occurrence.ShapedBy,
+                PartsOfSpeech = t.Word.PartsOfSpeech?.Select(p => p.ToString()).ToList(),
+                t.Word.Conjugations
             }).ToList(),
             FormScoring = diagnostics.Results,
             AdjacentScoring = diagnostics.AdjacentScoring,
@@ -112,9 +128,13 @@ public class DiagnosticCommands(CliContext context)
                     .Where(l => l.Length > 0 && !l.StartsWith('#'))
                     .ToList();
 
-        var parsed = new List<(string Line, List<DeckWord> Words)>();
+        var parsed = new List<(string Line, List<ParsedOccurrence> Words)>();
         foreach (var line in lines)
-            parsed.Add((line, await Jiten.Parser.Parser.ParseText(context.ContextFactory, line)));
+        {
+            var occurrences = new List<ParsedOccurrence>();
+            await Jiten.Parser.Parser.ParseText(context.ContextFactory, line, occurrenceSink: occurrences);
+            parsed.Add((line, occurrences));
+        }
 
         var ids = parsed.SelectMany(p => p.Words).Select(w => w.WordId).Distinct().ToList();
         await using var db = await context.ContextFactory.CreateDbContextAsync();
@@ -134,7 +154,8 @@ public class DiagnosticCommands(CliContext context)
                 var form = formText.GetValueOrDefault((w.WordId, w.ReadingIndex)) ?? "?";
                 var head = headword.GetValueOrDefault(w.WordId);
                 var label = head != null && head != form ? $"{form}/{head}" : form;
-                return $"{w.OriginalText}[{w.WordId}/{w.ReadingIndex} {label}]";
+                var source = TokenDiff.Label(w.Choice, w.ShapedBy);
+                return $"{w.Surface}[{w.WordId}/{w.ReadingIndex} {label}{(source.Length > 0 ? $" <- {source}" : "")}]";
             })));
         }
 
@@ -1114,27 +1135,41 @@ public class DiagnosticCommands(CliContext context)
         }
 
         await using var writer = new StreamWriter(outPath, false, new UTF8Encoding(false));
+        await using var choiceWriter = new StreamWriter(outPath + TokenDiff.ChoicesSuffix, false, new UTF8Encoding(false));
         foreach (var file in files)
         {
             var lines = await File.ReadAllLinesAsync(file);
-            var parsed = new string?[lines.Length];
+            var parsed = new List<ParsedOccurrence>?[lines.Length];
             await Parallel.ForEachAsync(Enumerable.Range(0, lines.Length), async (n, _) =>
             {
                 if (string.IsNullOrWhiteSpace(lines[n]))
                     return;
 
-                var words = await Jiten.Parser.Parser.ParseText(context.ContextFactory, lines[n]);
-                parsed[n] = string.Join('\t', words.Select(w => $"{w.WordId}:{w.ReadingIndex}:{w.OriginalText}"));
-                Interlocked.Add(ref tokenCount, words.Count);
+                var occurrences = new List<ParsedOccurrence>();
+                await Jiten.Parser.Parser.ParseText(context.ContextFactory, lines[n], occurrenceSink: occurrences);
+                parsed[n] = occurrences;
+                Interlocked.Add(ref tokenCount, occurrences.Count);
             });
 
-            await writer.WriteLineAsync("## " + Path.GetFileName(file));
-            foreach (var line in parsed)
-                if (line != null)
-                    await writer.WriteLineAsync(line);
+            await WriteDumpHeader(writer, choiceWriter, Path.GetFileName(file));
+            foreach (var occurrences in parsed)
+                if (occurrences != null)
+                    await WriteDumpLine(writer, choiceWriter, occurrences);
         }
 
         Console.WriteLine($"Wrote {tokenCount:N0} tokens from {files.Length} files to {outPath} in {sw.Elapsed.TotalSeconds:N0} s");
+    }
+
+    private static async Task WriteDumpHeader(StreamWriter tokens, StreamWriter choices, string name)
+    {
+        await tokens.WriteLineAsync("## " + name);
+        await choices.WriteLineAsync("## " + name);
+    }
+
+    private static async Task WriteDumpLine(StreamWriter tokens, StreamWriter choices, List<ParsedOccurrence> occurrences)
+    {
+        await tokens.WriteLineAsync(string.Join('\t', occurrences.Select(o => $"{o.WordId}:{o.ReadingIndex}:{o.Surface}")));
+        await choices.WriteLineAsync(string.Join('\t', occurrences.Select(o => TokenDiff.Label(o.Choice, o.ShapedBy))));
     }
 
     /// <summary>Deck-level rules (name discovery) only run here: each folder is parsed as one deck, one output line per file, discovered names in a .names.tsv beside it.</summary>
@@ -1145,6 +1180,7 @@ public class DiagnosticCommands(CliContext context)
         var sw = Stopwatch.StartNew();
         long tokenCount = 0;
         await using var writer = new StreamWriter(outPath, false, new UTF8Encoding(false));
+        await using var choiceWriter = new StreamWriter(outPath + TokenDiff.ChoicesSuffix, false, new UTF8Encoding(false));
         await using var nameWriter = new StreamWriter(outPath + ".names.tsv", false, new UTF8Encoding(false));
         foreach (var folder in deckFolders)
         {
@@ -1164,8 +1200,8 @@ public class DiagnosticCommands(CliContext context)
 
             for (int i = 0; i < files.Length && i < sink.Count; i++)
             {
-                await writer.WriteLineAsync($"## {Path.GetFileName(folder)}/{Path.GetFileName(files[i])}");
-                await writer.WriteLineAsync(string.Join('\t', sink[i].Select(o => $"{o.WordId}:{o.ReadingIndex}:{o.Surface}")));
+                await WriteDumpHeader(writer, choiceWriter, $"{Path.GetFileName(folder)}/{Path.GetFileName(files[i])}");
+                await WriteDumpLine(writer, choiceWriter, sink[i]);
                 tokenCount += sink[i].Count;
             }
         }

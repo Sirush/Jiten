@@ -160,13 +160,13 @@
       </span>
     </div>
 
-    <div class="mt-3 flex justify-center">
-      <div class="relative">
+    <div class="mt-3 w-full">
+      <div class="relative flex justify-end md:mx-auto md:w-fit">
         <button
           v-if="canUndo"
           type="button"
           :disabled="disabled"
-          class="absolute top-0 right-full mr-2 whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium text-surface-500 dark:text-surface-400 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-950/30 focus-visible:outline-2 focus-visible:outline-primary-500 active:scale-95 transition cursor-pointer disabled:opacity-60 disabled:cursor-default"
+          class="absolute top-0 left-0 md:left-auto md:right-full md:mr-6 whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium text-surface-500 dark:text-surface-400 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-950/30 focus-visible:outline-2 focus-visible:outline-primary-500 active:scale-95 transition cursor-pointer disabled:opacity-60 disabled:cursor-default"
           aria-label="Undo the last review"
           @click="emit('undo')"
         >

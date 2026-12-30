@@ -110,10 +110,7 @@
 </script>
 
 <template>
-  <div
-    class="w-full mx-auto"
-    :class="compact ? 'grid gap-0.5 lg:grid-cols-[1fr_minmax(0,36rem)_1fr] lg:items-center lg:gap-4' : 'flex flex-col gap-2 sm:gap-3'"
-  >
+  <div class="w-full mx-auto" :class="compact ? 'grid gap-3 lg:grid-cols-[1fr_minmax(0,36rem)_1fr] lg:items-center lg:gap-4' : 'flex flex-col gap-2 sm:gap-3'">
     <!-- Flip button when not flipped -->
     <div v-if="!isFlipped" class="flex gap-2 justify-center" :class="{ 'lg:col-start-2 lg:row-start-1': compact }">
       <Button

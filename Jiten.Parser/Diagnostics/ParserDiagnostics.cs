@@ -172,6 +172,10 @@ public class WordResult
     public List<FormCandidateDiagnostic> Candidates { get; set; } = [];
     public int? MarginToSecond { get; set; }
 
+    /// <summary>Selection steps that overruled the highest score, in order.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Refinements { get; set; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ConfidenceLevel => MarginToSecond switch
     {

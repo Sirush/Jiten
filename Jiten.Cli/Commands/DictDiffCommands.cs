@@ -23,6 +23,7 @@ public class DictDiffCommands(CliContext context)
     public class Snapshot
     {
         public DateTime TakenAt { get; set; }
+        public bool HasChoices { get; set; }
         public List<SnapDeck> Decks { get; set; } = [];
         public Dictionary<int, SnapEntry> Entries { get; set; } = new();
         public Dictionary<int, SnapGloss> Glosses { get; set; } = new();
@@ -49,6 +50,9 @@ public class DictDiffCommands(CliContext context)
         public int W { get; set; }
         public byte R { get; set; }
         public int O { get; set; }
+
+        /// <summary>Occurrences per choice label; null when plain scoring chose them all.</summary>
+        public Dictionary<string, int>? C { get; set; }
     }
 
     public class SnapEntry
@@ -165,7 +169,7 @@ public class DictDiffCommands(CliContext context)
         }
 
         var sw = Stopwatch.StartNew();
-        var snapshot = new Snapshot { TakenAt = DateTime.UtcNow };
+        var snapshot = new Snapshot { TakenAt = DateTime.UtcNow, HasChoices = true };
 
         await using var db = await context.ContextFactory.CreateDbContextAsync();
         var decks = await db.Decks.AsNoTracking()
@@ -236,10 +240,15 @@ public class DictDiffCommands(CliContext context)
     private static SnapDeck BuildSnapDeck(Deck source, string title, Deck parsed, List<ParsedOccurrence> occurrences, string rawText)
     {
         var counts = new Dictionary<(string, int, byte), int>();
+        var choices = new Dictionary<(string, int, byte), Dictionary<string, int>>();
         foreach (var o in occurrences)
         {
             var key = (o.Surface, o.WordId, o.ReadingIndex);
             counts[key] = counts.GetValueOrDefault(key) + 1;
+            var label = TokenDiff.Label(o.Choice, o.ShapedBy);
+            if (label.Length == 0) continue;
+            if (!choices.TryGetValue(key, out var byLabel)) choices[key] = byLabel = new Dictionary<string, int>();
+            byLabel[label] = byLabel.GetValueOrDefault(label) + 1;
         }
 
         var snap = new SnapDeck
@@ -251,7 +260,7 @@ public class DictDiffCommands(CliContext context)
             WordCount = parsed.WordCount,
             UniqueWords = parsed.UniqueWordCount,
             Rows = counts.OrderByDescending(kv => kv.Value)
-                         .Select(kv => new SnapRow { S = kv.Key.Item1, W = kv.Key.Item2, R = kv.Key.Item3, O = kv.Value })
+                         .Select(kv => new SnapRow { S = kv.Key.Item1, W = kv.Key.Item2, R = kv.Key.Item3, O = kv.Value, C = choices.GetValueOrDefault(kv.Key) })
                          .ToList(),
         };
 

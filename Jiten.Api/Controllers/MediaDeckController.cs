@@ -908,18 +908,6 @@ public class MediaDeckController(
                 : query.Where(d => statusDeckIds.Contains(d.DeckId));
         }
 
-        query = query.Include(d => d.Links)
-                     .Include(d => d.Titles)
-                     .Include(d => d.DeckGenres)
-                     .Include(d => d.DeckTags)
-                     .ThenInclude(dt => dt.Tag)
-                     .Include(d => d.DeckDifficulty)
-                     .Include(d => d.RelationshipsAsSource)
-                     .ThenInclude(r => r.TargetDeck)
-                     .Include(d => d.RelationshipsAsTarget)
-                     .ThenInclude(r => r.SourceDeck);
-
-
         if (string.IsNullOrEmpty(sortBy))
             sortBy = string.IsNullOrEmpty(titleFilter) ? "popularity" : "filter";
         var order = sortOrder ?? (sortBy is "popularity" or "filter" ? SortOrder.Descending : SortOrder.Ascending);
@@ -1024,24 +1012,12 @@ public class MediaDeckController(
 
             var filteredOrderedIds = orderedDeckIds.Where(id => filteredIdsSet.Contains(id)).ToList();
 
-            var paginatedIds = filteredOrderedIds.Skip(offset ?? 0).Take(pageSize).ToList();
-
-            var filteredQuery = query.Where(d => paginatedIds.Contains(d.DeckId));
-            var unorderedDecks = await filteredQuery.AsSplitQuery().ToListAsync();
-
-            var deckLookup = unorderedDecks.ToDictionary(d => d.DeckId);
-            paginatedDecks = paginatedIds
-                             .Where(id => deckLookup.ContainsKey(id))
-                             .Select(id => deckLookup[id])
-                             .ToList();
+            paginatedDecks = await LoadDeckPageAsync(filteredOrderedIds.Skip(offset ?? 0).Take(pageSize).ToList());
         }
         else
         {
-            paginatedDecks = await query
-                                   .Skip(offset ?? 0)
-                                   .Take(pageSize)
-                                   .AsSplitQuery()
-                                   .ToListAsync();
+            var pageIds = await query.Select(d => d.DeckId).Skip(offset ?? 0).Take(pageSize).ToListAsync();
+            paginatedDecks = await LoadDeckPageAsync(pageIds);
         }
 
         var dtos = paginatedDecks.Select(deck => new DeckDto(deck)).ToList();
@@ -1092,6 +1068,26 @@ public class MediaDeckController(
         return combined;
     }
 
+    private async Task<List<Deck>> LoadDeckPageAsync(List<int> pageIds)
+    {
+        var decksById = await context.Decks.AsNoTracking()
+                                     .Where(d => pageIds.Contains(d.DeckId))
+                                     .Include(d => d.Links)
+                                     .Include(d => d.Titles)
+                                     .Include(d => d.DeckGenres)
+                                     .Include(d => d.DeckTags)
+                                     .ThenInclude(dt => dt.Tag)
+                                     .Include(d => d.DeckDifficulty)
+                                     .Include(d => d.RelationshipsAsSource)
+                                     .ThenInclude(r => r.TargetDeck)
+                                     .Include(d => d.RelationshipsAsTarget)
+                                     .ThenInclude(r => r.SourceDeck)
+                                     .AsSplitQuery()
+                                     .ToDictionaryAsync(d => d.DeckId);
+
+        return pageIds.Where(decksById.ContainsKey).Select(id => decksById[id]).ToList();
+    }
+
     private async Task<PaginatedResponse<List<DeckDto>>> HandleCoverageSorting(
         IQueryable<Deck> query,
         Dictionary<int, int>? wordOccurrences,
@@ -1117,26 +1113,8 @@ public class MediaDeckController(
 
         if (wordOccurrences != null)
         {
-            var fullDecks = await context.Decks.AsNoTracking()
-                                         .Where(d => pagedIds.Contains(d.DeckId))
-                                         .Include(d => d.Links)
-                                         .Include(d => d.Titles)
-                                         .Include(d => d.DeckGenres)
-                                         .Include(d => d.DeckTags)
-                                         .ThenInclude(dt => dt.Tag)
-                                         .Include(d => d.DeckDifficulty)
-                                         .Include(d => d.RelationshipsAsSource)
-                                         .ThenInclude(r => r.TargetDeck)
-                                         .Include(d => d.RelationshipsAsTarget)
-                                         .ThenInclude(r => r.SourceDeck)
-                                         .AsSplitQuery()
-                                         .ToListAsync();
-
-            var fullDeckMap = fullDecks.ToDictionary(d => d.DeckId);
-
-            var paginatedResults = pagedIds
-                                   .Where(fullDeckMap.ContainsKey)
-                                   .Select(id => new DeckWithOccurrences { Deck = fullDeckMap[id], Occurrences = wordOccurrences[id] })
+            var paginatedResults = (await LoadDeckPageAsync(pagedIds))
+                                   .Select(deck => new DeckWithOccurrences { Deck = deck, Occurrences = wordOccurrences[deck.DeckId] })
                                    .ToList();
 
             var dtos = paginatedResults.Select(r => new DeckDto(r.Deck, r.Occurrences)).ToList();
@@ -1167,12 +1145,7 @@ public class MediaDeckController(
         }
         else
         {
-            var pagedDecks = await query
-                                   .Where(d => pagedIds.Contains(d.DeckId))
-                                   .ToListAsync();
-
-            var orderIndex = pagedIds.Select((id, idx) => new { id, idx }).ToDictionary(k => k.id, v => v.idx);
-            pagedDecks = pagedDecks.OrderBy(d => orderIndex[d.DeckId]).ToList();
+            var pagedDecks = await LoadDeckPageAsync(pagedIds);
 
             var dtos = pagedDecks.Select(deck => new DeckDto(deck)).ToList();
 
@@ -1258,7 +1231,7 @@ public class MediaDeckController(
             "uKanjiOnce" => sortOrder == SortOrder.Ascending
                 ? query.OrderBy(d => d.UniqueKanjiUsedOnceCount).ThenBy(d => d.DeckId)
                 : query.OrderByDescending(d => d.UniqueKanjiUsedOnceCount).ThenBy(d => d.DeckId),
-            "filter" => query.OrderBy(_ => 1), // Dummy ordering for pgroonga_score
+            "filter" => query.OrderBy(d => d.DeckId),
             "releaseDate" => sortOrder == SortOrder.Ascending
                 ? query.OrderBy(d => d.ReleaseDate).ThenBy(d => d.DeckId)
                 : query.OrderByDescending(d => d.ReleaseDate).ThenBy(d => d.DeckId),
@@ -1347,7 +1320,7 @@ public class MediaDeckController(
             "uKanjiOnce" => sortOrder == SortOrder.Ascending
                 ? query.OrderBy(p => p.Deck.UniqueKanjiUsedOnceCount).ThenBy(p => p.Deck.DeckId)
                 : query.OrderByDescending(p => p.Deck.UniqueKanjiUsedOnceCount).ThenBy(p => p.Deck.DeckId),
-            "filter" => query.OrderBy(_ => 1), // Dummy ordering for pgroonga_score
+            "filter" => query.OrderBy(p => p.Deck.DeckId),
             "releaseDate" => sortOrder == SortOrder.Ascending
                 ? query.OrderBy(p => p.Deck.ReleaseDate).ThenBy(p => p.Deck.DeckId)
                 : query.OrderByDescending(p => p.Deck.ReleaseDate).ThenBy(p => p.Deck.DeckId),
@@ -1445,26 +1418,8 @@ public class MediaDeckController(
             pagedIds = await sorted.Skip(offset).Take(pageSize).Select(p => p.Deck.DeckId).ToListAsync();
         }
 
-        var fullDecks = await context.Decks.AsNoTracking()
-                                     .Where(d => pagedIds.Contains(d.DeckId))
-                                     .Include(d => d.Links)
-                                     .Include(d => d.Titles)
-                                     .Include(d => d.DeckGenres)
-                                     .Include(d => d.DeckTags)
-                                     .ThenInclude(dt => dt.Tag)
-                                     .Include(d => d.DeckDifficulty)
-                                     .Include(d => d.RelationshipsAsSource)
-                                     .ThenInclude(r => r.TargetDeck)
-                                     .Include(d => d.RelationshipsAsTarget)
-                                     .ThenInclude(r => r.SourceDeck)
-                                     .AsSplitQuery()
-                                     .ToListAsync();
-
-        var fullDeckMap = fullDecks.ToDictionary(d => d.DeckId);
-
-        var paginatedResults = pagedIds
-                               .Where(fullDeckMap.ContainsKey)
-                               .Select(id => new DeckWithOccurrences { Deck = fullDeckMap[id], Occurrences = wordOccurrences[id] })
+        var paginatedResults = (await LoadDeckPageAsync(pagedIds))
+                               .Select(deck => new DeckWithOccurrences { Deck = deck, Occurrences = wordOccurrences[deck.DeckId] })
                                .ToList();
 
         var targetDeckIds = paginatedResults.Select(r => r.Deck.DeckId).ToList();
@@ -1515,6 +1470,8 @@ public class MediaDeckController(
     /// <param name="limit">Page size, clamped to 1-200.</param>
     /// <returns>Paginated deck vocabulary list.</returns>
     [HttpGet("{id}/vocabulary")]
+    [RejectInvalidCredentials]
+    [ServiceFilter(typeof(DeckRowBudgetFilter))]
     [ServiceFilter(typeof(DeckQuotaFilter))]
     [SwaggerOperation(Summary = "Get deck vocabulary")]
     [ProducesResponseType(typeof(PaginatedResponse<DeckVocabularyListDto?>), StatusCodes.Status200OK)]
@@ -1526,7 +1483,8 @@ public class MediaDeckController(
                                                                                string? pos = null, string? excludePos = null,
                                                                                bool hideKanaOnly = false,
                                                                                int limit = 100,
-                                                                               MediaType? frequencySource = null)
+                                                                               MediaType? frequencySource = null,
+                                                                               [FromServices] IDeckAccessBudget deckAccess = null!)
     {
         int pageSize = Math.Clamp(limit, 1, 200);
 
@@ -1550,12 +1508,14 @@ public class MediaDeckController(
         dto.Words = await VocabularyWordListBuilder.BuildAsync(context, frequencySourceResolver, currentUserService,
                                                                deckWordsList.Select(dw => new VocabularyRow(dw.WordId, dw.ReadingIndex, dw.Occurrences)).ToList(),
                                                                frequencySource);
+        await deckAccess.RecordRowsAsync(deckWordsList.Count, DeckAccessBudget.EntryFor(id));
 
         return new PaginatedResponse<DeckVocabularyListDto?>(dto, totalCount, pageSize, offset ?? 0);
     }
 
     [HttpGet("{id:int}/kanji")]
-    [ServiceFilter(typeof(DeckQuotaFilter))]
+    [RejectInvalidCredentials]
+    [ServiceFilter(typeof(KanjiListQuotaFilter))]
     [SwaggerOperation(Summary = "List the kanji of a media deck",
                       Description = "A page of the kanji in the deck's vocabulary, most used first, each with its occurrences (a kanji counts once per occurrence of a word that holds it), meanings, school grade, JLPT level (5 = N5) and frequency rank. Kanji outside the deck's matched words are not listed, so the count can be lower than the deck's unique kanji. When authenticated, each kanji has the user's status and card state, and status filters the list. search takes kanji, a meaning, or a reading in kana; sortBy is frequency, jlpt, grade or kanken, anything else is occurrences; jlpt is comma-separated levels and jouyou is only or exclude.")]
     [ProducesResponseType(typeof(DeckKanjiListDto), StatusCodes.Status200OK)]
@@ -1998,8 +1958,9 @@ public class MediaDeckController(
     /// <param name="request">Download options.</param>
     /// <returns>File content result with the generated deck.</returns>
     [HttpPost("{id}/download")]
+    [RejectInvalidCredentials]
     [EnableRateLimiting("download")]
-    [ServiceFilter(typeof(DeckQuotaFilter))]
+    [ServiceFilter(typeof(DeckDownloadQuotaFilter))]
     [SwaggerOperation(Summary = "Download a deck",
                       Description = "Generate a deck file (Anki, CSV, TXT, Yomitan) with optional filters and ordering.")]
     [Produces("application/x-binary", "text/csv", "text/plain", "application/zip")]

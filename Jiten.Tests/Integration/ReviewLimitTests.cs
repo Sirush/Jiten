@@ -203,6 +203,24 @@ public class ReviewLimitTests(JitenWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task ReviewAheadCount_ReportsTheCardsLeftOutBecauseTheyWereReviewedToday()
+    {
+        await SeedTodaysActivity();
+        await SeedDueOldCard(3);
+
+        var ahead = await Get("/api/srs/study-more-count?mode=ahead&aheadMinutes=7200");
+        ahead.GetProperty("count").GetInt32().Should().Be(2, "the learning card and the overdue card are served");
+        ahead.GetProperty("excludedReviewedToday").GetInt32().Should().Be(1, "word 2 was graded today and is due within the period");
+        (await BatchWordIds("&aheadMinutes=7200")).Should().BeEquivalentTo([1, 3]);
+
+        var forecast = await Get("/api/srs/review-forecast-30d?days=7");
+        forecast.GetProperty("days").EnumerateArray().Sum(d => d.GetProperty("count").GetInt32()).Should().Be(3, "the graph counts the left-out card too");
+
+        (await Get("/api/srs/study-more-count?mode=ahead&aheadMinutes=60")).GetProperty("excludedReviewedToday").GetInt32()
+            .Should().Be(0, "word 2 is not due within the hour");
+    }
+
+    [Fact]
     public async Task RecentMistakes_ServesCardsPastAnExhaustedDailyCap_IncludingOnesRecoveredToday()
     {
         await PutSettings(new StudySettingsDto { MaxReviewsPerDay = 2 });

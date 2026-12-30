@@ -14,10 +14,12 @@ namespace Jiten.Api.Controllers;
 public partial class AdminController
 {
     private static readonly TimeSpan JimakuPreviewCacheDuration = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan JimakuCatalogueCacheDuration = TimeSpan.FromHours(1);
     private const int JimakuRecentDays = 10;
+    private const int MaxJimakuCatalogueRows = 1000;
 
     [HttpGet("jimaku-trackers/search")]
-    public async Task<IActionResult> SearchJimakuEntries([FromQuery] string query, [FromQuery] bool anime,
+    public async Task<IActionResult> SearchJimakuEntries([FromQuery] string query, [FromQuery] JimakuKind kind,
                                                          [FromServices] JimakuClient client)
     {
         if (string.IsNullOrWhiteSpace(query) || query.Trim().Length < 2)
@@ -25,60 +27,114 @@ public partial class AdminController
 
         try
         {
-            var entries = await client.SearchAsync(query.Trim(), anime);
-            return Ok(entries.Where(e => !e.Flags.Movie)
+            var entries = new List<JimakuEntry>();
+            foreach (var anime in JimakuSections(kind))
+                entries.AddRange(await client.SearchAsync(query.Trim(), anime));
+
+            return Ok(entries.Where(e => JimakuTriageService.IsOfKind(e, kind))
                              .Take(30)
                              .Select(e => new { e.Id, e.Name, e.JapaneseName, e.EnglishName, e.LastModified }));
         }
         catch (HttpRequestException ex)
         {
-            return StatusCode(StatusCodes.Status502BadGateway, new { Message = "Jimaku could not be reached.", Details = ex.Message });
+            return JimakuUnreachable(ex);
         }
     }
 
     /// <summary>Untracked entries with a recent upload, sorted into views by airing state and by presence on Jiten.</summary>
     [HttpGet("jimaku-trackers/recent")]
-    public async Task<IActionResult> GetRecentJimakuEntries([FromQuery] bool anime, [FromServices] JimakuClient client,
+    public async Task<IActionResult> GetRecentJimakuEntries([FromQuery] JimakuKind kind, [FromServices] JimakuClient client,
                                                             [FromServices] JimakuTriageService triage,
                                                             [FromServices] IMemoryCache cache)
     {
-        List<JimakuEntry> entries;
+        List<JimakuEntry> untracked;
         try
         {
-            entries = (await cache.GetOrCreateAsync($"jimaku-recent:{anime}", async cacheEntry =>
-            {
-                cacheEntry.AbsoluteExpirationRelativeToNow = JimakuPreviewCacheDuration;
-                return await client.RecentAsync(anime, DateTimeOffset.UtcNow.AddDays(-JimakuRecentDays));
-            }))!;
+            untracked = await LoadUntrackedJimakuEntriesAsync(kind, "jimaku-recent", JimakuPreviewCacheDuration, cache,
+                                                              anime => client.RecentAsync(anime, DateTimeOffset.UtcNow.AddDays(-JimakuRecentDays)));
         }
         catch (HttpRequestException ex)
         {
-            return StatusCode(StatusCodes.Status502BadGateway, new { Message = "Jimaku could not be reached.", Details = ex.Message });
+            return JimakuUnreachable(ex);
+        }
+
+        var result = await triage.TriageAsync(untracked);
+        return Ok(new { result.Pending, Entries = result.Entries.Select(ToJimakuRow) });
+    }
+
+    /// <summary>
+    /// Every untracked entry on Jimaku, whatever its age, one listing at a time. With ids only those entries come
+    /// back, so a page can fill in rows it already shows; limit 0 returns the counts alone.
+    /// </summary>
+    [HttpGet("jimaku-trackers/catalogue")]
+    public async Task<IActionResult> GetJimakuCatalogue([FromQuery] JimakuKind kind, [FromQuery] string? view, [FromQuery] string? query,
+                                                        [FromQuery] int? yearFrom, [FromQuery] int? yearTo, [FromQuery] int limit,
+                                                        [FromQuery] int[]? ids,
+                                                        [FromServices] JimakuClient client,
+                                                        [FromServices] JimakuTriageService triage,
+                                                        [FromServices] IMemoryCache cache)
+    {
+        List<JimakuEntry> untracked;
+        try
+        {
+            untracked = await LoadUntrackedJimakuEntriesAsync(kind, "jimaku-catalogue", JimakuCatalogueCacheDuration, cache,
+                                                              anime => client.RecentAsync(anime, DateTimeOffset.UnixEpoch));
+        }
+        catch (HttpRequestException ex)
+        {
+            return JimakuUnreachable(ex);
+        }
+
+        var filter = new JimakuCatalogueFilter(view, query, yearFrom, yearTo, Math.Clamp(limit, 0, MaxJimakuCatalogueRows),
+                                               ids is { Length: > 0 } ? ids.ToHashSet() : null);
+        var result = await triage.CatalogueAsync(untracked, filter);
+        return Ok(new { result.Pending, result.Counts, Entries = result.Entries.Select(ToJimakuRow) });
+    }
+
+    private async Task<List<JimakuEntry>> LoadUntrackedJimakuEntriesAsync(JimakuKind kind, string cacheKey, TimeSpan lifetime, IMemoryCache cache,
+                                                                          Func<bool, Task<List<JimakuEntry>>> load)
+    {
+        var entries = new List<JimakuEntry>();
+        foreach (var anime in JimakuSections(kind))
+        {
+            entries.AddRange((await cache.GetOrCreateAsync($"{cacheKey}:{anime}", async cacheEntry =>
+            {
+                cacheEntry.AbsoluteExpirationRelativeToNow = lifetime;
+                return await load(anime);
+            }))!);
         }
 
         var tracked = (await dbContext.JimakuSources.Select(s => s.JimakuEntryId).ToListAsync()).ToHashSet();
-        var untracked = entries.Where(e => !e.Flags.Movie && !tracked.Contains(e.Id)).DistinctBy(e => e.Id).ToList();
-
-        var result = await triage.TriageAsync(untracked, anime ? MediaType.Anime : MediaType.Drama);
-        return Ok(new
-        {
-            result.Pending,
-            Entries = result.Entries.Select(e => new
-            {
-                e.Id,
-                e.Name,
-                e.JapaneseName,
-                e.EnglishName,
-                e.LastModified,
-                e.Hidden,
-                View = e.View.ToString(),
-                e.Airing,
-                e.Deck,
-                e.DeckIncomplete,
-                e.Request
-            })
-        });
+        return entries.Where(e => JimakuTriageService.IsOfKind(e, kind) && !tracked.Contains(e.Id)).DistinctBy(e => e.Id).ToList();
     }
+
+    /// <summary>Values of Jimaku's anime filter that hold entries of the kind.</summary>
+    private static bool[] JimakuSections(JimakuKind kind) => kind switch
+    {
+        JimakuKind.Anime => [true],
+        JimakuKind.Drama => [false],
+        _ => [true, false]
+    };
+
+    private static object ToJimakuRow(JimakuTriageEntry e) => new
+    {
+        e.Id,
+        e.Name,
+        e.JapaneseName,
+        e.EnglishName,
+        e.LastModified,
+        e.Hidden,
+        View = e.View.ToString(),
+        e.Airing,
+        e.AiringKnown,
+        e.Year,
+        e.Deck,
+        e.DeckIncomplete,
+        e.Request
+    };
+
+    private ObjectResult JimakuUnreachable(HttpRequestException ex) =>
+        StatusCode(StatusCodes.Status502BadGateway, new { Message = "Jimaku could not be reached.", Details = ex.Message });
 
     [HttpPut("jimaku-trackers/hidden/{jimakuId:int}")]
     public async Task<IActionResult> HideJimakuEntry(int jimakuId)
@@ -128,7 +184,7 @@ public partial class AdminController
             return NotFound(new { Message = $"Jimaku has no entry {jimakuId}." });
 
         var entry = snapshot.Entry;
-        var mediaType = entry.Flags.Anime ? MediaType.Anime : MediaType.Drama;
+        var mediaType = JimakuTriageService.MediaTypeOf(entry);
 
         var show = await airingCache.GetOneAsync(entry);
         var airing = entry.Flags.Anime && entry.AnilistId != null
@@ -143,7 +199,7 @@ public partial class AdminController
                                            .Select(s => (int?)s.DeckId)
                                            .FirstOrDefaultAsync();
 
-        var existingDeck = (await triage.FindDecksAsync([entry], mediaType)).GetValueOrDefault(entry.Id);
+        var existingDeck = (await triage.FindDecksAsync([entry])).GetValueOrDefault(entry.Id);
         if (existingDeck is { SeasonUncertain: true } && show is { SeasonNumber: null })
             existingDeck = existingDeck with { SeasonUncertain = false };
 

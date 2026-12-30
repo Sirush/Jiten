@@ -15,9 +15,6 @@ public partial class MorphologicalAnalyser
         JoinMimeticTte(wordInfos, i);
         ReadStemBeforeToiuAsNoun(wordInfos, i);
         PinClauseInitialIya(wordInfos, i);
-        PinOrderYare(wordInfos, i);
-        PinPotentialNaru(wordInfos, i);
-        PinVolitionalIkouAndYarou(wordInfos, i);
         RetagBeforeTte(wordInfos, i);
     }
 
@@ -89,8 +86,7 @@ public partial class MorphologicalAnalyser
 
         int objectAt = i > 0 && wordInfos[i - 1].Text is "を" or "は" or "も" ? i - 2 : i - 1;
         bool leavesPost = objectAt >= 0 && LeftByQuitting.Contains(wordInfos[objectAt].Text);
-        PinVerb(word, leavesPost ? 1318950 : 1310680, "やめる", word.Text);
-        word.PreMatchedReadingIndex = 3;
+        PinVerb(word, leavesPost ? 1318950 : 1310680, "やめる", word.Text, readingIndex: 3);
     }
 
     /// <summary>No particle precedes an honorific, so a lone kana and a particle there are one name (ゆ|に|くん).</summary>
@@ -139,7 +135,7 @@ public partial class MorphologicalAnalyser
         word.DictionaryForm = mimetic;
         word.NormalizedForm = mimetic;
         word.PartOfSpeech = PartOfSpeech.Adverb;
-        word.PreMatchedWordId = mimeticId;
+        word.PinTo(mimeticId);
     }
 
     private (string Form, int WordId)? TryGetMimeticTte(string stem)
@@ -177,53 +173,6 @@ public partial class MorphologicalAnalyser
             return;
 
         word.PartOfSpeech = PartOfSpeech.Interjection;
-        word.PreMatchedWordId = 2857380;
-    }
-
-    /// <summary>やれ before って is the order "do it", not the sigh.</summary>
-    private void PinOrderYare(List<WordInfo> wordInfos, int i)
-    {
-        var word = wordInfos[i];
-        if (word is { Text: "やれ", PreMatchedWordId: null } && i + 1 < wordInfos.Count
-            && wordInfos[i + 1].Text.StartsWith("って", StringComparison.Ordinal))
-            PinVerb(word, 1012980, "やる", "やれ");
-    }
-
-    /// <summary>Things a person gets used to, where Xになれる stays 慣れる.</summary>
-    private static readonly HashSet<string> GotUsedTo =
-        ["環境", "生活", "状況", "雰囲気", "暮らし", "仕事", "扱い", "暑さ", "寒さ", "空気", "味", "匂い", "音", "手"];
-
-    /// <summary>Kana なれ- after に, a く adverb or そう is the potential of 成る (素直になれない), not 慣れる.</summary>
-    private void PinPotentialNaru(List<WordInfo> wordInfos, int i)
-    {
-        var word = wordInfos[i];
-        if (word is not { PreMatchedWordId: null, PartOfSpeech: PartOfSpeech.Verb, DictionaryForm: "なれる" }
-            || !word.Text.StartsWith("なれ", StringComparison.Ordinal) || i == 0
-            || (i > 1 && GotUsedTo.Contains(wordInfos[i - 2].Text)))
-            return;
-
-        var before = wordInfos[i - 1];
-        if (before.Text is not ("に" or "には" or "にも" or "そう")
-            && !(before.PartOfSpeech == PartOfSpeech.IAdjective && before.Text.EndsWith('く')))
-            return;
-
-        PinVerb(word, 1375610, "なる", word.Text);
-        word.PreMatchedReadingIndex = 2;
-    }
-
-    /// <summary>Verb-tagged いこう is 行こう, never 以降; やろう after an object or 一緒に is "let's do", not the copula.</summary>
-    private void PinVolitionalIkouAndYarou(List<WordInfo> wordInfos, int i)
-    {
-        var word = wordInfos[i];
-        if (word is { Text: "いこう", PreMatchedWordId: null, PartOfSpeech: PartOfSpeech.Verb, DictionaryForm: "いく" })
-        {
-            PinVerb(word, 1578850, "いく", "いこう");
-            word.PreMatchedReadingIndex = 2;
-        }
-        else if (word is { Text: "やろう", PreMatchedWordId: null, PartOfSpeech: PartOfSpeech.Verb } && i > 0
-                 && wordInfos[i - 1].Text is "を" or "一緒に")
-        {
-            PinVerb(word, 1012980, "やる", "やろう");
-        }
+        word.PinTo(2857380);
     }
 }

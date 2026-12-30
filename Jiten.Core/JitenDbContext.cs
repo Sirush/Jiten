@@ -172,13 +172,13 @@ public class JitenDbContext : DbContext
                   .HasDefaultValue(null);
 
             entity.Property(d => d.OriginalTitle)
-                  .HasMaxLength(200);
+                  .HasMaxLength(DeckTitle.MaxLength);
 
             entity.Property(d => d.RomajiTitle)
-                  .HasMaxLength(200);
+                  .HasMaxLength(DeckTitle.MaxLength);
 
             entity.Property(d => d.EnglishTitle)
-                  .HasMaxLength(200);
+                  .HasMaxLength(DeckTitle.MaxLength);
 
             entity.HasMany(d => d.Links)
                   .WithOne(l => l.Deck)
@@ -229,7 +229,7 @@ public class JitenDbContext : DbContext
         {
               entity.HasKey(dt => dt.DeckTitleId);
               entity.Property(dt => dt.Title).IsRequired().HasColumnType("text");
-              entity.ToTable(t => t.HasCheckConstraint("CK_DeckTitles_Title_Length", "length(\"Title\") <= 200"));
+              entity.ToTable(t => t.HasCheckConstraint("CK_DeckTitles_Title_Length", $"length(\"Title\") <= {DeckTitle.MaxLength}"));
               entity.Property(dt => dt.TitleType).IsRequired();
 
               if (isNpgsql)

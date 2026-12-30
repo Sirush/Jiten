@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { apiErrorMessage } from '~/utils/apiErrorMessage';
+import { apiErrorMessage, isGuestCheckRequired, withParsedBlobBody } from '~/utils/apiErrorMessage';
 
 describe('apiErrorMessage', () => {
   it('uses a plain string body', () => {
@@ -41,5 +41,26 @@ describe('apiErrorMessage', () => {
   it('falls back when a problem response has neither detail nor errors', () => {
     expect(apiErrorMessage({ data: { title: 'Not Found', status: 404 } }, 'fallback')).toBe('fallback');
     expect(apiErrorMessage(null, 'fallback')).toBe('fallback');
+  });
+});
+
+describe('isGuestCheckRequired', () => {
+  const body = { message: 'Complete the captcha', guestCheck: true };
+
+  it('recognises the captcha answer only', () => {
+    expect(isGuestCheckRequired({ statusCode: 403, data: body })).toBe(true);
+    expect(isGuestCheckRequired({ statusCode: 403, data: { jitenPlus: true } })).toBe(false);
+    expect(isGuestCheckRequired({ statusCode: 429, data: 'Daily limit reached.' })).toBe(false);
+    expect(isGuestCheckRequired(undefined)).toBe(false);
+  });
+
+  it('reads it from a failed file download', async () => {
+    const failure = await withParsedBlobBody({ statusCode: 403, data: new Blob([JSON.stringify(body)]) });
+    expect(isGuestCheckRequired(failure)).toBe(true);
+  });
+
+  it('keeps the plain text of a quota message', async () => {
+    const failure = await withParsedBlobBody({ statusCode: 429, data: new Blob(['Daily limit reached.']) });
+    expect(apiErrorMessage(failure, 'fallback')).toBe('Daily limit reached.');
   });
 });

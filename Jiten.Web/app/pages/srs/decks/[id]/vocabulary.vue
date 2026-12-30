@@ -404,7 +404,7 @@
         @status-changed="onStatusChanged"
       >
         <template #error="{ error: err }">
-          <div>Error: {{ err }}</div>
+          <div>{{ apiStatusCode(err) === 429 ? apiErrorMessage(err, 'Too many requests. Please try again later.') : `Error: ${err}` }}</div>
         </template>
       </VocabularyList>
 

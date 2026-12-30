@@ -28,6 +28,8 @@
     response,
     status,
     error,
+    guestCheckRequired,
+    refresh,
     rankSourceLabel,
     visibleWords,
     start,
@@ -65,7 +67,7 @@
 
   useHead(() => {
     return {
-      title: `${title.value} - Vocabulary`,
+      title: title.value ? `${title.value} - Vocabulary` : 'Vocabulary',
       meta: [
         {
           name: 'description',
@@ -83,61 +85,64 @@
       {{ title }}
       <span class="hidden md:inline">- Vocabulary List</span>
     </h1>
-    <VocabularyFilters
-      v-model:sort-by="sortBy"
-      v-model:sort-descending="sortDescending"
-      v-model:display-tiers="displayTiers"
-      v-model:suspended="suspended"
-      v-model:redundant="redundant"
-      v-model:search="search"
-      v-model:include-pos="includePos"
-      v-model:exclude-pos="excludePos"
-      v-model:hide-kana-only="hideKanaOnly"
-      :sort-by-options="sortByOptions"
-      :show-display-filter="auth.isAuthenticated"
-    >
-      <FrequencySourceSelect v-if="sortBy === 'globalFreq'" v-model="frequencySource" input-id="deckVocabRankSource" />
-    </VocabularyFilters>
-    <PaginationControls
-      v-if="response?.data?.words?.length"
-      :previous-link="previousLink"
-      :next-link="nextLink"
-      :current-page="currentPage"
-      :total-pages="totalPages"
-      :page-link-for="pageLinkFor"
-      :start="start"
-      :end="end"
-      :total-items="totalItems"
-      item-label="words"
-      :page-size="pageSize"
-      :page-size-options="[50, 100, 200]"
-      mobile-compact
-    />
-    <VocabularyList
-      :words="visibleWords"
-      :status="status"
-      :error="error"
-      :list-context="listContext"
-      :rank-source-label="rankSourceLabel"
-      empty-message="Try adjusting your search or filters"
-    >
-      <template #error="{ error: err }">
-        <div>{{ apiStatusCode(err) === 429 ? apiErrorMessage(err, 'Too many requests. Please try again later.') : `Error: ${err}` }}</div>
-      </template>
-    </VocabularyList>
-    <PaginationControls
-      v-if="response?.data?.words?.length"
-      :previous-link="previousLink"
-      :next-link="nextLink"
-      :current-page="currentPage"
-      :total-pages="totalPages"
-      :page-link-for="pageLinkFor"
-      :start="start"
-      :end="end"
-      :total-items="totalItems"
-      :show-summary="false"
-      :scroll-to-top-on-navigate="true"
-    />
+    <GuestDeckCheck v-if="guestCheckRequired" surface="vocabulary" class="my-6" @passed="refresh()" />
+    <template v-else>
+      <VocabularyFilters
+        v-model:sort-by="sortBy"
+        v-model:sort-descending="sortDescending"
+        v-model:display-tiers="displayTiers"
+        v-model:suspended="suspended"
+        v-model:redundant="redundant"
+        v-model:search="search"
+        v-model:include-pos="includePos"
+        v-model:exclude-pos="excludePos"
+        v-model:hide-kana-only="hideKanaOnly"
+        :sort-by-options="sortByOptions"
+        :show-display-filter="auth.isAuthenticated"
+      >
+        <FrequencySourceSelect v-if="sortBy === 'globalFreq'" v-model="frequencySource" input-id="deckVocabRankSource" />
+      </VocabularyFilters>
+      <PaginationControls
+        v-if="response?.data?.words?.length"
+        :previous-link="previousLink"
+        :next-link="nextLink"
+        :current-page="currentPage"
+        :total-pages="totalPages"
+        :page-link-for="pageLinkFor"
+        :start="start"
+        :end="end"
+        :total-items="totalItems"
+        item-label="words"
+        :page-size="pageSize"
+        :page-size-options="[50, 100, 200]"
+        mobile-compact
+      />
+      <VocabularyList
+        :words="visibleWords"
+        :status="status"
+        :error="error"
+        :list-context="listContext"
+        :rank-source-label="rankSourceLabel"
+        empty-message="Try adjusting your search or filters"
+      >
+        <template #error="{ error: err }">
+          <div>{{ apiStatusCode(err) === 429 ? apiErrorMessage(err, 'Too many requests. Please try again later.') : `Error: ${err}` }}</div>
+        </template>
+      </VocabularyList>
+      <PaginationControls
+        v-if="response?.data?.words?.length"
+        :previous-link="previousLink"
+        :next-link="nextLink"
+        :current-page="currentPage"
+        :total-pages="totalPages"
+        :page-link-for="pageLinkFor"
+        :start="start"
+        :end="end"
+        :total-items="totalItems"
+        :show-summary="false"
+        :scroll-to-top-on-navigate="true"
+      />
+    </template>
   </div>
 </template>
 

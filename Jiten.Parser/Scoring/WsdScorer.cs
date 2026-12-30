@@ -9,7 +9,7 @@ namespace Jiten.Parser.Scoring;
 
 internal readonly record struct WsdToken(string Surface, string NormDict, string ReadingHiragana, PartOfSpeech Pos);
 
-internal readonly record struct WsdPrediction(string BestClass, float BestProb, bool IsKanaHomophone);
+internal readonly record struct WsdPrediction(string BestClass, float BestProb, bool IsKanaHomophone, WsdHeadwordModel? Model = null);
 
 /// <summary>
 /// Zero-allocation pure-C# SIMD scorer for the unified M1+DirectDense (128d) WSD model.
@@ -23,6 +23,7 @@ internal static class WsdScorer
     public const int KanjiOverrideBonus = 200;
     public const int KanaOverrideBonus = 180;
     public const float KanaOverrideTau = 0.85f;
+    public const float UsuallyKanaOverrideTau = 0.95f;
 
     private const string BosToken = "<BOS>";
     private const string EosToken = "<EOS>";
@@ -280,7 +281,7 @@ internal static class WsdScorer
             sumExp += Math.Exp(logits[c] - maxL);
         float bestProb = (float)(1.0 / sumExp);
 
-        return new WsdPrediction(hw.Classes[bestIdx], bestProb, isKanaHomophone);
+        return new WsdPrediction(hw.Classes[bestIdx], bestProb, isKanaHomophone, hw);
     }
 
     /// <summary>
@@ -318,7 +319,7 @@ internal static class WsdScorer
         }
         else
         {
-            // Kana homophone: do not override katakana-exact loanwords or uk/pure-kana entries.
+            // Kana homophone: do not override katakana-exact loanwords.
             if (JapaneseTextHelper.IsAllKatakana(context.Surface)) return 0;
 
             bool bestExists = false;
@@ -334,6 +335,35 @@ internal static class WsdScorer
 
             return HasKanjiForm(candidate.Word, prediction.BestClass) ? KanaOverrideBonus : 0;
         }
+    }
+
+    /// <summary>
+    /// Whether a kana prediction may compete with the first-pass pick. The contexts it learned from are kanji spellings, so
+    /// a usually-kana pick needs near certainty to lose, and a word it has no class for cannot be judged at all.
+    /// </summary>
+    public static bool MayOverrideKanaPick(WsdPrediction prediction, FormCandidate pick, List<FormCandidate> allCandidates)
+    {
+        if (!prediction.IsKanaHomophone || prediction.Model is not { } model || HasKanjiForm(pick.Word, prediction.BestClass))
+            return true;
+
+        if (!HasKanaReading(pick.Word, model.Headword))
+            return !pick.Word.PartsOfSpeech.Contains("exp") && !pick.Word.PartsOfSpeech.Contains("prt");
+
+        if (!Array.Exists(model.Classes, c => HasKanjiForm(pick.Word, c)))
+            return false;
+
+        return prediction.BestProb >= UsuallyKanaOverrideTau
+               || !pick.Word.PartsOfSpeech.Contains("uk")
+               || allCandidates.Exists(c => c.Word.PartsOfSpeech.Contains("uk") && HasKanjiForm(c.Word, prediction.BestClass));
+    }
+
+    private static bool HasKanaReading(JmDictWord word, string hiragana)
+    {
+        if (word.Forms == null) return false;
+        foreach (var f in word.Forms)
+            if (f.FormType == JmDictFormType.KanaForm && JapaneseTextHelper.KatakanaToHiragana(f.Text) == hiragana)
+                return true;
+        return false;
     }
 
     private static bool HasKanjiForm(JmDictWord word, string kanjiForm)

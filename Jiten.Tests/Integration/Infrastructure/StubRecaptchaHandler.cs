@@ -9,17 +9,21 @@ namespace Jiten.Parser.Tests.Integration.Infrastructure;
 /// </summary>
 public class StubRecaptchaHandler : HttpMessageHandler
 {
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    public const string ForeignSiteToken = "solved-elsewhere";
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var url = request.RequestUri?.ToString() ?? string.Empty;
         if (url.Contains("recaptcha", StringComparison.OrdinalIgnoreCase))
         {
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            var form = request.Content == null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
+            var hostname = form.Contains($"response={ForeignSiteToken}") ? "elsewhere.example" : "jiten.moe";
+            return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent("{\"success\":true,\"score\":0.9}")
-            });
+                Content = new StringContent($"{{\"success\":true,\"score\":0.9,\"hostname\":\"{hostname}\"}}")
+            };
         }
 
-        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") });
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
     }
 }

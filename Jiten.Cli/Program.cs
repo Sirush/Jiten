@@ -404,6 +404,11 @@ public class Program
             await diagnosticCommands.DumpTokens(options);
         }
 
+        if (options.TokenDiff != null)
+        {
+            await TokenDiff.Run(options);
+        }
+
         if (!string.IsNullOrEmpty(options.ConcurrencySmoke))
         {
             await diagnosticCommands.RunConcurrencySmoke(options);

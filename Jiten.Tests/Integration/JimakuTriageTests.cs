@@ -34,7 +34,9 @@ public class JimakuTriageTests(JitenWebApplicationFactory factory) : IClassFixtu
         {
             if (request.RequestUri!.Host == "api.themoviedb.org")
             {
-                var show = Shows.GetValueOrDefault("tv:" + request.RequestUri.Segments[^1]);
+                var key = request.RequestUri.Segments[^2].Trim('/') + ":" + request.RequestUri.Segments[^1];
+                Requests.Add(key);
+                var show = Shows.GetValueOrDefault(key);
                 return show == null ? new HttpResponseMessage(HttpStatusCode.NotFound) : Json(show);
             }
 
@@ -55,10 +57,10 @@ public class JimakuTriageTests(JitenWebApplicationFactory factory) : IClassFixtu
             nextAiringEpisode = next == null ? null : new { episode = next }
         });
 
-    private static JimakuEntry Entry(int id, int? anilistId = null, string? japanese = null, string? tmdbId = null) => new()
+    private static JimakuEntry Entry(int id, int? anilistId = null, string? japanese = null, string? tmdbId = null, bool film = false) => new()
     {
         Id = id, Name = $"Show {id}", JapaneseName = japanese, AnilistId = anilistId, TmdbId = tmdbId,
-        Flags = new JimakuFlags { Anime = tmdbId == null }, LastModified = DateTime.UtcNow
+        Flags = new JimakuFlags { Anime = tmdbId == null, Movie = film }, LastModified = DateTime.UtcNow
     };
 
     private async Task SeedDeck(int id, string title, string url, int episodes, MediaType type = MediaType.Anime)
@@ -73,22 +75,87 @@ public class JimakuTriageTests(JitenWebApplicationFactory factory) : IClassFixtu
         await db.SaveChangesAsync();
     }
 
-    private async Task<JimakuTriageResult> Triage(MediaType type, params JimakuEntry[] entries)
+    private async Task<JimakuTriageResult> Triage(params JimakuEntry[] entries)
     {
         using var scope = factory.Services.CreateScope();
-        var lookup = new EpisodeAiringLookup(new HttpClient(_catalogue), "key", NullLogger<EpisodeAiringLookup>.Instance);
-        var service = new JimakuTriageService(scope.ServiceProvider.GetRequiredService<JitenDbContext>(),
-                                              new JimakuAiringCache(lookup, _redis, NullLogger<JimakuAiringCache>.Instance));
+        var service = Service(scope);
 
         for (var i = 0; i < 100; i++)
         {
-            var result = await service.TriageAsync(entries, type);
+            var result = await service.TriageAsync(entries);
             if (result.Pending == 0)
                 return result;
             await Task.Delay(100);
         }
 
         throw new TimeoutException("The airing lookup never finished.");
+    }
+
+    private JimakuTriageService Service(IServiceScope scope) =>
+        new(scope.ServiceProvider.GetRequiredService<JitenDbContext>(),
+            new JimakuAiringCache(new EpisodeAiringLookup(new HttpClient(_catalogue), "key", NullLogger<EpisodeAiringLookup>.Instance),
+                                  _redis, NullLogger<JimakuAiringCache>.Instance));
+
+    private async Task<JimakuCatalogueResult> Catalogue(JimakuCatalogueFilter filter, params JimakuEntry[] entries)
+    {
+        using var scope = factory.Services.CreateScope();
+        var service = Service(scope);
+        for (var i = 0; i < 100; i++)
+        {
+            var result = await service.CatalogueAsync(entries, filter);
+            if (result.Pending == 0 && result.Entries.All(e => e.AiringKnown))
+                return result;
+            await Task.Delay(100);
+        }
+
+        throw new TimeoutException("The catalogue lookup never finished.");
+    }
+
+    [Fact]
+    public async Task TheCatalogueListsEveryEntryAndLooksUpOnlyWhatIsMissing()
+    {
+        Anime(10, "FINISHED", 12, 2010);
+        Anime(20, "FINISHED", 12, 2020);
+        Anime(30, "RELEASING", 12, 2026, next: 3);
+        await SeedDeck(5000, "済", "https://anilist.co/anime/40", 12);
+        JimakuEntry[] entries = [Entry(1, 10, "古い"), Entry(2, 20), Entry(3, 30), Entry(4, 40)];
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var first = await Service(scope).CatalogueAsync(entries, new JimakuCatalogueFilter("Missing", null, null, null, 40));
+            first.Pending.Should().Be(3);
+            first.Entries.Should().HaveCount(3, "rows are listed before their lookup is done").And.OnlyContain(e => !e.AiringKnown);
+        }
+
+        var missing = await Catalogue(new JimakuCatalogueFilter("Missing", null, null, null, 40), entries);
+        missing.Entries.Select(e => e.Id).Should().Equal(2, 1);
+        missing.Counts.Should().BeEquivalentTo(new Dictionary<string, int> { ["Missing"] = 2, ["Airing"] = 1, ["OnJiten"] = 1 });
+        string.Concat(_catalogue.Requests).Should().NotContain("40", "a show on Jiten is only looked up when its row is shown");
+
+        (await Catalogue(new JimakuCatalogueFilter("Missing", null, 2015, null, 40), entries)).Entries.Select(e => e.Id).Should().Equal(2);
+        (await Catalogue(new JimakuCatalogueFilter("Missing", null, null, 2015, 40), entries)).Entries.Select(e => e.Id).Should().Equal(1);
+        (await Catalogue(new JimakuCatalogueFilter("Missing", " 古 ", null, null, 40), entries)).Entries.Select(e => e.Id).Should().Equal(1);
+        (await Catalogue(new JimakuCatalogueFilter("Missing", "SHOW", null, null, 1), entries)).Entries.Should().ContainSingle();
+        (await Catalogue(new JimakuCatalogueFilter("Missing", null, null, null, 0), entries)).Entries.Should().BeEmpty();
+        (await Catalogue(new JimakuCatalogueFilter("Missing", null, null, null, 0, [3]), entries)).Entries.Select(e => e.Id).Should().Equal(3);
+    }
+
+    [Fact]
+    public async Task FilmsMatchTheirOwnDecksAndNeverASeriesWithTheSameTitle()
+    {
+        _catalogue.Shows["movie:1"] = """{"release_date":"2004-05-01","poster_path":"/p.jpg"}""";
+        Anime(50, "FINISHED", 1, 2016);
+        await SeedDeck(5000, "映画", "https://www.themoviedb.org/movie/2-slug", 0, MediaType.Movie);
+        await SeedDeck(6000, "同名", "https://anilist.co/anime/77", 12);
+        await SeedDeck(7000, "動画", "https://anilist.co/anime/60", 0);
+
+        var result = await Catalogue(new JimakuCatalogueFilter("Missing", null, null, null, 40),
+                                     Entry(1, japanese: "同名", tmdbId: "movie:1", film: true), Entry(2, tmdbId: "movie:2", film: true),
+                                     Entry(3, 50, film: true), Entry(4, 60, film: true));
+
+        result.Entries.Select(e => (e.Id, e.Year)).Should().Equal((3, 2016), (1, 2004));
+        result.Entries[1].Airing!.CoverUrl.Should().EndWith("/p.jpg");
+        result.Counts["OnJiten"].Should().Be(2);
     }
 
     [Fact]
@@ -101,7 +168,7 @@ public class JimakuTriageTests(JitenWebApplicationFactory factory) : IClassFixtu
         await SeedDeck(5000, "別名", "https://anilist.co/anime/30/Some-Slug", 8);
         await SeedDeck(6000, "全部", "https://anilist.co/anime/40", 3);
 
-        var result = await Triage(MediaType.Anime, Entry(1, 10), Entry(2, 20), Entry(3, 30), Entry(4, 40), Entry(5));
+        var result = await Triage(Entry(1, 10), Entry(2, 20), Entry(3, 30), Entry(4, 40), Entry(5));
 
         var byId = result.Entries.ToDictionary(e => e.Id);
         byId[1].View.Should().Be(JimakuTriageView.Airing);
@@ -122,7 +189,7 @@ public class JimakuTriageTests(JitenWebApplicationFactory factory) : IClassFixtu
     {
         await SeedDeck(5000, "薬屋のひとりごと", "https://anilist.co/manga/99", 2);
 
-        var result = await Triage(MediaType.Anime, Entry(1, 99, "薬屋のひとりごと"), Entry(2, 98));
+        var result = await Triage(Entry(1, 99, "薬屋のひとりごと"), Entry(2, 98));
 
         result.Entries.Single(e => e.Id == 1).Deck!.DeckId.Should().Be(5000);
         result.Entries.Single(e => e.Id == 2).Deck.Should().BeNull();
@@ -144,7 +211,7 @@ public class JimakuTriageTests(JitenWebApplicationFactory factory) : IClassFixtu
             await db.SaveChangesAsync();
         }
 
-        var result = await Triage(MediaType.Anime, Entry(1, 10), Entry(2, 20, "二番"), Entry(3, 30));
+        var result = await Triage(Entry(1, 10), Entry(2, 20, "二番"), Entry(3, 30));
 
         result.Entries.Select(e => e.Id).Should().Equal(2, 1, 3);
         result.Entries[0].Request!.Votes.Should().Be(9);
@@ -159,7 +226,7 @@ public class JimakuTriageTests(JitenWebApplicationFactory factory) : IClassFixtu
         await SeedDeck(5000, "多", "https://www.themoviedb.org/tv/1-slug", 10, MediaType.Drama);
         await SeedDeck(6000, "単", "https://www.themoviedb.org/tv/2", 4, MediaType.Drama);
 
-        var result = await Triage(MediaType.Drama, Entry(1, tmdbId: "tv:1"), Entry(2, tmdbId: "tv:2"));
+        var result = await Triage(Entry(1, tmdbId: "tv:1"), Entry(2, tmdbId: "tv:2"));
 
         var many = result.Entries.Single(e => e.Id == 1);
         many.View.Should().Be(JimakuTriageView.OnJiten, "the show has not aired for years even though TMDB calls it returning");
@@ -178,7 +245,7 @@ public class JimakuTriageTests(JitenWebApplicationFactory factory) : IClassFixtu
     {
         var entries = Enumerable.Range(1, 60).Select(i => Entry(i, i)).ToArray();
 
-        await Triage(MediaType.Anime, entries);
+        await Triage(entries);
 
         _catalogue.Requests.Should().HaveCount(2);
         JsonDocument.Parse(_catalogue.Requests[0]).RootElement.GetProperty("variables").GetProperty("ids").EnumerateArray()
@@ -192,13 +259,13 @@ public class JimakuTriageTests(JitenWebApplicationFactory factory) : IClassFixtu
         Anime(20, "RELEASING", 12, 2026, next: 3);
         Anime(30, "FINISHED", 12, 2015);
 
-        await Triage(MediaType.Anime, Entry(1, 10), Entry(2, 20), Entry(3, 99));
-        var again = await Triage(MediaType.Anime, Entry(1, 10), Entry(2, 20), Entry(3, 99));
+        await Triage(Entry(1, 10), Entry(2, 20), Entry(3, 99));
+        var again = await Triage(Entry(1, 10), Entry(2, 20), Entry(3, 99));
         _catalogue.Requests.Should().ContainSingle("a new cache instance, as after a deploy, still finds the stored states");
         again.Entries.Single(e => e.Id == 2).Airing!.Episodes.Should().Be(new EpisodeAiring(12, 2, false));
         again.Entries.Single(e => e.Id == 3).Airing.Should().BeNull();
 
-        await Triage(MediaType.Anime, Entry(1, 10), Entry(4, 30));
+        await Triage(Entry(1, 10), Entry(4, 30));
         _catalogue.Requests.Should().HaveCount(2);
         JsonDocument.Parse(_catalogue.Requests[1]).RootElement.GetProperty("variables").GetProperty("ids").EnumerateArray()
                     .Select(i => i.GetInt32()).Should().Equal(30);
@@ -256,9 +323,9 @@ public class JimakuTriageTests(JitenWebApplicationFactory factory) : IClassFixtu
 
         for (var i = 0; i < 2; i++)
             (await _client.SendAsync(new HttpRequestMessage(HttpMethod.Put, url).WithAdmin())).StatusCode.Should().Be(HttpStatusCode.NoContent);
-        (await Triage(MediaType.Anime, Entry(7), Entry(8))).Entries.Where(e => e.Hidden).Select(e => e.Id).Should().Equal(7);
+        (await Triage(Entry(7), Entry(8))).Entries.Where(e => e.Hidden).Select(e => e.Id).Should().Equal(7);
 
         (await _client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, url).WithAdmin())).StatusCode.Should().Be(HttpStatusCode.NoContent);
-        (await Triage(MediaType.Anime, Entry(7))).Entries.Should().OnlyContain(e => !e.Hidden);
+        (await Triage(Entry(7))).Entries.Should().OnlyContain(e => !e.Hidden);
     }
 }

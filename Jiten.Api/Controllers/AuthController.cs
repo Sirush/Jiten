@@ -7,6 +7,7 @@ using Jiten.Api.Dtos;
 using Jiten.Api.Dtos.Requests;
 using Jiten.Api.Helpers;
 using Jiten.Api.Services;
+using Jiten.Api.Telemetry;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Core.Data.Authentication;
@@ -604,5 +605,5 @@ public class AuthController : ControllerBase
     }
 
     private Task<bool> ValidateRecaptcha(string recaptchaToken) =>
-        RecaptchaValidator.ValidateAsync(_configuration, _httpClientFactory, HttpContext.Connection.RemoteIpAddress?.ToString(), recaptchaToken);
+        RecaptchaValidator.ValidateAsync(_configuration, _httpClientFactory, ClientIp.Resolve(HttpContext), recaptchaToken);
 }

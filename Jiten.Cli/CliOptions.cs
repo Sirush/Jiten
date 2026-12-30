@@ -377,8 +377,12 @@ public class CliOptions
     public bool SnapshotTokens { get; set; }
 
     [Option(longName: "dump-tokens", Required = false,
-            HelpText = "Parse every line of the .txt files in a folder and write one line per input line to --parse-test-output: wordId:readingIndex:surface per token, tab-separated, with a '## file' header per file. A folder of subfolders parses each subfolder as one deck instead, one line per file. For mining collocations and corpus diffs.")]
+            HelpText = "Parse every line of the .txt files in a folder and write one line per input line to --parse-test-output: wordId:readingIndex:surface per token, tab-separated, with a '## file' header per file. A folder of subfolders parses each subfolder as one deck instead, one line per file. A .choices file beside it holds the rule or stage behind each token. For mining collocations and corpus diffs.")]
     public string? DumpTokens { get; set; }
+
+    [Option(longName: "token-diff", Required = false,
+            HelpText = "Compare two --dump-tokens files given as before.tsv,after.tsv and group the changes by the rule or stage behind them. Use with --parse-test-output.")]
+    public string? TokenDiff { get; set; }
 
     [Option(longName: "concurrency-smoke", Required = false,
             HelpText = "Parse all .txt files in the given directory and dump per-file (WordId:ReadingIndex:Text) signatures to --parse-test-output. Parses in parallel by default (concurrent cross-document stress on the shared JmDict cache); add --smoke-sequential for a single-threaded pass. Run twice cold (flush Redis between, fresh process each) and diff the outputs to prove parallel==sequential.")]

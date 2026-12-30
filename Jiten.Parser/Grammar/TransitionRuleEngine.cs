@@ -211,13 +211,7 @@ internal static class TransitionRuleEngine
                 if (hasLookup(merged))
                 {
                     var auxLen = words[i].len;
-                    words[i - 1] = (new WordInfo(prevWord)
-                    {
-                        Text = merged,
-                        DictionaryForm = merged,
-                        NormalizedForm = merged,
-                        PartOfSpeech = prevWord.PartOfSpeech
-                    }, prevPos, prevLen + auxLen);
+                    words[i - 1] = (prevWord.Recut(merged, prevWord.Reading, source: rule.Id), prevPos, prevLen + auxLen);
                     words.RemoveAt(i);
                 }
                 else if (prevWord.PartOfSpeech == PartOfSpeech.Noun &&
@@ -225,13 +219,7 @@ internal static class TransitionRuleEngine
                 {
                     var auxLen = words[i].len;
                     var verbDictForm = prevWord.Text + "る";
-                    words[i - 1] = (new WordInfo(prevWord)
-                    {
-                        Text = merged,
-                        DictionaryForm = verbDictForm,
-                        NormalizedForm = verbDictForm,
-                        PartOfSpeech = PartOfSpeech.Verb
-                    }, prevPos, prevLen + auxLen);
+                    words[i - 1] = (prevWord.Recut(merged, prevWord.Reading, pos: PartOfSpeech.Verb, lemma: verbDictForm, source: rule.Id), prevPos, prevLen + auxLen);
                     words.RemoveAt(i);
                 }
                 else if (rule.OnViolation == ViolationAction.MergeWithPrevious)
@@ -303,6 +291,10 @@ internal static class TransitionRuleEngine
                 mask |= 1UL << r;
         return mask;
     }
+
+    private static readonly HashSet<string> PenaltyIds = TransitionRuleSets.SoftRules.Where(r => r.Delta < 0).Select(r => r.Id).ToHashSet();
+
+    internal static bool IsPenalty(string ruleId) => PenaltyIds.Contains(ruleId);
 
     internal static int EvaluateSoftRules(ScoringWindow window, ulong contextApplicableMask, List<string>? rulesMatched = null)
     {

@@ -6,7 +6,7 @@ level: advanced
 order: 20
 icon: material-symbols-light:api
 draft: false
-updated: 2026-12-28
+updated: 2026-12-30
 ---
 
 Jiten's API is public. Almost all actions that you can do on the website can also be done programmatically: searching the media library, a title's vocabulary, dictionary search, kanji details, frequency lists. Personal projects, hobby tools and small research scripts are welcome, within the rules in [Can I use the API or scrape the site?](/guides/api-and-scraping).
@@ -57,7 +57,7 @@ curl "https://api.jiten.moe/api/media-deck/12345/detail" \
 
 `Authorization: ApiKey ak_...` works as well. `Authorization: Bearer ak_...` does not.
 
-That call also works without the key, and returns the same title with the coverage figures missing. A wrong or revoked key behaves the same way: on a public endpoint it is not an error, you are treated as anonymous. The mistake only surfaces as a 401 on an endpoint that requires an account.
+That call also works without the key, and returns the same title with the coverage figures missing. A wrong or revoked key behaves the same way on most public endpoints: it is not an error, you are treated as anonymous. You get a 401 on endpoints that require an account, and on the ones that return full lists: deck and franchise vocabulary, deck kanji, and downloads.
 
 ## Rate limits
 
@@ -67,7 +67,8 @@ That call also works without the key, and returns the same title with the covera
 - **Account imports and exports**: **30 requests per minute** (**300 requests per minute**, 3 concurrent, for chunked Anki imports).
 - **Custom deck parser** (`/api/media-deck/parse-custom-deck`): **3 requests per minute** (1 concurrent).
 - **Reader parser** (`/api/reader/parse`): **200,000 characters per minute** per account (minimum charge 1,000 characters per call, maximum 81,000 characters per request).
-- **Daily deck quota:** **50 distinct decks per UTC day** while anonymous or **100 per UTC day** when signed in across vocabulary, kanji, and deck downloads. Paging through or re-downloading an already counted deck does not consume additional quota. The quota is a technical limit, and staying under it does not make [bulk downloading](/guides/api-and-scraping) allowed.
+- **Daily deck quota:** **50 distinct decks per UTC day** while anonymous or **100 per UTC day** when signed in across vocabulary, kanji, and downloads. Study decks, franchises and media lists count the titles they are made of, or count once when they merge more than 5. Paging through or re-downloading an already counted deck does not consume additional quota. The quota is a technical limit, and staying under it does not make [bulk downloading](/guides/api-and-scraping) allowed.
+- **Daily word limit:** **5,000 list entries per UTC day** while anonymous, **20,000** with an API key, or **60,000** when signed in on the site. Every word or kanji in a page of a deck, franchise or study deck list counts, including pages you have already read. Downloads don't count towards it.
 
 Going over returns a **429** with a `Retry-After` header. Standard policy rejections return this body in plain text:
 
@@ -75,7 +76,7 @@ Going over returns a **429** with a `Retry-After` header. Standard policy reject
 Too many requests. Please try again later.
 ```
 
-Specialized quotas (such as the daily deck quota) return a more specific message in the response body.
+Specialized quotas (such as the daily deck quota and word limit) return a more specific message in the response body.
 
 ## What to expect from it
 

@@ -8,6 +8,8 @@ A free, open-source platform for Japanese immersion learners. Jiten offers detai
 - [JL](https://github.com/rampaa/JL/tree/master) - Updated deconjugation rules, deconjugator port (Apache 2.0)
 - [Ichiran](https://github.com/tshatrov/ichiran) - Parser tests (MIT)
 - [JMDict](https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project) - Dictionary (CC BY-SA 4.0)
+- [JMnedict](https://www.edrdg.org/wiki/index.php/JMnedict) - Names dictionary (CC BY-SA 4.0)
+- [KANJIDIC](https://www.edrdg.org/wiki/KANJIDIC_Project.html) - Kanji dictionary (CC BY-SA 4.0)
 - [JmdictFurigana](https://github.com/Doublevil/JmdictFurigana) - Furigana dictionary for JMDict (CC BY-SA 4.0, same as JMDict)
 - [Lapis](https://github.com/donkuri/lapis) - Anki notetype (GPL-3.0)
 - [Hatsuon](https://github.com/DJTB/hatsuon) - Pitch accent display (MIT)
@@ -16,6 +18,15 @@ A free, open-source platform for Japanese immersion learners. Jiten offers detai
 - [JLPT Resources](https://www.tanos.co.uk/jlpt/) - JLPT kanji levels, unofficial (CC BY)
 - [TheMoeWay](https://learnjapanese.moe) - TMW kanji ranks
 - [KanjiVG](https://kanjivg.tagaini.net) - Kanji stroke order and component data (CC BY-SA 3.0)
+- [fastText](https://fasttext.cc/docs/en/crawl-vectors.html) - Japanese word vectors by Grave et al. (2018), used in compressed form by the parser models and for similar decks ([CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/))
+
+# License
+
+The code is licensed under [Apache 2.0](./LICENSE). These files in `Shared/resources` contain data from the sources above and are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) instead:
+
+- `wsd_model.bin` ([sources](./Shared/resources/wsd_model.SOURCES.md))
+- `name_discovery_model.json` and `name_phonotactics.json` ([sources](./Shared/resources/name_discovery_model.SOURCES.md))
+- `noun_verb_collocations.tsv`
 
 # Installation
 
