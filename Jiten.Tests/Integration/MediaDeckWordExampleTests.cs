@@ -104,6 +104,24 @@ public class MediaDeckWordExampleTests(JitenWebApplicationFactory factory)
         (await Browse(SortOrder.Descending, offset: 1)).Should().Equal((series, 1), (bare, 1));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RelevanceSortWithoutASearch_PagesByDeckId(bool filterByWord)
+    {
+        var (series, novel, bare) = await SeedAsync();
+        var wordFilter = filterByWord ? $"&wordId={Target}&readingIndex=0" : "";
+
+        async Task<int> DeckAt(int offset)
+        {
+            var body = await _client.GetFromJsonAsync<JsonElement>(
+                $"/api/media-deck/get-media-decks?sortBy=filter&limit=1&offset={offset}{wordFilter}");
+            return body.GetProperty("data").EnumerateArray().Single().GetProperty("deckId").GetInt32();
+        }
+
+        new[] { await DeckAt(0), await DeckAt(1), await DeckAt(2) }.Should().Equal(new[] { series, novel, bare }.Order());
+    }
+
     [Fact]
     public async Task MediaFrequency_CountsTitlesAndLeavesSubdecksOut()
     {
