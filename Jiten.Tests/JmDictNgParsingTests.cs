@@ -9,6 +9,7 @@ namespace Jiten.Parser.Tests;
 /// behaviour the cutover depends on: attribute-less English glosses (DTD default), g_type, s_inf, field,
 /// dial, misc, stagk, xref, lsource/wasei, entry &lt;info&gt;, and the root created/version attributes.
 /// </summary>
+[Collection("JmDictHelper")]
 public class JmDictNgParsingTests
 {
     private const string Fixture = """
