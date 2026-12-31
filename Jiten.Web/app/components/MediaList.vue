@@ -905,7 +905,7 @@
     error: describeError,
   } = useApiFetch<DescriptionSearchResponse>('media-deck/search-by-description', {
     revalidateOnClient: true,
-    immediate: describeRequest.value !== null,
+    enabled: computed(() => !!describeRequest.value?.trim()),
     query: {
       query: describeRequest,
       limit: 40,
