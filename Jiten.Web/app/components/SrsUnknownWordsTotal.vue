@@ -3,6 +3,7 @@
   import { useSrsStore } from '~/stores/srsStore';
   import { formatNumber } from '~/utils/formatNumber';
   import { pluralise } from '~/utils/pluralise';
+  import { settledRunner } from '~/utils/settledRunner';
   import { studyTimeEstimate } from '~/utils/studyTimeEstimate';
 
   const props = defineProps<{ ready: boolean }>();
@@ -13,18 +14,21 @@
   const unknownWords = ref<number | null>(null);
   const hasSeveralWordDecks = computed(() => srsStore.activeDecks.filter((d) => d.deckType !== StudyDeckType.KanjiDynamic).length > 1);
 
-  let latestRequest = 0;
+  const RECOUNT_DELAY_MS = 1000;
+  let counted = false;
 
-  async function fetchTotal() {
-    const request = ++latestRequest;
+  const recount = settledRunner(async (isCurrent) => {
     const result = await $api<{ unknownWords: number }>('srs/study-decks/unknown-words').catch(() => null);
-    if (request === latestRequest) unknownWords.value = result?.unknownWords ?? null;
-  }
+    if (isCurrent()) unknownWords.value = result?.unknownWords ?? null;
+  });
+  onBeforeUnmount(() => recount.stop());
 
   watch(
     [() => props.ready, hasSeveralWordDecks, () => srsStore.studyDecksRevision],
     ([ready, several]) => {
-      if (ready && several) fetchTotal();
+      if (!import.meta.client || !ready || !several) return;
+      recount.trigger(counted ? RECOUNT_DELAY_MS : 0);
+      counted = true;
     },
     { immediate: true }
   );
