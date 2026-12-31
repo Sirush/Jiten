@@ -827,6 +827,8 @@ builder.Services.AddRateLimiter(options =>
             });
     });
 
+    options.AddPolicy("unknown-words", BuildFixedPartition);
+
     // Synchronous full-text Sudachi parse + .apkg generation; kept tight even for Researchers.
     options.AddPolicy("custom-deck-parse", context =>
     {
@@ -1117,6 +1119,17 @@ builder.Services.AddRateLimiter(options =>
                 _ => new ConcurrencyLimiterOptions
                 {
                     PermitLimit = 1, QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 1
+                });
+        }
+
+        if (policy == "unknown-words")
+        {
+            var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            var partitionKey = userId != null ? $"user:{userId}" : $"ip:{GetClientIp(context)}";
+            return RateLimitPartition.GetConcurrencyLimiter($"unknown-words:{partitionKey}",
+                _ => new ConcurrencyLimiterOptions
+                {
+                    PermitLimit = 1, QueueProcessingOrder = QueueProcessingOrder.NewestFirst, QueueLimit = 1
                 });
         }
 

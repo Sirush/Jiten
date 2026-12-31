@@ -3,6 +3,7 @@ using Jiten.Api.Helpers;
 using Jiten.Api.Services;
 using Jiten.Core.Data.User;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Swashbuckle.AspNetCore.Annotations;
 
@@ -475,7 +476,9 @@ public partial class StudyController
     private Task<HashSet<long>> NewWordCandidateKeys(List<UserStudyDeck> studyDecks, HashSet<long>? studyDeckBaseKeys)
         => studyDeckReviewScope.GetNewWordCandidateKeys(studyDecks, studyDeckBaseKeys);
 
+    /// <summary>One count per user at a time: with many large decks each takes seconds, and parallel ones exhaust the database connections.</summary>
     [HttpGet("study-decks/unknown-words")]
+    [EnableRateLimiting("unknown-words")]
     [SwaggerOperation(Summary = "Count the unknown words across the active study decks",
                       Description = "Counts each word once, even when several decks contain it. Deck filters apply; kanji decks are left out.")]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
