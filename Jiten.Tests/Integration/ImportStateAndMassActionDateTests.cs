@@ -88,6 +88,67 @@ public class ImportStateAndMassActionDateTests(JitenWebApplicationFactory factor
         (await Card(910)).State.Should().Be(FsrsState.Mastered);
     }
 
+    private async Task ImportReviews(bool overwriteCardStates)
+    {
+        object ReviewedCard(int wordId, string spelling) => new
+        {
+            wordId, spelling,
+            reviews = new[] { new { timestamp = 1_700_000_000L, grade = "okay" }, new { timestamp = 1_700_500_000L, grade = "okay" } }
+        };
+
+        var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/user/vocabulary/import-jpdb-reviews")
+                                               .WithUser(TestUsers.UserA)
+                                               .WithJsonContent(new
+                                               {
+                                                   cards = new[] { ReviewedCard(910, "猫"), ReviewedCard(911, "鳥") }, overwriteCardStates
+                                               }));
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+    }
+
+    private async Task<JsonElement> ImportStates(params object[] cards)
+    {
+        var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/user/vocabulary/import-from-ids")
+                                               .WithUser(TestUsers.UserA)
+                                               .WithJsonContent(new { cards, source = (int)CardSource.JpdbImport }));
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        return await response.Content.ReadFromJsonAsync<JsonElement>();
+    }
+
+    [Theory]
+    [InlineData("known", FsrsState.Mastered)]
+    [InlineData("blacklisted", FsrsState.Blacklisted)]
+    [InlineData("suspended", FsrsState.Suspended)]
+    public async Task ImportFromIds_ApplyToExisting_PutsTheStateOnAReviewedCard_AndLeavesTheOthersScheduled(string state, FsrsState expected)
+    {
+        await ImportReviews(overwriteCardStates: true);
+        var scheduledState = (await Card(911)).State;
+        scheduledState.Should().NotBe(FsrsState.Mastered);
+
+        var body = await ImportStates(new { wordId = 910, spelling = "猫", state, applyToExisting = true },
+                                      new { wordId = 911, spelling = "鳥", state = "known" });
+
+        body.GetProperty("updated").GetInt32().Should().Be(1);
+        body.GetProperty("skipped").GetInt32().Should().Be(1);
+        body.GetProperty("added").GetInt32().Should().Be(0);
+
+        var applied = await Card(910);
+        applied.State.Should().Be(expected);
+        applied.Stability.Should().NotBeNull("the imported history stays on the card");
+        (await Card(911)).State.Should().Be(scheduledState);
+    }
+
+    [Fact]
+    public async Task ImportFromIds_ApplyToExisting_KeepsAStateAlreadySetOnJiten()
+    {
+        await ImportStates(new { wordId = 910, spelling = "猫", state = "known" });
+        await ImportReviews(overwriteCardStates: false);
+
+        var body = await ImportStates(new { wordId = 910, spelling = "猫", state = "blacklisted", applyToExisting = true });
+
+        body.GetProperty("updated").GetInt32().Should().Be(0);
+        (await Card(910)).State.Should().Be(FsrsState.Mastered);
+    }
+
     private async Task SeedCreatedAt(int wordId, DateTime createdAtUtc)
     {
         using var scope = factory.Services.CreateScope();

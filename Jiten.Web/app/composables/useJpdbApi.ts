@@ -29,6 +29,7 @@ export interface JpdbImportSummary {
   };
   knownWords?: {
     added: number;
+    updated: number;
     skipped: number;
     unmatched: number;
     unmatchedWords: JpdbSkippedWord[];
@@ -42,6 +43,14 @@ export interface JpdbImportSummary {
     unmatchedWords: { wordId: number; spelling: string }[];
   }[];
   failure?: { step: string; message: string };
+}
+
+export type JpdbCardState = 'never-forget' | 'known' | 'blacklisted' | 'suspended';
+
+export interface JpdbStudiedCard {
+  wordId: number;
+  spelling: string;
+  state: JpdbCardState;
 }
 
 export const useJpdbApi = () => {
@@ -67,15 +76,6 @@ export const useJpdbApi = () => {
     id2: number;
     occurrences?: number;
   }
-
-  type JpdbCardState = 'known' | 'blacklisted' | 'suspended';
-
-  interface JpdbStudiedCard {
-    wordId: number;
-    spelling: string;
-    state: JpdbCardState;
-  }
-
 
   class JpdbApiClient {
     private apiKey: string;
@@ -198,7 +198,6 @@ export const useJpdbApi = () => {
 
     private async lookupStudiedCards(vocabularyPairs: VocabularyIdPair[]): Promise<JpdbStudiedCard[]> {
       const chunkSize = 2500;
-      const knownStates = new Set(['never-forget', 'known']);
       const result: JpdbStudiedCard[] = [];
 
       for (let i = 0; i < vocabularyPairs.length; i += chunkSize) {
@@ -225,7 +224,8 @@ export const useJpdbApi = () => {
             let state: JpdbCardState | null = null;
             if (states.includes('blacklisted')) state = 'blacklisted';
             else if (states.includes('suspended')) state = 'suspended';
-            else if (states.some((s: string) => knownStates.has(s))) state = 'known';
+            else if (states.includes('never-forget')) state = 'never-forget';
+            else if (states.includes('known')) state = 'known';
 
             if (state) result.push({ wordId, spelling, state });
           }

@@ -23,4 +23,7 @@ public class ImportFromIdsCard
 
     /// <summary>"known", "blacklisted" or "suspended".</summary>
     public string State { get; set; } = "";
+
+    /// <summary>Also puts the state on an existing card, unless that card is already mastered, blacklisted or suspended.</summary>
+    public bool ApplyToExisting { get; set; }
 }
