@@ -110,8 +110,7 @@ public static partial class ParagraphParser
 
                 if (wordPosition >= paragraphOffsets[i])
                 {
-                    if (wordSourceLength != word.OriginalText.Length)
-                        word.OriginalText = combinedText.Substring(wordPosition, wordSourceLength);
+                    word.OriginalText = combinedText.Substring(wordPosition, wordSourceLength);
                     paragraphWords.Add(word);
                     positionInCombined = wordPosition + wordSourceLength;
                 }

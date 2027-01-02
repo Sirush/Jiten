@@ -312,9 +312,10 @@ def shares_from_total(counts, odds, sd, observed):
 
 
 class ModelFile:
-    """Locates the kana section of a JWSD v1 file so it can be replaced in place."""
+    """Locates the model sections of a JWSD v1 file so one can be replaced in place."""
 
     HEADER = "<HHIIIIff"
+    COUNT_AT = {"kanji": 3, "kana": 4}
 
     def __init__(self, path):
         self.data = open(path, "rb").read()
@@ -324,13 +325,13 @@ class ModelFile:
         for _ in range(vocab):
             pos = self._skip_text(pos)
         pos += vocab * self.dim * 2
-        for _ in range(kanji):
-            pos, _ = self._skip_model(pos)
-        self.start, self.keys = pos, []
-        for _ in range(kana):
-            pos, key = self._skip_model(pos)
-            self.keys.append(key)
-        self.end = pos
+        self.sections, self.keys = {}, {}
+        for name, count in (("kanji", kanji), ("kana", kana)):
+            start, keys = pos, []
+            for _ in range(count):
+                pos, key = self._skip_model(pos)
+                keys.append(key)
+            self.sections[name], self.keys[name] = (start, pos), keys
 
     def _skip_text(self, pos):
         return pos + 2 + struct.unpack_from("<H", self.data, pos)[0]
@@ -346,13 +347,29 @@ class ModelFile:
         features = struct.unpack_from("<I", self.data, pos)[0]
         return pos + 4 + features * 8 + features * n * 2, key
 
-    def write(self, path, records):
-        self.header[4] = len(records)
+    def write(self, path, section, records):
+        start, end = self.sections[section]
+        self.header[self.COUNT_AT[section]] = len(records)
         with open(path, "wb") as f:
-            f.write(b"JWSD" + struct.pack(self.HEADER, *self.header) + self.data[self.vocab_start:self.start])
+            f.write(b"JWSD" + struct.pack(self.HEADER, *self.header) + self.data[self.vocab_start:start])
             for r in records:
                 f.write(wf.pack_model_bytes(r))
-            f.write(self.data[self.end:])
+            f.write(self.data[end:])
+
+    def replace(self, path, section, records):
+        """Swaps the named models for new ones and keeps the rest of the section as it is."""
+        start, end = self.sections[section]
+        missing = records.keys() - set(self.keys[section])
+        if missing:
+            raise SystemExit(f"not in the model: {' '.join(sorted(missing))}")
+        with open(path, "wb") as f:
+            f.write(self.data[:start])
+            pos = start
+            for key in self.keys[section]:
+                after, _ = self._skip_model(pos)
+                f.write(wf.pack_model_bytes(records[key]) if key in records else self.data[pos:after])
+                pos = after
+            f.write(self.data[end:])
 
 
 def select_groups(lexicon, corpus, keys):
@@ -377,11 +394,11 @@ def main():
     embeddings = cached["v128"].astype(np.float32)
     lexicon = Lexicon()
     corpus = Corpus(lexicon, os.path.join(PROD_DIR, "prod_train_tokens.jsonl"))
-    groups = select_groups(lexicon, corpus, None if args.reselect or not base.keys else base.keys)
+    groups = select_groups(lexicon, corpus, None if args.reselect or not base.keys["kana"] else base.keys["kana"])
     print(f"Training {len(groups)} kana groups...")
     with ThreadPoolExecutor(max_workers=8) as pool:
         records = list(pool.map(lambda g: g.train(w2i, embeddings), groups))
-    base.write(args.out, records)
+    base.write(args.out, "kana", records)
     print(f"Wrote {args.out} ({os.path.getsize(args.out) / 1024 / 1024:.1f} MB) in {time.time() - t0:.0f}s")
 
 

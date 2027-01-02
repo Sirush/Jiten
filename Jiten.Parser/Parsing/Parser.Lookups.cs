@@ -230,6 +230,9 @@ namespace Jiten.Parser
                 return best;
             });
 
+        internal static bool HasNonNameLookup(string text, PartOfSpeech pos) =>
+            _lookups.TryGetValue(text, out var ids) && AnyNonNameWithPos(ids, pos);
+
         internal static bool HasNonNameLookup(string text) =>
             HasLookupWhere(text, KanaFallback.ToNormalizedHiragana,
                            static ids => ids.Exists(static id => !_nameOnlyWordIds.Contains(id)));
@@ -323,6 +326,15 @@ namespace Jiten.Parser
         /// <summary>Whether a noun+する merge resolves through deconjugation (密着 yes, 大怪我 no).</summary>
         private static bool HasSuruVerbLookup(string text) =>
             HasLookupWhere(text, KanaFallback.None, static ids => AnyNonNameWithPos(ids, PartOfSpeech.Verb));
+
+        private static bool IsLoanwordSpelling(string text) =>
+            HasLookupWhere(text, KanaFallback.ToNormalizedHiragana, static ids =>
+                ids.Exists(static id => WordMeta.TryGetValue(id, out var meta) && meta.Origin == WordOrigin.Gairaigo)
+                && !ids.Exists(static id => WordMeta.TryGetValue(id, out var meta) && meta.Origin is WordOrigin.Wago or WordOrigin.Kango
+                                            && !_nameOnlyWordIds.Contains(id)));
+
+        private static bool IsNameOnlySpelling(string text) =>
+            !HasNonNameLookup(text) && HasLookupWhere(text, KanaFallback.ToNormalizedHiragana, static ids => ids.Count > 0);
 
         private static bool HasPrioritizedNonNameLookup(string text) =>
             HasLookupWhere(text, KanaFallback.ToNormalizedHiragana, static ids =>

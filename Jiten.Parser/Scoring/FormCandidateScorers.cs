@@ -54,7 +54,7 @@ internal static class FormCandidateScorer
 internal static class WordPriorityScorer
 {
     private static readonly HashSet<string> SentenceFinalParticleSurfaces =
-        new() { "ね", "よ", "ぞ", "わ", "な", "さ", "か", "の", "かな", "かしら", "よね", "わよ", "わね", "のよ", "のね",
+        new() { "ね", "よ", "ぞ", "わ", "な", "さ", "か", "の", "かな", "かね", "かしら", "よね", "わよ", "わね", "のよ", "のね",
                 "もんか" };
 
     public static int Score(FormCandidate candidate, bool isNameContext, bool isArchaicSentence, IReadOnlySet<string> archaicPosTypes, bool isSentenceInitial = false, bool isSentenceFinal = false)
@@ -409,6 +409,9 @@ internal static class PenaltyScorer
         FormScoringContext context,
         ref int surfaceMatchScore)
     {
+        if (KanaScoringHelpers.IsExactSpellingOfStretchedLemma(candidate, context))
+            return false;
+
         bool surfaceMatchesFormDirectly = KanaScoringHelpers.SurfaceEquivalentTo(context.Surface, candidate.Form.Text);
 
         if (!string.IsNullOrEmpty(context.DictionaryForm)
@@ -529,6 +532,9 @@ internal static class PenaltyScorer
         FormScoringContext context,
         ref int surfaceMatchScore)
     {
+        if (KanaScoringHelpers.IsExactSpellingOfStretchedLemma(candidate, context))
+            return false;
+
         bool expressionSurfaceMatchesForm = KanaScoringHelpers.SurfaceEquivalentTo(context.Surface, candidate.Form.Text);
 
         if (string.IsNullOrEmpty(context.DictionaryForm)
@@ -858,11 +864,20 @@ internal static class KanaScoringHelpers
         for (int i = 0; i < a.Length; i++)
         {
             if (a[i] == b[i]) continue;
-            int diff = a[i] - b[i];
-            if (diff is not 0x60 and not -0x60) return false;
+            if (!IsHiraganaOfKatakana(a[i], b[i]) && !IsHiraganaOfKatakana(b[i], a[i])) return false;
         }
         return true;
     }
+
+    private static bool IsHiraganaOfKatakana(char hiragana, char katakana) =>
+        hiragana is (>= '\u3041' and <= '\u3096') or '\u309D' or '\u309E' && katakana - hiragana == 0x60;
+
+    /// <summary>Sudachi files ハッチ under ハチ and くそー under くそ as stretched spellings; a kana word with the exact spelling is no conjugation of those.</summary>
+    public static bool IsExactSpellingOfStretchedLemma(FormCandidate candidate, FormScoringContext context) =>
+        context.IsKanaSurface && context.Surface.Length > 2 && context.Surface == candidate.Form.Text
+        && context.DictionaryForm != context.Surface
+        && context.DictionaryForm == context.Surface.Replace("ー", "").Replace("っ", "").Replace("ッ", "")
+        && (candidate.Word.PartsOfSpeech.Contains("uk") || candidate.Word.Forms.All(f => f.FormType == JmDictFormType.KanaForm));
 
     public static bool WordHasFormEquivalentTo(JmDictWord word, string? text)
     {

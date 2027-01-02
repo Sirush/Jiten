@@ -868,10 +868,12 @@ public partial class MorphologicalAnalyser
 
             if (current.Text == "らん" &&
                 i + 1 < wordInfos.Count &&
-                wordInfos[i + 1].Text is "ない" or "ねえ" or "ねぇ" or "ねー" &&
+                wordInfos[i + 1].Text is "ない" or "ねえ" or "ねぇ" or "ねー" or "ね" &&
                 result.Count >= 1 &&
-                (result[^1] is { PartOfSpeech: PartOfSpeech.Particle, Text: "て" or "で" } ||
-                 (result[^1].Text.EndsWith('て') || result[^1].Text.EndsWith('で'))))
+                (wordInfos[i + 1].Text != "ね" &&
+                 (result[^1] is { PartOfSpeech: PartOfSpeech.Particle, Text: "て" or "で" } ||
+                  result[^1].Text.EndsWith('て') || result[^1].Text.EndsWith('で')) ||
+                 (result[^1] is { PartOfSpeech: PartOfSpeech.Verb } stem && stem.DictionaryForm == stem.Text + "る")))
             {
                 var next = wordInfos[i + 1];
                 result.Add(WordInfo.Fresh("らん" + next.Text, "ラン" + next.Reading, PartOfSpeech.Auxiliary, lemma: "られない",
@@ -933,6 +935,16 @@ public partial class MorphologicalAnalyser
         for (int i = 0; i < wordInfos.Count; i++)
         {
             var w = wordInfos[i];
+
+            if (w.Text is "なー" or "なぁ" && i + 1 < wordInfos.Count && wordInfos[i + 1].Text == "に")
+            {
+                wordInfos[i] = w.Recut("なーに", "ナーニ", pos: PartOfSpeech.Pronoun, lemma: "なあに", normalized: "なあに",
+                        section: PartOfSpeechSection.None, end: wordInfos[i + 1].EndOffset)
+                    .PinTo(NaaniWordId, source: nameof(RepairVowelElongation));
+                wordInfos.RemoveAt(i + 1);
+                changed = true;
+                continue;
+            }
 
             if (TryStripTrailingSmallVowel(w, out var deElongated))
             {
@@ -1674,11 +1686,12 @@ public partial class MorphologicalAnalyser
             };
             if (text.Length < 3 || !text.Any(JapaneseTextHelper.IsKanji) || !text.Any(JapaneseTextHelper.IsHiragana))
                 continue;
-            if (GetPartialKanaSpelling!(text) is not { } form || (span > 1 && !form.SafeAcrossTokens)
+            bool endsInBoundMe = span == 2 && tokens[i + 1] is { Text: "め", PartOfSpeech: PartOfSpeech.Suffix };
+            if (GetPartialKanaSpelling!(text) is not { } form || (span > 1 && !form.SafeAcrossTokens && !endsInBoundMe)
                 || HasCompoundLookup!(text) || LooksInflected(text))
                 continue;
             // A common word opening the span stands on its own (いつ|重 is not 五重).
-            if (span > 1 && first.Text.Length >= 2 && HasPrioritizedNonNameCompoundLookup?.Invoke(first.Text) == true)
+            if (span > 1 && first.Text.Length >= 2 && !endsInBoundMe && HasPrioritizedNonNameCompoundLookup?.Invoke(first.Text) == true)
                 continue;
 
             var last = tokens[i + span - 1];

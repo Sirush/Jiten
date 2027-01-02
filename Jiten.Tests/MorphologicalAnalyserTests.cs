@@ -117,6 +117,24 @@ public class MorphologicalAnalyserTests
         yield return ["考えるってこれ以上", new[] { "考える", "って", "これ以上" }];
         yield return ["法律にかなっているさま", new[] { "法律", "に", "かなっている", "さま" }];
         yield return ["こんなもんでいいかな", new[] { "こんな", "もん", "で", "いい", "かな" }];
+        yield return ["怖かねえ", new[] { "怖", "か", "ねえ" }];
+        yield return ["というかね、私は", new[] { "という", "か", "ね", "私", "は" }];
+        yield return ["俺はこれからどうする", new[] { "俺", "は", "これから", "どう", "する" }];
+        yield return ["顔どころか名前も知らない", new[] { "顔", "どころか", "名前", "も", "知らない" }];
+        yield return ["風はそれほど冷たくない", new[] { "風", "は", "それほど", "冷たくない" }];
+        yield return ["それでお前さんはどうする", new[] { "それで", "お前さん", "は", "どう", "する" }];
+        yield return ["まあ、いいや", new[] { "まあ", "いい", "や" }];
+        yield return ["もういいや", new[] { "もう", "いい", "や" }];
+        yield return ["どこぞの惑星", new[] { "どこぞ", "の", "惑星" }];
+        yield return ["そこらへんに座って", new[] { "そこらへん", "に", "座って" }];
+        yield return ["実験を行なうにあたって", new[] { "実験", "を", "行なう", "にあたって" }];
+        yield return ["雨が頭にあたりはじめた", new[] { "雨", "が", "頭", "に", "あたり", "はじめた" }];
+        yield return ["江戸三大道場", new[] { "江戸", "三大", "道場" }];
+        yield return ["何やらせてやろうか", new[] { "何", "やらせてやろう", "か" }];
+        yield return ["その少女は元よりそこにいた", new[] { "その", "少女", "は", "元より", "そこ", "に", "いた" }];
+        yield return ["足の元より離れる", new[] { "足", "の", "元", "より", "離れる" }];
+        yield return ["またまた遅刻した", new[] { "またまた", "遅刻した" }];
+        yield return ["彼のわりにいいセンスだ", new[] { "彼", "の", "わりに", "いい", "センス", "だ" }];
         yield return ["ことすら難しい", new[] { "こと", "すら", "難しい" }];
         yield return ["投下しました", new[] { "投下しました" }];
         yield return ["そんなのでいいと思ってるの", new[] { "そんな", "ので", "いい", "と", "思ってる", "の" }];
@@ -382,7 +400,7 @@ public class MorphologicalAnalyserTests
         yield return ["これってなに", new[] { "これ", "って", "なに" }];
         // だって mis-split by Sudachi as だっ(verb だつ)+て after a noun must rebuild the particle,
         // never steal the copula だ into a fake verb (将校だ → 将校 + past).
-        yield return ["政治将校だっている", new[] { "政治", "将校", "だって", "いる" }];
+        yield return ["政治将校だっている", new[] { "政治将校", "だって", "いる" }];
         // Sudachi fuses a compound's final kanji with って into a homograph verb te-form, stealing the
         // boundary (結|果って[=果て]→結果, 偶|然って[=然て]→偶然): re-tag the lead kanji as a noun so the
         // compound matcher reforms it and って splits back out.
@@ -916,7 +934,7 @@ public class MorphologicalAnalyserTests
         // Compound verb ～ねば (negative conditional) — mixed kanji/hiragana dict form must resolve
         yield return ["選びださねば", new[] { "選びださねば" }];
         // Colloquial っしょ (contraction of でしょう) — split from preceding word
-        yield return ["さすがにサボりすぎっしょー", new[] { "さすが", "に", "サボりすぎ", "っしょ" }];
+        yield return ["さすがにサボりすぎっしょー", new[] { "さすがに", "サボりすぎ", "っしょ" }];
         yield return ["マジっしょ", new[] { "マジ", "っしょ" }];
         // いっしょ (一緒) must NOT be affected by っしょ splitting
         yield return ["いっしょに遊ぼう", new[] { "いっしょに", "遊ぼう" }];
@@ -1408,6 +1426,12 @@ public class MorphologicalAnalyserTests
         yield return ["は、はい？", new[] { "はい" }];
         // particle で after an Expression must not be dropped as a stutter just because できる starts with で
         yield return ["自分ひとりでできることと", new[] { "自分ひとり", "で", "できる", "こと", "と" }];
+        // A sentence-final word is not a stutter of the next sentence's first word; a detached one still is
+        yield return ["普通の呼び鈴だ。「大丈夫だったか」", new[] { "普通", "の", "呼び鈴", "だ", "大丈夫", "だった", "か" }];
+        yield return ["至難の業だ。だが必ず見つけてやる。", new[] { "至難の業", "だ", "だが", "必ず", "見つけてやる" }];
+        yield return ["末恐ろしい女だな。なんで断言するんだよ。", new[] { "末恐ろしい", "女", "だ", "な", "なんで", "断言する", "んだ", "よ" }];
+        yield return ["栗きんとんだ…台所で待つ。", new[] { "栗きんとん", "だ", "台所", "で", "待つ" }];
+        yield return ["そうだね。ちょ、ちょっと待って。", new[] { "そうだね", "ちょっと", "待って" }];
         // repeated はい separated by ellipsis should NOT merge into はいはい (crawling)
         yield return ["はい……はい、分かりました。", new[] { "はい", "分かりました" }];
         // はい……おります must not fuse into はいおります (這い降りる)
@@ -1598,7 +1622,7 @@ public class MorphologicalAnalyserTests
 
         // 慈しみ合う not in JMDict — Sudachi compounds it, split stage should decompose into 慈しみ + 合ってる
         yield return ["そのお互いに見つめ合って分かり合って慈しみ合ってるような瞳は",
-            new[] { "その", "お互い", "に", "見つめ合って", "分かり合って", "慈しみ", "合ってる", "ような", "瞳", "は" }];
+            new[] { "その", "お互いに", "見つめ合って", "分かり合って", "慈しみ", "合ってる", "ような", "瞳", "は" }];
 
         // 思い人 + 様 — Sudachi must prefer 思い人 (user_dic) over 思い + 人様
         yield return ["思い人様", new[] { "思い人", "様" }];
@@ -1650,7 +1674,7 @@ public class MorphologicalAnalyserTests
         // === Counter compounds joined via JMDict lookup (CombineNounCompounds) ===
         yield return ["指一本動かすのさえ", new[] { "指", "一本", "動かす", "の", "さえ" }];
         yield return ["俺は三年生だから", new[] { "俺", "は", "三年生", "だから" }];
-        yield return ["ホントに牛一匹倒した", new[] { "ホント", "に", "牛", "一匹", "倒した" }];
+        yield return ["ホントに牛一匹倒した", new[] { "ホントに", "牛", "一匹", "倒した" }];
         yield return ["数人が肩を組んだ", new[] { "数人", "が", "肩を組んだ" }];
         // 着[ギ] stays a suffix when the noun compound exists in JMDict; verb reading otherwise
         yield return ["部屋着のまま外に出た", new[] { "部屋着", "の", "まま", "外", "に", "出た" }];
@@ -1708,7 +1732,48 @@ public class MorphologicalAnalyserTests
         yield return ["そういって笑った", new[] { "そう", "いって", "笑った" }];
         yield return ["三〇年前", new[] { "三〇", "年", "前" }];
         yield return ["五千円を払った", new[] { "五", "千", "円", "を", "払った" }];
-        yield return ["十四日の朝", new[] { "十四", "日", "の", "朝" }];
+        yield return ["十四日の朝", new[] { "十四日", "の", "朝" }];
+        yield return ["優にもペンダントを渡した。", new[] { "優", "に", "も", "ペンダント", "を", "渡した" }];
+        yield return ["優に十メートルは離れている。", new[] { "優に", "十", "メートル", "は", "離れている" }];
+        yield return ["ありがとぉ。", new[] { "ありがとぉ" }];
+        yield return ["この人とも遊んだ。", new[] { "この人", "と", "も", "遊んだ" }];
+        yield return ["桃色とも薄紅色ともいうべき。", new[] { "桃色", "と", "も", "薄紅色", "ともいう", "べき" }];
+        yield return ["２４時とも呼ぶ。", new[] { "２４時", "と", "も", "呼ぶ" }];
+        yield return ["二匹とも元気だ。", new[] { "二", "匹", "とも", "元気", "だ" }];
+        yield return ["３人とも来た。", new[] { "３人", "とも", "来た" }];
+        yield return ["立ち上がるとともに歩いた。", new[] { "立ち上がる", "とともに", "歩いた" }];
+        yield return ["執事というのもおかしな話だ。", new[] { "執事", "という", "の", "も", "おかしな", "話", "だ" }];
+        yield return ["というのも、彼は忙しい。", new[] { "というのも", "彼", "は", "忙しい" }];
+        yield return ["石柱、そのうちの１本が倒れた。", new[] { "石柱", "その", "うち", "の", "１本", "が", "倒れた" }];
+        yield return ["そのうち２人が来た。", new[] { "その", "うち", "２人", "が", "来た" }];
+        yield return ["そのうち来ると思うよ。", new[] { "そのうち", "来る", "と", "思う", "よ" }];
+        yield return ["避ける間もなく倒れた。", new[] { "避ける", "間", "も", "なく", "倒れた" }];
+        yield return ["反論の間もなく出た。", new[] { "反論", "の", "間", "も", "なく", "出た" }];
+        yield return ["エアコンから風が吹き出している。", new[] { "エアコン", "から", "風", "が", "吹き出している" }];
+        yield return ["から風が吹く。", new[] { "から風", "が", "吹く" }];
+        yield return ["脱皮したてのホニャララ。", new[] { "脱皮", "し", "たて", "の", "ホニャララ" }];
+        yield return ["今日は無理だしな。", new[] { "今日", "は", "無理", "だ", "し", "な" }];
+        yield return ["静かにしな。", new[] { "静かに", "し", "な" }];
+        yield return ["寝しなに飲む。", new[] { "寝しな", "に", "飲む" }];
+        yield return ["バイブルなんだって言ってた。", new[] { "バイブル", "なんだ", "って", "言ってた" }];
+        yield return ["みんなそうなんだって。", new[] { "みんな", "そう", "なんだ", "って" }];
+        yield return ["新発売なんだってさ。", new[] { "新発売", "なんだ", "って", "さ" }];
+        yield return ["一体なんだってこんなことを。", new[] { "一体", "なんだって", "こんな", "こと", "を" }];
+        yield return ["事故がなんだって？", new[] { "事故", "が", "なんだって" }];
+        yield return ["勉学ばかりに励んだ。", new[] { "勉学", "ばかり", "に", "励んだ" }];
+        yield return ["誰だって驚くはずさ。", new[] { "誰", "だって", "驚く", "はず", "さ" }];
+        yield return ["世の中ってやつさ。", new[] { "世の中", "って", "やつ", "さ" }];
+        yield return ["こんなもんじゃ足りない。", new[] { "こんな", "もん", "じゃ", "足りない" }];
+        yield return ["もんじゃを食べる。", new[] { "もんじゃ", "を", "食べる" }];
+        yield return ["飛び込み台にあがる。", new[] { "飛び込み台", "に", "あがる" }];
+        yield return ["お前のものなら返す。", new[] { "お前", "の", "もの", "なら", "返す" }];
+        yield return ["いつ帰ってもいいように片付ける。", new[] { "いつ", "帰って", "も", "いい", "よう", "に", "片付ける" }];
+        yield return ["手がかりはないそうだ。", new[] { "手がかり", "は", "ない", "そう", "だ" }];
+        yield return ["今はな……。", new[] { "今", "は", "な" }];
+        yield return ["四葉はなにか言いたげだ。", new[] { "四葉", "は", "なに", "か", "言いたげ", "だ" }];
+        yield return ["どうしたのかって聞いた。", new[] { "どうしたの", "か", "って", "聞いた" }];
+        yield return ["一通りからかって満足した。", new[] { "一通り", "からかって", "満足した" }];
+        yield return ["田中なんとかって人。", new[] { "田中", "なんとか", "って", "人" }];
         // doubled interjection with comma is repetition, not a stutter run
         yield return ["ええ、ええ、分かりました", new[] { "ええ", "ええ", "分かりました" }];
         // particle + comma + same-kana word start is not a stutter (今は、はっきり)
@@ -2514,7 +2579,7 @@ public class MorphologicalAnalyserTests
         yield return ["今日は他になにか見るものある？", new[] { "今日", "は", "他", "に", "なにか", "見る", "もの", "ある" }];
         // Kana-only text: もうしょう(猛将)|が|ない, そ|れいぜん(霊前), いい|ない|しょ
         yield return ["はるかさんがっかりと思った方がいたら、もうしょうがない。", new[] { "はるか", "さん", "がっかり", "と", "思った", "方", "が", "いたら", "もう", "しょうがない" }];
-        yield return ["「それいぜんに、うちの子にならないだろう」", new[] { "それ", "いぜん", "に", "うち", "の", "子", "に", "ならない", "だろう" }];
+        yield return ["「それいぜんに、うちの子にならないだろう」", new[] { "それ", "いぜん", "に", "うちの子", "に", "ならない", "だろう" }];
         yield return ["いいないしょね。", new[] { "いい", "ないしょ", "ね" }];
         // The film title is the phrase in running text
         yield return ["もう、勝手にしやがれ。", new[] { "もう", "勝手に", "しやがれ" }];
@@ -2572,7 +2637,100 @@ public class MorphologicalAnalyserTests
         // Sudachi reads 何|かきっかけ as 書きかけ
         yield return ["必ず、何かきっかけがあるはずだ", new[] { "必ず", "何か", "きっかけ", "が", "ある", "はずだ" }];
         // ちゃ|んっ|て after a name is ちゃん + って
-        yield return ["「椋ちゃんってそんなに強いの？」", new[] { "椋", "ちゃん", "って", "そんな", "に", "強い", "の" }];
+        yield return ["「椋ちゃんってそんなに強いの？」", new[] { "椋", "ちゃん", "って", "そんなに", "強い", "の" }];
+        yield return ["彼は一気に駆け抜けた。", new[] { "彼", "は", "一気に", "駆け抜けた" }];
+        yield return ["彼は何度も頷いた。", new[] { "彼", "は", "何度も", "頷いた" }];
+        yield return ["なにも言わない。", new[] { "なにも", "言わない" }];
+        yield return ["何度か会った。", new[] { "何度か", "会った" }];
+        yield return ["一度も会わなかった。", new[] { "一度も", "会わなかった" }];
+        yield return ["少しずつ治まってきた。", new[] { "少しずつ", "治まってきた" }];
+        yield return ["なにか隠している。", new[] { "なにか", "隠している" }];
+        yield return ["もしも彼女が犯人なら。", new[] { "もしも", "彼女", "が", "犯人", "なら" }];
+        yield return ["ただの道具に過ぎない。", new[] { "ただ", "の", "道具", "に過ぎない" }];
+        yield return ["ま、いいか。", new[] { "ま", "いい", "か" }];
+        yield return ["でも、ま、元気そうで何より。", new[] { "でも", "ま", "元気そう", "で", "何より" }];
+        yield return ["ま……境遇が似てる。", new[] { "ま", "境遇", "が", "似てる" }];
+        yield return ["でもま、たまにはケンカする。", new[] { "でも", "ま", "たまに", "は", "ケンカする" }];
+        yield return ["ま、待ってくれ。", new[] { "待ってくれ" }];
+        yield return ["ま、まさか。", new[] { "まさか" }];
+        yield return ["ま、魔法だ。", new[] { "魔法", "だ" }];
+        yield return ["まァ、そうだな。", new[] { "まぁ", "そう", "だ", "な" }];
+        yield return ["へェ、すごいな。", new[] { "へぇ", "すごい", "な" }];
+        yield return ["五月二十一日の朝。", new[] { "五月", "二十一日", "の", "朝" }];
+        yield return ["今日の二十一時だ。", new[] { "今日", "の", "二十一時", "だ" }];
+        yield return ["彼女は二十代だ。", new[] { "彼女", "は", "二十代", "だ" }];
+        yield return ["二十分待つ。", new[] { "二十", "分", "待つ" }];
+        yield return ["四十分かかった。", new[] { "四十", "分", "かかった" }];
+        yield return ["百二十人いる。", new[] { "百", "二十", "人", "いる" }];
+        yield return ["二百四十人の前。", new[] { "二百", "四十", "人", "の", "前" }];
+        yield return ["二十三人の生徒。", new[] { "二十", "三", "人", "の", "生徒" }];
+        yield return ["百八十馬力。", new[] { "百", "八十", "馬力" }];
+        yield return ["二十万円だ。", new[] { "二十", "万", "円", "だ" }];
+        yield return ["四五人いる。", new[] { "四", "五人", "いる" }];
+        yield return ["三十五六歳だ。", new[] { "三十", "五", "六歳", "だ" }];
+        yield return ["二十五六の男。", new[] { "二十五", "六", "の", "男" }];
+        yield return ["三人目の子。", new[] { "三人", "目", "の", "子" }];
+        yield return ["二十五人目の客。", new[] { "二十五", "人", "目", "の", "客" }];
+        yield return ["人目を避ける。", new[] { "人目", "を", "避ける" }];
+        yield return ["八時十二分だ。", new[] { "八時", "十二", "分", "だ" }];
+        yield return ["十二分に注意する。", new[] { "十二分", "に", "注意する" }];
+        yield return ["五分五分だ。", new[] { "五分五分", "だ" }];
+        yield return ["二十四時間営業。", new[] { "二十四時間", "営業" }];
+        yield return ["三分の一だ。", new[] { "三分の一", "だ" }];
+        yield return ["国を二分した戦い。", new[] { "国", "を", "二分", "した", "戦い" }];
+        yield return ["はァ、疲れた。", new[] { "はぁ", "疲れた" }];
+        yield return ["何言ってんのョ。", new[] { "何", "言ってん", "の", "よ" }];
+        yield return ["思い出したョ！", new[] { "思い出した", "よ" }];
+        yield return ["いいでしョ。", new[] { "いい", "でしョ" }];
+        yield return ["なぁ…日向よ。", new[] { "なぁ", "日向", "よ" }];
+        yield return ["な…なに？", new[] { "なに" }];
+        yield return ["昨夜からどうも様子が変だ。", new[] { "昨夜", "から", "どうも", "様子", "が", "変", "だ" }];
+        yield return ["どうもしない。", new[] { "どう", "も", "しない" }];
+        yield return ["野菜だの小麦粉だのを受け取る。", new[] { "野菜", "だの", "小麦粉", "だの", "を", "受け取る" }];
+        yield return ["それは厄介だのぉ。", new[] { "それ", "は", "厄介", "だ", "のぉ" }];
+        yield return ["理由はなにかな？", new[] { "理由", "は", "なに", "かな" }];
+        yield return ["お互いにとって大切な存在だ。", new[] { "お互い", "にとって", "大切な", "存在", "だ" }];
+        yield return ["お互いに頷いた。", new[] { "お互いに", "頷いた" }];
+        yield return ["別にどうも思わない。", new[] { "別に", "どう", "も", "思わない" }];
+        yield return ["この、しがない泥棒が必ずや。", new[] { "この", "しがない", "泥棒", "が", "必ずや" }];
+        yield return ["俺みたいなしがない講師に話しかける。", new[] { "俺", "みたい", "な", "しがない", "講師", "に", "話しかける" }];
+        yield return ["見落としがない場合は進む。", new[] { "見落とし", "が", "ない", "場合", "は", "進む" }];
+        yield return ["ご飯を食べてからにしよう。", new[] { "ご飯", "を", "食べて", "から", "に", "しよう" }];
+        yield return ["移動するのは話を聞いてからになる。", new[] { "移動する", "の", "は", "話", "を", "聞いて", "から", "に", "なる" }];
+        yield return ["コップをからにする。", new[] { "コップ", "を", "からにする" }];
+        yield return ["今はしなくてもいいわけだし。", new[] { "今", "は", "しなくて", "も", "いい", "わけ", "だ", "し" }];
+        yield return ["仕事をさぼっていいわけないでしょう。", new[] { "仕事", "を", "さぼって", "いい", "わけない", "でしょう" }];
+        yield return ["運動神経がいいわけでもない。", new[] { "運動神経", "が", "いい", "わけ", "でもない" }];
+        yield return ["そんな様子でいいわけじみたことを言う。", new[] { "そんな", "様子", "で", "いいわけ", "じみた", "こと", "を", "言う" }];
+        yield return ["いいわけは聞きたくない。", new[] { "いいわけ", "は", "聞きたくない" }];
+        yield return ["集中力がないせいだ。", new[] { "集中力", "が", "ない", "せい", "だ" }];
+        yield return ["しかも色男ときたもんだ。", new[] { "しかも", "色男", "と", "きた", "もん", "だ" }];
+        yield return ["だんだんハイになってきた。", new[] { "だんだん", "ハイ", "に", "なってきた" }];
+        yield return ["天井裏のネズミさんの声だ。", new[] { "天井裏", "の", "ネズミ", "さん", "の", "声", "だ" }];
+        yield return ["ねずみさんがいる。", new[] { "ねずみ", "さん", "が", "いる" }];
+        yield return ["由羅さんちの方かな。", new[] { "由羅", "さん", "ち", "の", "方", "かな" }];
+        yield return ["目も当てらんねーぞ。", new[] { "目", "も", "当てらんね", "ぞ" }];
+        yield return ["それは大変だにゃ。", new[] { "それ", "は", "大変", "だ" }];
+        yield return ["あんにゃろは昔っからそうです。", new[] { "は", "昔", "っから", "そう", "です" }];
+        yield return ["す、すみません。", new[] { "すみません" }];
+        yield return ["魚が好きにゃだ。", new[] { "魚", "が", "好き", "だ" }];
+        yield return ["そッス。", new[] { "そッ", "ス" }];
+        yield return ["はいすいませぇ〜ん。", new[] { "はい", "ん" }];
+        yield return ["あっ すいません。", new[] { "あっ", "すいません" }];
+        yield return ["はい すいません。", new[] { "はい", "すいません" }];
+        yield return ["おお… そうだな。", new[] { "おお", "そう", "だ", "な" }];
+        yield return ["不思議で しょうがない。", new[] { "不思議", "で", "しょうがない" }];
+        yield return ["私だけじゃ ない。", new[] { "私", "だけ", "じゃない" }];
+        yield return ["これに ついて話す。", new[] { "これ", "について", "話す" }];
+        yield return ["織田 信長が来た。", new[] { "織田信長", "が", "来た" }];
+        yield return ["伯 爵 公 子を解放する。", new[] { "伯爵", "公子", "を", "解放する" }];
+        yield return ["ええ それで いいじゃない。", new[] { "ええ", "それ", "で", "いい", "じゃない" }];
+        yield return ["よくやった それで 君の意見は。", new[] { "よくやった", "それで", "君", "の", "意見", "は" }];
+        yield return ["走って\nいる人がいる。", new[] { "走っている", "人", "が", "いる" }];
+        yield return ["中身が死んじゃったんじゃ\nないかと思って。", new[] { "中身", "が", "死んじゃった", "ん", "じゃないか", "と", "思って" }];
+        yield return ["下拵\nえとか難しい。", new[] { "下拵え", "とか", "難しい" }];
+        yield return ["また会おうや\nまたいきましょう。", new[] { "また", "会おう", "や", "また", "いきましょう" }];
+        yield return ["それが一番いい\nうおーやるぞ。", new[] { "それ", "が", "一番", "いい", "うおー", "やる", "ぞ" }];
         // Separate words around an elongation never fuse into a respelling (うーん|そう is not 運送)
         yield return ["うーんそうだね", new[] { "うーん", "そうだね" }];
         // A usually-kana word cut off by 、 and restarted (いら、いられない) is a stutter, not 伊良

@@ -67,6 +67,8 @@ public partial class MorphologicalAnalyser
 
             var mainVerb = WordInfo.Fresh(mainVerbSurface, KanaConverter.ToHiragana(mainVerbSurface), PartOfSpeech.Verb,
                 lemma: mainVerbDict, start: word.StartOffset, end: word.At(mainVerbDictLen));
+            if (mainVerbSurface == "し" && mainVerbDict is "する" or "し")
+                mainVerb.PinTo(1157170, 1);
 
             var auxVerb = WordInfo.Fresh(auxVerbSurface, KanaConverter.ToHiragana(auxVerbSurface), PartOfSpeech.Verb,
                 lemma: matchedAux, section: PartOfSpeechSection.PossibleDependant, start: word.At(mainVerbDictLen),

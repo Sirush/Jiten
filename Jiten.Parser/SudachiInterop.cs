@@ -229,9 +229,30 @@ static class SudachiInterop
             throw new PlatformNotSupportedException("Unsupported platform");
     }
 
+    /// <summary>The loading thread must outlive every native call: the library's allocator (mimalloc v3 on Windows) crashes when a new thread reuses the address of an exited loader.</summary>
+    private static IntPtr LoadOnPermanentThread(string path)
+    {
+        var loaded = new TaskCompletionSource<IntPtr>();
+        var loader = new Thread(() =>
+        {
+            try
+            {
+                loaded.SetResult(NativeLibrary.Load(path));
+            }
+            catch (Exception e)
+            {
+                loaded.SetException(e);
+                return;
+            }
+            Thread.Sleep(Timeout.Infinite);
+        }) { IsBackground = true, Name = "Sudachi library loader" };
+        loader.Start();
+        return loaded.Task.GetAwaiter().GetResult();
+    }
+
     static SudachiInterop()
     {
-        _libHandle = NativeLibrary.Load(GetSudachiLibPath());
+        _libHandle = LoadOnPermanentThread(GetSudachiLibPath());
 
         IntPtr runCliFfiPtr = NativeLibrary.GetExport(_libHandle, "run_cli_ffi");
         IntPtr processTextFfiPtr = NativeLibrary.GetExport(_libHandle, "process_text_ffi");

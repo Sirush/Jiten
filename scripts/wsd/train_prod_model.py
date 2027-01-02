@@ -5,7 +5,8 @@ Trains the unified pure-C# M1+DirectDense (128d) WSD model on the full productio
   - Long-tail JMDict-valid unigram base priors for Pass 1
 Exports Shared/resources/wsd_model.bin (JWSD v1 binary format, CC BY-SA 4.0)
 and parity_samples.json for C# unit-test verification.
-The kana homophone section is left empty: run train_kana_models.py afterwards to fill it.
+The kana homophone section is left empty: run train_kana_models.py afterwards to fill it, then
+train_kanji_models.py to replace the kanji models that learn the wrong odds here.
 """
 import collections
 from concurrent.futures import ThreadPoolExecutor

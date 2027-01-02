@@ -43,7 +43,7 @@ public partial class MorphologicalAnalyser
     [GeneratedRegex(@"(外|家)出(ない|なかった|なく)")]
     private static partial Regex DeNaiCompoundRegex();
 
-    [GeneratedRegex(@"(?<=.[\p{IsHiragana}\p{IsCJKUnifiedIdeographs}])(?<!うわ)([っッ])(?![かきくけこがぎぐげござじずぜぞさしすせそたちつてとだぢづでどぱぴぷぺぽばびぶべぼカキクケコガギグゲゴザジズゼゾサシスセソタチツテトダヂヅデドパピプペポバビブベボ\p{IsCJKUnifiedIdeographs}])")]
+    [GeneratedRegex(@"(?<=.[\p{IsHiragana}\p{IsCJKUnifiedIdeographs}])(?<!うわ)(?<![^\p{IsHiragana}\p{IsKatakana}\p{IsCJKUnifiedIdeographs}](?:ああ|ええ|おお|うう|[あえおうは]))([っッ])(?![かきくけこがぎぐげござじずぜぞさしすせそたちつてとだぢづでどぱぴぷぺぽばびぶべぼカキクケコガギグゲゴザジズゼゾサシスセソタチツテトダヂヅデドパピプペポバビブベボ\p{IsCJKUnifiedIdeographs}])")]
     private static partial Regex EmphaticTsuRegex();
 
     [GeneratedRegex(@"(?<=[\p{IsHiragana}\p{IsCJKUnifiedIdeographs}])…+(?=[っッ](?![かきくけこがぎぐげござじずぜぞさしすせそたちつてとだぢづでどぱぴぷぺぽばびぶべぼカキクケコガギグゲゴザジズゼゾサシスセソタチツテトダヂヅデドパピプペポバビブベボ\p{IsCJKUnifiedIdeographs}]))")]
@@ -58,8 +58,8 @@ public partial class MorphologicalAnalyser
     [GeneratedRegex(@"(?<=(?:どー|どう|そー|そう|こー|こう|ああ|あー))ゆう")]
     private static partial Regex ColloquialYuuRegex();
 
-    // A lone kana closed by punctuation after the pause is its own interjection (だが…ん？ must not become がん).
-    [GeneratedRegex(@"(?<=[\p{IsHiragana}\p{IsKatakana}\p{IsCJKUnifiedIdeographs}]{2})…+(?=[^\r\n…])(?![\p{IsHiragana}\p{IsKatakana}][？！?!、。」』）\r\n])")]
+    // A lone kana or ああ-type cry closed by punctuation after the pause is its own interjection (だが…ん？ must not become がん).
+    [GeneratedRegex(@"(?<=[\p{IsHiragana}\p{IsKatakana}\p{IsCJKUnifiedIdeographs}]{2})…+(?=[^\r\n…])(?![\p{IsHiragana}\p{IsKatakana}][？！?!、。」』）\r\n])(?![ 　]*(?:あ[あぁー]|え[えぇー]|お[うおぉー]|う[うぅわ])[？！?!、。」』）…\s])")]
     private static partial Regex MidSentenceEllipsisRegex();
 
     [GeneratedRegex(@"…{2,}")]
@@ -167,6 +167,14 @@ public partial class MorphologicalAnalyser
     [GeneratedRegex(@"(が|なら)あら[ァぁ]")]
     private static partial Regex ElongatedAruRegex();
 
+    /// <summary>A whole interjection in mixed script (まァ, へェ) is まぁ, へぇ; the script-crossing split would leave a bare ま or the particle へ.</summary>
+    [GeneratedRegex(@"(?<![ぁ-んァ-ヶー一-龯々])(?:[あかさなはまやらわ]ァ|[えせねへ]ェ|[おそとのほよ]ォ|[いひ]ィ|[うふ]ゥ)(?![ァィゥェォっッー])")]
+    private static partial Regex MixedScriptInterjectionRegex();
+
+    /// <summary>ョ is the particle よ (のョ, だョ) except after a kana it forms a digraph with (でしョ).</summary>
+    [GeneratedRegex(@"(?<=[ぁ-ゖ])(?<![きぎしじちぢにひびぴみり])ョ(?![ァ-ヶー])")]
+    private static partial Regex KatakanaParticleYoRegex();
+
     // Copula っす (2269410) after an i-adjective, else swallowed into a noun (いいっすか → イスカ); gated on what follows.
     [GeneratedRegex(@"(?<=[ぁ-ゖ]い)(?<!とい)っす(?=[かよねぞなわぜさ、。！？…」]|けど|し|もん|から|が|[\s\n]|$)")]
     private static partial Regex IAdjSsuRegex();
@@ -218,12 +226,38 @@ public partial class MorphologicalAnalyser
         return string.Join('\n', lines);
     }
 
+    private const string JapaneseWordChars = @"\p{IsHiragana}\p{IsKatakana}\u3005\u4E00-\u9FAF０-９Ａ-Ｚａ-ｚ";
+
+    [GeneratedRegex($@"(?<=[{JapaneseWordChars}…‥⋯])[ \t\u00A0]+(?=[{JapaneseWordChars}])")]
+    private static partial Regex SpaceBetweenWordsRegex();
+
+    [GeneratedRegex(@"(?<=じゃ)[ \t\u3000]+(?=な(?:い|かっ|く|さ))|(?<=に)[ \t\u3000]+(?=ついて)|(?<=とは)[ \t\u3000]+(?=かぎ|限)|(?<=なんでも)[ \t\u3000]+(?=かんでも)")]
+    private static partial Regex SpaceInsidePhraseRegex();
+
+    /// <summary>Subtitles separate phrases with plain spaces; novels only have them inside a spaced-out word (伯 爵 公 子), where they must go.</summary>
+    private static string KeepPhraseSpaces(string text)
+    {
+        text = SpaceInsidePhraseRegex().Replace(text, "");
+
+        int besideKana = 0, betweenKanji = 0;
+        foreach (var m in SpaceBetweenWordsRegex().EnumerateMatches(text))
+        {
+            if (JapaneseTextHelper.IsKanji(text[m.Index - 1]) && JapaneseTextHelper.IsKanji(text[m.Index + m.Length]))
+                betweenKanji++;
+            else
+                besideKana++;
+        }
+
+        return besideKana > betweenKanji ? SpaceBetweenWordsRegex().Replace(text, "　") : text;
+    }
+
     private void PreprocessText(ref string text, bool preserveStopToken, out int rawContentCharCount)
     {
         text = StripChineseLines(text);
         text = text.Replace("𠮟", "叱");
         text = HalfwidthKatakanaRegex().Replace(text, static m => m.Value.Normalize(NormalizationForm.FormKC));
         text = HashRubyAnnotationRegex().Replace(text, "");
+        text = KeepPhraseSpaces(text);
         text = text.Replace("<", " ").Replace(">", " ").Replace("〝", " ").Replace("〟", " ");
         text = text.Replace('‥', '…').Replace('⋯', '…').Replace('!', '！').Replace('?', '？')
                    .Replace('︕', '！').Replace('︖', '？')
@@ -264,6 +298,8 @@ public partial class MorphologicalAnalyser
         text = SmallVowelBeforeFinalLongVowelRegex().Replace(text, "");
         // Before the script-crossing split, which would strand あら as the interjection; clause-initial あらぁ stays.
         text = ElongatedAruRegex().Replace(text, "$1ある");
+        text = MixedScriptInterjectionRegex().Replace(text, m => $"{_stopToken}{m.Value[0]}{(char)(m.Value[1] - 0x60)}");
+        text = KatakanaParticleYoRegex().Replace(text, "よ");
         text = ScriptCrossingSmallVowelRegex().Replace(text, $"{_stopToken}$1$2");
         text = SameScriptSmallVowelRunRegex().Replace(text, "");
         text = ShoutedImperativeSmallVowelRegex().Replace(text, "$1");
@@ -429,6 +465,55 @@ public partial class MorphologicalAnalyser
                 pos = word.EndOffset;
             }
         }
+    }
+
+    private static readonly string[] FinishedLineEndings =
+        ["た", "だ", "たい", "らしい", "ます", "です", "ない", "ません", "よう", "ろう", "まい", "ください", "下さい", "ー"];
+
+    private static readonly HashSet<string> LineFinalParticles = ["ね", "ねえ", "ねぇ", "よ", "わ", "ぞ", "ぜ", "さ", "かな", "かね", "もん"];
+
+    /// <summary>A blank token goes between two lines that are separate utterances, so no stage joins them; a phrase wrapped over two lines (じゃ/ない, して/いる) stays joinable.</summary>
+    private static List<WordInfo> SeparateFinishedLines(string originalText, List<WordInfo> wordInfos)
+    {
+        var lineStarts = new HashSet<int>();
+        int flatPos = 0;
+        foreach (char c in originalText)
+        {
+            if (c == '\n') lineStarts.Add(flatPos);
+            else if (c != '\r') flatPos++;
+        }
+
+        if (lineStarts.Count == 0) return wordInfos;
+
+        var result = new List<WordInfo>(wordInfos.Count + 16);
+        for (int i = 0; i < wordInfos.Count; i++)
+        {
+            if (i > 0 && lineStarts.Contains(wordInfos[i].StartOffset) && AreSeparateUtterances(wordInfos[i - 1], wordInfos[i]))
+                result.Add(WordInfo.Fresh("　", "　", PartOfSpeech.BlankSpace));
+            result.Add(wordInfos[i]);
+        }
+
+        return result;
+    }
+
+    private static bool AreSeparateUtterances(WordInfo last, WordInfo first)
+    {
+        if (last.Text.Length == 0 || first.Text.Length == 0 || IsMark(last) || IsMark(first)) return false;
+
+        bool isCutWord = first.Text.Length == 1 && JapaneseTextHelper.IsKanji(last.Text[^1]);
+        if (last.PartOfSpeech == PartOfSpeech.Interjection || (first.PartOfSpeech == PartOfSpeech.Interjection && !isCutWord)
+            || last.Text == first.Text || LineFinalParticles.Contains(last.Text))
+            return true;
+
+        if (JapaneseTextHelper.IsAllKatakana(last.Text) && JapaneseTextHelper.IsAllKatakana(first.Text))
+            return true;
+
+        return last.PartOfSpeech is PartOfSpeech.Verb or PartOfSpeech.IAdjective or PartOfSpeech.Auxiliary
+               && ((last.Text == last.DictionaryForm && last.PartOfSpeech != PartOfSpeech.Auxiliary)
+                   || FinishedLineEndings.Any(e => last.Text.EndsWith(e, StringComparison.Ordinal)));
+
+        static bool IsMark(WordInfo w) =>
+            w.PartOfSpeech is PartOfSpeech.SupplementarySymbol or PartOfSpeech.Symbol or PartOfSpeech.BlankSpace;
     }
 
     /// <summary>Strips the line-end ） and 』 marks; returns their positions in the text with line breaks removed.</summary>

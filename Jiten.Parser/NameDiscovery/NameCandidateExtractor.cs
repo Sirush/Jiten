@@ -28,7 +28,7 @@ public static partial class NameCandidateExtractor
     private static readonly HashSet<char> NumeralOrSkipKanji =
     [
         '一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '百', '千', '万', '億', '兆', '零', '何',
-        '第', '年', '歳', '月', '日', '時', '分', '秒', '回', '番', '目'
+        '第', '年', '歳', '月', '日', '時', '分', '秒', '回', '番', '目', '仝'
     ];
 
     internal static readonly HashSet<char> LeadingPronounOrCommonKanji =
@@ -107,6 +107,18 @@ public static partial class NameCandidateExtractor
         string prev10 = pos > 0 ? sentenceText[Math.Max(0, pos - 10)..pos] : "";
         string next14 = end < sentenceText.Length ? sentenceText[end..Math.Min(sentenceText.Length, end + 14)] : "";
         return ObjNextRegex().IsMatch(next14) || DetPrevRegex().IsMatch(prev10) || PlaceSuffixRegex().IsMatch(next14);
+    }
+
+    /// <summary>Only は, が and も count before a verb: 空に手を伸ばす and 空を睨む are done to things.</summary>
+    internal static (bool Acts, bool Owns, bool IsCalled) CuesAround(string text, int pos, int length)
+    {
+        int end = Math.Min(text.Length, pos + length);
+        char prevCh = pos > 0 ? text[pos - 1] : '\n';
+        char nextCh = end < text.Length ? text[end] : '\n';
+        string next14 = text[end..Math.Min(text.Length, end + 14)];
+        return (nextCh is 'は' or 'が' or 'も' && StrictHumanVerbRegex().IsMatch(next14),
+                StrictHumanPossRegex().IsMatch(next14),
+                VocPrevChars.Contains(prevCh) && VocNextChars.Contains(nextCh));
     }
 
     private sealed class OccRecord
@@ -228,7 +240,7 @@ public static partial class NameCandidateExtractor
         int i = 0;
         while (i < n)
         {
-            if (!IsKatakanaCandidateToken(words[i].word))
+            if (!StartsKatakanaRun(words, i))
             {
                 i++;
                 continue;
@@ -369,6 +381,14 @@ public static partial class NameCandidateExtractor
                 k++;
             }
 
+            if (words[runStart].word.Text.Length > 1 && k < n && words[k].position == runEnd
+                && words[k].word.Text is [var next] && IsKanjiRunStartToken(words[k].word, lexicon) && !IsKanjiRunStopChar(next)
+                && singleCount >= 2 && singleCount == k - runStart - 1)
+            {
+                k = runStart + 1;
+                continue;
+            }
+
             int tokenCount = k - runStart;
             string span = sb.ToString();
 
@@ -486,6 +506,16 @@ public static partial class NameCandidateExtractor
             return false;
         return true;
     }
+
+    /// <summary>A demonstrative glued to more katakana is the start of a name (アレ|スター), never the word "that".</summary>
+    internal static bool StartsKatakanaRun(List<(WordInfo word, int position, int length)> words, int index) =>
+        IsKatakanaCandidateToken(words[index].word)
+        || (IsKatakanaDemonstrative(words[index].word.Text)
+            && index + 1 < words.Count
+            && NameDiscoveryRuntime.IsAdjacent(words, index + 1)
+            && IsKatakanaCandidateToken(words[index + 1].word));
+
+    internal static bool IsKatakanaDemonstrative(string text) => text is "アレ" or "コレ" or "ソレ" or "ドレ";
 
     private static bool IsNounOrUnknown(PartOfSpeech pos) =>
         pos is PartOfSpeech.Noun or PartOfSpeech.Name or PartOfSpeech.Unknown or PartOfSpeech.CommonNoun;

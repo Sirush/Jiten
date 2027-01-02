@@ -228,4 +228,25 @@ public static class JapaneseTextHelper
         c is (>= '0' and <= '9') or (>= '０' and <= '９')
           or '一' or '二' or '三' or '四' or '五' or '六' or '七' or '八' or '九'
           or '十' or '百' or '千' or '万' or '億' or '兆' or '〇' or '零';
+
+    /// <summary>The parser spells katakana speech in hiragana, so its words can differ from the text in kana script alone.</summary>
+    public static int IndexOfIgnoringKanaScript(string text, string word, int start)
+    {
+        int exact = text.IndexOf(word, start, StringComparison.Ordinal);
+        int limit = exact >= 0 ? exact : text.Length - word.Length + 1;
+        bool skippedLetter = false;
+        for (int i = start; i < limit; skippedLetter |= char.IsLetter(text[i]), i++)
+        {
+            if (exact >= 0 && word.Length == 1 && skippedLetter) return exact;
+
+            int k = 0;
+            while (k < word.Length && IsSameKana(text[i + k], word[k])) k++;
+            if (k == word.Length) return i;
+        }
+
+        return exact;
+    }
+
+    public static bool IsSameKana(char written, char parsed) =>
+        written == parsed || (written is >= 'ァ' and <= 'ヴ' && written - 0x60 == parsed);
 }

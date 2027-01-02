@@ -51,6 +51,19 @@ namespace Jiten.Parser
              "男を知る", "男を知って", "男を知った", "男を知ってる", "男を知っている",
              "男を知らない", "男を知り"];
 
+        /// <summary>Kana 空にする needs a noun marker before it (コップをからにする); elsewhere から is the particle (食べてからにする).</summary>
+        private static bool IsHomophoneOfExpression(
+            List<(WordInfo word, int position, int length)> words, int start, string surface, string dictForm)
+        {
+            return dictForm switch
+            {
+                "からにする" or "からになる" => start == 0 || words[start - 1].word.Text is not ("を" or "が" or "は" or "も"),
+                "そうとする" => true,
+                "はいになる" or "ハイになる" => surface.StartsWith("ハイ", StringComparison.Ordinal),
+                _ => false
+            };
+        }
+
         /// <summary>Curated: JMDict also lists compositional pairs (のです, それを, 外に) that must stay split.</summary>
         private static readonly HashSet<string> TwoTokenExpressionWhitelist =
         [
@@ -158,7 +171,8 @@ namespace Jiten.Parser
                     for (int j = 0; j < maxWindow; j++)
                     {
                         var pos = sentence.Words[i + j].word.PartOfSpeech;
-                        if (pos == PartOfSpeech.SupplementarySymbol)
+                        if (pos == PartOfSpeech.SupplementarySymbol
+                            || sentence.Words[i + j].word is { KeptOutOfExpressions: true, PreMatchedWordId: not null })
                         {
                             maxWindow = j;
                             break;
@@ -340,7 +354,8 @@ namespace Jiten.Parser
                                 || ExpressionExclusions.Contains(KanaConverter.ToHiragana(combinedText!, convertLongVowelMark: false))))
                             continue;
 
-                        if (matched && IsExpressionBoundaryTheft(sentence.Words, i, windowSize))
+                        if (matched && (IsExpressionBoundaryTheft(sentence.Words, i, windowSize)
+                                        || IsHomophoneOfExpression(sentence.Words, i, sentence.Words[i].word.Text, combinedText!)))
                             continue;
 
                         if (matched)

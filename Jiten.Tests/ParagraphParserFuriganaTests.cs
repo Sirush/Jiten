@@ -42,6 +42,15 @@ public class ParagraphParserFuriganaTests
                             .FirstOrDefaultAsync();
     }
 
+    [Fact]
+    public async Task KatakanaSpeech_KeepsItsWordsAsWritten()
+    {
+        var paragraphs = await ParagraphParser.ParseAsync(GetContextFactory(), ["オマエニハ　コノ村ガ　似合ウ。", "怠惰デスね"]);
+
+        paragraphs[0].Select(w => w.OriginalText).Should().Equal("オマエ", "ニハ", "コノ", "村", "ガ", "似合ウ");
+        paragraphs[1].Select(w => w.OriginalText).Should().Equal("怠惰", "デス", "ね");
+    }
+
     [Theory]
     [InlineData("窓が{開'あ}いた。", "開いた", "開[あ]く")]
     [InlineData("本を{開'ひら}いた。", "開いた", "開[ひら]く")]

@@ -102,7 +102,7 @@ public class PipelineStageTests
             Token("へ", PartOfSpeech.Particle, reading: "へ")
         };
 
-        var output = analyser.ApplyStageForTesting("FixReadingAmbiguity", input);
+        var output = analyser.ApplyStageForTesting("ApplyTokenRewriteRulesReading", input);
 
         output[0].Reading.Should().Be("オモテ");
     }

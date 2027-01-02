@@ -452,7 +452,7 @@ public class TtsService(
                 var hasKanji = word.OriginalText.Any(c => c >= '\u4E00' && c <= '\u9FFF');
                 if (!hasKanji) continue;
 
-                var pos = text.IndexOf(word.OriginalText, offset, StringComparison.Ordinal);
+                var pos = JapaneseTextHelper.IndexOfIgnoringKanaScript(text, word.OriginalText, offset);
                 if (pos < 0) continue;
 
                 var adjustedPos = pos + (result.Length - text.Length);

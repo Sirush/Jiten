@@ -42,7 +42,8 @@ public partial class MorphologicalAnalyser
             }
             else if (word is { Text: "方", PreMatchedWordId: null } && i > 0
                      && wordInfos[i - 1].PartOfSpeech == PartOfSpeech.Verb
-                     && (TryGetRenyoukeiVerb(wordInfos[i - 1].Text) != null
+                     && ((TryGetRenyoukeiVerb(wordInfos[i - 1].Text) is { } wayVerb
+                          && (wayVerb == wordInfos[i - 1].DictionaryForm || !wordInfos[i - 1].Text.EndsWith('い')))
                          || (wordInfos[i - 1].Text.EndsWith('た') && i + 1 < wordInfos.Count
                              && wordInfos[i + 1].Text is "は" or "です" or "の")))
             {
@@ -96,7 +97,7 @@ public partial class MorphologicalAnalyser
             }
 
             // Utterance-initial ねえ before a pause or name is "hey" (ねえ、悟); the negation ねえ follows content (金なんてねえ).
-            if (word.Text == "ねえ" && word.PartOfSpeech == PartOfSpeech.Interjection
+            if (word.Text is "ねえ" or "ねぇ" && word.PartOfSpeech == PartOfSpeech.Interjection
                 && AtClauseStart(wordInfos, i)
                 && (FollowedByPunctuationOrEnd(wordInfos, i)
                     || wordInfos[i + 1].PartOfSpeech is PartOfSpeech.Name or PartOfSpeech.Pronoun
@@ -519,7 +520,8 @@ public partial class MorphologicalAnalyser
                 {
                     bool precedingIsTimeUnit = prev.Text.EndsWith('年') || prev.Text.EndsWith('月')
                                               || prev.Text.EndsWith('日') || prev.Text.EndsWith('週')
-                                              || prev.Text.EndsWith('間');
+                                              || prev.Text.EndsWith('間')
+                                              || prev.Text is "どのくらい" or "どのぐらい" or "どれくらい" or "どれぐらい";
                     if (precedingIsTimeUnit)
                     {
                         word.PinTo(1251100, conjugations: ["past"]);

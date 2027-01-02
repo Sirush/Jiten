@@ -55,14 +55,13 @@ public class ResegmentationTests
     [Fact]
     public void FindBestPath_GreedyDeadEnd_DPFindsPath()
     {
-        // Greedy from pos=0 would pick "あい" (len 2), then "う" is not found → dead end.
-        // Non-greedy: "あ" (len 1) + "いう" (len 2) fully covers the span.
-        var lookups = Dict(("あい", [1]), ("あ", [2]), ("いう", [3]));
-        var path = ResegmentationScorer.FindBestPath("あいう", lookups);
+        // Greedy from pos=0 would pick "あいう" (len 3), then "え" is not found → dead end.
+        // Non-greedy: "あい" (len 2) + "うえ" (len 2) fully covers the span.
+        var lookups = Dict(("あいう", [1]), ("あい", [2]), ("うえ", [3]));
+        var path = ResegmentationScorer.FindBestPath("あいうえ", lookups);
 
         path.Should().NotBeNull();
-        path!.IsComplete("あいう".Length).Should().BeTrue();
-        // Both paths cover the span; DP must find at least one complete path
+        path!.IsComplete("あいうえ".Length).Should().BeTrue();
         path.Segments.Count.Should().BeGreaterOrEqualTo(2);
     }
 

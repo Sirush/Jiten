@@ -924,8 +924,7 @@ public class VocabularyController(JitenDbContext context, IDbContextFactory<Jite
             if (position >= 0)
             {
                 var dto = new ParsedWordDto(word);
-                if (sourceLength != word.OriginalText.Length)
-                    dto.OriginalText = sourceText.Substring(position, sourceLength);
+                dto.OriginalText = sourceText.Substring(position, sourceLength);
                 wordsWithPositions.Add((dto, position));
                 currentPosition = position + sourceLength;
             }

@@ -29,4 +29,5 @@ Generated offline via:
 - `scripts/wsd/build_prod_dataset.py`
 - `Jiten.Cli --export-wsd-tokens`
 - `scripts/wsd/train_prod_model.py` (embeddings, kanji models, base priors)
+- `scripts/wsd/train_kanji_models.py` (replaces the kanji models of 前, 事, 認める, 止める and 見)
 - `scripts/wsd/train_kana_models.py` (kana models; also runs alone on an existing model file)

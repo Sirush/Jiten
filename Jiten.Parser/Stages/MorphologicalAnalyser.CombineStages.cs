@@ -318,6 +318,9 @@ public partial class MorphologicalAnalyser
     private static bool ShouldStopMerging(WordInfo currentWord, WordInfo nextWord,
         List<WordInfo> wordInfos, int i, PartOfSpeech currentPOS)
     {
+        if (nextWord.PreMatchedWordId is { } id && (id == YanEmphasis.Pin || id == Yanka.Pin))
+            return true;
+
         // Negative stem な may merge before すぎる (わからなすぎる).
         bool isNegativeStemBeforeDependant = false;
         if (nextWord is { Text: "な", PartOfSpeech: PartOfSpeech.Auxiliary, DictionaryForm: "ない" } &&
@@ -530,6 +533,109 @@ public partial class MorphologicalAnalyser
         }
 
         return newList ?? wordInfos;
+    }
+
+    /// <summary>Other counters are left out: 二十年 and 二十重 have archaic entries of their own.</summary>
+    private static readonly HashSet<string> CountersJoinedToTens = ["日", "時", "分", "月", "代", "歳", "才"];
+
+    private static bool TakesNextUnit(WordInfo number, WordInfo next) =>
+        "一二三四五六七八九".Contains(number.Text[^1]) && next.Text.Length > 0 && "十百千".Contains(next.Text[0]);
+
+    private static bool TakesNextDigit(WordInfo number, WordInfo next) =>
+        "十百千".Contains(number.Text[^1]) && next.Text.Length == 1 && "一二三四五六七八九".Contains(next.Text[0]);
+
+    /// <summary>四五人 is "four or five people", so 五 has to stay free to join its counter.</summary>
+    private static bool IsApproximatePair(string text)
+    {
+        const string digits = "一二三四五六七八九";
+        int first = digits.IndexOf(text[0]);
+        return first >= 0 && digits.IndexOf(text[1]) == first + 1;
+    }
+
+    /// <summary>Gives a number the ten Sudachi leaves on its counter (二|十分, 百二|十人), joins listed amounts (二十一|日) and keeps 三|人目 apart from 人目 "public eye".</summary>
+    private List<WordInfo> JoinKanjiNumbers(List<WordInfo> wordInfos)
+    {
+        List<WordInfo>? result = null;
+        for (int i = 0; i < wordInfos.Count; i++)
+        {
+            var number = wordInfos[i];
+            var counter = i + 1 < wordInfos.Count ? wordInfos[i + 1] : null;
+            if (counter == null || !IsNumeralToken(number) || !number.Text.All(JapaneseTextHelper.IsNumeralChar))
+            {
+                result?.Add(number);
+                continue;
+            }
+
+            if (number.Text.Length == 2 && IsApproximatePair(number.Text)
+                && HasNonNameCompoundLookup?.Invoke(number.Text) != true)
+            {
+                result ??= CopyAccumulatorUpTo(wordInfos, i);
+                result.Add(number.Recut(number.Text[..1], "", end: number.At(1)));
+                result.Add(number.Recut(number.Text[1..], "", start: number.At(1)));
+                continue;
+            }
+
+            if (counter.Text == "人目")
+            {
+                result ??= CopyAccumulatorUpTo(wordInfos, i);
+                var ordinal = counter.Recut("目", "メ", pos: PartOfSpeech.Suffix, start: counter.At(1));
+                PinOrdinalMe(ordinal);
+                result.Add(number);
+                result.Add(counter.Recut("人", "ニン", pos: PartOfSpeech.Suffix, end: counter.At(1)));
+                result.Add(ordinal);
+                i++;
+                continue;
+            }
+
+            while ((TakesNextUnit(number, counter) || TakesNextDigit(number, counter)) && counter.Text.All(JapaneseTextHelper.IsNumeralChar) && i + 2 < wordInfos.Count)
+            {
+                result ??= CopyAccumulatorUpTo(wordInfos, i);
+                number = number.Recut(number.Text + counter.Text, number.Reading + counter.Reading, end: counter.EndOffset);
+                i++;
+                counter = wordInfos[i + 1];
+            }
+
+            int moved = 0;
+            if (TakesNextUnit(number, counter))
+                while (moved < counter.Text.Length && JapaneseTextHelper.IsNumeralChar(counter.Text[moved]))
+                    moved++;
+
+            if (moved == counter.Text.Length)
+                moved = 0;
+
+            if (moved > 0)
+            {
+                var rest = counter.Text[moved..];
+                number = number.Recut(number.Text + counter.Text[..moved], "", end: counter.At(moved));
+                counter = counter.Recut(rest, rest == "分" ? "フン" : rest == "人" ? "ニン" : "", pos: PartOfSpeech.Counter,
+                                        start: counter.At(moved));
+            }
+
+            bool joined = number.Text.Length > 1 && number.Text.AsSpan().IndexOfAny("十百千〇") >= 0
+                          && CountersJoinedToTens.Contains(counter.Text)
+                          && !(number.Text == "十二" && counter.Text == "分")
+                          && HasNonNameCompoundLookup?.Invoke(number.Text + counter.Text) == true;
+            if (moved == 0 && !joined)
+            {
+                result?.Add(number);
+                continue;
+            }
+
+            result ??= CopyAccumulatorUpTo(wordInfos, i);
+            if (joined)
+            {
+                var text = number.Text + counter.Text;
+                result.Add(counter.Recut(text, number.Reading + counter.Reading, pos: PartOfSpeech.Noun, lemma: text,
+                                         normalized: text, start: number.StartOffset));
+            }
+            else
+            {
+                result.Add(number);
+                result.Add(counter);
+            }
+            i++;
+        }
+        return result ?? wordInfos;
     }
 
     private List<WordInfo> CombineAmounts(List<WordInfo> wordInfos)

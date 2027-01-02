@@ -4,6 +4,7 @@ using Jiten.Core.Data;
 using Jiten.Parser.Diagnostics;
 using Jiten.Parser.Grammar;
 using Jiten.Parser.Resegmentation;
+using Jiten.Parser.Scoring;
 
 namespace Jiten.Parser
 {
@@ -230,15 +231,18 @@ namespace Jiten.Parser
                 bool anySplit = false;
                 var result = new List<(WordInfo word, int position, int length)>(sentence.Words.Count);
 
-                foreach (var (word, position, length) in sentence.Words)
+                for (int w = 0; w < sentence.Words.Count; w++)
                 {
+                    var (word, position, length) = sentence.Words[w];
                     if (protectedSurfaces != null && protectedSurfaces.Contains(word.Text))
                     {
                         result.Add((word, position, length));
                         continue;
                     }
 
-                    if (TrySplitDigitsFromUnits(word, position, result, diagnostics))
+                    if (TrySplitDigitsFromUnits(word, position, result, diagnostics)
+                        || TrySplitKanjiNumber(word, position, w + 1 < sentence.Words.Count ? sentence.Words[w + 1].word.Text : "",
+                                               result, diagnostics))
                     {
                         anySplit = true;
                         continue;
@@ -275,6 +279,12 @@ namespace Jiten.Parser
                         }
                     }
 
+                    if (TrySplitOrdinalPerson(word, position, result, diagnostics))
+                    {
+                        anySplit = true;
+                        continue;
+                    }
+
                     // Digit runs (四十七) stay whole or the tail bleeds into a counter (四十 + 七分); 五万 shatters to keep 万.
                     if (word.Text.Length >= 2 &&
                         PosMapper.IsNounForCompounding(word.PartOfSpeech) &&
@@ -291,6 +301,8 @@ namespace Jiten.Parser
                         {
                             var charText = word.Text[j].ToString();
                             var splitWord = word.Recut(charText, "");
+                            if (j == 0 && charText == "何" && HasCounterSenseAvailable(word.Text[1..]))
+                                splitWord.PinTo(2846738, 0);
                             result.Add((splitWord, position + j, 1));
                         }
 
@@ -347,6 +359,97 @@ namespace Jiten.Parser
             diagnostics?.LogParserEvent("SplitUnknownNounTokens", "split", [text], text.Select(c => c.ToString()).ToArray(),
                                         "number with no entry split from its unit");
             return true;
+        }
+
+        /// <summary>三人目 with no entry is 三人 and 目; cut into characters it would join as 人目 "public eye".</summary>
+        private static bool TrySplitOrdinalPerson(WordInfo word, int position,
+                                                  List<(WordInfo word, int position, int length)> result,
+                                                  ParserDiagnostics? diagnostics)
+        {
+            var text = word.Text;
+            if (text.Length < 3 || !text.EndsWith("人目", StringComparison.Ordinal)
+                || !AdjacentWordScorer.IsNumericSurface(text[..^2]) || HasNonNameLookup(text))
+                return false;
+
+            int people = text.Length - 1;
+            if (HasNonNameLookup(text[..people]))
+                result.Add((word.Recut(text[..people], ""), position, people));
+            else
+            {
+                result.Add((word.Recut(text[..(people - 1)], "", pos: PartOfSpeech.Numeral), position, people - 1));
+                result.Add((word.Recut("人", "ニン", pos: PartOfSpeech.Counter)
+                                .PinTo(2149890, guards: PinGuards.Compounds), position + people - 1, 1));
+            }
+            result.Add((word.Recut("目", "メ", pos: PartOfSpeech.Suffix).PinTo(1604890, guards: PinGuards.Compounds), position + people, 1));
+
+            diagnostics?.LogParserEvent("SplitUnknownNounTokens", "split", [text], [text[..people], "目"], "ordinal person with no entry");
+            return true;
+        }
+
+        /// <summary>A kanji number with no entry (二十一, 三百五十) splits into its largest listed numbers, pinned so 一|日 never joins across the cut; 四五人 is "four or five" and stays free.</summary>
+        private static bool TrySplitKanjiNumber(WordInfo word, int position, string nextText,
+                                                List<(WordInfo word, int position, int length)> result,
+                                                ParserDiagnostics? diagnostics)
+        {
+            var text = word.Text;
+            if (text.Length < 2 || !text.Any(c => c is '十' or '百' or '千')
+                || !text.All(c => NumeralKanji.Contains(c) && c is not ('〇' or '零') || c is '万' or '億' or '兆')
+                || nextText.Length > 0 && HasNonNameLookup(text + nextText))
+                return false;
+
+            if (HasNonNameLookup(text))
+            {
+                if (text.Length > 2 && word.PreMatchedWordId == null && TryFindNumberWord(text, out var wholeId))
+                    word.PinTo(wholeId);
+                return false;
+            }
+
+            var pieces = new List<(int start, int length, int wordId)>();
+            for (int start = 0; start < text.Length;)
+            {
+                int length = FindNumberLength(text, start, keepTens: true, out int wordId);
+                if (length == 0)
+                    length = FindNumberLength(text, start, keepTens: false, out wordId);
+                if (length == 0)
+                    return false;
+                pieces.Add((start, length, wordId));
+                start += length;
+            }
+
+            foreach (var (start, length, wordId) in pieces)
+                result.Add((word.Recut(text.Substring(start, length), "")
+                                .PinTo(wordId, guards: PinGuards.Compounds | PinGuards.MisparseGates), position + start, length));
+
+            diagnostics?.LogParserEvent("SplitUnknownNounTokens", "split", [text],
+                                        pieces.Select(p => text.Substring(p.start, p.length)).ToArray(), "kanji number with no entry");
+            return true;
+        }
+
+        /// <summary>With <paramref name="keepTens"/>, 百八十 is never cut into 百八 and 十.</summary>
+        private static int FindNumberLength(string text, int start, bool keepTens, out int wordId)
+        {
+            wordId = 0;
+            for (int end = text.Length; end > start; end--)
+            {
+                if (keepTens && end < text.Length && "十百千".Contains(text[end]) && "一二三四五六七八九".Contains(text[end - 1]))
+                    continue;
+                if (TryFindNumberWord(text[start..end], out wordId))
+                    return end - start;
+            }
+            return 0;
+        }
+
+        /// <summary>The oldest numeral entry is the plain one; later ones are mahjong and dialect readings (五 ウー).</summary>
+        private static bool TryFindNumberWord(string text, out int wordId)
+        {
+            wordId = 0;
+            if (!_lookups.TryGetValue(text, out var ids)) return false;
+
+            foreach (var id in ids)
+                if ((wordId == 0 || id < wordId) && !_nameOnlyWordIds.Contains(id)
+                    && WordMeta.TryGetValue(id, out var meta) && meta.Pos.Contains(PartOfSpeech.Numeral))
+                    wordId = id;
+            return wordId != 0;
         }
 
         // Curated: free-noun kanji also carry n-pref entries yet read as the noun (前準備 → まえ, not ぜん).

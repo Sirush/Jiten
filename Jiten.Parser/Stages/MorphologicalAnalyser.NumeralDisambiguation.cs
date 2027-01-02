@@ -46,7 +46,6 @@ public partial class MorphologicalAnalyser
         ["七分"] = (2864067, 1),
         ["７分"] = (2864067, 0),
         ["何分"] = (1189320, 0),
-        ["三十日"] = (1300670, 1),
         ["一月"] = (1162130, 0),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
@@ -112,7 +111,8 @@ public partial class MorphologicalAnalyser
             bool fusedAmount = prevCtr.PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.CommonNoun or PartOfSpeech.Counter or PartOfSpeech.Numeral
                                && StartsWithNumber(prevCtr.Text) && prevCtr.Text.Length > 1;
             bool counterAfterNumber = prevIsCounterLike && i > 1 && IsNumeral(wordInfos[i - 2]);
-            if (fusedAmount || counterAfterNumber)
+            bool isPersonName = prevCtr.HasPartOfSpeechSection(PartOfSpeechSection.PersonName);
+            if (!isPersonName && (fusedAmount || counterAfterNumber))
                 PinOrdinalMe(word);
         }
 
@@ -121,6 +121,13 @@ public partial class MorphologicalAnalyser
             && wordInfos[i - 1].Text.EndsWith("つ", StringComparison.Ordinal)
             && wordInfos[i - 1].Text.Length > 1
             && TakesOrdinalMeAfterTsu(wordInfos[i - 1].Text[0]))
+            PinOrdinalMe(word);
+
+        // 目 after counted people is ordinal too, never 目じゃない "no match for" (１９人目じゃない).
+        if (word is { Text: "目", PartOfSpeech: PartOfSpeech.Suffix, PreMatchedWordId: null } && i > 0
+            && wordInfos[i - 1].Text.EndsWith('人')
+            && AdjacentWordScorer.IsNumericSurface(wordInfos[i - 1].Text.Length > 1 ? wordInfos[i - 1].Text[..^1]
+                : i > 1 ? wordInfos[i - 2].Text : null))
             PinOrdinalMe(word);
     }
 
@@ -145,14 +152,6 @@ public partial class MorphologicalAnalyser
             word.PinTo(1282980);
         }
 
-        // 体 between 何/a numeral and 目 is the counter たい (何体目), not からだ.
-        if (word is { Text: "体", Reading: "タイ" } && i > 0 && i + 1 < wordInfos.Count
-            && (wordInfos[i - 1].Text == "何" || IsNumeralToken(wordInfos[i - 1]))
-            && wordInfos[i + 1].Text == "目")
-        {
-            word.PinTo(1409150);
-        }
-
         // Numeral+分/日/月 before a temporal anchor is a duration (十分後 = じっぷん); punctuation blocks it (十分、間を置いて).
         if (word.PreMatchedWordId == null
             && (TemporalDurationPins.ContainsKey(word.Text) || word.Text is "分" or "日" or "月"))
@@ -164,6 +163,7 @@ public partial class MorphologicalAnalyser
                 && (TemporalAnchorTexts.Contains(wordInfos[anchorIdx].Text)
                     || wordInfos[anchorIdx].Text.StartsWith("待っ", StringComparison.Ordinal)
                     || wordInfos[anchorIdx].Text.StartsWith("経っ", StringComparison.Ordinal));
+            anchored |= word.Text.EndsWith('分') && CountsMinutes(wordInfos, i, anchorIdx);
             if (anchored)
             {
                 if (TemporalDurationPins.TryGetValue(word.Text, out var durationPin))
@@ -219,6 +219,69 @@ public partial class MorphologicalAnalyser
             && wordInfos[i + 2].Text.Length > 0 && JapaneseTextHelper.IsNumeralChar(wordInfos[i + 2].Text[0])
             && HasNonNameCompoundLookup?.Invoke(wordInfos[i - 1].Text + "分の" + wordInfos[i + 2].Text) != true)
             PinFractionBun(word);
+
+        if (word.PreMatchedWordId == null && i > 0 && CounterWordIds.TryGetValue(word.Text, out var counterId)
+            && AdjacentWordScorer.IsNumericSurface(wordInfos[i - 1].Text)
+            && !(word.Text == "分" && i + 1 < wordInfos.Count && wordInfos[i + 1].Text == "の")
+            && (wordInfos[i - 1].Text == "十二" && word.Text == "分"
+                || HasNonNameCompoundLookup?.Invoke(wordInfos[i - 1].Text + word.Text) != true))
+            word.PinTo(counterId, guards: word.Text is "分" or "人" ? PinGuards.Compounds : PinGuards.None);
+
+        if (word is { Text: "何", PreMatchedWordId: null }
+            && wordInfos.Skip(i + 1).FirstOrDefault(w => w.PartOfSpeech != PartOfSpeech.BlankSpace) is { Text.Length: 1, PartOfSpeech: PartOfSpeech.Noun or PartOfSpeech.CommonNoun
+                or PartOfSpeech.Suffix or PartOfSpeech.Counter } counted
+            && (counted.Text is "曲" or "章" or "円" || HasCounterSenseLookup?.Invoke(counted.Text) == true))
+            word.PinTo(2846738, 0);
+
+        if (word is { Text: "二十", PreMatchedWordId: null }
+            && (i > 0 && IsNumeralToken(wordInfos[i - 1])
+                || i + 1 < wordInfos.Count && wordInfos[i + 1] is
+                {
+                    Text: not ("過ぎ" or "すぎ" or "前" or "前後" or "頃" or "ごろ"),
+                    PartOfSpeech: PartOfSpeech.Noun or PartOfSpeech.CommonNoun or PartOfSpeech.Suffix or PartOfSpeech.Counter
+                        or PartOfSpeech.Numeral
+                }))
+            word.PinTo(1462000, 1);
+    }
+
+    /// <summary>The counter entry of a kanji that alone is another word (名 な, 体 からだ, 話 はなし).</summary>
+    private static readonly FrozenDictionary<string, int> CounterWordIds = new Dictionary<string, int>
+    {
+        ["名"] = 2153790, ["体"] = 1409150, ["話"] = 2100460, ["歳"] = 1294940, ["日"] = 2083100, ["時"] = 2020680,
+        ["人"] = 2149890, ["軒"] = 2078590, ["分"] = 1502840,
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    private static readonly HashSet<string> WordsBeforeMinutes =
+        ["あと", "後", "残り", "たった", "約", "ほんの", "わずか", "徒歩", "ラスト"];
+
+    private static readonly HashSet<string> WordsAfterMinutes =
+        ["だけ", "以内", "足らず", "おき", "ごと", "しか", "ばかり", "弱", "強", "遅れ", "前後"];
+
+    /// <summary>五分, 三分, 二分 and 一分 are minutes unless the sentence shares, splits or grades something (五分に戦う, 二分する, 一分の隙); 十分 is "enough" unless it is measured.</summary>
+    private static bool CountsMinutes(List<WordInfo> wordInfos, int i, int nextIdx)
+    {
+        int start = wordInfos[i].Text == "分" ? i - 1 : i;
+        if (start < 0) return false;
+
+        string amount = start == i ? wordInfos[i].Text : wordInfos[start].Text + "分";
+        string prev = start > 0 ? wordInfos[start - 1].Text : "";
+        string next = nextIdx < wordInfos.Count ? wordInfos[nextIdx].Text : "";
+        string afterNext = nextIdx + 1 < wordInfos.Count ? wordInfos[nextIdx + 1].Text : "";
+
+        if (next == "の" && afterNext.Length > 0 && JapaneseTextHelper.IsNumeralChar(afterNext[0])) return false;
+        if (char.IsDigit(amount[0]) || prev.EndsWith('時') || WordsBeforeMinutes.Contains(prev) || WordsAfterMinutes.Contains(next))
+            return true;
+        if (next.StartsWith('咲') || next.StartsWith('化')) return false;
+
+        return amount switch
+        {
+            "五分" => next is not ("に" or "五分" or "五") && prev != "五分" && !(next == "と" && afterNext.StartsWith('五'))
+                      && (prev != "と" || next is "以上" or "ほど" or "くらい" or "も"),
+            "三分" or "二分" => !(next.Length > 0 && next[0] is 'し' or 'す' or 'さ') && !(next == "の" && afterNext == "理"),
+            "一分" => next is not ("の" or "一厘") && prev != "の",
+            "十分" => next == "も" || next == "と" && afterNext.Length > 0 && afterNext[0] is 'し' or 'た' or '経',
+            _ => false
+        };
     }
 
     private static void PinOrdinalMe(WordInfo word)

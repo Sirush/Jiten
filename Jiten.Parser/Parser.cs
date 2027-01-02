@@ -131,7 +131,7 @@ namespace Jiten.Parser
 
             var (cleanText, furiganaHints) = FuriganaHintExtractor.Extract(text);
 
-            var parser = new MorphologicalAnalyser { Interactive = true, HasCompoundLookup = HasLookupForCompound, HasNonNameCompoundLookup = HasNonNameLookup, HasPrioritizedNonNameCompoundLookup = HasPrioritizedNonNameLookup, HasKanaAppropriateCompoundLookup = HasKanaAppropriateLookup, HasSuruVerbCompoundLookup = HasSuruVerbLookup, GetNonNameCompoundWordId = GetNonNameCompoundId, GetNonNameCompoundFrequencyRank = GetBestNonNameFrequencyRank, HasVerbOrAdjectiveLookup = HasVerbOrAdjectiveLookup, HasExpressionLookup = HasExpressionLookup, HasCounterSenseLookup = HasCounterSenseAvailable, GetPartialKanaSpelling = GetPartialKanaSpelling };
+            var parser = new MorphologicalAnalyser { Interactive = true, HasCompoundLookup = HasLookupForCompound, HasNonNameCompoundLookup = HasNonNameLookup, IsLoanword = IsLoanwordSpelling, IsNameOnly = IsNameOnlySpelling, HasPrioritizedNonNameCompoundLookup = HasPrioritizedNonNameLookup, HasKanaAppropriateCompoundLookup = HasKanaAppropriateLookup, HasSuruVerbCompoundLookup = HasSuruVerbLookup, GetNonNameCompoundWordId = GetNonNameCompoundId, GetNonNameCompoundFrequencyRank = GetBestNonNameFrequencyRank, HasVerbOrAdjectiveLookup = HasVerbOrAdjectiveLookup, HasExpressionLookup = HasExpressionLookup, HasCounterSenseLookup = HasCounterSenseAvailable, GetPartialKanaSpelling = GetPartialKanaSpelling };
             var (sentences, cleanedOriginal) = await parser.ParseWithCleanedOriginal(cleanText, preserveStopToken: preserveStopToken, diagnostics: diagnostics);
 
             // ComputeTokenOffsets strips \r\n, so relocate in the same coordinate space.
@@ -144,7 +144,11 @@ namespace Jiten.Parser
             MergeConfirmedNameSplits([sentences]);
             if (NameDiscoveryEnabled && MlNameDiscoveryEnabled && cleanText.Length >= NameDiscoveryRuntime.MinMlDiscoveryChars)
                 await NameDiscoveryRuntime.DiscoverAndApplyAsync(contextFactory, [sentences]);
+            else if (NameDiscoveryEnabled)
+                SingleKanjiNames.Apply([sentences], excludedNames: null, curatedNames: null);
             PropagatePersonNameContexts(sentences);
+            NameGuesses.Apply([sentences]);
+            WarawaPronoun.Apply([sentences]);
             var wordInfos = ExtractWordInfos(sentences);
             var processedWithMargins = await ProcessWordsInBatches(wordInfos, Deconjugator.Instance, diagnostics: diagnostics);
 
@@ -186,7 +190,7 @@ namespace Jiten.Parser
             }
 
             var corrected = await ApplyAdjacentScoring(sentences, processedWithMargins, diagnostics, relocatedHints);
-            corrected = await ApplyMisparseGates(sentences, corrected, diagnostics);
+            corrected = await ApplyMisparseGates(sentences, corrected, FlatLineBreakOffsets(cleanedOriginal), diagnostics);
             var words = ExcludeFinalMisparses(corrected, diagnostics);
             occurrenceSink?.AddRange(ListOccurrences(sentences, words.Select(w => (w.WordId, w.ReadingIndex)).ToHashSet()));
             return words;
@@ -243,7 +247,7 @@ namespace Jiten.Parser
             var analyser = new MorphologicalAnalyser
             {
                 HasCompoundLookup = HasLookupForCompound,
-                HasNonNameCompoundLookup = HasNonNameLookup,
+                HasNonNameCompoundLookup = HasNonNameLookup, IsLoanword = IsLoanwordSpelling, IsNameOnly = IsNameOnlySpelling,
                 HasPrioritizedNonNameCompoundLookup = HasPrioritizedNonNameLookup,
                 HasKanaAppropriateCompoundLookup = HasKanaAppropriateLookup,
                 HasSuruVerbCompoundLookup = HasSuruVerbLookup,
@@ -331,7 +335,7 @@ namespace Jiten.Parser
             var timer = new Stopwatch();
             timer.Start();
 
-            var parser = new MorphologicalAnalyser { HasCompoundLookup = HasLookupForCompound, HasNonNameCompoundLookup = HasNonNameLookup, HasPrioritizedNonNameCompoundLookup = HasPrioritizedNonNameLookup, HasKanaAppropriateCompoundLookup = HasKanaAppropriateLookup, HasSuruVerbCompoundLookup = HasSuruVerbLookup, GetNonNameCompoundWordId = GetNonNameCompoundId, GetNonNameCompoundFrequencyRank = GetBestNonNameFrequencyRank, HasVerbOrAdjectiveLookup = HasVerbOrAdjectiveLookup, HasExpressionLookup = HasExpressionLookup, HasCounterSenseLookup = HasCounterSenseAvailable, GetPartialKanaSpelling = GetPartialKanaSpelling };
+            var parser = new MorphologicalAnalyser { HasCompoundLookup = HasLookupForCompound, HasNonNameCompoundLookup = HasNonNameLookup, IsLoanword = IsLoanwordSpelling, IsNameOnly = IsNameOnlySpelling, HasPrioritizedNonNameCompoundLookup = HasPrioritizedNonNameLookup, HasKanaAppropriateCompoundLookup = HasKanaAppropriateLookup, HasSuruVerbCompoundLookup = HasSuruVerbLookup, GetNonNameCompoundWordId = GetNonNameCompoundId, GetNonNameCompoundFrequencyRank = GetBestNonNameFrequencyRank, HasVerbOrAdjectiveLookup = HasVerbOrAdjectiveLookup, HasExpressionLookup = HasExpressionLookup, HasCounterSenseLookup = HasCounterSenseAvailable, GetPartialKanaSpelling = GetPartialKanaSpelling };
             var cleanedOriginals = new List<string>();
             var rawCharCounts = new List<int>();
             var batchedSentences = await parser.ParseBatch(cleanTexts, diagnostics: diagnostics, timings: timings, userDictCsv: userDictCsv, cleanedOriginals: cleanedOriginals, rawContentCharCounts: rawCharCounts);
@@ -347,6 +351,8 @@ namespace Jiten.Parser
             foreach (var name in mlDiscovered.Keys)
                 discoveredNames?.Add(name);
             PropagatePersonNameContexts(batchedSentences);
+            NameGuesses.Apply(batchedSentences);
+            WarawaPronoun.Apply(batchedSentences);
             if (dictionaryEntriesBySurface != null)
                 SplitUnknownFullNames(batchedSentences, dictionaryEntriesBySurface, diagnostics);
 
@@ -368,8 +374,9 @@ namespace Jiten.Parser
 
                 var subtitleSpeech = boundariesByText?[textIndex] != null;
                 // Manga text holds one speech bubble per line and bubbles rarely end in punctuation.
-                var profileLineBreaks = mediatype == MediaType.Manga ? FlatLineBreakOffsets(cleanedOriginals[textIndex]) : null;
-                var deck = await ProcessSentencesToDeck(sentences, text, deconjugator, storeRawText, predictDifficulty, mediatype, subtitleSpeech, timings, dictionaryEntriesBySurface, relocated, rawCharCounts[textIndex], diagnostics, occurrenceSink, profileLineBreaks);
+                var lineBreaks = FlatLineBreakOffsets(cleanedOriginals[textIndex]);
+                var profileLineBreaks = mediatype == MediaType.Manga ? lineBreaks : null;
+                var deck = await ProcessSentencesToDeck(sentences, text, deconjugator, storeRawText, predictDifficulty, mediatype, subtitleSpeech, lineBreaks, timings, dictionaryEntriesBySurface, relocated, rawCharCounts[textIndex], diagnostics, occurrenceSink, profileLineBreaks);
                 if (deck.RawText != null && boundariesByText != null)
                     deck.RawText.SpeechBoundaries = boundariesByText[textIndex];
                 decks.Add(deck);
@@ -408,6 +415,7 @@ namespace Jiten.Parser
             bool predictDifficulty,
             MediaType mediatype,
             bool subtitleSpeech,
+            List<int> lineBreaks,
             BenchmarkTimings? timings = null,
             Dictionary<string, DeckDictionaryEntry>? dictionaryEntriesBySurface = null,
             FuriganaHint[]? relocatedHints = null,
@@ -456,7 +464,7 @@ namespace Jiten.Parser
             if (sw != null) { timings!.ResegmentationMs += sw.Elapsed.TotalMilliseconds; sw.Restart(); }
 
             var corrected = await ApplyAdjacentScoring(sentences, resultLookup, relocatedHints: relocatedHints);
-            corrected = await ApplyMisparseGates(sentences, corrected);
+            corrected = await ApplyMisparseGates(sentences, corrected, lineBreaks);
 
             if (sw != null) { timings!.AdjacentScoringMs += sw.Elapsed.TotalMilliseconds; sw.Restart(); }
 
@@ -556,7 +564,7 @@ namespace Jiten.Parser
         {
             await EnsureInitializedAsync(contextFactory);
 
-            var parser = new MorphologicalAnalyser { HasCompoundLookup = HasLookupForCompound, HasNonNameCompoundLookup = HasNonNameLookup, HasPrioritizedNonNameCompoundLookup = HasPrioritizedNonNameLookup, HasKanaAppropriateCompoundLookup = HasKanaAppropriateLookup, HasSuruVerbCompoundLookup = HasSuruVerbLookup, GetNonNameCompoundWordId = GetNonNameCompoundId, GetNonNameCompoundFrequencyRank = GetBestNonNameFrequencyRank, HasVerbOrAdjectiveLookup = HasVerbOrAdjectiveLookup, HasExpressionLookup = HasExpressionLookup, HasCounterSenseLookup = HasCounterSenseAvailable, GetPartialKanaSpelling = GetPartialKanaSpelling };
+            var parser = new MorphologicalAnalyser { HasCompoundLookup = HasLookupForCompound, HasNonNameCompoundLookup = HasNonNameLookup, IsLoanword = IsLoanwordSpelling, IsNameOnly = IsNameOnlySpelling, HasPrioritizedNonNameCompoundLookup = HasPrioritizedNonNameLookup, HasKanaAppropriateCompoundLookup = HasKanaAppropriateLookup, HasSuruVerbCompoundLookup = HasSuruVerbLookup, GetNonNameCompoundWordId = GetNonNameCompoundId, GetNonNameCompoundFrequencyRank = GetBestNonNameFrequencyRank, HasVerbOrAdjectiveLookup = HasVerbOrAdjectiveLookup, HasExpressionLookup = HasExpressionLookup, HasCounterSenseLookup = HasCounterSenseAvailable, GetPartialKanaSpelling = GetPartialKanaSpelling };
             var sentences = await parser.Parse(text, morphemesOnly: true, diagnostics: diagnostics);
             var wordInfos = sentences.SelectMany(s => s.Words).Select(w => w.word).ToList();
 
