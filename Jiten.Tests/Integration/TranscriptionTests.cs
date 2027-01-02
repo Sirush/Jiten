@@ -275,6 +275,27 @@ public class TranscriptionTests(TranscriptionWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task GeneratedVocabulary_SendsOwnTermsAsTypedThenNamesFromTheTitle()
+    {
+        var options = factory.Services.GetRequiredService<IOptions<TranscriptionOptions>>().Value;
+        options.GenerateVocabulary = true;
+        try
+        {
+            var title = Uri.EscapeDataString("【青木理/タブレット純】大晦日特別企画「青木理とタブレット純が好きだった曲」");
+            var terms = $"&terms={Uri.EscapeDataString("竈門炭治郎")}&terms={Uri.EscapeDataString("青木理")}";
+            await JsonAsync(await SendAsync(HttpMethod.Post, $"/api/transcriptions/file?source=mpv&title={title}&durationSeconds=120{terms}",
+                                            body: Bytes(40, 7)));
+
+            var vocabulary = (await LeaseOneAsync()).GetProperty("payload").GetProperty("vocabulary");
+            vocabulary.EnumerateArray().Select(v => v.GetProperty("text").GetString()).Should().Equal("竈門炭治郎", "青木理", "タブレット純");
+        }
+        finally
+        {
+            options.GenerateVocabulary = false;
+        }
+    }
+
+    [Fact]
     public async Task WorkerRejection_FailsTheFileAndDeletesItsAudio()
     {
         var id = await QueueFileAsync();

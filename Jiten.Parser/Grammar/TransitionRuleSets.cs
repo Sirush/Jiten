@@ -56,12 +56,18 @@ internal static class TransitionRuleSets
     /// <summary>Dialect and noise tokens Sudachi also tags sentence-ending (ばい, じょ, べ) stay out: mid-sentence they are word shards.</summary>
     internal static readonly HashSet<string> StandardSentenceEndingParticles =
     [
-        "よ", "ね", "わ", "な", "か", "の", "さ", "や", "かな", "かしら", "じゃん", "もん", "っけ", "とも"
+        "よ", "ね", "わ", "な", "か", "の", "さ", "や", "かな", "かね", "かしら", "じゃん", "もん", "っけ", "とも", "ねん", "やん"
     ];
 
     internal static readonly HashSet<string> HonorificSuffixes =
     [
         "さん", "くん", "ちゃん", "様", "殿", "氏"
+    ];
+
+    /// <summary>Words that take a sentence particle as they are; joined to it they only look like another word (せいか 成果, ほうか 放火, さんか 参加).</summary>
+    internal static readonly HashSet<string> ParticleHosts =
+    [
+        "わけ", "ワケ", "せい", "セイ", "ため", "タメ", "ほう", "はず", "ハズ", "さん", "くん"
     ];
 
     internal static readonly HashSet<string> HonorificRegisterTags = ["pol", "hon", "fam"];

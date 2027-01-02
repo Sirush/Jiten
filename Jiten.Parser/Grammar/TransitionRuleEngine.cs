@@ -148,10 +148,12 @@ internal static class TransitionRuleEngine
                 MatchCondition.PrevIsSfpValidHost =>
                     w.Prev?.PartOfSpeech is PartOfSpeech.Auxiliary or PartOfSpeech.Particle
                     || w.Prev is { HardPinned: true, PreMatchedWordId: not null }
+                    || (w.Current.Text is "ねん" or "やん" && w.Prev is { Text: not "ない" })
+                    || (w.Prev != null && TransitionRuleSets.ParticleHosts.Contains(w.Prev.Text))
                     || (w.Current.Text == "な"
                         && w.Prev is { PartOfSpeech: PartOfSpeech.Verb or PartOfSpeech.IAdjective }
                         && w.Prev.Text == w.Prev.DictionaryForm)
-                    || (w.Current.Text == "か" && w.Prev is { PartOfSpeech: PartOfSpeech.Verb }
+                    || (w.Current.Text is "か" or "わ" && w.Prev is { PartOfSpeech: PartOfSpeech.Verb }
                         && w.Prev.Text == w.Prev.DictionaryForm)
                     || (w.Current.Text is "よ" or "ね"
                         && w.Prev is { PartOfSpeech: PartOfSpeech.Verb or PartOfSpeech.IAdjective }
@@ -175,6 +177,9 @@ internal static class TransitionRuleEngine
         return core.Length > 0
                && TransitionRuleSets.StandardSentenceEndingParticles.GetAlternateLookup<ReadOnlySpan<char>>().Contains(core);
     }
+
+    /// <summary>A drawn-out な or ね that opens a sentence calls someone (なぁ…日向); a short one is a stutter (な…なに).</summary>
+    private static bool IsDrawnOutCall(string text) => text.Length > 1 && text[0] is 'な' or 'ね' && IsStandardSfp(text);
 
     private static bool IsVocativeFollower(WordInfo? next)
     {
@@ -203,7 +208,8 @@ internal static class TransitionRuleEngine
             case ViolationAction.MergeWithPreviousOrKeep:
                 if (i == 0)
                 {
-                    words.RemoveAt(i);
+                    if (!IsDrawnOutCall(words[i].word.Text))
+                        words.RemoveAt(i);
                     break;
                 }
                 var (prevWord, prevPos, prevLen) = words[i - 1];
@@ -214,7 +220,8 @@ internal static class TransitionRuleEngine
                     words[i - 1] = (prevWord.Recut(merged, prevWord.Reading, source: rule.Id), prevPos, prevLen + auxLen);
                     words.RemoveAt(i);
                 }
-                else if (prevWord.PartOfSpeech == PartOfSpeech.Noun &&
+                else if ((rule.OnViolation == ViolationAction.MergeWithPrevious || IsCutVerb(prevWord, words[i].word)) &&
+                         prevWord.PartOfSpeech == PartOfSpeech.Noun &&
                          hasLookup(prevWord.Text + "る"))
                 {
                     var auxLen = words[i].len;
@@ -233,6 +240,9 @@ internal static class TransitionRuleEngine
                 break;
         }
     }
+
+    /// <summary>わ never follows a noun, so 変|わ is 変わる breaking off.</summary>
+    private static bool IsCutVerb(WordInfo noun, WordInfo particle) => particle.Text == "わ" && IsSingleKanji(noun.Text);
 
     private static bool IsSingleKanji(string? text) =>
         text is { Length: 1 } && JapaneseTextHelper.IsKanji(text[0]);
