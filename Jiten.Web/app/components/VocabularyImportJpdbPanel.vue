@@ -20,6 +20,7 @@
   const showSummary = ref(false);
 
   const importKnownWords = ref(true);
+  const masterKnownWords = ref(true);
   const importReviews = ref(false);
   const importDecks = ref(true);
 
@@ -195,6 +196,7 @@
   async function importFromJpdb() {
     if (!canImport.value) return;
     const result: JpdbImportSummary = {};
+    const reviewedKeys = new Set<string>();
     let step = '';
 
     try {
@@ -202,11 +204,11 @@
 
       if (importReviews.value) {
         step = 'Review history';
-        result.reviews = await importReviewsFile();
+        result.reviews = await importReviewsFile(reviewedKeys);
       }
       if (importKnownWords.value) {
-        step = 'Known words';
-        result.knownWords = await importViaApi();
+        step = 'Word states';
+        result.knownWords = await importViaApi(reviewedKeys);
       }
       if (importDecks.value) {
         step = 'Word lists';
@@ -224,13 +226,13 @@
     }
   }
 
-  async function importViaApi(): Promise<NonNullable<JpdbImportSummary['knownWords']>> {
-    jpdbProgress.value = 'Fetching known words from JPDB...';
+  async function importViaApi(reviewedKeys: Set<string>): Promise<NonNullable<JpdbImportSummary['knownWords']>> {
+    jpdbProgress.value = 'Fetching word states from JPDB…';
     await new Promise((resolve) => setTimeout(resolve, 100));
 
     const client = new JpdbApiClient(jpdbApiKey.value);
-    const cards = await client.getStudiedCards();
-    if (cards.length === 0) return { added: 0, skipped: 0, unmatched: 0, unmatchedWords: [] };
+    const cards = jpdbWordStateCards(await client.getStudiedCards(), masterKnownWords.value, reviewedKeys);
+    if (cards.length === 0) return { added: 0, updated: 0, skipped: 0, unmatched: 0, unmatchedWords: [] };
 
     jpdbProgress.value = 'Sending vocabulary to your account...';
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -241,10 +243,10 @@
       headers: { 'Content-Type': 'application/json' },
     });
 
-    return { added: result.added, skipped: result.skipped, unmatched: result.unmatched ?? 0, unmatchedWords: result.unmatchedWords ?? [] };
+    return { added: result.added, updated: result.updated ?? 0, skipped: result.skipped, unmatched: result.unmatched ?? 0, unmatchedWords: result.unmatchedWords ?? [] };
   }
 
-  async function importReviewsFile(): Promise<NonNullable<JpdbImportSummary['reviews']>> {
+  async function importReviewsFile(reviewedKeys: Set<string>): Promise<NonNullable<JpdbImportSummary['reviews']>> {
     jpdbProgress.value = 'Reading reviews file...';
     await new Promise((resolve) => setTimeout(resolve, 100));
 
@@ -269,6 +271,10 @@
       body: JSON.stringify({ cards, overwriteCardStates: overwriteCardStates.value }),
       headers: { 'Content-Type': 'application/json' },
     });
+
+    for (const card of cards) {
+      if (card.reviews.length > 0) reviewedKeys.add(jpdbCardKey(card.wordId, card.spelling));
+    }
 
     return { cardsInFile: cards.length, ...result, skippedWords: result.skippedWords ?? [] };
   }
@@ -316,9 +322,18 @@
               <div class="flex items-start gap-3">
                 <Checkbox id="jpdbKnownWords" v-model="importKnownWords" :binary="true" class="mt-0.5" />
                 <label for="jpdbKnownWords" class="flex-1 cursor-pointer">
-                  <span class="block">Known words</span>
+                  <span class="block">Word states</span>
                   <span class="block text-sm text-gray-600 dark:text-gray-400"
-                    >Known and never-forget words are marked as mastered; blacklisted and suspended keep those states. Reviews are not imported.</span
+                    >Import never-forget words as mastered, blacklisted and suspended words in their respective state. Does not import reviews.</span
+                  >
+                </label>
+              </div>
+              <div v-if="importKnownWords" class="mt-3 ml-8 flex items-start gap-2">
+                <Checkbox id="jpdbMasterKnown" v-model="masterKnownWords" :binary="true" />
+                <label for="jpdbMasterKnown" class="flex-1 cursor-pointer text-sm">
+                  <span class="block">Mark known words as mastered</span>
+                  <span class="block text-gray-600 dark:text-gray-400"
+                    >Also import your words marked "known" as mastered. If you import reviews of those, they will take priority.</span
                   >
                 </label>
               </div>

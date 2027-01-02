@@ -129,6 +129,7 @@ public partial class MorphologicalAnalyser
         const int sudachiMaxBytes = 49_000;
         var processedTexts = new List<string>(texts.Count);
         var originalTexts = new List<string>(texts.Count);
+        var tokenisedTexts = new List<string>(texts.Count);
         var lineEndParens = new List<HashSet<int>>(texts.Count);
         foreach (var text in texts)
         {
@@ -137,6 +138,7 @@ public partial class MorphologicalAnalyser
             {
                 processedTexts.Add("");
                 originalTexts.Add("");
+                tokenisedTexts.Add("");
                 lineEndParens.Add([]);
                 cleanedOriginals?.Add("");
                 rawContentCharCounts?.Add(0);
@@ -146,12 +148,18 @@ public partial class MorphologicalAnalyser
             PreprocessText(ref copy, preserveStopToken, out int rawCharCount);
             rawContentCharCounts?.Add(rawCharCount);
 
-            var cleanedOriginal = copy.Replace(" ", "");
-            if (!preserveStopToken)
-                cleanedOriginal = cleanedOriginal.Replace(_stopToken, "");
+            var cleanedOriginal = WithoutSeparators(copy, preserveStopToken);
             lineEndParens.Add(TakeLineEndParenMarks(ref cleanedOriginal));
-            processedTexts.Add(copy.Replace(LineEndParenMark.ToString(), ""));
+            var spelled = morphemesOnly ? copy : SpellKatakanaSpeechInHiragana(copy);
+            var tokenised = cleanedOriginal;
+            if (!ReferenceEquals(spelled, copy))
+            {
+                tokenised = WithoutSeparators(spelled, preserveStopToken);
+                TakeLineEndParenMarks(ref tokenised);
+            }
+            processedTexts.Add(spelled.Replace(LineEndParenMark.ToString(), ""));
             originalTexts.Add(cleanedOriginal);
+            tokenisedTexts.Add(tokenised);
             cleanedOriginals?.Add(cleanedOriginal);
         }
 
@@ -281,7 +289,8 @@ public partial class MorphologicalAnalyser
                 continue;
             }
 
-            ComputeTokenOffsets(originalTexts[i], wordInfos);
+            ComputeTokenOffsets(tokenisedTexts[i], wordInfos);
+            wordInfos = SeparateFinishedLines(tokenisedTexts[i], wordInfos);
 
             if (sw != null) { timings!.OffsetRecoveryMs += sw.Elapsed.TotalMilliseconds; sw.Restart(); }
 
@@ -295,5 +304,11 @@ public partial class MorphologicalAnalyser
         }
 
         return results;
+    }
+
+    private static string WithoutSeparators(string text, bool preserveStopToken)
+    {
+        text = text.Replace(" ", "");
+        return preserveStopToken ? text : text.Replace(_stopToken, "");
     }
 }

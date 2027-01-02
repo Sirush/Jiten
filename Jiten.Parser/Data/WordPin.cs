@@ -9,7 +9,10 @@ public enum PinGuards
     Compounds = 1,
 
     /// <summary>Misparse gates must not overrule it (え|っつった); compound matches pin without this guard.</summary>
-    MisparseGates = 2
+    MisparseGates = 2,
+
+    /// <summary>Expressions must not absorb the token either (間|も|なく after a verb is not 間もなく "soon").</summary>
+    Expressions = 4
 }
 
 /// <summary>A word choice made before scoring. Immutable, because copies of a token share it.</summary>

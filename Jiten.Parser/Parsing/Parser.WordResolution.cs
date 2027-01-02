@@ -404,7 +404,7 @@ namespace Jiten.Parser
                 // WordInfo is shared with example sentence extraction and diagnostics.
                 wordInfo.Text = baseWord;
 
-                if (processedWord != null)
+                if (processedWord != null && (wordInfo.PreMatchedWordId == null || wordInfo.PreMatchedCandidateWordIds != null))
                 {
                     var geminationRetry = await TryGeminationCollapseRetry(wordInfo, processedWord, baseWord,
                                                                            deconjugator, diagnostics, batchWordCache);

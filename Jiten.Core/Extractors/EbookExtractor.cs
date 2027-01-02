@@ -39,6 +39,12 @@ public class EbookExtractor
     /// <summary>XHTML allows &lt;a/&gt;, but the HTML parser leaves it open and the anchor would swallow the rest of the page.</summary>
     private static readonly Regex SelfClosingAnchorRegex = new(@"<a\b([^>]*?)/>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    private static readonly HashSet<string> _blockTags = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "address", "article", "aside", "blockquote", "body", "caption", "center", "dd", "div", "dl", "dt", "figcaption", "figure", "footer",
+        "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "table", "td", "th", "tr", "ul"
+    };
+
     private record ChapterPage(string Text, bool IsTableOfContents);
 
     public async Task<string> ExtractTextFromEbook(string? filePath)
@@ -168,7 +174,7 @@ public class EbookExtractor
 
     private static bool IsBoilerplate(string text)
     {
-        if (text.Length > BoilerplateMaxLength)
+        if (text.Count(c => c is not ('\r' or '\n')) > BoilerplateMaxLength)
             return false;
 
         return _boilerplateKeywords.Any(kw => text.Contains(kw, StringComparison.OrdinalIgnoreCase));
@@ -185,47 +191,67 @@ public class EbookExtractor
 
         RubyHtmlHelper.InlineRubyAnnotations(body, document);
 
-        var textNodes = body.Descendants<IText>()
-                            .Where(n => n.ParentElement != null &&
-                                        !n.ParentElement.TagName.Equals("TITLE", StringComparison.OrdinalIgnoreCase) &&
-                                        !n.ParentElement.TagName.Equals("STYLE", StringComparison.OrdinalIgnoreCase) &&
-                                        !n.ParentElement.TagName.Equals("SCRIPT", StringComparison.OrdinalIgnoreCase));
-
         StringBuilder extractedText = new();
         StringBuilder lineBuilder = new();
         int textLength = 0;
         int linkTextLength = 0;
 
-        foreach (var node in textNodes)
+        IElement? currentBlock = null;
+
+        void EndLine()
         {
+            if (lineBuilder.Length == 0)
+                return;
+
+            extractedText.AppendLine(lineBuilder.ToString());
+            lineBuilder.Clear();
+        }
+
+        foreach (var descendant in body.Descendants())
+        {
+            if (descendant is IElement element && element.TagName.Equals("BR", StringComparison.OrdinalIgnoreCase))
+                EndLine();
+
+            if (descendant is not IText { ParentElement: { } parent } node ||
+                parent.TagName.Equals("TITLE", StringComparison.OrdinalIgnoreCase) ||
+                parent.TagName.Equals("STYLE", StringComparison.OrdinalIgnoreCase) ||
+                parent.TagName.Equals("SCRIPT", StringComparison.OrdinalIgnoreCase))
+                continue;
+
             string text = node.TextContent;
             if (!string.IsNullOrWhiteSpace(text))
             {
+                var block = ClosestBlock(parent);
+                if (!ReferenceEquals(block, currentBlock))
+                    EndLine();
+                currentBlock = block;
+
                 int visibleLength = text.Count(c => !char.IsWhiteSpace(c));
                 textLength += visibleLength;
-                if (node.ParentElement!.Closest("a[href]") != null)
+                if (parent.Closest("a[href]") != null)
                     linkTextLength += visibleLength;
 
                 lineBuilder.Append(text.Trim());
-                if (lineBuilder.Length > 0 &&
-                    (text.EndsWith('。') || text.EndsWith('！') || text.EndsWith('？')))
-                {
-                    extractedText.AppendLine(lineBuilder.ToString());
-                    lineBuilder.Clear();
-                }
+                if (text.EndsWith('。') || text.EndsWith('！') || text.EndsWith('？'))
+                    EndLine();
             }
         }
 
-        if (lineBuilder.Length > 0)
-        {
-            extractedText.AppendLine(lineBuilder.ToString());
-        }
+        EndLine();
 
         var chapterText = extractedText.ToString();
         int linkCount = body.QuerySelectorAll("a[href]").Length;
         return new ChapterPage(chapterText, IsTableOfContents(textLength, linkTextLength, linkCount, chapterText));
     }
 
+
+    private static IElement? ClosestBlock(IElement element)
+    {
+        var current = element;
+        while (current != null && !_blockTags.Contains(current.TagName))
+            current = current.ParentElement;
+        return current;
+    }
 
     private string PreprocessHtml(string htmlContent)
     {

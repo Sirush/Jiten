@@ -189,6 +189,7 @@ namespace Jiten.Parser
                                 if (!(singleKey.Length == 2
                                       && word.PartOfSpeech is not PartOfSpeech.Auxiliary and not PartOfSpeech.Particle and not PartOfSpeech.Verb
                                       && !(word.PartOfSpeech == PartOfSpeech.Noun && !word.DictionaryForm.Contains('ー'))
+                                      && !(word.PartOfSpeech == PartOfSpeech.Interjection && TryLongVowelLookup(singleKey))
                                       && TryResolveAdjStem(word, singleKey)) &&
                                     !TryLongVowelLookup(word.Text))
                                 {

@@ -207,6 +207,34 @@ public class NameDiscoveryTests
         NameDiscoveryRuntime.IsPrefixedDictionaryWord(candidate).Should().Be(expected);
     }
 
+    [Theory]
+    [InlineData("ムカシ", "の写真かな。", true)]
+    [InlineData("ムカシ", "さんが笑った。", false)]
+    [InlineData("サル", "さんが笑った。", true)]
+    [InlineData("センセイ", "さまが来た。", true)]
+    public void IsUnaddressedCommonWord_KeepsCommonWordsNobodyIsCalledBy(string span, string after, bool expected)
+    {
+        var lexicon = new NameLexicon(
+            FrozenDictionary<string, KataLexInfo>.Empty,
+            new Dictionary<string, KataLexInfo>
+            {
+                [span] = new(325, HasPubPriority: true, IsDerogOrSlang: false, IsUk: false, IsPronoun: false, IsExcludedPos: false)
+            }.ToFrozenDictionary(StringComparer.Ordinal),
+            FrozenDictionary<string, int>.Empty,
+            FrozenSet<string>.Empty,
+            FrozenSet<string>.Empty);
+        var sentences = Enumerable.Range(0, 200)
+            .Select(_ => new SentenceInfo($"{span}{after}")
+            {
+                Words = [(new WordInfo { Text = span, PartOfSpeech = PartOfSpeech.Noun }, 0, span.Length)]
+            }).ToList();
+
+        var candidate = NameCandidateExtractor.Extract([sentences], lexicon, NamePhonotactics.Empty, FranchiseSpanDfCache.Empty)
+            .Should().ContainSingle(c => c.Span == span).Subject;
+
+        NameDiscoveryRuntime.IsUnaddressedCommonWord(candidate, lexicon).Should().Be(expected);
+    }
+
     [Fact]
     public void DefaultResources_LoadFromSharedResources()
     {
@@ -292,5 +320,146 @@ public class NameDiscoveryTests
         s.Words[0].length.Should().Be(2);
         s.Words[0].word.IsDiscoveredName.Should().BeTrue();
         s.Words[1].word.Text.Should().Be("さん");
+    }
+
+    private static SentenceInfo Cut(string pieces)
+    {
+        List<(WordInfo word, int position, int length)> words = [];
+        int at = 0;
+        foreach (var piece in pieces.Split('|'))
+        {
+            var pos = piece is "さん" or "様" or "ちゃん" ? PartOfSpeech.Suffix : piece is "は" or "の" or "が" ? PartOfSpeech.Particle : PartOfSpeech.Noun;
+            words.Add((new WordInfo { Text = piece, PartOfSpeech = pos, StartOffset = at, EndOffset = at + piece.Length }, at, piece.Length));
+            at += piece.Length;
+        }
+
+        return new SentenceInfo(pieces.Replace("|", "")) { Words = words };
+    }
+
+    private static bool IsNamedIn(SentenceInfo sentence, string kanji) =>
+        sentence.Words.First(w => w.word.Text == kanji).word.IsDiscoveredName;
+
+    [Theory]
+    [InlineData("空|は|驚いた", "空|の|声", "空|が|見えた", true)]
+    [InlineData("空|さん|は", "空|さん|の", "空|が|見えた", true)]
+    [InlineData("空|が|広い", "空|の|色", "空|が|見えた", false)]
+    [InlineData("客|は|驚いた", "客|の|声", "客|が|見えた", false)]
+    [InlineData("心|さん|は", "心|の|声", "心|が|痛む", false)]
+    [InlineData("歳|さん|は", "歳|は|笑った", "歳|が|来た", true)]
+    [InlineData("礼|は|言わない", "礼|の|言葉", "礼|が|要る", false)]
+    [InlineData("礼|さん|は", "礼|さん|の", "礼|が|来た", true)]
+    [InlineData("虎|の|穴|様", "虎|の|穴|様", "穴|が|空いた", false)]
+    public void SingleKanjiNames_FollowTheEvidenceInTheWork(string first, string second, string plain, bool expected)
+    {
+        List<SentenceInfo> text = [];
+        for (int i = 0; i < 3; i++)
+            text.AddRange([Cut(first), Cut(second)]);
+        var target = Cut(plain);
+        text.Add(target);
+
+        SingleKanjiNames.Apply([text], excludedNames: null, curatedNames: null);
+
+        IsNamedIn(target, plain[..1]).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("春|ちゃん|は", "春", true)]
+    [InlineData("鏡|さん|は", "鏡", false)]
+    [InlineData("お|客|様", "客", false)]
+    public void SingleKanjiNames_OneUseIsEnoughOnlyBeforeAnUnambiguousHonorific(string pieces, string kanji, bool expected)
+    {
+        var sentence = Cut(pieces);
+
+        SingleKanjiNames.Apply([[sentence]], excludedNames: null, curatedNames: null);
+
+        IsNamedIn(sentence, kanji).Should().Be(expected);
+    }
+
+    [Fact]
+    public void SingleKanjiNames_KeepTheSeasonTheAgeAndTheSpokenNegative()
+    {
+        var season = Cut("一昨年|の|春|に");
+        var age = Cut("二十九|歳|の");
+        List<SentenceInfo> text = [.. Enumerable.Range(0, 5).Select(_ => Cut("春|ちゃん|は")), season,
+                                   .. Enumerable.Range(0, 5).Select(_ => Cut("歳|さん|は")), age];
+        List<SentenceInfo> negative = [.. Enumerable.Range(0, 5).Select(_ => Cut("渡|さん|は"))];
+
+        SingleKanjiNames.Apply([text, negative], excludedNames: null, curatedNames: null);
+
+        IsNamedIn(season, "春").Should().BeFalse();
+        IsNamedIn(age, "歳").Should().BeFalse();
+        negative.Should().OnlyContain(s => !IsNamedIn(s, "渡"));
+    }
+
+    [Fact]
+    public void SingleKanjiNames_RespectExcludedNames()
+    {
+        var sentence = Cut("空|ちゃん|は");
+
+        SingleKanjiNames.Apply([[sentence]], excludedNames: new HashSet<string> { "空" }, curatedNames: null);
+
+        IsNamedIn(sentence, "空").Should().BeFalse();
+    }
+
+    private static readonly HashSet<string> OrdinaryWords = ["朱鷺", "センター", "リス", "古木", "そうせき"];
+
+    [Theory]
+    [InlineData("朱鷺|宮|さん", "朱鷺宮")]
+    [InlineData("百|無|さん", "百無")]
+    [InlineData("美|ツ|騎|さん", "美ツ騎")]
+    [InlineData("エコ|吉|さん", "エコ吉")]
+    [InlineData("アレ|スター|さん", "アレスター")]
+    [InlineData("しろ|は|さん", "しろは")]
+    [InlineData("センター|長|さん", null)]
+    [InlineData("子|リス|さん", null)]
+    [InlineData("私|誠|さん", null)]
+    [InlineData("ここ|は|さん", null)]
+    [InlineData("そう|せき|さん", null)]
+    public void CutNames_FindsWhatIsAddressedAsAWhole(string pieces, string? expected)
+    {
+        var sentences = Enumerable.Range(0, 6).Select(_ => Cut(pieces)).ToList();
+
+        var found = CutNames.Find([sentences], new HashSet<string> { "しろは", "そうせき" }, OrdinaryWords.Contains);
+
+        found.Keys.Should().BeEquivalentTo(expected == null ? [] : new[] { expected });
+    }
+
+    [Fact]
+    public void CutNames_LeavesAFullNameInItsParts()
+    {
+        var sentences = Enumerable.Range(0, 6).SelectMany(_ => new[] { Cut("苗木|誠|さん"), Cut("苗木|さん") }).ToList();
+
+        CutNames.Find([sentences], new HashSet<string>(), OrdinaryWords.Contains).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("小|佐内|さん", "小佐内|さん")]
+    [InlineData("ハガ|ナの|声", "ハガナ|の|声")]
+    [InlineData("弐|大の|証言", "弐大|の|証言")]
+    [InlineData("回|末家|の|当主", "回末|家|の|当主")]
+    [InlineData("しろ|はは|笑う", "しろは|は|笑う")]
+    [InlineData("モノ|クマ|ファイル", "モノクマ|ファイル")]
+    [InlineData("モノ|クマ|さん", "モノクマ|さん")]
+    [InlineData("今日|ロード|ナイト|タイプ", "今日|ロード|ナイト|タイプ")]
+    public void ApplyDiscoveredNames_JoinsANameWhereverItIsCut(string pieces, string expected)
+    {
+        var names = new Dictionary<string, NameCandidateClass>
+        {
+            ["小佐内"] = NameCandidateClass.KanjiRun,
+            ["弐大"] = NameCandidateClass.KanjiRun,
+            ["回末"] = NameCandidateClass.KanjiRun,
+            ["しろは"] = NameCandidateClass.KanjiRun,
+            ["ハガナ"] = NameCandidateClass.UnlistedKatakana,
+            ["モノクマ"] = NameCandidateClass.UnlistedKatakana,
+            ["ロードナイト"] = NameCandidateClass.UnlistedKatakana,
+        };
+        var sentence = Cut(pieces);
+        var addressed = Enumerable.Range(0, 3).Select(_ => Cut("モノ|クマ|さん"));
+
+        NameDiscoveryRuntime.ApplyDiscoveredNames([[sentence, .. addressed]], names);
+
+        string.Join('|', sentence.Words.Select(w => w.word.Text)).Should().Be(expected);
+        sentence.Words.Should().OnlyContain(w => w.word.EndOffset - w.word.StartOffset == w.word.Text.Length);
+        sentence.Words.Skip(1).Zip(sentence.Words).Should().OnlyContain(p => p.First.position == p.Second.position + p.Second.length);
     }
 }

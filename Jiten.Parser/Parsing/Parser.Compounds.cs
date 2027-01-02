@@ -111,6 +111,8 @@ namespace Jiten.Parser
                     // The auxiliary chain (しておかない) stays one token.
                     var suruWord = WordInfo.Fresh(suffixSurface, KanaConverter.ToHiragana(suffixSurface, convertLongVowelMark: false),
                         PartOfSpeech.Verb, lemma: "する");
+                    if (suffixSurface == "し")
+                        suruWord.PinTo(1157170, 1);
 
                     int baseLen = nounWord.Text.Length;
                     int suffixLen = suruWord.Text.Length;
@@ -160,6 +162,10 @@ namespace Jiten.Parser
                                 if (wordInfos[j] is { HardPinned: true, PreMatchedWordId: not null })
                                     match = null;
                         }
+
+                        if (match.HasValue && IsHomophoneOfExpression(sentence.Words, match.Value.startIndex,
+                                wordInfos[match.Value.startIndex].Text, match.Value.dictionaryForm))
+                            match = null;
 
                         if (match.HasValue)
                         {
@@ -295,7 +301,30 @@ namespace Jiten.Parser
         }
 
         // 雪の下: the botanical ユキノシタ must not swallow prose 雪+の+下 "under the snow".
-        private static readonly HashSet<string> NounCompoundExclusions = ["おつもり", "ものたち", "雪の下"];
+        private static readonly HashSet<string> NounCompoundExclusions = ["おつもり", "ものたち", "雪の下", "さんち", "ネズミさん", "ねずみさん"];
+
+        /// <summary>A predicate before わけ/せい/もん that only sounds like 言い訳, 内省 or 北門 (しなくてもいいわけだ).</summary>
+        private static bool IsHomophoneOfNoun(List<(WordInfo word, int position, int length)> words, int start)
+        {
+            var combined = words[start].word.Text + words[start + 1].word.Text;
+            if (combined is "ないせい" or "きたもん")
+                return true;
+            if (combined is not ("いいわけ" or "いいワケ"))
+                return false;
+
+            var previous = start > 0 && words[start - 1].word.PartOfSpeech != PartOfSpeech.SupplementarySymbol
+                ? words[start - 1].word
+                : null;
+            var next = start + 2 < words.Count ? words[start + 2].word.Text : "";
+
+            if (MorphologicalAnalyser.FreeWakeFollowers.Any(f => next.StartsWith(f, StringComparison.Ordinal)))
+                return true;
+            if (previous == null || MorphologicalAnalyser.ExcuseFollowers.Any(f => next.StartsWith(f, StringComparison.Ordinal)))
+                return false;
+
+            return MorphologicalAnalyser.FreeWakeLeads.Any(l => previous.Text.EndsWith(l, StringComparison.Ordinal))
+                   || (next.StartsWith("じゃ", StringComparison.Ordinal) && previous.PartOfSpeech != PartOfSpeech.Particle);
+        }
 
         // Sudachi emits ・/＝ as symbols (サン＝テグジュペリ); enumerations (リンゴ・ミカン) have no entry and never merge.
         private static bool IsNameConnectorSymbol(WordInfo w) =>
@@ -339,6 +368,7 @@ namespace Jiten.Parser
                             i + 1 < sentence.Words.Count &&
                             PosMapper.IsNounForCompounding(sentence.Words[i + 1].word.PartOfSpeech) &&
                             !word.HardPinned && !sentence.Words[i + 1].word.HardPinned &&
+                            !IsHomophoneOfNoun(sentence.Words, i) &&
                             !(sentence.Words[i + 1].word.Text == "よう" && word.Text == word.DictionaryForm
                               && word.Text.All(JapaneseTextHelper.IsKana)))
                         {

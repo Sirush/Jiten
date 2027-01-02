@@ -1,3 +1,5 @@
+using Jiten.Core;
+
 namespace Jiten.Api.Helpers;
 
 /// <summary>
@@ -18,7 +20,7 @@ public static class TokenPositionHelper
     /// </summary>
     public static (int position, int sourceLength) FindTokenInSource(string source, string token, int startFrom)
     {
-        int pos = source.IndexOf(token, startFrom, StringComparison.Ordinal);
+        int pos = JapaneseTextHelper.IndexOfIgnoringKanaScript(source, token, startFrom);
         if (pos >= 0) return (pos, token.Length);
 
         var fuzzy = FuzzyMatchSkippingUnmatchable(source, token, startFrom);
@@ -48,12 +50,12 @@ public static class TokenPositionHelper
         {
             // Anchor on the token's first character so a skipped leading character is never
             // folded into the returned span, which would push it outside its own paragraph.
-            if (token.Length > 0 && source[i] != token[0]) continue;
+            if (token.Length > 0 && !JapaneseTextHelper.IsSameKana(source[i], token[0])) continue;
 
             int si = i, ti = 0;
             while (si < source.Length && ti < token.Length)
             {
-                if (source[si] == token[ti]) { si++; ti++; }
+                if (JapaneseTextHelper.IsSameKana(source[si], token[ti])) { si++; ti++; }
                 else if (source[si] is 'ー' or '…' or '\n' or '\r' or ' ') { si++; }
                 else break;
             }

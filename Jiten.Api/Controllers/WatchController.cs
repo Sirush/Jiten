@@ -265,7 +265,7 @@ public class WatchController(
             var position = 0;
             foreach (var word in paragraphs[i])
             {
-                var at = text.IndexOf(word.OriginalText, position, StringComparison.Ordinal);
+                var at = JapaneseTextHelper.IndexOfIgnoringKanaScript(text, word.OriginalText, position);
                 if (at < 0)
                     continue;
                 var chain = word.Conjugations.Where(c => c.Length > 0 && !c.StartsWith('(')).ToList();

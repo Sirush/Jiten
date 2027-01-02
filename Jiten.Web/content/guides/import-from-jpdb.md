@@ -7,7 +7,7 @@ level: beginner
 order: 30
 icon: material-symbols-light:move-item
 draft: false
-updated: 2026-08-23
+updated: 2027-01-01
 published: 2026-07-28
 verified: 2026-07-28
 ---
@@ -33,13 +33,11 @@ Go to **Settings → Vocabulary**, leave **Mode** on **Import**, and pick **JPDB
 
 Paste your key into **JPDB API Key**. The key is used from your own browser to talk to JPDB directly, is never sent to Jiten and is never stored.
 
-It's recommended to leave **Import additional readings within frequency range of the imported reading (only the most frequent reading by default)** ticked. Most words can be written more than one way, and this marks the alternative spellings of your known words as known too. **Frequency range:** controls how far it reaches, counted from each word's most common form, so the default of 15000 covers reasonably common alternatives without dragging in obscure ones.
-
-To bring your history, press **Choose reviews.json** and pick the file. Then press **Import from JPDB**.
+To bring your history, tick **Review history**, press **Choose reviews.json** and pick the file. Then press **Import**.
 
 ## Overwriting existing cards
 
-Above the button sits **Overwrite existing card states (mastered, blacklisted, suspended) with review history**, ticked by default. It decides whether your review history is allowed to replace a **Mastered**, **Blacklisted** or **Suspended** state that a card already has.
+Once **Review history** is ticked, you will see **Overwrite existing card states (mastered, blacklisted, suspended)**, ticked by default. It decides whether your review history is allowed to replace a **Mastered**, **Blacklisted** or **Suspended** state that a card already has.
 
 **Coming straight from JPDB with an empty Jiten account**, you can simply put the key and the file in together and leave the default settings on.
 
@@ -51,22 +49,24 @@ Always do a full export of your Jiten data before doing any import action.
 
 ## What is imported
 
-With the API key, your JPDB states map over directly: **known** and **never-forget** become **Mastered**, blacklisted stays **Blacklisted**, and suspended stays **Suspended**.
+With the API key and **Word states** ticked, your JPDB states map over directly: **known** and **never-forget** become **Mastered**, blacklisted stays **Blacklisted**, and suspended stays **Suspended**.
 
-Words that come in through `reviews.json` are scheduled from their history instead, so they arrive as ordinary review cards with a due date rather than as **Mastered**.
+On JPDB, a known word is still scheduled for review, while **Mastered** takes it out of reviews on Jiten. If you only want that for your never-forget words, untick **Mark known words as mastered**. Without your `reviews.json`, those known words won't be imported at all, so your coverage will be lower.
+
+Words that come in through `reviews.json` are scheduled from their history instead, so they arrive as ordinary review cards with a due date rather than as **Mastered**. If you import your word states at the same time, the never-forget, blacklisted and suspended ones still get their state, and keep their history.
 
 Jiten reads all of your JPDB decks, plus your never-forget and blacklist decks.
 
 Two things worth knowing:
 
 - **Data exposed through the API key is limited**: only known, never-forget, blacklisted and suspended cards are discoverable. Anything else, including words you are part-way through, are skipped. The reviews file is the only way to bring those in.
-- **Words you already track in Jiten are left alone by the key import**, for the spelling you track them under. If a word has other spellings that the additional-readings option picks up, those still arrive as new **Mastered** entries.
+- **Words you already track in Jiten are left alone by the key import**, for the spelling you track them under. The exception is words whose history you are importing at the same time, as described above.
 
 JPDB's card levels, kanji cards, example sentences, JPDB's media, etc, are not imported.
 
 ## Bringing your decks over as word lists
 
-You can import your existing decks from JPDB, whether it's the built-in media ones or your custom lists, by, ticking **Decks as word lists**. You will then be able to choose the ones you want to import by ticking them.
+You can import your existing decks from JPDB, whether it's the built-in media ones or your custom lists, by, ticking **JPDB decks**. You will then be able to choose the ones you want to import by ticking them.
 
 They will be turned into word list decks in your study list.
 

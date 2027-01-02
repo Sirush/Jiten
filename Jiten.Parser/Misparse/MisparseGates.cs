@@ -23,7 +23,8 @@ internal readonly record struct MisparseGateContext(
     bool ShardBlobUnattested = false,
     bool PrevDroppedByGate = false,
     bool NextDroppedByGate = false,
-    bool HasFrequencyPriority = false);
+    bool HasFrequencyPriority = false,
+    bool FollowsBreak = false);
 
 internal static class MisparseGates
 {
@@ -200,6 +201,9 @@ internal static class MisparseGates
         // Neighbour heuristics over-fire on repeated-vowel interjections (ああ before あたし); stutter shreds are Noun.
         if (ctx.Token.PartOfSpeech == PartOfSpeech.Interjection) return false;
 
+        if (ctx.Token.PartOfSpeech == PartOfSpeech.Particle
+            && ctx.Prev is { PartOfSpeech: PartOfSpeech.Verb or PartOfSpeech.Expression }) return false;
+
         // Common vocabulary (パパ, もも).
         if (ctx.ReadingIsIchi || ctx.IsUsuallyKana) return false;
 
@@ -230,6 +234,21 @@ internal static class MisparseGates
         && next.Text.Length > surface.Length
         && next.Text.StartsWith(surface, StringComparison.Ordinal);
 
+    private static readonly char[] SentenceEndChars = ['\n', '。', '！', '？', '!', '?', '」', '』', '）', ')'];
+
+    /// <summary>A stutter restarts within its own sentence, so kana attached to the previous word and cut off by a sentence end (呼び鈴だ。大丈夫) is that word's ending.</summary>
+    private static bool ClosesPrecedingWord(in MisparseGateContext ctx) =>
+        ctx.Prev != null && !ctx.IsSentenceInitial && ctx.SymbolsBefore.Length == 0
+        && ctx.SymbolsAfter.IndexOfAny(SentenceEndChars) >= 0;
+
+    /// <summary>The cleaner strips a mid-sentence …, so だ…大丈夫 reaches the gates as adjacent words.</summary>
+    private static bool IsAuxiliaryEnding(in MisparseGateContext ctx) =>
+        ctx.Prev != null && !ctx.IsSentenceInitial && ctx.SymbolsBefore.Length == 0
+        && (ctx.Token.PartOfSpeech == PartOfSpeech.Auxiliary
+                ? ctx.Prev.PartOfSpeech is PartOfSpeech.Noun or PartOfSpeech.NaAdjective or PartOfSpeech.Pronoun
+                    or PartOfSpeech.Expression or PartOfSpeech.Suffix or PartOfSpeech.Counter or PartOfSpeech.Numeral
+                : ctx.Token.PartOfSpeech == PartOfSpeech.Particle && ctx.Prev.PartOfSpeech == PartOfSpeech.Auxiliary);
+
     private static bool IsKanaStutterBeforeWord(in MisparseGateContext ctx)
     {
         string surface = ctx.Token.Text;
@@ -252,6 +271,8 @@ internal static class MisparseGates
             or PartOfSpeech.Expression or PartOfSpeech.Suffix or PartOfSpeech.Counter or PartOfSpeech.Numeral
             or PartOfSpeech.Particle })
             return false;
+
+        if (ClosesPrecedingWord(in ctx) || IsAuxiliaryEnding(in ctx)) return false;
 
         string katakana = JapaneseTextHelper.HiraganaToKatakana(surface);
 
@@ -283,7 +304,7 @@ internal static class MisparseGates
 
         // Isolated two-kana interjections (ええ、) are utterances despite 嗚呼; shreds after a content word (いきた+ああ) stay gated.
         if (ctx.Token.PartOfSpeech == PartOfSpeech.Interjection && surface.Length >= 2
-            && (ctx.IsSentenceInitial || ctx.Prev == null
+            && (ctx.IsSentenceInitial || ctx.Prev == null || ctx.FollowsBreak
                 || ctx.Prev.PartOfSpeech is PartOfSpeech.SupplementarySymbol or PartOfSpeech.Symbol
                     or PartOfSpeech.BlankSpace or PartOfSpeech.Interjection)) return false;
 

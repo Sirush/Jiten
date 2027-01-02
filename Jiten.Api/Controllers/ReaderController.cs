@@ -101,7 +101,7 @@ public class ReaderController(
 
             foreach (var word in parsedWords)
             {
-                int position = cleanText.IndexOf(word.OriginalText, currentPosition, StringComparison.Ordinal);
+                int position = JapaneseTextHelper.IndexOfIgnoringKanaScript(cleanText, word.OriginalText, currentPosition);
                 if (position >= 0)
                 {
                     int end = position + word.OriginalText.Length;

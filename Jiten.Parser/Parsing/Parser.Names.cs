@@ -15,7 +15,8 @@ namespace Jiten.Parser
         private static readonly HashSet<string> PersonHonorifics =
             [..TransitionRuleSets.HonorificSuffixes, "たん", "先生", "課長", "部長", "姉さん", "兄さん"];
 
-        private static readonly HashSet<string> HonorificExclusions =
+        /// <summary>さん after these is childish or playful, so it is no sign of a name.</summary>
+        internal static readonly HashSet<string> HonorificExclusions =
         [
             "うさぎ", "ウサギ", "兎",
             "くま", "クマ", "熊",
@@ -34,6 +35,7 @@ namespace Jiten.Parser
             "ぱんだ", "パンダ",
             "さめ", "サメ", "鮫",
             "かに", "カニ", "蟹",
+            "かえる", "カエル", "蛙",
             "おおかみ", "オオカミ", "狼",
             "ひつじ", "ヒツジ", "羊",
             "もぐら", "モグラ", "土竜",
@@ -56,7 +58,7 @@ namespace Jiten.Parser
                     if (!PersonHonorifics.Contains(next.Text))
                         continue;
 
-                    if (HonorificExclusions.Contains(current.Text))
+                    if (HonorificExclusions.Contains(current.Text) || current.Text is "姫" or "妃")
                         continue;
 
                     // Katakana noun + person honorific is a foreign name, which Sudachi doesn't tag as a proper noun.
@@ -183,7 +185,7 @@ namespace Jiten.Parser
                     if (!confirmed.Contains(joined))
                         continue;
 
-                    var mergedWord = a.Recut(joined, a.Reading + b.Reading, pos: PartOfSpeech.Noun, end: b.EndOffset);
+                    var mergedWord = a.Recut(joined, a.Reading + b.Reading, pos: PartOfSpeech.Noun, end: b.EndOffset).PinTo(null);
                     mergedWord.IsPersonNameContext = true;
                     words[i] = (mergedWord, posA, lenA + lenB);
                     words.RemoveAt(i + 1);
@@ -199,8 +201,8 @@ namespace Jiten.Parser
 
         private const string KanjiHonorifics = "様君殿氏嬢";
 
-        /// <summary>Kanji that follow an unknown name as real words of their own (霞空様, 霞空達).</summary>
-        private const string KanjiNameSuffixes = KanjiHonorifics + "達";
+        /// <summary>Kanji that follow an unknown name as real words of their own (霞空様, 霞空達, 三車家).</summary>
+        private const string KanjiNameSuffixes = KanjiHonorifics + "達家";
 
         private static bool IsNameEntry(DeckDictionaryEntry entry) =>
             entry.EntryType is DeckDictionaryEntryType.Name or DeckDictionaryEntryType.DiscoveredName;
@@ -299,7 +301,7 @@ namespace Jiten.Parser
 
             // Lookups fold hiragana and katakana (ひなた hits ヒナタ-only names), so an exact spelling beats lookup order.
             DeckWord? fallback = null;
-            foreach (var id in candidates)
+            foreach (var id in candidates.OrderBy(id => wordCache.TryGetValue(id, out var w) && w.CachedPOS.Contains(PartOfSpeech.Name) ? 0 : 1))
             {
                 if (!wordCache.TryGetValue(id, out var word)) continue;
                 if (!word.CachedPOS.All(p => p is PartOfSpeech.Name or PartOfSpeech.Unknown)) continue;

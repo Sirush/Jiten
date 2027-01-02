@@ -31,6 +31,7 @@ public partial class WordInfo
     public IReadOnlyList<int>? PreMatchedCandidateWordIds => Pin?.CandidateWordIds;
     public bool PinnedByRewriteRule => Pin != null && (Pin.Guards & PinGuards.MisparseGates) != 0;
     public bool HardPinned => Pin != null && (Pin.Guards & PinGuards.Compounds) != 0;
+    public bool KeptOutOfExpressions => Pin != null && (Pin.Guards & PinGuards.Expressions) != 0;
 
     /// <summary>Last stage or rewrite rule to set the surface; null when Sudachi's own segmentation stands.</summary>
     public string? ShapedBy { get; private set; }

@@ -11,14 +11,15 @@ namespace Jiten.Parser
         private static readonly HashSet<string> MisparsesRemove =
         [
             "そ", "る", "ま", "ふ", "ち", "ほ", "す", "じ", "なさ", "い", "ぴ", "ふあ", "ぷ", "ちゅ", "にっ", "じら", "タ", "け", "イ", "イッ", "ほっ", "そっ",
-            "ウー", "うー", "ううう", "うう", "ウウウウ", "ウウ", "ううっ", "かー", "ぐわー", "違", "タ", "ッ", "ニヒヒ"
+            "ウー", "うー", "ううう", "うう", "ウウウウ", "ウウ", "ううっ", "かー", "ぐわー", "違", "タ", "ッ", "ニヒヒ",
+            "にゃ", "ニャ", "ス"
         ];
 
         private static readonly HashSet<(int WordId, byte ReadingIndex)> ExcludedMisparses =
         [
             (1291070, 1), (1587980, 1), (1443970, 5), (2029660, 0), (1177490, 5), (2029000, 1),
             (1244950, 1), (1243940, 1), (2747970, 1), (2029680, 0), (1193570, 6), (1796500, 2),
-            (1811220, 1), (2654270, 0), (2269410, 1), (2439040, 3), (2861095, 0), (2836250, 0),
+            (1811220, 1), (2654270, 0), (2439040, 3), (2861095, 0), (2836250, 0),
             (1595910, 4), (2577750, 0), (1365520, 1), (1310720, 1), (1528180, 1), (2866457, 1),
             (2394370, 4), (1203250, 2), (1537250, 2), (2783750, 1), (2654250, 0), (2609820, 1),
             (1333240, 2), (2035220, 2), (5616612, 5), (2249020, 1), (2783700, 1),
@@ -32,7 +33,7 @@ namespace Jiten.Parser
             (1689970,3), (5257597,0), (1446210, 2), (2416380,1), (1244220,1),
             (1578010,2), (2028930,1), (2028930,2), (1579350, 6), (2821500, 2), (2821500, 3),
             (1592150, 2), (1467040, 6), (1311350, 1), (1175280, 1), (1578150, 4), (2029650, 0),
-            (1154770, 1), (1401940, 2), (2264280,0), (2264280, 1), (1323350, 2), (1950890, 2),
+            (1154770, 1), (1401940, 2), (1323350, 2), (1950890, 2),
             (1429010, 1), (2871946, 0), (2871946, 1), (2872080, 0), (2872080, 1),
             (1583240, 5), (2619520, 0), (1319210, 8),
             // Rare kana forms that surface only as fragments: うほー (禹歩), はむっ (鱧), や (矢), お (尾), ハハッ, だもの (駄物), てし (手四)
@@ -42,7 +43,7 @@ namespace Jiten.Parser
         ];
 
         private static async Task<List<DeckWord>> ApplyMisparseGates(
-            List<SentenceInfo> sentences, List<DeckWord> corrected, ParserDiagnostics? diagnostics = null)
+            List<SentenceInfo> sentences, List<DeckWord> corrected, List<int> lineBreaks, ParserDiagnostics? diagnostics = null)
         {
             if (corrected.Count == 0) return corrected;
 
@@ -171,7 +172,8 @@ namespace Jiten.Parser
                     blobUnattested,
                     prevDropped,
                     nextDropped,
-                    KanaScoringHelpers.HasFrequencyMarker(jmWord?.Priorities, includeJiten: false));
+                    KanaScoringHelpers.HasFrequencyMarker(jmWord?.Priorities, includeJiten: false),
+                    symbolsBefore[i].Length > 0 || spaceBefore || lineBreaks.BinarySearch(token.StartOffset) >= 0);
 
                 return MisparseGates.Evaluate(in ctx);
             }

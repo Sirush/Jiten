@@ -21,6 +21,33 @@ public static class JimakuEpisodeNumbers
         new(@"\s-\s" + Number + @"(?=v\d|(?![a-z0-9]))", Options)
     ];
 
+    private static readonly Regex SeasonMarker = new(@"(?<![a-z0-9])s(\d{1,2})(?:[ ._-]?e|\s-\s)", Options);
+
+    /// <summary>Season written in a file name or pattern (S02E01, S2 - 01), when there is one.</summary>
+    public static int? SeasonOf(string name) =>
+        SeasonMarker.Match(name.Normalize(NormalizationForm.FormKC)) is { Success: true } match
+            ? int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)
+            : null;
+
+    /// <summary>
+    /// Season of each file name. Names without a marker take the line of the pattern they match, first line being
+    /// season 1, or the season of the other files when the pattern has a single line.
+    /// </summary>
+    public static Dictionary<string, int> ReadSeasons(string pattern, IEnumerable<string> fileNames)
+    {
+        var marked = fileNames.Distinct(StringComparer.Ordinal).ToDictionary(n => n, SeasonOf, StringComparer.Ordinal);
+        var fallback = marked.Values.Min() ?? 1;
+        var lines = JimakuFilePattern.Lines(pattern);
+        var regexes = lines.Length > 1 ? lines.Select(JimakuFilePattern.Compile).ToList() : [];
+
+        return marked.ToDictionary(x => x.Key,
+                                   x => x.Value ?? (regexes.FindIndex(r => r.IsMatch(x.Key)) is >= 0 and var line ? line + 1 : fallback),
+                                   StringComparer.Ordinal);
+    }
+
+    /// <summary>Single number that orders episodes across seasons; file names carry at most four episode digits.</summary>
+    public static double? SortKey(int season, double? episode) => season * 10_000 + episode;
+
     /// <summary>
     /// Episode number of each file name, read as a set: the marker style most of the names share wins, and names
     /// with no marker fall back to the first number after the text they all start with. A lone unmarked name has

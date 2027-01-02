@@ -65,10 +65,12 @@
       </section>
 
       <section v-if="summary.knownWords">
-        <h4 class="font-medium mb-1">Known words</h4>
+        <h4 class="font-medium mb-1">Word states</h4>
         <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-sm">
-          <dt class="text-gray-600 dark:text-gray-400">Marked as known</dt>
+          <dt class="text-gray-600 dark:text-gray-400">Added</dt>
           <dd class="tabular-nums">{{ formatNumber(summary.knownWords.added) }}</dd>
+          <dt v-if="summary.knownWords.updated > 0" class="text-gray-600 dark:text-gray-400">Applied to imported reviews</dt>
+          <dd v-if="summary.knownWords.updated > 0" class="tabular-nums">{{ formatNumber(summary.knownWords.updated) }}</dd>
           <dt class="text-gray-600 dark:text-gray-400">Already tracked</dt>
           <dd class="tabular-nums">{{ formatNumber(summary.knownWords.skipped) }}</dd>
           <dt v-if="summary.knownWords.unmatched > 0" class="text-gray-600 dark:text-gray-400">Not in dictionary</dt>

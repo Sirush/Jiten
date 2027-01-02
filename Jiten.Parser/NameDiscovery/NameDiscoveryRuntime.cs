@@ -17,6 +17,12 @@ public static class NameDiscoveryRuntime
     private const int CommonKatakanaPieceMaxRank = 50_000;
     private const double SplitKatakanaMaxKeptWholeRate = 0.25;
     private const double PrefixedWordMinRate = 0.75;
+    private const double AddressedNameMinRate = 0.025;
+    private const double SpeakingNameMinRate = 0.05;
+
+    /// <summary>Jobs that take さん like a name does (ベンゴシさん).</summary>
+    private static readonly HashSet<string> JobTitles =
+        ["センセイ", "ベンゴシ", "カントク", "ニンジャ", "シャチョウ", "シャチョー", "テンチョウ", "テンチョー", "ブチョウ", "タイチョウ", "タイチョー"];
 
     private static readonly int HonorificRateFeature = FeatureIndex("hon_rate");
     private static readonly int IntroNamingRateFeature = FeatureIndex("intro_naming_rate");
@@ -114,7 +120,11 @@ public static class NameDiscoveryRuntime
 
         var model = Parser.MlNameDiscoveryEnabled ? NameDiscoveryModel.Default : null;
         if (model == null || TotalChars(allTexts) < MinMlDiscoveryChars)
-            return DiscoverByHonorific(allTexts, excludedNames, alreadyCuratedNames);
+        {
+            predicted = DiscoverByHonorific(allTexts, excludedNames, alreadyCuratedNames);
+            AddCutNames(predicted, allTexts, lexicon: null, excludedNames, alreadyCuratedNames);
+            return predicted;
+        }
 
         var lexicon = await EnsureLexiconAsync(contextFactory);
         var candidates = NameCandidateExtractor.Extract(allTexts, lexicon, NamePhonotactics.Default, FranchiseSpanDfCache.Default, model);
@@ -126,13 +136,37 @@ public static class NameDiscoveryRuntime
                 continue;
             if (!model.IsPredictedName(cand.Class, cand.Features, out _))
                 continue;
-            if (IsSplitLoanwordCompound(cand, lexicon) || IsPrefixedDictionaryWord(cand))
+            if (IsSplitLoanwordCompound(cand, lexicon) || IsPrefixedDictionaryWord(cand) || IsUnaddressedCommonWord(cand, lexicon))
                 continue;
 
             predicted.TryAdd(cand.Span, cand.Class);
         }
 
+        AddCutNames(predicted, allTexts, lexicon, excludedNames, alreadyCuratedNames);
+        foreach (var span in predicted.Keys.Where(s => TakesKanjiOfNameBefore(s, predicted)).ToList())
+            predicted.Remove(span);
         return predicted;
+    }
+
+    /// <summary>右宙為 is the end of one found name and all of another (田中右 + 宙為).</summary>
+    private static bool TakesKanjiOfNameBefore(string span, Dictionary<string, NameCandidateClass> names) =>
+        span.Length > 2
+        && names[span] == NameCandidateClass.KanjiRun
+        && names.ContainsKey(span[1..])
+        && names.Keys.Any(other => other.Length > 2 && other[^1] == span[0]);
+
+    private static void AddCutNames(
+        Dictionary<string, NameCandidateClass> names,
+        List<List<SentenceInfo>> allTexts,
+        NameLexicon? lexicon,
+        IReadOnlySet<string>? excludedNames,
+        IReadOnlySet<string>? alreadyCuratedNames)
+    {
+        foreach (var (span, cls) in CutNames.Find(allTexts, lexicon?.JmnPersonSpans, Parser.HasNonNameLookup))
+        {
+            if (excludedNames?.Contains(span) != true && alreadyCuratedNames?.Contains(span) != true)
+                names.TryAdd(span, cls);
+        }
     }
 
     private static int TotalChars(List<List<SentenceInfo>> allTexts)
@@ -158,6 +192,25 @@ public static class NameDiscoveryRuntime
     /// <summary>A katakana dictionary word nearly always seen behind a one-kanji prefix keeps its meaning (子リス, 白ウサギ), honorific or not; a surname or title before a name is longer (羽島リン).</summary>
     internal static bool IsPrefixedDictionaryWord(ExtractedNameCandidate cand) =>
         cand.Class == NameCandidateClass.ExactKataCommon && cand.LoneKanjiPrefixRate >= PrefixedWordMinRate;
+
+    /// <summary>A common word in katakana that is almost never addressed, introduced or shown speaking keeps its meaning (ムカシ, ゼンブ, イルカ). A loanword does not qualify, since foreign names often are one.</summary>
+    internal static bool IsUnaddressedCommonWord(ExtractedNameCandidate cand, NameLexicon lexicon)
+    {
+        KataLexInfo word = default;
+        bool isNativeWord = cand.Class switch
+        {
+            NameCandidateClass.KanaReadKatakana => lexicon.ReadingKatakana.TryGetValue(cand.Span, out word),
+            NameCandidateClass.ExactKataCommon => lexicon.ExactKatakana.TryGetValue(cand.Span, out word) && word.IsUk,
+            _ => false,
+        };
+        return isNativeWord
+               && word.HasPubPriority
+               && !cand.HasNamingAnchor
+               && (Parser.HonorificExclusions.Contains(cand.Span) || JobTitles.Contains(cand.Span)
+                   || cand.TotalHonorifics < cand.RawCount * AddressedNameMinRate)
+               && cand.Features[IntroNamingRateFeature] == 0.0
+               && cand.Features[HumanVerbRateFeature] < SpeakingNameMinRate;
+    }
 
     internal static bool IsAllCommonKatakanaCompound(string span, NameLexicon lexicon)
     {
@@ -243,11 +296,11 @@ public static class NameDiscoveryRuntime
 
     private static bool IsSingleKanji(WordInfo word) => word.Text.Length == 1 && JapaneseTextHelper.IsKanji(word.Text[0]);
 
-    private static bool IsAdjacent(List<(WordInfo word, int position, int length)> words, int index) =>
+    internal static bool IsAdjacent(List<(WordInfo word, int position, int length)> words, int index) =>
         words[index].position == words[index - 1].position + words[index - 1].length;
 
     /// <summary>A kanji honorific counts only as a suffix: 君 and 殿 are also the words "you" and "lord".</summary>
-    private static bool IsHonorificSuffix(WordInfo word) =>
+    internal static bool IsHonorificSuffix(WordInfo word) =>
         word.Text is "さん" or "くん" or "ちゃん" or "さま" or "たん"
         || (word.Text is "様" or "君" or "殿" or "氏" or "嬢"
             && word.PartOfSpeech is PartOfSpeech.Suffix or PartOfSpeech.NounSuffix);
@@ -275,6 +328,8 @@ public static class NameDiscoveryRuntime
 
         if (toApply.Count > 0)
             ApplyDiscoveredNames(allTexts, toApply, _lexicon);
+        if (Parser.NameDiscoveryEnabled)
+            SingleKanjiNames.Apply(allTexts, excludedNames, alreadyCuratedNames);
         return predicted;
     }
 
@@ -313,6 +368,8 @@ public static class NameDiscoveryRuntime
                     ApplyKanjiNames(sentence, kanjiNames, lexicon);
             }
         }
+
+        CutNames.Join(allTexts, discovered);
     }
 
     /// <summary>Runs are cut exactly as <see cref="NameCandidateExtractor"/> cuts them, so a span it counted is a span this finds.</summary>
@@ -328,7 +385,7 @@ public static class NameDiscoveryRuntime
         int i = 0;
         while (i < words.Count)
         {
-            if (!NameCandidateExtractor.IsKatakanaCandidateToken(words[i].word))
+            if (!NameCandidateExtractor.StartsKatakanaRun(words, i))
             {
                 i++;
                 continue;
@@ -375,7 +432,7 @@ public static class NameDiscoveryRuntime
 
             var first = words[start];
             var last = words[start + count - 1];
-            var merged = first.word.Recut(span, span, pos: PartOfSpeech.Noun, end: last.word.EndOffset);
+            var merged = first.word.Recut(span, span, pos: PartOfSpeech.Noun, end: last.word.EndOffset).PinTo(null);
             merged.IsPersonNameContext = true;
             merged.IsDiscoveredName = true;
             words[start] = (merged, charPos, charLen);
@@ -462,7 +519,7 @@ public static class NameDiscoveryRuntime
             var (start, count, span) = matches[m];
             var first = words[start];
             var last = words[start + count - 1];
-            var merged = first.word.Recut(span, string.Empty, pos: PartOfSpeech.Noun, end: last.word.EndOffset);
+            var merged = first.word.Recut(span, string.Empty, pos: PartOfSpeech.Noun, end: last.word.EndOffset).PinTo(null);
             merged.IsPersonNameContext = true;
             merged.IsDiscoveredName = true;
             words[start] = (merged, first.position, last.position + last.length - first.position);

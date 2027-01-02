@@ -71,6 +71,15 @@ public class EbookExtractorTests
     }
 
     [Fact]
+    public async Task ParagraphsWithoutEndPunctuation_StayOnTheirOwnLines()
+    {
+        var text = await Extract(("Text/a.xhtml", Page($"<h1>第一章　春の風</h1><div>花が咲く<p>空が<b>青い</b></p>海が広い<br/>山が高い</div><p>{Prose}</p>")));
+
+        text.Split('\n', StringSplitOptions.TrimEntries).Should()
+            .StartWith(["第一章　春の風", "花が咲く", "空が青い", "海が広い", "山が高い", Prose]);
+    }
+
+    [Fact]
     public async Task ShortAuthorProfile_IsSkipped()
     {
         var text = await Extract(("xhtml/p-031.xhtml", Page("<p>著者　山田太郎</p><p>１９８０年東京生まれ。猫が好き。</p>")));

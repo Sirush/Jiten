@@ -320,7 +320,9 @@ internal static class WsdScorer
         else
         {
             // Kana homophone: do not override katakana-exact loanwords.
-            if (JapaneseTextHelper.IsAllKatakana(context.Surface)) return 0;
+            if (JapaneseTextHelper.IsAllKatakana(context.Surface)
+                && allCandidates.Exists(c => c.Word.Forms.Any(f => f.Text == context.Surface)))
+                return 0;
 
             bool bestExists = false;
             foreach (var c in allCandidates)

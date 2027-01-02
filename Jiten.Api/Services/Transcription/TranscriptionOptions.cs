@@ -41,6 +41,4 @@ public class TranscriptionOptions
 
     /// <summary>Off until a generated list has been measured against a hand-written one.</summary>
     public bool GenerateVocabulary { get; set; }
-
-    public int MaxConfusionsPerTerm { get; set; } = 5;
 }

@@ -8,10 +8,12 @@
   import Message from 'primevue/message';
   import SelectButton from 'primevue/selectbutton';
   import Tag from 'primevue/tag';
+  import Textarea from 'primevue/textarea';
   import { useToast } from 'primevue/usetoast';
   import { formatDateTime } from '~/utils/dateFormat';
   import { naturalCompare } from '~/utils/naturalCompare';
   import { jimakuEntryPath, type JimakuKind } from '~/utils/jimakuTriage';
+  import { formatSeasons, parseSeasons, patternLines, patternSeasons, toggleRelease, type JimakuRelease } from '~/utils/jimakuReleases';
 
   definePageMeta({
     middleware: ['auth-admin'],
@@ -28,7 +30,7 @@
     filePattern: string;
     anilistId: number | null;
     tmdbId: string | null;
-    tmdbSeason: number | null;
+    tmdbSeasons: number[];
     expectedEpisodes: number | null;
     expectedEpisodesOverride: number | null;
     airedEpisodes: number | null;
@@ -48,6 +50,8 @@
   interface TrackedFile {
     fileName: string;
     size: number;
+    /** Set only when the files span several seasons. */
+    season: number | null;
     episodeNumber: number | null;
     episodeNumberManual: boolean;
     episodeTitle: string | null;
@@ -75,16 +79,6 @@
     holdReason: string | null;
   }
 
-  interface FileGroup {
-    pattern: string;
-    label: string;
-    extension: string;
-    season: number | null;
-    episodes: number;
-    held: number;
-    inDeck: number;
-  }
-
   interface Preview {
     entry: {
       id: number;
@@ -109,7 +103,7 @@
       holdsTextDirectly: boolean;
       namedEpisodeCount: number;
     } | null;
-    groups: FileGroup[];
+    groups: JimakuRelease[];
     patternValid: boolean;
     files: PreviewFile[];
   }
@@ -210,7 +204,9 @@
   const loadingFiles = ref(false);
   const editPattern = ref('');
   const editExpected = ref<number | null>(null);
-  const editSeason = ref<number | null>(null);
+  const editSeasons = ref('');
+  const editReleases = ref<JimakuRelease[] | null>(null);
+  const loadingReleases = ref(false);
   const savingSettings = ref(false);
 
   const loadFiles = async (deckId: number) => {
@@ -234,8 +230,35 @@
     editingFile.value = null;
     editPattern.value = t.filePattern;
     editExpected.value = t.expectedEpisodesOverride;
-    editSeason.value = t.tmdbSeason;
+    editSeasons.value = formatSeasons(t.tmdbSeasons);
+    editReleases.value = null;
     await loadFiles(t.deckId);
+  };
+
+  const loadReleases = async (t: Tracker) => {
+    loadingReleases.value = true;
+    try {
+      const data = await $api<Preview>('admin/jimaku-trackers/preview', {
+        query: { jimakuId: t.jimakuEntryId, deckId: t.deckId, tmdbSeasons: t.tmdbSeasons.length > 0 ? t.tmdbSeasons : undefined },
+      });
+      if (expandedId.value === t.deckId) editReleases.value = data.groups;
+    } catch (error) {
+      toast.add({ severity: 'error', summary: 'Error', detail: extractApiError(error, 'The releases could not be loaded.'), life: 5000 });
+    } finally {
+      loadingReleases.value = false;
+    }
+  };
+
+  const expectedPlaceholder = (t: Tracker) => {
+    if (editSeasons.value.trim() !== formatSeasons(t.tmdbSeasons)) return 'From TMDB';
+    return t.expectedEpisodes != null ? String(t.expectedEpisodes) : 'Unknown';
+  };
+
+  const toggleEditRelease = (t: Tracker, release: JimakuRelease) => {
+    editPattern.value = toggleRelease(editPattern.value, release);
+    if (t.anilistId) return;
+    editSeasons.value = formatSeasons(patternSeasons(editPattern.value));
+    editExpected.value = null;
   };
 
   const fileGroups = computed(() =>
@@ -262,7 +285,10 @@
     return { label: reasonLabels[reason.slice(0, colon)] ?? 'Held', detail: detail.charAt(0).toUpperCase() + detail.slice(1) };
   };
 
-  const formatEpisode = (episode: number | null) => (episode == null ? '' : String(episode));
+  const formatEpisode = ({ season, episodeNumber }: TrackedFile) => {
+    if (episodeNumber == null) return '';
+    return season == null ? String(episodeNumber) : `S${String(season).padStart(2, '0')}E${String(episodeNumber).padStart(2, '0')}`;
+  };
 
   const setFileStatus = async (deckId: number, file: TrackedFile, status: TrackedFile['status']) => {
     try {
@@ -327,13 +353,20 @@
   };
 
   const saveSettings = async (t: Tracker) => {
+    const tmdbSeasons = parseSeasons(editSeasons.value);
+    if (!tmdbSeasons) return;
+    const pattern = patternLines(editPattern.value).join('\n');
+    const reopens = t.completedAt != null;
+    const changed = pattern !== t.filePattern || formatSeasons(tmdbSeasons) !== formatSeasons(t.tmdbSeasons) || editExpected.value !== t.expectedEpisodesOverride;
     savingSettings.value = true;
     try {
       await $api(`admin/jimaku-trackers/${t.deckId}/settings`, {
         method: 'POST',
-        body: { pattern: editPattern.value.trim(), expectedEpisodes: editExpected.value, tmdbSeason: editSeason.value },
+        body: { pattern, expectedEpisodes: editExpected.value, tmdbSeasons },
       });
-      toast.add({ severity: 'success', summary: 'Saved', life: 2500 });
+      const checks = changed && (t.syncEnabled || reopens);
+      toast.add({ severity: 'success', summary: 'Saved', detail: checks ? 'Matching files are being checked now.' : undefined, life: 4000 });
+      if (checks) checkSoon(t.deckId);
       await Promise.all([loadTrackers(), loadFiles(t.deckId)]);
     } catch (error) {
       toast.add({ severity: 'error', summary: 'Error', detail: extractApiError(error, 'The settings could not be saved.'), life: 5000 });
@@ -384,7 +417,8 @@
   const pattern = ref('');
   const targetDeckId = ref<number | null>(null);
   const newExpected = ref<number | null>(null);
-  const newSeason = ref<number | null>(null);
+  const newSeasons = ref('');
+  const newSeasonNumbers = computed(() => parseSeasons(newSeasons.value));
   const preview = ref<Preview | null>(null);
   const previewLoading = ref(false);
   const previewError = ref<string | null>(null);
@@ -414,30 +448,27 @@
   let awaitingTarget = false;
 
   /** Several seasons in one entry leave the choice open unless the deck already holds files of one of them. */
-  const suggestedGroup = (groups: FileGroup[]) => {
+  const suggestedGroup = (groups: JimakuRelease[]) => {
     const best = groups[0];
     const seasons = new Set(groups.map((g) => g.season).filter((s) => s != null));
     return best && (best.inDeck > 0 || seasons.size <= 1) ? best : null;
   };
 
-  const hasTwin = (group: FileGroup) =>
-    group.label !== group.pattern &&
-    (preview.value?.groups ?? []).some((g) => g !== group && g.season === group.season && g.label.toLowerCase() === group.label.toLowerCase());
-
   const applySuggestion = (data: Preview) => {
     const best = suggestedGroup(data.groups);
     if (!best || pattern.value !== suggestedPattern) return;
     suggestedPattern = best.pattern;
-    useGroup(best);
+    pattern.value = '';
+    useRelease(best);
   };
 
-  const useGroup = (group: FileGroup) => {
-    pattern.value = group.pattern;
-    if (group.season != null && preview.value && !preview.value.entry.anilistId) newSeason.value = group.season;
+  const useRelease = (release: JimakuRelease) => {
+    pattern.value = toggleRelease(pattern.value, release);
+    if (preview.value && !preview.value.entry.anilistId) newSeasons.value = formatSeasons(patternSeasons(pattern.value));
   };
 
   const loadPreview = async () => {
-    if (jimakuId.value == null) return;
+    if (jimakuId.value == null || !newSeasonNumbers.value) return;
     const request = ++previewRequest;
     previewLoading.value = true;
     try {
@@ -446,7 +477,7 @@
           jimakuId: jimakuId.value,
           pattern: pattern.value.trim() || undefined,
           deckId: targetDeckId.value ?? undefined,
-          tmdbSeason: newSeason.value ?? undefined,
+          tmdbSeasons: newSeasonNumbers.value.length > 0 ? newSeasonNumbers.value : undefined,
           expectedEpisodes: newExpected.value ?? undefined,
           autoTarget: awaitingTarget || undefined,
         },
@@ -529,7 +560,7 @@
   };
 
   let previewTimer: ReturnType<typeof setTimeout> | null = null;
-  watch([pattern, targetDeckId, newExpected, newSeason], () => {
+  watch([pattern, targetDeckId, newExpected, newSeasons], () => {
     if (jimakuId.value == null) return;
     if (previewTimer) clearTimeout(previewTimer);
     previewTimer = setTimeout(() => loadPreview(), 350);
@@ -587,7 +618,7 @@
 
   const canSubmit = computed(() => {
     const p = preview.value;
-    if (!p || blocker.value || !p.patternValid || previewLoading.value) return false;
+    if (!p || blocker.value || !p.patternValid || previewLoading.value || !newSeasonNumbers.value) return false;
     if (targetDeckId.value == null) return !p.existingDeck && toIngest.value > 0;
     return p.targetDeck != null && matchedFiles.value.length > 0;
   });
@@ -603,7 +634,7 @@
     suggestedPattern = '';
     targetDeckId.value = null;
     newExpected.value = null;
-    newSeason.value = null;
+    newSeasons.value = '';
   };
 
   const resetForm = () => {
@@ -615,7 +646,7 @@
   };
 
   const submit = async () => {
-    if (!canSubmit.value || jimakuId.value == null) return;
+    if (!canSubmit.value || jimakuId.value == null || !newSeasonNumbers.value) return;
     submitting.value = true;
     try {
       await $api('admin/jimaku-trackers', {
@@ -624,7 +655,7 @@
           jimakuId: jimakuId.value,
           pattern: pattern.value.trim(),
           deckId: targetDeckId.value,
-          tmdbSeason: newSeason.value,
+          tmdbSeasons: newSeasonNumbers.value,
           expectedEpisodes: newExpected.value,
         },
       });
@@ -712,7 +743,7 @@
                 <div class="text-xs text-surface-600 dark:text-surface-300 mt-1 break-all">
                   <a :href="`https://jimaku.cc/entry/${t.jimakuEntryId}`" target="_blank" rel="noopener" class="underline">Jimaku {{ t.jimakuEntryId }}</a>
                   <span class="mx-1" aria-hidden="true">|</span>
-                  <code>{{ t.filePattern }}</code>
+                  <code class="whitespace-pre-line">{{ t.filePattern }}</code>
                 </div>
                 <p v-if="t.lastError" class="text-xs text-red-700 dark:text-red-300 mt-1">{{ t.lastError }}</p>
                 </div>
@@ -748,10 +779,19 @@
             </div>
 
             <div v-if="expandedId === t.deckId" class="px-3 pb-4 pt-1 bg-surface-50 dark:bg-surface-950">
-              <div class="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_10rem_10rem] gap-3 items-end mb-3">
+              <div class="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_10rem_10rem] gap-3 items-start mb-3">
                 <div>
                   <label :for="`pattern-${t.deckId}`" class="block text-sm font-medium mb-1">File pattern</label>
-                  <InputText :id="`pattern-${t.deckId}`" v-model="editPattern" class="w-full font-mono text-sm" />
+                  <Textarea
+                    :id="`pattern-${t.deckId}`"
+                    v-model="editPattern"
+                    rows="1"
+                    auto-resize
+                    size="small"
+                    class="w-full font-mono break-all"
+                    :aria-describedby="`pattern-hint-${t.deckId}`"
+                  />
+                  <p :id="`pattern-hint-${t.deckId}`" class="text-xs text-surface-600 dark:text-surface-300 mt-1">For several seasons, enter one pattern per line, first season first.</p>
                 </div>
                 <div>
                   <label :for="`expected-${t.deckId}`" class="block text-sm font-medium mb-1">Episode count</label>
@@ -759,17 +799,34 @@
                     v-model="editExpected"
                     :input-id="`expected-${t.deckId}`"
                     :min="1"
-                    :placeholder="t.expectedEpisodes != null ? String(t.expectedEpisodes) : 'Unknown'"
+                    :placeholder="expectedPlaceholder(t)"
                     fluid
                   />
                 </div>
                 <div v-if="!t.anilistId">
-                  <label :for="`season-${t.deckId}`" class="block text-sm font-medium mb-1">TMDB season</label>
-                  <InputNumber v-model="editSeason" :input-id="`season-${t.deckId}`" :min="1" placeholder="All" fluid />
+                  <label :for="`season-${t.deckId}`" class="block text-sm font-medium mb-1">TMDB seasons</label>
+                  <InputText
+                    :id="`season-${t.deckId}`"
+                    v-model="editSeasons"
+                    placeholder="All"
+                    :invalid="!parseSeasons(editSeasons)"
+                    :aria-describedby="parseSeasons(editSeasons) ? undefined : `season-error-${t.deckId}`"
+                    fluid
+                  />
+                  <p v-if="!parseSeasons(editSeasons)" :id="`season-error-${t.deckId}`" class="text-xs text-red-700 dark:text-red-300 mt-1">Enter season numbers, such as 1, 2.</p>
                 </div>
               </div>
+              <DashboardJimakuReleaseList
+                v-if="editReleases && editReleases.length > 0"
+                :releases="editReleases"
+                :pattern="editPattern"
+                class="mb-3 max-w-2xl"
+                @toggle="toggleEditRelease(t, $event)"
+              />
+              <p v-else-if="editReleases" class="text-sm mb-3">No release could be read from the files of this entry.</p>
               <div class="flex flex-wrap items-center gap-2 mb-4">
-                <Button label="Save" size="small" :loading="savingSettings" @click="saveSettings(t)" />
+                <Button label="Save" size="small" :loading="savingSettings" :disabled="!editPattern.trim() || !parseSeasons(editSeasons)" @click="saveSettings(t)" />
+                <Button v-if="!editReleases" label="Show releases" size="small" severity="secondary" :loading="loadingReleases" @click="loadReleases(t)" />
                 <Button v-if="t.syncEnabled" label="Pause" size="small" severity="secondary" @click="setSyncEnabled(t, false)" />
                 <Button v-else label="Resume" size="small" severity="secondary" @click="setSyncEnabled(t, true)" />
                 <Button label="Remove Tracking" size="small" severity="danger" text @click="removeTracker(t)" />
@@ -785,7 +842,7 @@
                 <h3 class="text-sm font-semibold mb-1">{{ groupTitles[group.status] }} ({{ group.items.length }})</h3>
                 <ul class="rounded border border-surface-200 dark:border-surface-700 bg-surface-0 dark:bg-surface-900 divide-y divide-surface-200 dark:divide-surface-700">
                   <li v-for="file in group.items" :key="file.fileName" class="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-3 gap-y-1 px-3 py-2 text-sm first:rounded-t last:rounded-b row-hover">
-                    <span class="w-10 shrink-0 tabular-nums text-surface-600 dark:text-surface-300">{{ formatEpisode(file.episodeNumber) }}</span>
+                    <span class="shrink-0 tabular-nums text-surface-600 dark:text-surface-300" :class="file.season == null ? 'w-10' : 'w-14'">{{ formatEpisode(file) }}</span>
                     <div class="min-w-0 flex-1">
                       <div class="break-all">{{ file.fileName }}</div>
                       <div v-if="file.episodeTitle && file.status !== 'Imported'" class="text-xs mt-0.5">
@@ -964,39 +1021,23 @@
             <Button label="Track That Deck" size="small" class="ml-2" @click="targetDeckId = preview.existingDeck.deckId" />
           </Message>
 
-          <div v-if="preview.groups.length > 0" class="mb-4">
-            <div id="releases-label" class="text-sm font-medium mb-1">Release</div>
-            <ul
-              aria-labelledby="releases-label"
-              class="rounded-lg border border-surface-200 dark:border-surface-700 bg-surface-0 dark:bg-surface-900 divide-y divide-surface-200 dark:divide-surface-700"
-            >
-              <li v-for="group in preview.groups" :key="group.pattern">
-                <button
-                  type="button"
-                  class="w-full text-left flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 min-h-11 text-sm cursor-pointer hover:bg-surface-100 dark:hover:bg-surface-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 focus-visible:-outline-offset-2"
-                  :class="pattern === group.pattern ? 'bg-primary-50 dark:bg-primary-950' : ''"
-                  :aria-pressed="pattern === group.pattern"
-                  @click="useGroup(group)"
-                >
-                  <i :class="pattern === group.pattern ? 'pi pi-check-circle' : 'pi pi-circle'" class="text-sm" aria-hidden="true" />
-                  <span class="min-w-0 flex-1 break-all">
-                    <span class="font-medium">{{ group.label }}<template v-if="group.season != null">, season {{ group.season }}</template></span>
-                    <span v-if="hasTwin(group)" class="block text-xs text-surface-600 dark:text-surface-300">{{ group.pattern }}</span>
-                  </span>
-                  <Tag v-if="group.inDeck > 0" value="In deck" severity="secondary" />
-                  <span class="tabular-nums text-xs">{{ group.episodes }} {{ group.episodes === 1 ? 'episode' : 'episodes' }}</span>
-                  <span v-if="group.held > 0" class="tabular-nums text-xs">{{ group.held }} on hold</span>
-                  <span class="text-xs text-surface-600 dark:text-surface-300">{{ group.extension }}</span>
-                </button>
-              </li>
-            </ul>
-          </div>
+          <DashboardJimakuReleaseList v-if="preview.groups.length > 0" :releases="preview.groups" :pattern="pattern" class="mb-4" @toggle="useRelease" />
 
           <div class="mb-4">
             <label for="newPattern" class="block text-sm font-medium mb-1">File pattern</label>
-            <InputText id="newPattern" v-model="pattern" class="w-full font-mono text-sm" placeholder="Show.S01E*.WEBRip.Netflix.ja[cc].srt" />
-            <p class="text-xs text-surface-600 dark:text-surface-300 mt-1">
-              * stands for any text. Upper and lower case are treated alike. Select a file in the list to build the pattern from its name.
+            <Textarea
+              id="newPattern"
+              v-model="pattern"
+              rows="1"
+              auto-resize
+              size="small"
+              class="w-full font-mono break-all"
+              placeholder="Show.S01E*.WEBRip.Netflix.ja[cc].srt"
+              aria-describedby="newPatternHint"
+            />
+            <p id="newPatternHint" class="text-xs text-surface-600 dark:text-surface-300 mt-1">
+              * stands for any text. Upper and lower case are treated alike. Select a file in the list to build the pattern from its name. For several seasons,
+              enter one pattern per line, first season first.
             </p>
           </div>
 
@@ -1016,8 +1057,16 @@
               />
             </div>
             <div v-if="!preview.entry.anilistId">
-              <label for="newSeason" class="block text-sm font-medium mb-1">TMDB season</label>
-              <InputNumber v-model="newSeason" input-id="newSeason" :min="1" placeholder="All" fluid />
+              <label for="newSeasons" class="block text-sm font-medium mb-1">TMDB seasons</label>
+              <InputText
+                id="newSeasons"
+                v-model="newSeasons"
+                placeholder="All"
+                :invalid="!newSeasonNumbers"
+                :aria-describedby="newSeasonNumbers ? undefined : 'newSeasonsError'"
+                fluid
+              />
+              <p v-if="!newSeasonNumbers" id="newSeasonsError" class="text-xs text-red-700 dark:text-red-300 mt-1">Enter season numbers, such as 1, 2.</p>
             </div>
           </div>
 

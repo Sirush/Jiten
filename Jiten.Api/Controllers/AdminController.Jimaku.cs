@@ -162,7 +162,7 @@ public partial class AdminController
     /// </summary>
     [HttpGet("jimaku-trackers/preview")]
     public async Task<IActionResult> PreviewJimakuTracker([FromQuery] int jimakuId, [FromQuery] string? pattern, [FromQuery] int? deckId,
-                                                          [FromQuery] int? tmdbSeason, [FromQuery] int? expectedEpisodes,
+                                                          [FromQuery] int[]? tmdbSeasons, [FromQuery] int? expectedEpisodes,
                                                           [FromQuery] bool autoTarget,
                                                           [FromServices] JimakuClient client,
                                                           [FromServices] JimakuTriageService triage,
@@ -186,13 +186,14 @@ public partial class AdminController
         var entry = snapshot.Entry;
         var mediaType = JimakuTriageService.MediaTypeOf(entry);
 
+        var seasons = (tmdbSeasons ?? []).Distinct().Order().ToList();
         var show = await airingCache.GetOneAsync(entry);
         var airing = entry.Flags.Anime && entry.AnilistId != null
             ? show?.Episodes
-            : await cache.GetOrCreateAsync($"jimaku-airing:{jimakuId}:{tmdbSeason}", async cacheEntry =>
+            : await cache.GetOrCreateAsync($"jimaku-airing:{jimakuId}:{string.Join(',', seasons)}", async cacheEntry =>
             {
                 cacheEntry.AbsoluteExpirationRelativeToNow = JimakuPreviewCacheDuration;
-                return entry.TmdbId != null ? await airingLookup.TmdbAsync(entry.TmdbId, tmdbSeason) : null;
+                return entry.TmdbId != null ? await airingLookup.TmdbAsync(entry.TmdbId, seasons) : null;
             });
 
         var trackedDeckId = await dbContext.JimakuSources.Where(s => s.JimakuEntryId == jimakuId)
@@ -227,7 +228,7 @@ public partial class AdminController
         var inDeck = targetDeck?.Children.OfType<string>().ToHashSet(StringComparer.Ordinal) ?? [];
         var expected = expectedEpisodes ?? airing?.Total;
 
-        var groups = JimakuPatternSuggester.Suggest(snapshot.Files, inDeck, expected);
+        var groups = JimakuPatternSuggester.Suggest(snapshot.Files, inDeck, seasons.Count > 0 ? null : expected);
 
         var patternValid = JimakuFilePattern.IsValid(pattern);
         var alreadyIngested = patternValid && targetDeck != null
@@ -303,21 +304,22 @@ public partial class AdminController
                                                       [FromServices] JimakuClient client,
                                                       [FromServices] IMemoryCache cache)
     {
-        var pattern = model.Pattern?.Trim();
+        var pattern = JimakuFilePattern.Normalise(model.Pattern);
         if (!JimakuFilePattern.IsValid(pattern))
-            return BadRequest(new { Message = "The pattern needs some text besides the wildcards." });
-        if (pattern!.Length > 500)
-            return BadRequest(new { Message = "The pattern is longer than 500 characters." });
-        if (model.TmdbSeason is < 1 || model.ExpectedEpisodes is < 1)
+            return BadRequest(new { Message = "Each pattern needs some text besides the wildcards." });
+        if (pattern.Length > JimakuSource.MaxFilePatternLength)
+            return BadRequest(new { Message = $"The patterns are longer than {JimakuSource.MaxFilePatternLength} characters in total." });
+        if (model.TmdbSeasons.Any(s => s < 1) || model.ExpectedEpisodes is < 1)
             return BadRequest(new { Message = "The season and the episode count must be at least 1." });
 
         if (await dbContext.JimakuSources.AnyAsync(s => s.JimakuEntryId == model.JimakuId))
             return Conflict(new { Message = "This Jimaku entry is already tracked." });
 
+        var tmdbSeasons = model.TmdbSeasons.Distinct().Order().ToList();
         if (model.DeckId is not { } deckId)
         {
             var createJobId = backgroundJobs.Enqueue<JimakuSyncJob>(
-                job => job.Create(model.JimakuId, pattern, model.TmdbSeason, model.ExpectedEpisodes));
+                job => job.Create(model.JimakuId, pattern, tmdbSeasons, model.ExpectedEpisodes));
             logger.LogInformation("Admin queued Jimaku tracker creation for entry {EntryId} (job {JobId})", model.JimakuId, createJobId);
             return Accepted(new { Message = "Deck creation queued.", JobId = createJobId });
         }
@@ -362,7 +364,7 @@ public partial class AdminController
             FilePattern = pattern,
             AnilistId = snapshot.Entry.Flags.Anime ? snapshot.Entry.AnilistId : null,
             TmdbId = snapshot.Entry.TmdbId,
-            TmdbSeason = model.TmdbSeason,
+            TmdbSeasons = tmdbSeasons,
             ExpectedEpisodesOverride = model.ExpectedEpisodes,
             NextCheckAt = now,
             Files = alreadyIngested.Select(x => new JimakuTrackedFile
@@ -405,7 +407,7 @@ public partial class AdminController
                                           s.FilePattern,
                                           s.AnilistId,
                                           s.TmdbId,
-                                          s.TmdbSeason,
+                                          s.TmdbSeasons,
                                           s.ExpectedEpisodes,
                                           s.ExpectedEpisodesOverride,
                                           s.AiredEpisodes,
@@ -429,30 +431,30 @@ public partial class AdminController
     [HttpGet("jimaku-trackers/{deckId:int}/files")]
     public async Task<IActionResult> GetJimakuTrackerFiles(int deckId)
     {
-        if (!await dbContext.JimakuSources.AnyAsync(s => s.DeckId == deckId))
+        var pattern = await dbContext.JimakuSources.Where(s => s.DeckId == deckId).Select(s => s.FilePattern).FirstOrDefaultAsync();
+        if (pattern == null)
             return NotFound();
 
-        var files = await dbContext.JimakuTrackedFiles.AsNoTracking()
-                                   .Where(f => f.SourceDeckId == deckId)
-                                   .OrderBy(f => f.EpisodeNumber == null)
-                                   .ThenBy(f => f.EpisodeNumber)
-                                   .ThenBy(f => f.FileName)
-                                   .Select(f => new
-                                   {
-                                       f.FileName,
-                                       f.Size,
-                                       f.SourceModifiedAt,
-                                       f.EpisodeNumber,
-                                       f.EpisodeNumberManual,
-                                       f.EpisodeTitle,
-                                       Status = f.Status.ToString(),
-                                       f.HoldReason,
-                                       f.ChildDeckId,
-                                       f.FirstSeenAt
-                                   })
-                                   .ToListAsync();
+        var files = await dbContext.JimakuTrackedFiles.AsNoTracking().Where(f => f.SourceDeckId == deckId).ToListAsync();
+        var seasons = JimakuEpisodeNumbers.ReadSeasons(pattern, files.Select(f => f.FileName));
+        var severalSeasons = seasons.Values.Distinct().Count() > 1;
 
-        return Ok(files);
+        return Ok(files.OrderBy(f => JimakuEpisodeNumbers.SortKey(seasons[f.FileName], f.EpisodeNumber) ?? double.MaxValue)
+                       .ThenBy(f => f.FileName, StringComparer.OrdinalIgnoreCase)
+                       .Select(f => new
+                       {
+                           f.FileName,
+                           f.Size,
+                           f.SourceModifiedAt,
+                           Season = severalSeasons ? seasons[f.FileName] : (int?)null,
+                           f.EpisodeNumber,
+                           f.EpisodeNumberManual,
+                           f.EpisodeTitle,
+                           Status = f.Status.ToString(),
+                           f.HoldReason,
+                           f.ChildDeckId,
+                           f.FirstSeenAt
+                       }));
     }
 
     [HttpPost("jimaku-trackers/{deckId:int}/sync")]
@@ -488,17 +490,33 @@ public partial class AdminController
     [HttpPost("jimaku-trackers/{deckId:int}/settings")]
     public async Task<IActionResult> SetJimakuTrackerSettings(int deckId, [FromBody] SetJimakuTrackerSettingsRequest model)
     {
-        var pattern = model.Pattern?.Trim();
-        if (!JimakuFilePattern.IsValid(pattern) || pattern!.Length > 500)
-            return BadRequest(new { Message = "The pattern needs some text besides the wildcards, in at most 500 characters." });
-        if (model.TmdbSeason is < 1 || model.ExpectedEpisodes is < 1)
+        var pattern = JimakuFilePattern.Normalise(model.Pattern);
+        if (!JimakuFilePattern.IsValid(pattern) || pattern.Length > JimakuSource.MaxFilePatternLength)
+        {
+            return BadRequest(new
+            {
+                Message = $"Each pattern needs some text besides the wildcards, in at most {JimakuSource.MaxFilePatternLength} characters in total."
+            });
+        }
+
+        if (model.TmdbSeasons.Any(s => s < 1) || model.ExpectedEpisodes is < 1)
             return BadRequest(new { Message = "The season and the episode count must be at least 1." });
 
         var source = await dbContext.JimakuSources.Include(s => s.Files).FirstOrDefaultAsync(s => s.DeckId == deckId);
         if (source == null)
             return NotFound();
 
-        if (!string.Equals(source.FilePattern, pattern, StringComparison.Ordinal))
+        var tmdbSeasons = model.TmdbSeasons.Distinct().Order().ToList();
+        var patternChanged = !string.Equals(source.FilePattern, pattern, StringComparison.Ordinal);
+        if (source.CompletedAt != null &&
+            (patternChanged || source.ExpectedEpisodesOverride != model.ExpectedEpisodes || !source.TmdbSeasons.SequenceEqual(tmdbSeasons)))
+        {
+            source.CompletedAt = null;
+            source.SyncEnabled = true;
+            source.NextCheckAt = DateTimeOffset.UtcNow;
+        }
+
+        if (patternChanged)
         {
             var regex = JimakuFilePattern.Compile(pattern);
             var stale = source.Files.Where(f => f.Status != JimakuFileStatus.Imported && !regex.IsMatch(f.FileName)).ToList();
@@ -506,11 +524,11 @@ public partial class AdminController
             source.FilePattern = pattern;
         }
 
-        source.TmdbSeason = model.TmdbSeason;
+        source.TmdbSeasons = tmdbSeasons;
         source.ExpectedEpisodesOverride = model.ExpectedEpisodes;
         await dbContext.SaveChangesAsync();
 
-        return Ok(new { source.DeckId, source.FilePattern, source.TmdbSeason, source.ExpectedEpisodesOverride });
+        return Ok(new { source.DeckId, source.FilePattern, source.TmdbSeasons, source.ExpectedEpisodesOverride });
     }
 
     /// <summary>Queued approves a held file for the next check; Ignored drops it for good. Imported rows are left alone.</summary>
@@ -607,14 +625,16 @@ public class AddJimakuTrackerRequest
     /// <summary>Existing deck to keep in sync; empty creates the deck from the matching files</summary>
     public int? DeckId { get; set; }
 
-    public int? TmdbSeason { get; set; }
+    /// <summary>TMDB seasons the deck covers; empty for the whole show</summary>
+    public List<int> TmdbSeasons { get; set; } = [];
     public int? ExpectedEpisodes { get; set; }
 }
 
 public class SetJimakuTrackerSettingsRequest
 {
     public required string Pattern { get; set; }
-    public int? TmdbSeason { get; set; }
+    /// <summary>TMDB seasons the deck covers; empty for the whole show</summary>
+    public List<int> TmdbSeasons { get; set; } = [];
     public int? ExpectedEpisodes { get; set; }
 }
 

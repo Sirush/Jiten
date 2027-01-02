@@ -44,6 +44,123 @@ public class FormSelectionTests
         // Hiragana まま should resolve to まま (as-is, 1585410), not mama
         yield return ["まま", "まま", 1585410, (byte)2];
 
+        // 拘る is こだわる, and かかわる only for what is at stake or "regardless"
+        yield return ["上品さに拘らない。", "拘らない", 1004480, (byte)0];
+        yield return ["見た目に拘りがある。", "拘り", 1004470, (byte)0];
+        yield return ["必勝に拘り、冒険をしない男だ。", "拘り", 1004480, (byte)0];
+        yield return ["命に拘る問題だ。", "拘る", 1589880, (byte)2];
+        yield return ["勝敗に拘らず、来い。", "拘らず", 1589880, (byte)2];
+
+        // つむる is to close the eyes, never 積む
+        yield return ["片目をつむった。", "つむった", 1585820, (byte)2];
+        yield return ["片目をつむって笑う。", "つむって", 1585820, (byte)2];
+        yield return ["花をつむ。", "つむ", 1437060, (byte)2];
+
+        // 妾 is わらわ where someone calls herself that, めかけ elsewhere
+        yield return ["「妾は知らぬ。世界は妾にとって都合がよい」", "妾", 1347580, (byte)0];
+        yield return ["近藤の妾が茶を運んできた。妾が、ひっこんだ。お雪は妾じゃない。女房のほかに妾が三人もある。", "妾", 2256130, (byte)0];
+        yield return ["彼は妾を囲っていた。", "妾", 2256130, (byte)0];
+
+        // Kansai dialect
+        yield return ["どうしたらええねん\nそれは何や", "ねん", 2719560, (byte)0];
+        yield return ["受験生やねんから。", "ねん", 2719560, (byte)0];
+        yield return ["後継ぐねんて。", "ねん", 2719560, (byte)0];
+        yield return ["なんでおんねん。", "おん", 1577985, (byte)1];
+        yield return ["だまされてんねんで。", "ねん", 2719560, (byte)0];
+        yield return ["さてと、今日は何をしようか。", "さてと", 2862112, (byte)0];
+        yield return ["コレなーに？", "なーに", 2825972, (byte)0];
+        yield return ["なーに、心配いらないさ。", "なーに", 2825972, (byte)0];
+        yield return ["なぁに、すぐ終わるよ。", "なぁに", 2825972, (byte)0];
+        yield return ["じゃあさ、娯楽室で会おうよ。", "さ", 2029120, (byte)0];
+        yield return ["俺にゃあ畑しかねえ。", "にゃあ", 2264280, (byte)1];
+        yield return ["若いだけの馬の骨にゃあ、とらせん。", "にゃあ", 2264280, (byte)1];
+        yield return ["猫がにゃあと鳴いた。", "にゃあ", 1632330, (byte)1];
+        yield return ["それなら俺も紬だにゃあ。", "にゃあ", 1632330, (byte)1];
+        yield return ["見りゃわかんだろ。", "わかん", 1606560, (byte)4];
+        yield return ["なんか難しかったな。わかんね。", "わかんね", 1606560, (byte)4];
+        yield return ["大したことじゃないかもしれないんだけど。", "かもしれない", 1002970, (byte)1];
+        yield return ["こんくらいなんてことねーよ。", "こんくらい", 2148580, (byte)4];
+        yield return ["太陽の力をためるってどんくらいの時間が必要なんだ。", "どんくらい", 1009250, (byte)3];
+        yield return ["こんだけありゃ今年は越せる。", "こんだけ", 2839513, (byte)0];
+        yield return ["あんくらいの山なら登れる。", "あん", 1000420, (byte)2];
+        yield return ["なんでぇ、いいところなのに。", "なんでぇ", 2119750, (byte)1];
+        yield return ["うそーなんでぇ！？", "なんでぇ", 1611020, (byte)1];
+        yield return ["指紋にちがいありません。", "ちがいありません", 1610740, (byte)2];
+        yield return ["来たにちがいなかった。", "ちがいなかった", 1610740, (byte)2];
+        yield return ["しごとの部屋", "しごと", 1304970, (byte)1];
+
+        yield return ["いい男ってかんじよ。", "かんじ", 1212250, (byte)1];
+        yield return ["ムードたっぷりって　かんじ～", "かんじー", 1212250, (byte)1];
+        yield return ["かんじにへんかんしてるよゆうがない。", "かんじ", 1213170, (byte)1];
+        yield return ["かんじを書く。", "かんじ", 1213170, (byte)1];
+        yield return ["幹事を頼まれた。", "幹事", 1212110, (byte)0];
+
+        yield return ["アナタ、怠惰デスね！", "です", 1628500, (byte)0];
+        yield return ["噂をすれば何とやらデスネ。", "です", 1628500, (byte)0];
+        yield return ["「あぁ、そこまでデス」", "です", 1628500, (byte)0];
+        yield return ["その、通り――デス！", "です", 1628500, (byte)0];
+        yield return ["デス・ロード", "デス", 1920060, (byte)0];
+        yield return ["高級デスクを使う人物。", "デスク", 1083120, (byte)0];
+
+        yield return ["帰れるやん。", "やん", 2529530, (byte)0];
+        yield return ["ただの事故やんか。", "やんか", 2524260, (byte)0];
+        yield return ["やんないとな。", "やんない", 1012980, (byte)2];
+        yield return ["聞いてへんの？", "聞いてへん", 1591110, (byte)0];
+        yield return ["そんなこと言うてへん。", "言うてへん", 1587040, (byte)0];
+        yield return ["進路決まってへんのや。", "決まってへん", 1591420, (byte)0];
+        yield return ["やらなあかん。", "あかん", 1000230, (byte)1];
+        yield return ["なんで隠れなあかんねん。", "あかん", 1000230, (byte)1];
+        yield return ["これじゃあかんな。", "あかん", 1000230, (byte)1];
+        yield return ["泣いたらあかんし。", "あかん", 1000230, (byte)1];
+        yield return ["はよ行かな。", "はよ", 2222810, (byte)2];
+        yield return ["はよ行かな。", "行か", 1578850, (byte)0];
+        yield return ["オレかて行く。", "かて", 2575950, (byte)0];
+        yield return ["言いたいことあるんやったら聞く。", "やったら", 2719550, (byte)0];
+
+        yield return ["おいしくないでやんす。", "やんす", 2064380, (byte)0];
+
+        // A noun before よ, ね, か or さ stays itself when the next line follows without a stop
+        yield return ["うまくいったわけよ\nそれはその", "わけ", 1538330, (byte)1];
+        yield return ["全部あなたのせいよ\nお嫁に行けないわ", "せい", 1610040, (byte)1];
+        yield return ["時間が長かったせいか\n近頃どこにいても", "せい", 1610040, (byte)1];
+        yield return ["美しくなるためよ\nそれで集まった", "ため", 1157080, (byte)3];
+        yield return ["キミが藤村くんか\n僕は九重だ", "くん", 1247260, (byte)1];
+        yield return ["手がかりはあるはずさ。", "はず", 1476430, (byte)2];
+        yield return ["此処に来たって訳さ！", "訳", 1538330, (byte)0];
+        yield return ["俺なんて身体硬いからさ。", "から", 1002980, (byte)0];
+        yield return ["英語に訳された。", "訳された", 1538350, (byte)0];
+        yield return ["勝てるわけねーだろ。", "わけね", 1739410, (byte)2];
+        yield return ["そんなはずねーだろ。", "はずね", 2847931, (byte)3];
+
+        // Cries whose spelling is also an ordinary word
+        yield return ["「おおー」と喜ぶ。", "おおー", 2711110, (byte)0];
+        yield return ["おっ大丈夫ですか？", "おっ", 2770620, (byte)0];
+        yield return ["仕事がおっつかない。", "おっつかない", 2643630, (byte)3];
+        yield return ["だろ、オイ。", "オイ", 1001200, (byte)1];
+        yield return ["ああ、いやいや。", "いやいや", 1000620, (byte)2];
+        yield return ["いやいや働く。", "いやいや", 1587620, (byte)4];
+        yield return ["「いえ……握手、してるんです。」", "いえ", 1583250, (byte)1];
+        yield return ["オッス！", "オッス", 1180540, (byte)1];
+        yield return ["おっス！", "おっス", 1180540, (byte)1];
+        yield return ["子猫はオス。", "オス", 1589190, (byte)4];
+        yield return ["「よう、目が覚めたか？」", "よう", 2853599, (byte)1];
+        yield return ["クッソ…", "クッソ", 2834429, (byte)3];
+        yield return ["さよう、さよう。", "さよう", 1789430, (byte)3];
+        yield return ["「げっ、やべぇ」", "げ", 2151700, (byte)3];
+        yield return ["はいだワン！", "ワン", 2844785, (byte)0];
+        yield return ["ワン、トゥー、スリー。", "ワン", 1149130, (byte)1];
+        yield return ["なぬ？", "なぬ", 2750120, (byte)0];
+        yield return ["格好つけるな。カッコつけたいだけだ。", "カッコつけたい", 2861104, (byte)1];
+
+        // The tokenizer tags these as given names and surnames
+        yield return ["朧気な記憶を辿る。", "朧気", 1567980, (byte)0];
+        yield return ["朧気ながら覚えている。", "朧気", 1567980, (byte)0];
+        yield return ["貴男、弱者の前では威張り散らすのね。", "貴男", 1223615, (byte)2];
+        yield return ["騎士（ナイト）達は去った。", "達", 1416220, (byte)0];
+        yield return ["「姫さん」", "姫", 1602150, (byte)0];
+        yield return ["亜人の村だ。亜人と戦う。亜人を見た。亜人に会う。亜人が多い。", "亜人", 2759440, (byte)0];
+        yield return ["岩倉と話す。岩倉を見た。岩倉に会う。岩倉が来る。岩倉は立った。", "岩倉", 5195553, (byte)0];
+
         // A suffix after a verb (いない歴) stays the suffix 歴, not the stem of 歴る
         yield return ["「彼氏いない歴＝年齢でしょー？」", "歴", 2211960, (byte)0];
 
@@ -1405,8 +1522,8 @@ public class FormSelectionTests
         yield return ["なんか結界がギシギシいってますよぅ", "いってます", 1587040, (byte)3];
         // reduplicated interjection rescue
         yield return ["フン、やれやれ…………ってコラ", "やれやれ", 1013000, (byte)0];
-        // ああ before a verb is the demonstrative/interjection, not a dropped shred
-        yield return ["何故なら、彼女がああなったのはお前の責任だ。", "ああ", 1565440, (byte)7];
+        // ああ before なる is the demonstrative adverb, not a dropped shred
+        yield return ["何故なら、彼女がああなったのはお前の責任だ。", "ああ", 2085080, (byte)0];
         // emphatic ェッ must not destroy the imperative
         yield return ["黙れェッ！", "黙れ", 1534930, (byte)0];
         // prefixed adjective decomposition
@@ -1512,6 +1629,69 @@ public class FormSelectionTests
         yield return ["食欲がなくってさ", "なくって", 1529520, (byte)1];         // なくって = ない te-form, not ない+quotative
         yield return ["だからなんとなくって感じだ", "なんとなく", 1599730, (byte)2]; // adverb kept whole before quotative って
         yield return ["今以上に親ソ傾向が強くなるのは避けたい。", "ソ", 2853158, (byte)1]; // pinned ソ survives the stutter filter
+        yield return ["鏡花さんは黙った。すると、彼は笑った。", "すると", 1006280, (byte)0];
+        yield return ["掃除をするといい気分になる。", "する", 1157170, (byte)1];
+        yield return ["ありがとな！んじゃ、行くか。", "んじゃ", 2862673, (byte)0];
+        yield return ["実に美しい方だ。", "実に", 2820720, (byte)0];
+        yield return ["木の実に毒がある。", "に", 2028990, (byte)0];
+        yield return ["ええと、綾里千尋さん。", "ええと", 1001150, (byte)3];
+        yield return ["声をかけたものの、返事はない。", "ものの", 2029030, (byte)0];
+        yield return ["失ったものの大きさを知る。", "もの", 1502390, (byte)1];
+        yield return ["昨日から今朝にかけて冷え込んだ。", "にかけて", 2034300, (byte)0];
+        yield return ["昨日から壁にかけて飾った絵。", "壁にかけて", 2170420, (byte)0];
+        yield return ["オトナのクセに、なんにも知らねえ。", "クセに", 1631830, (byte)2];
+        yield return ["意地悪なんだか優しいんだか。", "なんだ", 2140410, (byte)1];
+        yield return ["屯所に拘束したものの、邪魔になった。", "ものの", 2029030, (byte)0];
+        yield return ["今日はやけに素直だな。", "やけに", 1012770, (byte)0];
+        yield return ["深夜、とある民家で起きた話。", "とある", 2129760, (byte)1];
+        yield return ["俺にとっちゃ大事な話なんだ。", "にとっちゃ", 1009600, (byte)1];
+        yield return ["その犬が聖なる教会に出入りしている。", "聖なる", 2084380, (byte)0];
+        yield return ["それで驚いた。そんで、いつの間にか眠ってて。", "そんで", 2202230, (byte)0];
+        yield return ["なんだか悪いことしちゃったな。", "なんだか", 1188350, (byte)1];
+        yield return ["母と同時に叫んだ。", "同時に", 1452510, (byte)0];
+        yield return ["水を一気に飲んだ。", "一気に", 1161730, (byte)0];
+        yield return ["普通に考えれば無理だ。", "普通に", 2847506, (byte)0];
+        yield return ["さすがに言い過ぎた。", "さすがに", 2140120, (byte)1];
+        yield return ["なにか聞いてる？", "なにか", 1188270, (byte)1];
+        yield return ["特になにも起きない。", "なにも", 1188490, (byte)1];
+        yield return ["何度も言わせるな。", "何度も", 1189200, (byte)0];
+        yield return ["どうも怪しい。", "どうも", 1009000, (byte)0];
+        yield return ["もしも私が負けたら。", "もしも", 1612050, (byte)1];
+        yield return ["冗談にすぎない。", "にすぎない", 1009730, (byte)1];
+        yield return ["狐だの犬だのが犯人だ。", "だの", 1632100, (byte)0];
+        yield return ["笑い方がわざとらしかった。", "わざとらしかった", 2010050, (byte)1];
+        yield return ["この、しがない泥棒が必ずや。", "しがない", 2008310, (byte)0];
+        yield return ["わざとらしく呆れてみせる。", "わざとらしく", 2010050, (byte)1];
+        yield return ["そんなに慌てなくても大丈夫だよ。", "そんなに", 2008740, (byte)0];
+        yield return ["ホントにありがとう。", "ホントに", 1611580, (byte)4];
+        yield return ["四年前に死んだ父。", "前", 1392580, (byte)0];
+        yield return ["仕事に行く前に電話した。", "前", 1392580, (byte)0];
+        yield return ["何時間も前に付着したものだ。", "前", 1392580, (byte)0];
+        yield return ["人が扉の前にいた。", "前", 1392580, (byte)0];
+        yield return ["鏡を前にして笑った。", "前", 1392580, (byte)0];
+        yield return ["彼は前藩主の子だ。", "前", 1392570, (byte)0];
+        yield return ["確かにそういう事もある。", "事", 1313580, (byte)0];
+        yield return ["恋愛事は苦手だ。", "事", 2613010, (byte)0];
+        yield return ["裁判長は弁護側の異議を認めた。", "認めた", 1467530, (byte)0];
+        yield return ["誰か二人を止めてください！", "止めてください", 1310670, (byte)0];
+        yield return ["喧嘩を止めなきゃ。", "止めなきゃ", 1310670, (byte)0];
+        yield return ["兄さんは誰にも止められない。", "止められない", 1310670, (byte)0];
+        yield return ["誰も俺を止めない。", "止めない", 1310670, (byte)0];
+        yield return ["もう野球は止めた方がいい。", "止めた", 1310680, (byte)0];
+        yield return ["鈴羽は動きを止めた。", "止めた", 1310670, (byte)0];
+        yield return ["警戒しない方がおかしい。", "方", 1516930, (byte)0];
+        yield return ["見るなという方が無理だ。", "方", 1516930, (byte)0];
+        yield return ["挨拶をする方がいるから、また後で。", "方", 1516925, (byte)0];
+        yield return ["どちらかと言えば好きな方だ。", "方", 1516930, (byte)0];
+        yield return ["鈴木という方をご存知ですか。", "方", 1516925, (byte)0];
+        yield return ["本当にお優しい方ですね。", "方", 1516925, (byte)0];
+        yield return ["隊士さん方と一緒に行く。", "方", 2253290, (byte)0];
+        yield return ["彼は監察方の隊士だ。", "方", 1516925, (byte)0];
+        yield return ["部屋中の壁を調べた。", "中", 2083570, (byte)0];
+        yield return ["噂が学校中に広まった。", "中", 2083570, (byte)0];
+        yield return ["今は仕事中なのに。", "中", 1620400, (byte)0];
+        yield return ["皆が困惑している中、竜司が声をあげた。", "中", 1423310, (byte)0];
+        yield return ["ドアがロープで固定されてて中に入れない。", "中", 1423310, (byte)0];
         yield return ["益荒男募るってもんじゃねえのかよ", "募る", 1514800, (byte)0];  // 名詞+る re-cut feeds the blob retokeniser
         yield return ["それっぽくいってみようや", "それっぽく", 2104990, (byte)0];    // そ+れ re-cut + blob retokenise
         yield return ["働かせておいて、私の分がないって？", "ない", 1529520, (byte)1]; // が+ない regroup, not 我鳴る
@@ -2327,6 +2507,125 @@ public class FormSelectionTests
         yield return ["彼氏いなさそうでうれしくなっちゃうよね。", "いなさそう", 1577980, (byte)1];
         // か|らっす is から + っす
         yield return ["「それはやっぱり、このバンドが素晴らしいからっす」", "っす", 2269410, (byte)0];
+        yield return ["捜査に対するワシの意見だ。", "ワシ", 2015370, (byte)3];
+        yield return ["ワシやタカなどの大きな鳥が飛んでいる。", "ワシ", 1562630, (byte)2];
+        yield return ["ホラ、早く行くぞ。", "ホラ", 1011710, (byte)0];
+        yield return ["ホラばかり吹く男だ。", "ホラ", 1805460, (byte)2];
+        yield return ["ナイフが刺さっていたハズ。", "ハズ", 1476430, (byte)2];
+        yield return ["これで勝てるハズ。", "ハズ", 1476430, (byte)2];
+        yield return ["ハズかしい理想を語るな。", "ハズかしい", 1421630, (byte)6];
+        yield return ["ハズかしくなるような理想だ。", "ハズかしく", 1421630, (byte)6];
+        yield return ["莫大なカネを貸し付けた。", "カネ", 1242590, (byte)1];
+        yield return ["教会のカネが鳴る。", "カネ", 1352030, (byte)1];
+        yield return ["ヤツめ、逃げたな。", "ヤツめ", 2424410, (byte)1];
+        yield return ["可愛いやつめ。", "やつめ", 2424410, (byte)1];
+        yield return ["カネ儲けのためには何でもする。", "カネ儲け", 1243240, (byte)2];
+        yield return ["いかにもカネ持ちだ。", "カネ持ち", 1242970, (byte)3];
+        yield return ["やらせはせんぞ！", "せん", 2844926, (byte)0];
+        yield return ["心配せんでも大丈夫だ。", "せん", 2844926, (byte)0];
+        yield return ["無駄にはせんよ。", "せん", 2844926, (byte)0];
+        yield return ["俺にくれよ。", "くれ", 1269130, (byte)1];
+        yield return ["また電話くれよ。", "くれ", 1269130, (byte)1];
+        yield return ["私のかわいい花嫁サン、こっちを向いて。", "サン", 1005340, (byte)0];
+        yield return ["相変わらず物騒なお侍サンですねえ。", "サン", 1005340, (byte)0];
+        yield return ["警察に報告したほうがいいのかな。", "かな", 1002940, (byte)0];
+        yield return ["そんなことあるわけない。", "ある", 1296400, (byte)2];
+        yield return ["方法はあるはずです。", "ある", 1296400, (byte)2];
+        yield return ["ある男が事件を起こした。", "ある", 1586840, (byte)2];
+        yield return ["ある場所へ向かったんだ。", "ある", 1586840, (byte)2];
+        yield return ["いったいダレがやったんだ。", "ダレ", 1416830, (byte)1];
+        yield return ["ムカシの写真かな。", "ムカシ", 1382370, (byte)1];
+        yield return ["ちょっとゴカイしてるよ。", "ゴカイ", 1271310, (byte)1];
+        yield return ["なんだそのタイドは。", "タイド", 1410780, (byte)1];
+        yield return ["変なカンジだな。", "カンジ", 1212250, (byte)1];
+        yield return ["お前は学生なんだろ？", "なん", 2425930, (byte)0];
+        yield return ["馬鹿なんじゃないか。", "なん", 2425930, (byte)0];
+        yield return ["一般人は知らねーはずなんだろ？", "なん", 2425930, (byte)0];
+        yield return ["言うべきなんじゃないか。", "なん", 2425930, (byte)0];
+        yield return ["これは誰なんだろう。", "なん", 2425930, (byte)0];
+        yield return ["俺のせいなんでしょ。", "なん", 2425930, (byte)0];
+        yield return ["そうなんじゃない？", "なん", 2425930, (byte)0];
+        yield return ["お前もやる気なんやろ。", "なん", 2425930, (byte)0];
+        yield return ["ここ、本当に東京都なんですか？", "なんです", 2683060, (byte)0];
+        yield return ["あなたは何者なんですか？", "なんです", 2683060, (byte)0];
+        yield return ["この人は誰なんですか？", "なんです", 2683060, (byte)0];
+        yield return ["この人は天使なんでしょうか。", "なんでしょう", 2683060, (byte)0];
+        yield return ["それはなんでしょう。", "なん", 2846738, (byte)1];
+        yield return ["はい、なんでしょう。", "なん", 2846738, (byte)1];
+        yield return ["なんだろう、これは。", "なん", 2846738, (byte)1];
+        yield return ["これはなんですか？", "なん", 2846738, (byte)1];
+        yield return ["名前なんだろう。", "なん", 2846738, (byte)1];
+        yield return ["八雲さんはまだなんですよ。", "なんです", 2683060, (byte)0];
+        yield return ["え、なんですって？", "なん", 2846738, (byte)1];
+        yield return ["私は昔からこうなんです。", "なんです", 2683060, (byte)0];
+        yield return ["私はあたしにとって命の恩人なんです。", "なんです", 2683060, (byte)0];
+        yield return ["これなんですけど、どうしますか。", "なんです", 2683060, (byte)0];
+        yield return ["凍えてしまいそうなんでしょう？", "なんでしょう", 2683060, (byte)0];
+        yield return ["妹ってあんな感じなんだろうな。", "なん", 2425930, (byte)0];
+        yield return ["それは当然のことなんだろう。", "なん", 2425930, (byte)0];
+        yield return ["マニアにゃ堪らない一本だ。", "にゃ", 2264280, (byte)0];
+        yield return ["おまえにゃ関係ねえだろ。", "にゃ", 2264280, (byte)0];
+        yield return ["この性悪女め。", "め", 2089650, (byte)1];
+        yield return ["ダルめ、許さん。", "め", 2089650, (byte)1];
+        yield return ["て、てんめ〜っ！", "てんめ", 2076920, (byte)1];
+        yield return ["ミシェルの先導のもと、上っていきました。", "もと", 2004390, (byte)2];
+        yield return ["ここから私のもとから立ち去れ！", "もと", 2004390, (byte)2];
+        yield return ["この鉄輪のもととなったのが物語だ。", "もと", 1260670, (byte)5];
+        yield return ["判断するのは失敗のもとよ。", "もと", 1260670, (byte)5];
+        yield return ["口は災いのもと、よ。", "もと", 1260670, (byte)5];
+        yield return ["私はもと来た方へ急いだ。", "もと", 2219590, (byte)3];
+        yield return ["経験値がなさ過ぎる。", "なさ", 1529520, (byte)1];
+        yield return ["生活感のなさも同じだ。", "なさ", 1529520, (byte)1];
+        yield return ["私はいたたまれなくなり、その場から離れた。", "いたたまれなく", 2015440, (byte)2];
+        yield return ["ワシはどうにもいたたまれず、ロビーへやって来た。", "いたたまれず", 2015440, (byte)2];
+        yield return ["この状況がいたたまれなさすぎる。", "いたたまれなさすぎる", 2015440, (byte)2];
+        yield return ["物分かりいーじゃねーか。", "いー", 2820690, (byte)0];
+        yield return ["なんでもいー。", "いー", 2820690, (byte)0];
+        yield return ["黒くてカッコいーと思うんだよ。", "カッコいー", 1577490, (byte)5];
+        yield return ["いー加減にしろ。", "いー加減", 1277440, (byte)0];
+        yield return ["俺はうんざりしつつも、語り始めた。", "つつ", 1008120, (byte)0];
+        yield return ["俺はそうつぶやきつつ、紅茶を飲んだ。", "つつ", 1008120, (byte)0];
+        yield return ["部屋から見つかったんすよ！", "す", 2269410, (byte)1];
+        yield return ["なんスか？", "ス", 2269410, (byte)1];
+        yield return ["暇を持て余しておったんじゃが。", "じゃ", 2851029, (byte)0];
+        yield return ["由羅さんちの方かな。", "ち", 2858378, (byte)1];
+        yield return ["小さい頃、婆さんちに帰ると母がいた。", "ち", 2858378, (byte)1];
+        yield return ["あいつんちのヒューマノイドだよ。", "んち", 2220300, (byte)2];
+        yield return ["ムシした方がいーんじゃねーか！？", "ムシ", 1530020, (byte)1];
+        yield return ["三名の客が来た。", "名", 2153790, (byte)0];
+        yield return ["女性に名を尋ねる。", "名", 1531330, (byte)0];
+        yield return ["死体が二体あった。", "体", 1409150, (byte)0];
+        yield return ["体が重い。", "体", 1409140, (byte)0];
+        yield return ["三話で終わる。", "話", 2100460, (byte)0];
+        yield return ["百二十二歳の老人。", "歳", 1294940, (byte)0];
+        yield return ["何本ある？", "何", 2846738, (byte)0];
+        yield return ["何冊も読んだ。", "何", 2846738, (byte)0];
+        yield return ["肋骨の何本かは折れた。", "何", 2846738, (byte)0];
+        yield return ["何枚か撮った。", "何", 2846738, (byte)0];
+        yield return ["何話してるの？", "何", 1577100, (byte)0];
+        yield return ["二十人が集まった。", "二十", 1462000, (byte)1];
+        yield return ["彼は二十だ。", "二十", 1600790, (byte)3];
+        yield return ["数人の男がいた。", "数人", 1373090, (byte)0];
+        yield return ["六月三十日に来た。", "三十日", 1300670, (byte)1];
+        yield return ["八時五分に出た。", "五分", 2039350, (byte)1];
+        yield return ["五分だけ待って。", "五分", 2039350, (byte)1];
+        yield return ["カナンと五分に闘う。", "五分", 1268590, (byte)0];
+        yield return ["三分で終わる。", "三分", 1814040, (byte)1];
+        yield return ["あと二分だ。", "二分", 2219180, (byte)1];
+        yield return ["国を二分した戦い。", "二分", 1463100, (byte)0];
+        yield return ["この感情はきっと二分化される。", "二分", 1463100, (byte)0];
+        yield return ["人家七千軒の宿駅である。", "軒", 2078590, (byte)0];
+        yield return ["１９人目じゃない。", "目", 1604890, (byte)0];
+        yield return ["一分でも早く。", "一分", 1166290, (byte)1];
+        yield return ["武士の一分。", "一分", 1166270, (byte)0];
+        yield return ["あと十分で着く。", "十分", 1335070, (byte)1];
+        yield return ["もう十分だ。", "十分", 1335080, (byte)0];
+        yield return ["一二名の隊長。", "一二", 1334890, (byte)2];
+        yield return ["一二の三で跳べ。", "一二", 1727710, (byte)0];
+        yield return ["一一時方向。", "一一", 1334470, (byte)2];
+        yield return ["五十五分だ。", "五", 1268060, (byte)0];
+        yield return ["ま、いいか。", "ま", 1012050, (byte)3];
+        yield return ["まァ、いいか。", "まぁ", 1012050, (byte)2];
         // ハズい is はずい, not 筈
         yield return ["「…って、こういう言い方するとハズいけど」", "ハズい", 2092890, (byte)3];
         // Katakana honorifics after names and kinship words
@@ -2396,6 +2695,82 @@ public class FormSelectionTests
         // 探し with no noun before it is the verb stem; after a noun it is the suffix
         yield return ["急ぎの用事なら探しにいったらどうだい", "探し", 1593670, (byte)0];
         yield return ["鈴羽の父親捜しは進展したのだろうか", "捜し", 2873300, (byte)1];
+        yield return ["それもアリかも。", "アリ", 2150170, (byte)2];
+        yield return ["このアリの勤勉さを学べ。", "アリ", 1225940, (byte)2];
+        yield return ["反応ありですね。", "あり", 2150170, (byte)2];
+        yield return ["こんなにもアリがいるじゃない。", "アリ", 1225940, (byte)2];
+        yield return ["どうやら月派のようだ。", "月", 1255430, (byte)0];
+        yield return ["土を作り、作物を植える。", "土", 1445270, (byte)0];
+        yield return ["日時は１１日（土）だ。", "土", 2248580, (byte)0];
+        yield return ["空ちゃんが来た。", "空", 5233732, (byte)0];
+        yield return ["空が青い。", "空", 1245290, (byte)0];
+        yield return ["寛ちゃん、おはよう。", "寛", 5188691, (byte)0];
+        yield return ["船底のハッチは開かれた。", "ハッチ", 1095980, (byte)0];
+        yield return ["春亮はふっと遠い目になった。", "ふっと", 1632500, (byte)0];
+        yield return ["怪異は場所とセットなのです。", "セット", 1074600, (byte)0];
+        yield return ["おはよー。", "おはよー", 1612820, (byte)3];
+        yield return ["くそー、負けた。", "くそー", 2834429, (byte)2];
+        yield return ["これといって怪しい所はない。", "これといって", 2176380, (byte)2];
+        yield return ["ボクはこーゆーのが好き。", "こーゆー", 1004320, (byte)3];
+        yield return ["こんなショーマンは他にいない。", "他", 1203260, (byte)0];
+        yield return ["そんなことは他の者に頼め。", "他", 1203260, (byte)0];
+        yield return ["他クラスの生徒が来た。", "他", 1949190, (byte)0];
+        yield return ["奇病で他６人が軽傷を負った。", "他", 1203260, (byte)0];
+        yield return ["九頭龍めがぁ。", "め", 2089650, (byte)1];
+        yield return ["十神めもったいつけやがる。", "め", 2089650, (byte)1];
+        yield return ["清河八郎めの宿所に入った。", "め", 2089650, (byte)1];
+        yield return ["三人めの敵だ。", "め", 1604890, (byte)0];
+        yield return ["この唐変木めですわ。", "め", 2089650, (byte)1];
+        yield return ["この破れめから光が差す。", "破れめ", 1607020, (byte)1];
+        yield return ["縫いめがほつれた。", "縫いめ", 1599960, (byte)0];
+        yield return ["ゲームかってもらった。", "かってもらった", 1473740, (byte)1];
+        yield return ["オートだかってに進んでいくから。", "かってに", 1346200, (byte)1];
+        yield return ["電話をくれた方が来ました。", "方", 1516925, (byte)0];
+        yield return ["担当した方がお見えです。", "方", 1516925, (byte)0];
+        yield return ["亡くなった方が書いたものだ。", "方", 1516925, (byte)0];
+        yield return ["言ってくれた方が楽だ。", "方", 1516930, (byte)0];
+        yield return ["それを優に超えてるだろう。", "優に", 1539060, (byte)0];
+        yield return ["運転の得意な方を捜しています。", "方", 1516925, (byte)0];
+        yield return ["それは得意な方だ。", "方", 1516930, (byte)0];
+        yield return ["苦手という方が正しく思える。", "方", 1516930, (byte)0];
+        yield return ["あいや、違うんです。", "いや", 2857380, (byte)1];
+        yield return ["桐生様という方がロビーでお待ちです。", "方", 1516925, (byte)0];
+        yield return ["この猿めああもう我慢できん。", "め", 2089650, (byte)1];
+        yield return ["それ、俺スか？", "ス", 2269410, (byte)1];
+        yield return ["執念ぶけえこった。", "こった", 2106260, (byte)0];
+        yield return ["病院なんかいてもなんにもならないもん。", "もん", 2780660, (byte)1];
+        yield return ["ああ見えていい人だ。", "ああ", 2085080, (byte)0];
+        yield return ["ああ、やっぱり。", "ああ", 1565440, (byte)7];
+        yield return ["大丈夫かね？", "かね", 2085890, (byte)0];
+        yield return ["どうですかね", "かね", 2085890, (byte)0];
+        yield return ["そう言うかね？", "かね", 2085890, (byte)0];
+        yield return ["お金がかかるんですかねぇ", "かねぇ", 2085890, (byte)0];
+        yield return ["なんだかね、疲れたよ", "なんだか", 1188350, (byte)1];
+        yield return ["「いいや、違う」", "いいや", 2857379, (byte)0];
+        yield return ["もうどのくらいたったかのう", "たった", 1251100, (byte)1];
+        yield return ["え？\n（男性）ああ！\n恋人さんですか", "ああ", 1565440, (byte)7];
+        yield return ["なんか\nおう\nたまに", "おう", 2711110, (byte)1];
+        yield return ["うわ 何これ", "うわ", 2061250, (byte)0];
+        yield return ["何だ？ あいつは\nああ 今日も やっている", "ああ", 1565440, (byte)7];
+        yield return ["昨日……ああ。あれね", "ああ", 1565440, (byte)7];
+        yield return ["そうか… おお！\n大丈夫か", "おお", 2711110, (byte)0];
+        yield return ["食べて…ああいうのが好き", "ああいう", 2085090, (byte)1];
+        yield return ["ありがとぉ。", "ありがとぉ", 1586820, (byte)3];
+        yield return ["三人とも優秀だ。", "とも", 1578040, (byte)1];
+        yield return ["全員とも優秀だ。", "とも", 1578040, (byte)1];
+        yield return ["せずともよい。", "とも", 1632180, (byte)0];
+        yield return ["そのうち２人が来た。", "うち", 1457730, (byte)6];
+        yield return ["避ける間もなく倒れた。", "間", 1215240, (byte)0];
+        yield return ["フェミニストなんで。", "なんで", 2827864, (byte)1];
+        yield return ["週末なんで、混むよ。", "なんで", 2827864, (byte)1];
+        yield return ["仕事中みたいなんでほっておく。", "なんで", 2827864, (byte)1];
+        yield return ["お前なんで？", "なんで", 1611020, (byte)1];
+        yield return ["そもそもなんで、あなたが。", "なんで", 1611020, (byte)1];
+        yield return ["何年かかってでもやる。", "かかって", 1207590, (byte)4];
+        yield return ["静かにしな。", "し", 1157170, (byte)1];
+        yield return ["(馬締) あっ 西岡さん。", "あっ", 2394370, null];
+        yield return ["｟えっ 何？｠", "えっ", 2194050, null];
+        yield return ["ああ それと 明日は休みだ。", "それと", 2396190, (byte)1];
     }
 
     public static IEnumerable<object[]> FormSelectionShouldNotMatchCases()

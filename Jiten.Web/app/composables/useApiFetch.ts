@@ -168,7 +168,7 @@ export function useApiFetch<T>(request: ApiFetchRequest, opts?: any): ApiFetchRe
 
   setup401ErrorHandler(result.error, result.execute, request, authStore);
 
-  if (revalidateOnClient) {
+  if (revalidateOnClient && toValue(fetchOpts.enabled) !== false) {
     revalidateOnClientAfterSsr(authStore, request, fetchOpts.query, result.data, result.error);
   }
 

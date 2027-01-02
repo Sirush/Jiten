@@ -70,6 +70,7 @@ public partial class MorphologicalAnalyser
         Stage(TokenStageGroup.Combine, CombinePrefixes, TokenFeatures.Prefix),
         Stage(TokenStageGroup.Combine, CombineInflections, TokenFeatures.InflectableBase),
         Stage(TokenStageGroup.Combine, CombineCompletionAuxVerb, TokenFeatures.DictKiru),
+        Stage(TokenStageGroup.Repair, JoinKanjiNumbers, TokenFeatures.NumericAmount),
         Stage(TokenStageGroup.Combine, CombineAmounts, TokenFeatures.NumericAmount),
         Stage(TokenStageGroup.Combine, CombineTte, TokenFeatures.EndsWithTsu),
         Stage(TokenStageGroup.Combine, CombineAuxiliaryVerbStem, TokenFeatures.AuxVerbStem),

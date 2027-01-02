@@ -10,6 +10,7 @@ using Jiten.Core.Data.JMDict;
 using Jiten.Parser;
 using Jiten.Parser.Data.Redis;
 using Jiten.Parser.Diagnostics;
+using Jiten.Parser.SpeechBoundaries;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using StackExchange.Redis;
@@ -1172,7 +1173,26 @@ public class DiagnosticCommands(CliContext context)
         await choices.WriteLineAsync(string.Join('\t', occurrences.Select(o => TokenDiff.Label(o.Choice, o.ShapedBy))));
     }
 
-    /// <summary>Deck-level rules (name discovery) only run here: each folder is parsed as one deck, one output line per file, discovered names in a .names.tsv beside it.</summary>
+    private const string MediaTypeFileName = "mediatype";
+
+    /// <summary>Subtitle-style decks are parsed from assembled sentences, so the tokens only line up with this text, not with the input files.</summary>
+    private static async Task WriteSpeechTexts(MediaType? mediaType, List<string> texts, string[] files, string folder)
+    {
+        Func<string, string>? assemble = mediaType switch
+        {
+            MediaType.YouTube => t => YouTubeSpeechText.Prepare(t, SpeechBoundaryModel.YouTube).Text,
+            { } type when MediaTypes.IsSubtitleSpeech(type) => t => SpeechTextAssembler.Prepare(t, null, SpeechBoundaryModel.Default).Text,
+            _ => null
+        };
+        if (assemble == null)
+            return;
+
+        Directory.CreateDirectory(folder);
+        for (int i = 0; i < files.Length; i++)
+            await File.WriteAllTextAsync(Path.Combine(folder, Path.GetFileName(files[i])), assemble(texts[i]));
+    }
+
+    /// <summary>Deck-level rules (name discovery) only run here: each folder is parsed as one deck, as the media type named in its "mediatype" file, one output line per file, discovered names in a .names.tsv beside it.</summary>
     private async Task DumpDeckTokens(string[] deckFolders, string outPath)
     {
         Jiten.Parser.Parser.NameDiscoveryEnabled = Environment.GetEnvironmentVariable("JITEN_NO_NAME_DISCOVERY") == null;
@@ -1192,9 +1212,15 @@ public class DiagnosticCommands(CliContext context)
             foreach (var file in files)
                 texts.Add(await File.ReadAllTextAsync(file));
 
+            var mediaTypePath = Path.Combine(folder, MediaTypeFileName);
+            MediaType? mediaType = File.Exists(mediaTypePath)
+                ? Enum.Parse<MediaType>((await File.ReadAllTextAsync(mediaTypePath)).Trim(), ignoreCase: true)
+                : null;
+            await WriteSpeechTexts(mediaType, texts, files, Path.Combine(outPath + ".speech", Path.GetFileName(folder)));
+
             var sink = new List<List<ParsedOccurrence>>();
             var discoveredNames = new HashSet<string>();
-            await Jiten.Parser.Parser.ParseTextsToDeck(context.ContextFactory, texts, storeRawText: false, predictDifficulty: false,
+            await Jiten.Parser.Parser.ParseTextsToDeck(context.ContextFactory, texts, storeRawText: false, predictDifficulty: false, mediatype: mediaType ?? MediaType.Novel,
                                                        occurrenceSink: sink, discoveredNames: discoveredNames);
             await nameWriter.WriteLineAsync($"{Path.GetFileName(folder)}	{string.Join('	', discoveredNames.Order(StringComparer.Ordinal))}");
 

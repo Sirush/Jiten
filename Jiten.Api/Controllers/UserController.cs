@@ -228,6 +228,7 @@ public partial class UserController(
         }
 
         var unmatchedWords = new List<ImportSkippedWord>();
+        var applyToExisting = new HashSet<(int WordId, byte ReadingIndex)>();
         foreach (var card in cards)
         {
             if (card.WordId > int.MaxValue || !jmdictWordIdSet.Contains((int)card.WordId))
@@ -243,7 +244,11 @@ public partial class UserController(
                 : (byte)GetReadingIndicesToImport(formFreqsByWord.GetValueOrDefault(wordId), null)[0];
 
             AddImportTarget(targets, (wordId, readingIndex), ParseImportState(card.State)!.Value);
+            if (card.ApplyToExisting)
+                applyToExisting.Add((wordId, readingIndex));
         }
+
+        var updated = await ApplyStatesToExistingCards(userId, targets, applyToExisting);
 
         var now = DateTime.UtcNow;
         // A suspended card with a LastReview derives as Young and counts as known; the UI suspend path leaves it null.
@@ -252,13 +257,34 @@ public partial class UserController(
                                  .ToList();
         var seeded = await cardBatches.SeedAsync(userId, targetCards, CardBatchDetails.Of(ImportFromIdsKind(request.Source)));
 
-        logger.LogInformation("User imported words from IDs: UserId={UserId}, AddedCount={AddedCount}, SkippedCount={SkippedCount}, PrunedCount={PrunedCount}",
-                              userId, seeded.Inserted, alreadyKnown, seeded.Pruned);
+        logger.LogInformation("User imported words from IDs: UserId={UserId}, AddedCount={AddedCount}, UpdatedCount={UpdatedCount}, SkippedCount={SkippedCount}, PrunedCount={PrunedCount}",
+                              userId, seeded.Inserted, updated, alreadyKnown - updated, seeded.Pruned);
         return Results.Ok(new
                           {
-                              added = seeded.Inserted, skipped = alreadyKnown, pruned = seeded.Pruned,
+                              added = seeded.Inserted, updated, skipped = alreadyKnown - updated, pruned = seeded.Pruned,
                               unmatched = unmatchedWords.Count, unmatchedWords = ImportSkippedWord.Cap(unmatchedWords)
                           });
+    }
+
+    private async Task<int> ApplyStatesToExistingCards(string userId, Dictionary<(int WordId, byte ReadingIndex), FsrsState> targets,
+                                                       HashSet<(int WordId, byte ReadingIndex)> keys)
+    {
+        if (keys.Count == 0) return 0;
+
+        var wordIds = keys.Select(k => k.WordId).Distinct().ToList();
+        var scheduled = (await userContext.WordCards
+                                          .Where(c => c.UserId == userId && wordIds.Contains(c.WordId!.Value)
+                                                      && c.State != FsrsState.Mastered && c.State != FsrsState.Blacklisted
+                                                      && c.State != FsrsState.Suspended)
+                                          .ToListAsync())
+                        .Where(c => keys.Contains((c.RequireWordId(), c.ReadingIndex)))
+                        .ToList();
+
+        foreach (var card in scheduled)
+            card.State = targets[(card.RequireWordId(), card.ReadingIndex)];
+
+        await userContext.SaveChangesAsync();
+        return scheduled.Count;
     }
 
     private static CardBatchKind ImportFromIdsKind(CardSource source) => source switch

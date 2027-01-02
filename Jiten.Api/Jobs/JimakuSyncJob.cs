@@ -81,7 +81,7 @@ public partial class JimakuSyncJob(
     /// </summary>
     [Queue(JimakuQueues.Sync)]
     [AutomaticRetry(Attempts = 0)]
-    public async Task Create(int jimakuEntryId, string pattern, int? tmdbSeason, int? expectedEpisodesOverride)
+    public async Task Create(int jimakuEntryId, string pattern, List<int> tmdbSeasons, int? expectedEpisodesOverride)
     {
         await using var context = await contextFactory.CreateDbContextAsync();
 
@@ -102,7 +102,7 @@ public partial class JimakuSyncJob(
             FilePattern = pattern,
             AnilistId = entry.Flags.Anime ? entry.AnilistId : null,
             TmdbId = entry.TmdbId,
-            TmdbSeason = tmdbSeason,
+            TmdbSeasons = tmdbSeasons,
             ExpectedEpisodesOverride = expectedEpisodesOverride
         };
         await RefreshAiringAsync([source]);
@@ -203,8 +203,10 @@ public partial class JimakuSyncJob(
                         ?? throw new InvalidOperationException($"Jimaku entry {source.JimakuEntryId} no longer exists.");
 
             var now = DateTimeOffset.UtcNow;
-            var ledger = source.Files.Select(f => new JimakuLedgerEntry(f.FileName, PlannerStatus(f), f.EpisodeNumber, f.EpisodeNumberManual)).ToList();
             var remoteFiles = files.Select(JimakuRemoteFile.From).ToList();
+            await AdoptExistingSubdecksAsync(context, source, remoteFiles, now);
+
+            var ledger = source.Files.Select(f => new JimakuLedgerEntry(f.FileName, PlannerStatus(f), f.EpisodeNumber, f.EpisodeNumberManual)).ToList();
             var decisions = JimakuSyncPlanner.Plan(source.FilePattern, remoteFiles, ledger,
                                                    source.EffectiveExpectedEpisodes);
 
@@ -232,8 +234,9 @@ public partial class JimakuSyncJob(
             source.LastCheckedAt = now;
             await context.SaveChangesAsync();
 
+            var seasons = ReadSeasons(source);
             var queued = source.Files.Where(f => f.Status == JimakuFileStatus.Queued)
-                               .OrderBy(f => f.EpisodeNumber ?? double.MaxValue)
+                               .OrderBy(f => JimakuEpisodeNumbers.SortKey(seasons[f.FileName], f.EpisodeNumber) ?? double.MaxValue)
                                .ThenBy(f => f.FileName, StringComparer.OrdinalIgnoreCase)
                                .ToList();
 
@@ -256,6 +259,31 @@ public partial class JimakuSyncJob(
         {
             await RecordFailureAsync(deckId, ex);
             return 0;
+        }
+    }
+
+    private static Dictionary<string, int> ReadSeasons(JimakuSource source) =>
+        JimakuEpisodeNumbers.ReadSeasons(source.FilePattern, source.Files.Select(f => f.FileName));
+
+    /// <summary>A pattern widened to another season can match files whose subdecks were added by hand; those are never ingested again.</summary>
+    private static async Task AdoptExistingSubdecksAsync(JitenDbContext context, JimakuSource source, List<JimakuRemoteFile> remoteFiles,
+                                                         DateTimeOffset now)
+    {
+        var children = await context.Decks.Where(d => d.ParentDeckId == source.DeckId && d.OriginalFileName != null)
+                                    .Select(d => new { d.DeckId, FileName = d.OriginalFileName! })
+                                    .ToListAsync();
+        var childIdByName = children.GroupBy(c => c.FileName, StringComparer.Ordinal)
+                                    .ToDictionary(g => g.Key, g => g.First().DeckId, StringComparer.Ordinal);
+        var known = source.Files.Select(f => f.FileName).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var (file, episode) in JimakuSyncPlanner.MatchExisting(source.FilePattern, remoteFiles, childIdByName.Keys.ToHashSet(), 0))
+        {
+            if (!known.Add(file.Name))
+                continue;
+
+            var row = NewLedgerRow(new JimakuFileDecision(file, episode, JimakuFileStatus.Imported, null), now);
+            row.ChildDeckId = childIdByName[file.Name];
+            source.Files.Add(row);
         }
     }
 
@@ -345,12 +373,13 @@ public partial class JimakuSyncJob(
                 return (0, downloadError);
             }
 
+            var seasons = ReadSeasons(source);
             var episodeByChildId = source.Files.Where(f => f.ChildDeckId != null && f.Status == JimakuFileStatus.Imported)
                                          .GroupBy(f => f.ChildDeckId!.Value)
-                                         .ToDictionary(g => g.Key, g => g.First().EpisodeNumber);
+                                         .ToDictionary(g => g.Key, g => SortKey(g.First()));
             var episodeByChild = parent.Children.ToDictionary(c => c, c => episodeByChildId.GetValueOrDefault(c.DeckId));
             foreach (var (file, child) in added)
-                episodeByChild[child] = file.EpisodeNumber;
+                episodeByChild[child] = SortKey(file);
 
             ArrangeEpisodes(parent.Children.ToList(), episodeByChild, added.Select(a => a.Child).ToHashSet());
             foreach (var (file, child) in added)
@@ -376,6 +405,8 @@ public partial class JimakuSyncJob(
             backgroundJobs.Enqueue<ParseNewSubdecksJob>(job => job.ParseNewSubdecks(parentDeckId, childIds));
 
             return (added.Count, downloadError);
+
+            double? SortKey(JimakuTrackedFile file) => JimakuEpisodeNumbers.SortKey(seasons[file.FileName], file.EpisodeNumber);
         }
         finally
         {
@@ -385,7 +416,7 @@ public partial class JimakuSyncJob(
 
     /// <summary>
     /// Titles follow the position in the deck, so a season whose files start at episode 49 still opens with
-    /// "Episode 1". An episode that arrives out of order takes its place among the numbered subdecks, and only
+    /// "Episode 1" and a second season carries on from the first. An episode that arrives out of order takes its place among the numbered subdecks, and only
     /// subdecks still carrying a positional title are renamed to match.
     /// </summary>
     internal static void ArrangeEpisodes(List<Deck> children, IReadOnlyDictionary<Deck, double?> episodeByChild, IReadOnlySet<Deck> added)
@@ -428,7 +459,7 @@ public partial class JimakuSyncJob(
 
             foreach (var source in sources.Where(s => s.AnilistId == null && s.TmdbId != null))
             {
-                if (await airingLookup.TmdbAsync(source.TmdbId!, source.TmdbSeason) is { } info)
+                if (await airingLookup.TmdbAsync(source.TmdbId!, source.TmdbSeasons) is { } info)
                     Apply(source, info);
             }
         }

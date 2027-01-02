@@ -377,7 +377,7 @@ public class CliOptions
     public bool SnapshotTokens { get; set; }
 
     [Option(longName: "dump-tokens", Required = false,
-            HelpText = "Parse every line of the .txt files in a folder and write one line per input line to --parse-test-output: wordId:readingIndex:surface per token, tab-separated, with a '## file' header per file. A folder of subfolders parses each subfolder as one deck instead, one line per file. A .choices file beside it holds the rule or stage behind each token. For mining collocations and corpus diffs.")]
+            HelpText = "Parse every line of the .txt files in a folder and write one line per input line to --parse-test-output: wordId:readingIndex:surface per token, tab-separated, with a '## file' header per file. A folder of subfolders parses each subfolder as one deck instead, one line per file; a file named 'mediatype' in it (e.g. Anime) sets the deck's media type, and for subtitle types the assembled text goes to a .speech folder beside the output. A .choices file beside it holds the rule or stage behind each token. For mining collocations and corpus diffs.")]
     public string? DumpTokens { get; set; }
 
     [Option(longName: "token-diff", Required = false,
