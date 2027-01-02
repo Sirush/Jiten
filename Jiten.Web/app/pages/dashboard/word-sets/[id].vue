@@ -387,15 +387,15 @@
 <template>
   <div class="container mx-auto p-4">
     <!-- Header -->
-    <div class="flex items-center justify-between mb-6">
-      <div class="flex items-center">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+      <div class="flex min-w-64 flex-1 items-center">
         <Button icon="pi pi-arrow-left" class="p-button-text mr-2" @click="navigateTo('/dashboard/word-sets')" />
         <div>
           <h1 class="text-3xl font-bold">{{ wordSet?.name || 'Loading...' }}</h1>
           <p v-if="wordSet?.description" class="text-gray-500 dark:text-gray-400 mt-1">{{ wordSet.description }}</p>
         </div>
       </div>
-      <div class="flex gap-2 items-center">
+      <div class="flex flex-wrap gap-2 items-center">
         <Tag severity="info" class="text-sm px-3 py-1">{{ wordSet?.wordCount ?? 0 }} words</Tag>
         <Tag severity="secondary" class="text-sm px-3 py-1">{{ wordSet?.formCount ?? 0 }} forms</Tag>
         <Button icon="pi pi-pencil" label="Edit" severity="secondary" size="small" @click="openEditMetadata" />
@@ -407,8 +407,8 @@
     <!-- Search & Add Panel -->
     <div class="border rounded-lg p-4 mb-6 bg-white dark:bg-gray-900">
       <h2 class="text-lg font-semibold mb-3">Search & Add Words</h2>
-      <div class="flex gap-3 mb-3">
-        <InputText v-model="searchQuery" placeholder="Search by Japanese, reading, or English..." class="flex-1" @input="onSearchInput" />
+      <div class="flex flex-wrap gap-3 mb-3">
+        <InputText v-model="searchQuery" placeholder="Search by Japanese, reading, or English..." class="min-w-48 flex-1" @input="onSearchInput" />
         <div class="flex gap-1">
           <InputText v-model="wordIdInput" placeholder="WordId" class="w-32" @keyup.enter="addByWordId" />
           <Button icon="pi pi-plus" severity="success" :loading="addingByWordId" @click="addByWordId" />

@@ -79,7 +79,7 @@
             @click.stop="toggleCompact"
           />
         </div>
-        <div class="text-gray-500 dark:text-gray-300 text-sm text-right shrink-0 ml-auto">
+        <div class="text-gray-500 dark:text-gray-300 text-sm text-right ml-auto">
           <span @click.stop>
             <VocabularyStatus :word="word" @changed="(states) => emit('statusChanged', word, states)" />
           </span>

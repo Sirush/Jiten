@@ -34,7 +34,7 @@
         </p>
       </div>
 
-      <div class="mt-10 grid gap-8 md:gap-6 md:grid-cols-2">
+      <div class="mt-10 grid grid-cols-1 gap-8 md:gap-6 md:grid-cols-2">
         <div class="demo flex flex-col ring-2 ring-primary/40 bg-white dark:bg-gray-900">
           <span class="demo__tab bg-primary text-primary-contrast">Try it</span>
           <h3 class="demo__title text-gray-900 dark:text-white">High quality voices for your words and sentences</h3>

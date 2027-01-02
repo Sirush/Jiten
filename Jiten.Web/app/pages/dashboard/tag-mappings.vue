@@ -222,8 +222,8 @@
 
 <template>
   <div class="container mx-auto p-4">
-    <div class="flex items-center justify-between mb-6">
-      <div class="flex items-center">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+      <div class="flex min-w-64 flex-1 items-center">
         <Button icon="pi pi-arrow-left" class="p-button-text mr-2" @click="navigateTo('/dashboard')" />
         <h1 class="text-3xl font-bold">Tag Mappings Management</h1>
       </div>

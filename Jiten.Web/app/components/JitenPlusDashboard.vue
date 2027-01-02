@@ -262,12 +262,11 @@
       <div class="jp-tile border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
         <div class="jp-tile__head">
           <Icon name="material-symbols:bolt-rounded" class="jp-tile__icon" />
-          <h3 class="jp-tile__title text-gray-900 dark:text-white">Media request boosts</h3>
+          <h3 class="jp-tile__title grow text-gray-900 dark:text-white">Media request boosts</h3>
           <Tag
             v-if="boostBalance"
             :value="`${boostBalance.remaining} / ${boostBalance.limit} left this month`"
             :severity="boostBalance.remaining > 0 ? 'success' : 'secondary'"
-            class="ml-auto"
           />
         </div>
         <p class="jp-tile__body text-gray-600 dark:text-gray-300">Prioritise any open media request. Each boost counts as 5 regular votes.</p>

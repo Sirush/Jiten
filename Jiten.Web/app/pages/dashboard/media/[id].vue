@@ -1201,11 +1201,11 @@
               <div v-else class="mb-4">
                 <ul class="list-none p-0">
                   <li v-for="(link, index) in links" :key="index" class="flex justify-between items-center p-2 border-b">
-                    <div>
+                    <div class="min-w-0 break-words">
                       <span class="font-medium">{{ getLinkLabel({ linkType: Number(link.linkType), url: link.url }) }}:</span>
                       <a :href="link.url" target="_blank" class="ml-2 text-blue-500 hover:underline">{{ link.url }}</a>
                     </div>
-                    <div class="flex">
+                    <div class="flex shrink-0">
                       <Button class="p-button-text p-button-info" @click="openEditLinkDialog(index)">
                         <Icon name="material-symbols-light:edit" size="1.5em" />
                       </Button>
@@ -1417,7 +1417,7 @@
 
             <ul v-else class="list-none p-0 space-y-2">
               <li v-for="(tag, index) in selectedTags" :key="tag.tagId" class="flex justify-between items-center p-3 border rounded">
-                <div class="flex items-center gap-4 flex-1">
+                <div class="flex flex-wrap items-center gap-x-4 gap-y-2 min-w-0 flex-1">
                   <span class="font-medium min-w-[150px]">{{ tag.name }}</span>
                   <div class="flex items-center gap-2">
                     <label class="text-sm font-medium">Percentage:</label>
@@ -1622,9 +1622,9 @@
 
         <!-- Subdecks section -->
         <div class="mt-6">
-          <div class="flex justify-between items-center mb-4">
+          <div class="flex flex-wrap justify-between items-center gap-2 mb-4">
             <h3 class="text-lg font-medium">Subdecks</h3>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <SplitButton
                 v-if="subdecks.length"
                 v-tooltip.top="'Rename all subdecks from the numbering detected in their file names'"
@@ -1708,11 +1708,11 @@
                       <Icon name="material-symbols-light:delete" size="1.5em" />
                     </Button>
                   </div>
-                  <div class="flex flex-row gap-4">
-                    <div>
+                  <div class="flex flex-wrap gap-4">
+                    <div class="max-w-full">
                       <label class="block text-sm font-medium mb-1">Title</label>
                       <div class="flex items-center gap-2">
-                        <InputText v-model="subdeck.originalTitle" class="w-96" @input="markTitleEdited(subdeck)" />
+                        <InputText v-model="subdeck.originalTitle" class="w-96 min-w-0 max-w-full" @input="markTitleEdited(subdeck)" />
                         <i
                           v-if="subdeck.autoDetected"
                           v-tooltip.top="'Detected from the file name'"
@@ -1852,7 +1852,7 @@
         </div>
 
         <!-- Submit Button -->
-        <div class="mt-6 flex justify-center gap-2">
+        <div class="mt-6 flex flex-wrap justify-center gap-2">
           <Button label="Update" class="p-button-lg p-button-success" @click="update(false)">
             <Icon name="material-symbols-light:refresh" size="1.5em" />
             Update

@@ -2314,9 +2314,15 @@
     }
   }
 
+  :deep(.compact-options.p-selectbutton) {
+    flex-wrap: wrap;
+    --p-togglebutton-content-padding: 0.25rem 0;
+  }
+
   /* Three labels of unequal length: equal shares would wrap the middle one. */
   :deep(.compact-options.p-selectbutton > .p-togglebutton) {
     flex: 1 1 auto;
+    min-width: fit-content;
     padding-inline: 0.25rem;
     white-space: nowrap;
   }

@@ -1555,7 +1555,7 @@
             </details>
           </div>
 
-          <div class="flex justify-center gap-2">
+          <div class="flex flex-wrap justify-center gap-2">
             <Button
               label="Preview Changes"
               icon="pi pi-search"
@@ -1669,7 +1669,7 @@
             </ul>
           </div>
 
-          <div class="flex justify-center gap-2">
+          <div class="flex flex-wrap justify-center gap-2">
             <Button
               label="Preview Changes"
               icon="pi pi-search"
@@ -1798,7 +1798,7 @@
             <p class="text-xs mt-2 text-surface-500 dark:text-surface-400">Note: User vocabulary (FsrsCards) is not affected by split operations.</p>
           </div>
 
-          <div class="flex justify-center gap-2">
+          <div class="flex flex-wrap justify-center gap-2">
             <Button
               label="Preview Changes"
               icon="pi pi-search"
@@ -1878,7 +1878,7 @@
             </ul>
           </div>
 
-          <div class="flex justify-center gap-2">
+          <div class="flex flex-wrap justify-center gap-2">
             <Button
               label="Preview Deletion"
               icon="pi pi-search"

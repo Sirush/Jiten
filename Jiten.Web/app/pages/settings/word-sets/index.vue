@@ -122,7 +122,7 @@
 
         <div v-if="subscribedSets.length === 0" class="text-center py-8 text-muted-color">You haven't subscribed to any word sets yet.</div>
 
-        <div v-else class="grid gap-6 md:grid-cols-2">
+        <div v-else class="grid grid-cols-1 gap-6 md:grid-cols-2">
           <Card
             v-for="sub in subscribedSets"
             :key="sub.setId"
@@ -144,7 +144,7 @@
               <p class="text-muted-color">Subscribed {{ formatDate(sub.subscribedAt) }}</p>
             </template>
             <template #footer>
-              <div class="flex gap-2">
+              <div class="flex gap-2 max-[22rem]:[&_.p-button]:flex-1 max-[22rem]:[&_.pi]:!hidden">
                 <Button as="router-link" :to="`/settings/word-sets/${sub.slug}`" label="Vocabulary" icon="pi pi-book" />
                 <Button
                   label="Unsubscribe"
@@ -169,7 +169,7 @@
 
         <div v-if="availableSets.length === 0" class="text-center py-8 text-muted-color">You're subscribed to all available word sets.</div>
 
-        <div v-else class="grid gap-6 md:grid-cols-2">
+        <div v-else class="grid grid-cols-1 gap-6 md:grid-cols-2">
           <Card
             v-for="set in availableSets"
             :key="set.setId"

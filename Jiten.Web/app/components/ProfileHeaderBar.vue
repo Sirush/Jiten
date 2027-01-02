@@ -53,7 +53,7 @@
           class="relative z-10 shadow-md max-sm:!h-20 max-sm:!w-20 max-sm:!text-[42px] sm:row-span-2 sm:-mb-12 sm:self-end"
         />
         <div class="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1 sm:self-end" :class="{ 'sm:pb-3': !hasDetails }">
-          <h1 class="text-xl font-bold leading-none text-white sm:text-3xl" v-bind="japaneseTextAttrs(name)">{{ name }}</h1>
+          <h1 class="min-w-0 break-words text-xl font-bold leading-none text-white sm:text-3xl" v-bind="japaneseTextAttrs(name)">{{ name }}</h1>
           <JitenPlusSupporterMark v-if="header.isJitenPlus" class="text-[0.95rem] sm:text-lg" />
         </div>
         <div v-if="hasDetails" class="col-span-2 min-w-0 sm:col-span-1 sm:col-start-2 sm:pb-3">

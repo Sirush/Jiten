@@ -422,7 +422,7 @@
               <Button icon="pi pi-times" class="p-button-text p-button-sm p-button-danger ml-auto" @click="selectedUser = null" />
             </div>
             <div v-else class="flex gap-2">
-              <InputText v-model="searchQuery" placeholder="Search by username or email" class="flex-1" @keydown.enter="searchUsers" />
+              <InputText v-model="searchQuery" placeholder="Search by username or email" class="min-w-0 flex-1" @keydown.enter="searchUsers" />
               <Button label="Search" icon="pi pi-search" :loading="searching" :disabled="searchQuery.trim().length < 2" @click="searchUsers" />
             </div>
             <div v-if="searchResults.length" class="mt-2 border border-surface-200 dark:border-surface-700 rounded overflow-hidden">
@@ -494,7 +494,7 @@
               <Button icon="pi pi-times" class="p-button-text p-button-sm p-button-danger ml-auto" @click="resendUser = null" />
             </div>
             <div v-else class="flex gap-2">
-              <InputText v-model="resendQuery" placeholder="Search by username, email or user id" class="flex-1" @keydown.enter="searchResendUsers" />
+              <InputText v-model="resendQuery" placeholder="Search by username, email or user id" class="min-w-0 flex-1" @keydown.enter="searchResendUsers" />
               <Button label="Search" icon="pi pi-search" :loading="resendSearching" :disabled="resendQuery.trim().length < 2" @click="searchResendUsers" />
             </div>
             <div v-if="resendResults.length" class="mt-2 border border-surface-200 dark:border-surface-700 rounded overflow-hidden">
@@ -523,9 +523,9 @@
     <!-- Promo codes -->
     <Card class="shadow-md mb-6">
       <template #title>
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="text-xl font-semibold">Promo codes</h2>
-          <div class="flex gap-2">
+          <div class="flex flex-wrap gap-2">
             <Button label="Create" icon="pi pi-plus" size="small" @click="openCreate" />
             <Button label="Bulk generate" icon="pi pi-clone" size="small" severity="secondary" @click="openBulk" />
           </div>

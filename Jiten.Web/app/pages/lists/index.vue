@@ -238,11 +238,11 @@
 <template>
   <div class="container mx-auto flex flex-col gap-4 p-2 md:p-4">
     <div class="flex flex-wrap items-end gap-x-6 gap-y-1" :class="{ 'border-b border-surface-200 dark:border-surface-700': authStore.isAuthenticated }">
-      <div class="flex flex-col gap-1 pb-2">
+      <div class="flex flex-col gap-1 pb-2" :class="authStore.isAuthenticated ? 'max-sm:grow' : 'grow'">
         <h1 class="m-0 text-2xl leading-tight font-bold">Community lists</h1>
         <p v-if="!authStore.isAuthenticated" class="m-0 text-sm text-muted-color">Community media lists made by users.</p>
       </div>
-      <nav v-if="authStore.isAuthenticated" aria-label="Lists" class="order-3 -mb-px flex w-full gap-1 sm:order-2 sm:w-auto">
+      <nav v-if="authStore.isAuthenticated" aria-label="Lists" class="order-3 -mb-px flex w-full gap-1 sm:order-2 sm:mr-auto sm:w-auto">
         <button
           v-for="tab in TAB_OPTIONS"
           :key="tab.value"
@@ -259,7 +259,7 @@
           {{ tab.label }}
         </button>
       </nav>
-      <div class="order-2 ml-auto flex items-center gap-3 pb-2 sm:order-3">
+      <div class="order-2 flex items-center gap-3 pb-2 sm:order-3">
         <span v-if="activeTab === 'mine' && quota && mine?.length" class="text-sm whitespace-nowrap text-muted-color">
           {{ quota.listCount }} / {{ quota.maxLists }} lists
         </span>

@@ -1169,7 +1169,7 @@
                   <Button label="Cancel" severity="secondary" size="small" @click="cancelEditComment" />
                 </div>
               </template>
-              <p v-else-if="comment.text" class="text-sm whitespace-pre-wrap">{{ comment.text }}</p>
+              <p v-else-if="comment.text" class="text-sm whitespace-pre-wrap break-words">{{ comment.text }}</p>
               <div v-if="comment.upload" class="mt-2 flex items-center gap-1 text-sm text-muted-color">
                 <template v-if="(comment.upload as any)?.fileDeleted">
                   <i class="pi pi-ban text-xs" />
@@ -1229,7 +1229,7 @@
                     <Button label="Cancel" severity="secondary" size="small" @click="cancelEditComment" />
                   </div>
                 </template>
-                <p v-else class="text-sm whitespace-pre-wrap">{{ note.text }}</p>
+                <p v-else class="text-sm whitespace-pre-wrap break-words">{{ note.text }}</p>
               </div>
 
               <!-- Admin: add a note to this comment -->

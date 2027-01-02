@@ -541,16 +541,16 @@
         size="small"
         class="w-full sm:w-64"
       />
-      <span v-if="totalItems > 0">
-        {{
+      <span class="mr-auto">
+        <template v-if="totalItems > 0">{{
           totalItems > COMMUNITY_LIST_ITEM_PAGE_SIZE
             ? `Showing ${offset + 1} to ${Math.min(offset + COMMUNITY_LIST_ITEM_PAGE_SIZE, totalItems)} of ${totalItems}`
             : appliedSearch
               ? `${totalItems} of ${list.itemCount} titles`
               : `${totalItems} ${totalItems === 1 ? 'title' : 'titles'}`
-        }}
+        }}</template>
       </span>
-      <div class="ml-auto flex shrink-0 items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <SelectButton
           v-if="list.itemCount > 1"
           :model-value="itemSort"

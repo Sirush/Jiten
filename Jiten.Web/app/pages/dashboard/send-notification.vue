@@ -116,7 +116,7 @@
               <Button icon="pi pi-times" class="p-button-text p-button-sm p-button-danger ml-auto" @click="clearUser" />
             </div>
             <div v-else class="flex gap-2">
-              <InputText v-model="searchQuery" placeholder="Search by username or email" class="flex-1" @keydown.enter="searchUsers" />
+              <InputText v-model="searchQuery" placeholder="Search by username or email" class="min-w-0 flex-1" @keydown.enter="searchUsers" />
               <Button label="Search" icon="pi pi-search" :loading="searching" :disabled="searchQuery.trim().length < 2" @click="searchUsers" />
             </div>
             <div v-if="searchResults.length" class="mt-2 border border-surface-200 dark:border-surface-700 rounded overflow-hidden">

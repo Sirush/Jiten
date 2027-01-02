@@ -850,7 +850,9 @@
                       </div>
                       <ProfileViewerCoverage v-if="showViewerCoverage" :deck="deck" class="mt-1 max-w-64" />
                     </div>
-                    <div class="flex items-center gap-2 empty:hidden max-sm:order-last max-sm:basis-full max-sm:pl-12 sm:shrink-0 sm:gap-3">
+                    <div
+                      class="flex items-center gap-2 empty:hidden max-sm:flex-wrap max-sm:order-last max-sm:basis-full max-sm:pl-12 max-[22rem]:pl-6 sm:shrink-0 sm:gap-3"
+                    >
                       <span v-if="canLogProgress(deck)" class="shrink-0" @click.prevent.stop>
                         <MediaListProgressButton :deck="deck" />
                       </span>
