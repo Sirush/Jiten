@@ -13,8 +13,10 @@ public class JimakuSource
 
     public int JimakuEntryId { get; set; }
 
-    /// <summary>Case-insensitive whole-name match where each run of * stands for any text</summary>
-    [MaxLength(500)]
+    public const int MaxFilePatternLength = 2000;
+
+    /// <summary>Case-insensitive whole-name match where each run of * stands for any text; one pattern per line</summary>
+    [MaxLength(MaxFilePatternLength)]
     public string FilePattern { get; set; } = string.Empty;
 
     public int? AnilistId { get; set; }
@@ -23,8 +25,8 @@ public class JimakuSource
     [MaxLength(32)]
     public string? TmdbId { get; set; }
 
-    /// <summary>TMDB counts episodes per season; null takes the only season, or the whole show when there are several</summary>
-    public int? TmdbSeason { get; set; }
+    /// <summary>TMDB seasons the deck covers; empty takes the whole show</summary>
+    public List<int> TmdbSeasons { get; set; } = [];
 
     /// <summary>Total episodes reported by AniList or TMDB at the last check</summary>
     public int? ExpectedEpisodes { get; set; }

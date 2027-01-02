@@ -248,6 +248,93 @@ public class JimakuTrackingTests
         JimakuSchedule.IsComplete(finished, expected, imported, unresolved).Should().Be(complete);
     }
 
+    private const string BothSeasons = "Warota! S01E* AMZN.srt\nWarota! S02E* AMZN.srt";
+
+    private static string Warota(int season, int episode) => $"Warota! S{season:D2}E{episode:D2} AMZN.srt";
+
+    private static List<JimakuRemoteFile> WarotaFiles(int first, int second) =>
+        Enumerable.Range(1, second).Select(e => Warota(2, e)).Concat(Enumerable.Range(1, first).Select(e => Warota(1, e))).Select(Remote).ToList();
+
+    [Fact]
+    public void Pattern_MatchesAnyOfItsLines()
+    {
+        var regex = JimakuFilePattern.Compile(BothSeasons);
+
+        regex.IsMatch(Warota(1, 1)).Should().BeTrue();
+        regex.IsMatch(Warota(2, 1)).Should().BeTrue();
+        regex.IsMatch(Warota(3, 1)).Should().BeFalse();
+        JimakuFilePattern.IsValid(BothSeasons + "\n*").Should().BeFalse();
+        JimakuFilePattern.Normalise(" a*.srt \r\n\r\nb*.srt\nA*.srt").Should().Be("a*.srt\nb*.srt");
+    }
+
+    [Fact]
+    public void Plan_QueuesSeveralSeasonsOneAfterTheOther()
+    {
+        var decisions = JimakuSyncPlanner.Plan(BothSeasons, WarotaFiles(6, 8), [], 14);
+
+        decisions.Should().OnlyContain(d => d.Status == JimakuFileStatus.Queued);
+        decisions.Select(d => d.File.Name).Should().Equal(
+            Enumerable.Range(1, 6).Select(e => Warota(1, e)).Concat(Enumerable.Range(1, 8).Select(e => Warota(2, e))));
+    }
+
+    [Fact]
+    public void Plan_AddsASeasonToADeckThatHoldsTheFirst()
+    {
+        var ledger = Enumerable.Range(1, 6).Select(e => new JimakuLedgerEntry(Warota(1, e), JimakuFileStatus.Imported, e)).ToList();
+
+        JimakuSyncPlanner.Plan(BothSeasons, WarotaFiles(6, 2), ledger, 14).Select(d => (d.File.Name, d.Status))
+                         .Should().Equal((Warota(2, 1), JimakuFileStatus.Queued), (Warota(2, 2), JimakuFileStatus.Queued));
+    }
+
+    [Fact]
+    public void Plan_ChecksNumbersWithinTheirSeason()
+    {
+        var ledger = new[] { new JimakuLedgerEntry(Warota(1, 1), JimakuFileStatus.Imported, 1) };
+
+        var late = JimakuSyncPlanner.Plan(BothSeasons, new[] { Warota(1, 1), Warota(2, 4) }.Select(Remote).ToList(), ledger, null);
+        late.Should().ContainSingle().Which.HoldReason.Should().Be("gap: episode 1 of season 2 is missing");
+
+        var continued = JimakuSyncPlanner.Plan(BothSeasons, new[] { Warota(1, 1), Warota(2, 2), Warota(2, 3) }.Select(Remote).ToList(), ledger, null);
+        continued.Should().OnlyContain(d => d.Status == JimakuFileStatus.Queued);
+
+        var twice = JimakuSyncPlanner.Plan("Warota!*.srt", new[] { Warota(1, 1), Warota(2, 1), Warota(2, 1).Replace("AMZN", "Netflix") }.Select(Remote).ToList(), ledger, null);
+        twice.Should().HaveCount(2).And.OnlyContain(d => d.HoldReason == "duplicate: several files for episode 1 of season 2");
+    }
+
+    [Fact]
+    public void Plan_ReadsEachSeasonInItsOwnNamingStyle()
+    {
+        var files = new[] { "Show 第1話.srt", "Show 第2話.srt", "[Raws] Show II - 01 (TV).srt", "[Raws] Show II - 02 (TV).srt" }.Select(Remote).ToList();
+
+        JimakuSyncPlanner.Plan("Show 第*.srt\n[Raws] Show II - *.srt", files, [], null).Select(d => (d.File.Name, d.Episode, d.Status))
+                         .Should().Equal(files.Select((f, i) => (f.Name, (double?)(i % 2 + 1), JimakuFileStatus.Queued)));
+    }
+
+    [Theory]
+    [InlineData("Warota! S02E01 AMZN.srt", 2)]
+    [InlineData("[NanakoRaws] Kusuriya no Hitorigoto S3 - 01 (TV).srt", 3)]
+    [InlineData("Shows - 01.srt", null)]
+    public void EpisodeNumbers_ReadTheSeason(string name, int? season)
+    {
+        JimakuEpisodeNumbers.SeasonOf(name).Should().Be(season);
+    }
+
+    [Fact]
+    public void ArrangeEpisodes_PutsALateFirstSeasonEpisodeBeforeTheSecondSeason()
+    {
+        var first = new Deck { DeckId = 1, DeckOrder = 1, OriginalTitle = "Episode 1" };
+        var next = new Deck { DeckId = 2, DeckOrder = 2, OriginalTitle = "Episode 2" };
+        var late = new Deck { DeckOrder = 3 };
+        var episodes = new Dictionary<Deck, double?>
+        {
+            [first] = JimakuEpisodeNumbers.SortKey(1, 1), [next] = JimakuEpisodeNumbers.SortKey(2, 1), [late] = JimakuEpisodeNumbers.SortKey(1, 2)
+        };
+
+        JimakuSyncJob.ArrangeEpisodes([first, next, late], episodes, new HashSet<Deck> { late });
+
+        new[] { first, late, next }.Select(d => d.OriginalTitle).Should().Equal("Episode 1", "Episode 2", "Episode 3");
+    }
+
     [Fact]
     public void Tmdb_CountsTheRequestedSeason()
     {
@@ -265,9 +352,11 @@ public class JimakuTrackingTests
             }
             """);
 
-        EpisodeAiringLookup.ParseTmdb(show.RootElement, 2).Should().Be(new EpisodeAiring(12, 7, false));
-        EpisodeAiringLookup.ParseTmdb(show.RootElement, 1).Should().Be(new EpisodeAiring(10, 10, true));
-        EpisodeAiringLookup.ParseTmdb(show.RootElement, null).Should().Be(new EpisodeAiring(34, null, false));
+        EpisodeAiringLookup.ParseTmdb(show.RootElement, [2]).Should().Be(new EpisodeAiring(12, 7, false));
+        EpisodeAiringLookup.ParseTmdb(show.RootElement, [1]).Should().Be(new EpisodeAiring(10, 10, true));
+        EpisodeAiringLookup.ParseTmdb(show.RootElement, []).Should().Be(new EpisodeAiring(34, null, false));
+        EpisodeAiringLookup.ParseTmdb(show.RootElement, [1, 2]).Should().Be(new EpisodeAiring(22, 17, false));
+        EpisodeAiringLookup.ParseTmdb(show.RootElement, [1, 3]).Total.Should().BeNull();
     }
 
     [Theory]

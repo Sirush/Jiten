@@ -120,10 +120,10 @@ public class EpisodeAiringLookup(HttpClient http, string tmdbApiKey, ILogger<Epi
     }
 
     /// <param name="tmdbId">Jimaku encoding, tv:1234</param>
-    public async Task<EpisodeAiring?> TmdbAsync(string tmdbId, int? season, CancellationToken cancellationToken = default)
+    public async Task<EpisodeAiring?> TmdbAsync(string tmdbId, IReadOnlyCollection<int> seasons, CancellationToken cancellationToken = default)
     {
         using var document = await GetTmdbAsync(tmdbId, strict: false, cancellationToken);
-        return document == null ? null : ParseTmdb(document.RootElement, season);
+        return document == null ? null : ParseTmdb(document.RootElement, seasons);
     }
 
     /// <summary>Null for a show TMDB does not have; a failed request throws.</summary>
@@ -183,13 +183,14 @@ public class EpisodeAiringLookup(HttpClient http, string tmdbApiKey, ILogger<Epi
         var started = (latestSeason is { } s ? Date(s, "air_date") : null) ?? Date(show, "first_air_date");
         var onAir = Object(show, "next_episode_to_air") != null || started > today || lastAired >= today.AddDays(-RecentlyAiredDays);
 
-        var episodes = ParseTmdb(show, latest);
+        var episodes = ParseTmdb(show, latest is { } number ? [number] : []);
         var poster = Text(show, "poster_path");
         return new ShowAiring(episodes, onAir && !episodes.Finished, started?.Year, null, latest,
                               poster == null ? null : TmdbImageBase + poster);
     }
 
-    internal static EpisodeAiring ParseTmdb(JsonElement show, int? season)
+    /// <param name="wanted">Seasons to add up; empty takes the only season, or the whole show when there are several</param>
+    internal static EpisodeAiring ParseTmdb(JsonElement show, IReadOnlyCollection<int> wanted)
     {
         var status = show.TryGetProperty("status", out var s) ? s.GetString() : null;
         var ended = status is "Ended" or "Canceled";
@@ -201,7 +202,8 @@ public class EpisodeAiringLookup(HttpClient http, string tmdbApiKey, ILogger<Epi
                   .ToList()
             : [];
 
-        var target = season ?? (seasons.Count == 1 ? seasons[0].Number : null);
+        if (wanted.Count == 0 && seasons.Count == 1)
+            wanted = [seasons[0].Number];
 
         int? lastSeason = null, lastEpisode = null;
         if (show.TryGetProperty("last_episode_to_air", out var last) && last.ValueKind == JsonValueKind.Object)
@@ -210,14 +212,21 @@ public class EpisodeAiringLookup(HttpClient http, string tmdbApiKey, ILogger<Epi
             lastEpisode = Int(last, "episode_number");
         }
 
-        if (target is not { } wanted)
+        if (wanted.Count == 0)
             return new EpisodeAiring(Int(show, "number_of_episodes"), null, ended);
 
-        var total = seasons.Where(e => e.Number == wanted).Select(e => e.Episodes).FirstOrDefault();
-        int? aired = lastSeason == null ? null : lastSeason > wanted ? total : lastSeason == wanted ? lastEpisode : 0;
-        var finished = ended || lastSeason > wanted || (total != null && aired >= total && !HasNextEpisodeIn(show, wanted));
+        var parts = wanted.Distinct().Select(Season).ToList();
+        return new EpisodeAiring(Sum(parts.Select(p => p.Total)), Sum(parts.Select(p => p.Aired)), parts.All(p => p.Finished));
 
-        return new EpisodeAiring(total, aired, finished);
+        EpisodeAiring Season(int number)
+        {
+            var total = seasons.Where(e => e.Number == number).Select(e => e.Episodes).FirstOrDefault();
+            int? aired = lastSeason == null ? null : lastSeason > number ? total : lastSeason == number ? lastEpisode : 0;
+            var finished = ended || lastSeason > number || (total != null && aired >= total && !HasNextEpisodeIn(show, number));
+            return new EpisodeAiring(total, aired, finished);
+        }
+
+        static int? Sum(IEnumerable<int?> counts) => counts.Aggregate((int?)0, (sum, count) => sum + count);
     }
 
     private static bool HasNextEpisodeIn(JsonElement show, int season) =>

@@ -1927,8 +1927,8 @@ namespace Jiten.Core.Migrations
 
                     b.Property<string>("FilePattern")
                         .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)");
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
 
                     b.Property<bool>("FinishedAiring")
                         .HasColumnType("boolean");
@@ -1956,8 +1956,9 @@ namespace Jiten.Core.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
 
-                    b.Property<int?>("TmdbSeason")
-                        .HasColumnType("integer");
+                    b.PrimitiveCollection<List<int>>("TmdbSeasons")
+                        .IsRequired()
+                        .HasColumnType("integer[]");
 
                     b.HasKey("DeckId");
 

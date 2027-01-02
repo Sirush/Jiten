@@ -36,9 +36,10 @@ public static class JimakuSyncPlanner
                       .DistinctBy(f => f.Name, StringComparer.Ordinal)
                       .ToList();
 
-        var episodes = JimakuEpisodeNumbers.Detect(matched.Select(f => f.Name).ToList());
-        var ordered = matched.Select((f, i) => (File: f, Episode: episodes[i]))
-                             .OrderBy(x => x.Episode ?? double.MaxValue)
+        var episodes = ReadEpisodes(pattern, matched);
+        var seasons = JimakuEpisodeNumbers.ReadSeasons(pattern, matched.Select(f => f.Name));
+        var ordered = matched.Select(f => (File: f, Episode: episodes[f.Name]))
+                             .OrderBy(x => JimakuEpisodeNumbers.SortKey(seasons[x.File.Name], x.Episode) ?? double.MaxValue)
                              .ThenBy(x => x.File.Name, StringComparer.OrdinalIgnoreCase)
                              .ToList();
 
@@ -46,22 +47,35 @@ public static class JimakuSyncPlanner
         return named.Count > 0 ? named : ordered.Take(subdeckCount).ToList();
     }
 
-    /// <summary>Episode number read from the name of every subtitle file the pattern matches.</summary>
+    /// <summary>
+    /// Episode number read from the name of every subtitle file the pattern matches. Each line of the pattern is read
+    /// on its own, since two seasons can come from releases that number their files differently.
+    /// </summary>
     public static Dictionary<string, double?> ReadEpisodes(string pattern, IReadOnlyList<JimakuRemoteFile> entryFiles)
     {
-        var regex = JimakuFilePattern.Compile(pattern);
-        var names = entryFiles.Select(f => f.Name)
-                              .Where(n => n.Length <= JimakuTrackedFile.MaxFileNameLength && regex.IsMatch(n) && JimakuFilePattern.IsSubtitle(n))
-                              .Distinct(StringComparer.Ordinal)
-                              .ToList();
-        var detected = JimakuEpisodeNumbers.Detect(names);
-        return names.Select((n, i) => (Name: n, Episode: detected[i])).ToDictionary(x => x.Name, x => x.Episode, StringComparer.Ordinal);
+        var remaining = entryFiles.Select(f => f.Name)
+                                  .Where(n => n.Length <= JimakuTrackedFile.MaxFileNameLength && JimakuFilePattern.IsSubtitle(n))
+                                  .Distinct(StringComparer.Ordinal)
+                                  .ToList();
+        var result = new Dictionary<string, double?>(StringComparer.Ordinal);
+        foreach (var regex in JimakuFilePattern.Lines(pattern).Select(JimakuFilePattern.Compile))
+        {
+            var names = remaining.Where(n => regex.IsMatch(n)).ToList();
+            var detected = JimakuEpisodeNumbers.Detect(names);
+            for (var i = 0; i < names.Count; i++)
+                result[names[i]] = detected[i];
+
+            remaining.RemoveAll(result.ContainsKey);
+        }
+
+        return result;
     }
 
     /// <summary>
     /// Decides every matching file that is new or still held. Imported, queued and ignored rows are final and only
     /// feed the checks: an episode number already present, a jump in the numbering and a count past the expected
-    /// total all hold the file instead of ingesting it.
+    /// total all hold the file instead of ingesting it. Numbers are compared within their season, and a later season
+    /// either starts again at 1 or carries on from the one before.
     /// </summary>
     public static List<JimakuFileDecision> Plan(string pattern,
                                                 IReadOnlyList<JimakuRemoteFile> entryFiles,
@@ -83,20 +97,27 @@ public static class JimakuSyncPlanner
         var ledgerByName = ledger.ToDictionary(l => l.FileName, StringComparer.Ordinal);
         var settled = ledger.Where(l => l.Status is JimakuFileStatus.Imported or JimakuFileStatus.Queued).ToList();
 
-        var taken = settled.Select(l => episodeByName.GetValueOrDefault(l.FileName) ?? l.Episode)
-                           .OfType<double>()
-                           .ToHashSet();
+        var seasonByName = JimakuEpisodeNumbers.ReadSeasons(pattern, matched.Select(f => f.Name).Concat(settled.Select(l => l.FileName)));
+        var severalSeasons = seasonByName.Values.Distinct().Count() > 1;
+
+        var taken = new HashSet<(int Season, double Episode)>();
+        var highest = new SortedDictionary<int, double>();
+        foreach (var row in settled)
+        {
+            if ((episodeByName.GetValueOrDefault(row.FileName) ?? row.Episode) is { } present)
+                Take(seasonByName[row.FileName], present);
+        }
+
         var acceptedCount = settled.Count;
-        double? highest = taken.Count > 0 ? taken.Max() : null;
 
         var candidates = matched
                          .Where(f => !ledgerByName.TryGetValue(f.Name, out var row) || row.Status == JimakuFileStatus.Held)
-                         .OrderBy(f => episodeByName.GetValueOrDefault(f.Name) ?? double.MaxValue)
+                         .OrderBy(f => JimakuEpisodeNumbers.SortKey(seasonByName[f.Name], episodeByName.GetValueOrDefault(f.Name)) ?? double.MaxValue)
                          .ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
                          .ToList();
 
-        var contested = candidates.Select(f => episodeByName.GetValueOrDefault(f.Name))
-                                  .OfType<double>()
+        var contested = candidates.Where(f => episodeByName.GetValueOrDefault(f.Name) != null)
+                                  .Select(f => (Season: seasonByName[f.Name], Episode: episodeByName[f.Name]!.Value))
                                   .GroupBy(e => e)
                                   .Where(g => g.Count() > 1)
                                   .Select(g => g.Key)
@@ -114,13 +135,28 @@ public static class JimakuSyncPlanner
 
             acceptedCount++;
             if (episode is { } accepted)
-            {
-                taken.Add(accepted);
-                highest = highest is { } h ? Math.Max(h, accepted) : accepted;
-            }
+                Take(seasonByName[file.Name], accepted);
         }
 
         return decisions;
+
+        void Take(int season, double episode)
+        {
+            taken.Add((season, episode));
+            highest[season] = highest.TryGetValue(season, out var h) ? Math.Max(h, episode) : episode;
+        }
+
+        string Label(int season, double episode) =>
+            $"episode {JimakuEpisodeNumbers.Format(episode)}{(severalSeasons ? $" of season {season}" : string.Empty)}";
+
+        double? MissingBefore(int season, double episode)
+        {
+            if (highest.TryGetValue(season, out var last))
+                return episode > last + 1 ? Math.Floor(last) + 1 : null;
+
+            var earlier = highest.Where(x => x.Key < season).Select(x => (double?)x.Value).LastOrDefault();
+            return earlier is { } end && episode >= 2 && Math.Floor(episode) != Math.Floor(end) + 1 ? 1 : null;
+        }
 
         string? HoldReason(JimakuRemoteFile file, double? episode)
         {
@@ -130,13 +166,13 @@ public static class JimakuSyncPlanner
             if (episode is not { } number)
                 return acceptedCount == 0 && subtitleCount == 1 ? null : "unnumbered: no episode number in the file name";
 
-            var label = JimakuEpisodeNumbers.Format(number);
-            if (taken.Contains(number))
-                return $"duplicate: episode {label} is already in the deck";
-            if (contested.Contains(number))
-                return $"duplicate: several files for episode {label}";
-            if (highest is { } last && number > last + 1)
-                return $"gap: episode {JimakuEpisodeNumbers.Format(Math.Floor(last) + 1)} is missing";
+            var season = seasonByName[file.Name];
+            if (taken.Contains((season, number)))
+                return $"duplicate: {Label(season, number)} is already in the deck";
+            if (contested.Contains((season, number)))
+                return $"duplicate: several files for {Label(season, number)}";
+            if (MissingBefore(season, number) is { } missing)
+                return $"gap: {Label(season, missing)} is missing";
             if (expectedEpisodes is { } expected && acceptedCount + 1 > expected)
                 return $"over: only {expected} episodes expected";
 

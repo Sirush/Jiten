@@ -27,7 +27,6 @@ public static class JimakuPatternSuggester
         new(@"第\s*(?<n>\d{1,4})", Options)
     ];
 
-    private static readonly Regex SeasonMarker = new(@"(?<![a-z0-9])s(?<s>\d{1,2})[ ._-]?e", Options);
     private static readonly Regex ReleaseGroup = new(@"^\[(?<g>[^\]]{2,40})\]", Options);
 
     private static readonly (Regex Marker, string Name)[] Providers =
@@ -78,7 +77,7 @@ public static class JimakuPatternSuggester
 
             covered.UnionWith(candidate.Files);
             groups.Add(new JimakuFileGroup(candidate.Pattern, LabelOf(candidate.Pattern), ExtensionOf(candidate.Pattern).TrimStart('.'),
-                                           SeasonOf(candidate.Pattern), candidate.Episodes, candidate.Held, candidate.InDeck));
+                                           JimakuEpisodeNumbers.SeasonOf(candidate.Pattern), candidate.Episodes, candidate.Held, candidate.InDeck));
             if (groups.Count == MaxGroups)
                 break;
         }
@@ -163,9 +162,6 @@ public static class JimakuPatternSuggester
     /// <summary>The language tag belongs to it: .ja.srt and .ja[cc].srt are different releases.</summary>
     private static string ExtensionOf(string name) =>
         Regex.Match(name, @"(\.[a-z]{2,3}(\[[a-z]+\])?)?\.[a-z0-9]{2,4}$", Options).Value;
-
-    private static int? SeasonOf(string pattern) =>
-        SeasonMarker.Match(pattern) is { Success: true } match ? int.Parse(match.Groups["s"].Value) : null;
 
     private static string LabelOf(string pattern)
     {
