@@ -6,6 +6,7 @@ using Jiten.Api.Enums;
 using Jiten.Core;
 using Jiten.Core.Data;
 using Jiten.Parser.Tests.Integration.Infrastructure;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Jiten.Parser.Tests.Integration;
@@ -137,5 +138,102 @@ public class MediaDeckWordExampleTests(JitenWebApplicationFactory factory)
         var counts = await _client.GetFromJsonAsync<Dictionary<int, int>>($"/api/vocabulary/{Target}/0/media-frequency");
 
         counts.Should().BeEquivalentTo(new Dictionary<int, int> { [(int)MediaType.Anime] = 1, [(int)MediaType.Novel] = 2 });
+    }
+
+    private async Task<JsonElement[]> GetWordDecksAsync(string query)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, $"/api/media-deck/get-media-decks?wordId={Target}&readingIndex=0&{query}")
+            .WithUser(TestUsers.UserA);
+        var response = await _client.SendAsync(request);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var decks = body.GetProperty("data").EnumerateArray().ToArray();
+        body.GetProperty("totalItems").GetInt32().Should().Be(decks.Length);
+        return decks;
+    }
+
+    private static IEnumerable<int> Ids(JsonElement[] decks) => decks.Select(d => d.GetProperty("deckId").GetInt32());
+
+    private async Task SeedCoverageAsync(params (int DeckId, float Percent)[] coverage)
+    {
+        using var scope = factory.Services.CreateScope();
+        var userDb = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        await userDb.UserCoverageChunks.ExecuteDeleteAsync();
+
+        var values = new short[1024];
+        foreach (var (deckId, percent) in coverage)
+            values[deckId] = (short)(percent * 100);
+
+        foreach (var metric in new[] { UserCoverageMetric.MatureCoverage, UserCoverageMetric.MatureUniqueCoverage })
+            userDb.UserCoverageChunks.Add(new UserCoverageChunk
+                                          {
+                                              UserId = TestUsers.UserA, Metric = (short)metric, ChunkIndex = 0, Values = values
+                                          });
+        await userDb.SaveChangesAsync();
+    }
+
+    [Theory]
+    [InlineData("coverageMin")]
+    [InlineData("uniqueCoverageMin")]
+    [InlineData("totalCoverageMin")]
+    [InlineData("uTotalCoverageMin")]
+    public async Task WordFilter_AppliesCoverageFilters(string filter)
+    {
+        var (series, novel, bare) = await SeedAsync();
+        await SeedCoverageAsync((series, 80), (novel, 20), (bare, 70));
+
+        Ids(await GetWordDecksAsync($"{filter}=60&sortBy=occurrences")).Should().BeEquivalentTo([series, bare]);
+    }
+
+    [Fact]
+    public async Task WordFilter_KeepsExampleSentencesWhenSortedByCoverage()
+    {
+        var (series, novel, bare) = await SeedAsync();
+        await SeedCoverageAsync((series, 20), (novel, 80), (bare, 50));
+
+        var decks = await GetWordDecksAsync("sortBy=coverage&sortOrder=1");
+
+        Ids(decks).Should().Equal(novel, bare, series);
+        decks[0].GetProperty("exampleSentence").GetProperty("text").GetString().Should().Be("小説");
+        decks[1].GetProperty("exampleSentence").ValueKind.Should().Be(JsonValueKind.Null);
+        decks[2].GetProperty("exampleSentence").GetProperty("text").GetString().Should().Be("二話目");
+    }
+
+    [Theory]
+    [InlineData("extRating")]
+    [InlineData("subdeckCount")]
+    public async Task WordFilter_AppliesSort(string sortBy)
+    {
+        var (series, novel, bare) = await SeedAsync();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            db.Decks.Add(new Deck { OriginalTitle = "Volume 1", MediaType = MediaType.Novel, ParentDeckId = bare, DeckOrder = 1 });
+            await db.SaveChangesAsync();
+
+            foreach (var (deckId, title, rank) in new[] { (novel, "C", 1), (bare, "A", 2), (series, "B", 3) })
+            {
+                await db.Decks.Where(d => d.DeckId == deckId)
+                        .ExecuteUpdateAsync(u => u.SetProperty(d => d.RomajiTitle, title)
+                                                  .SetProperty(d => d.ExternalRating, (byte)(rank * 10)));
+            }
+        }
+
+        Ids(await GetWordDecksAsync($"sortBy={sortBy}&sortOrder=0")).Should().Equal(novel, bare, series);
+        Ids(await GetWordDecksAsync($"sortBy={sortBy}&sortOrder=1")).Should().Equal(series, bare, novel);
+    }
+
+    [Fact]
+    public async Task WordFilter_LeavesOutHiddenDialoguePercentages()
+    {
+        var (series, novel, bare) = await SeedAsync();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<JitenDbContext>();
+            await db.Decks.ExecuteUpdateAsync(u => u.SetProperty(d => d.DialoguePercentage, 50f));
+            await db.Decks.Where(d => d.DeckId == bare).ExecuteUpdateAsync(u => u.SetProperty(d => d.HideDialoguePercentage, true));
+        }
+
+        Ids(await GetWordDecksAsync("sortBy=dialoguePercentage")).Should().BeEquivalentTo([series, novel]);
     }
 }
