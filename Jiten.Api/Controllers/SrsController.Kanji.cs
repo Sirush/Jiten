@@ -128,6 +128,7 @@ public partial class SrsController
 
         var totalCount = await query.CountAsync();
         var reviews = await query.OrderByDescending(l => l.ReviewDateTime)
+                                 .ThenByDescending(l => l.ReviewLogId)
                                  .Skip(offset)
                                  .Take(limit)
                                  .Select(l => new RecentKanjiReviewDto

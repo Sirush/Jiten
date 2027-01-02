@@ -713,6 +713,7 @@ public partial class SrsController(
             .AsNoTracking()
             .Where(l => l.Card.UserId == userId)
             .OrderByDescending(l => l.ReviewDateTime)
+            .ThenByDescending(l => l.ReviewLogId)
             .Skip(offset)
             .Take(limit)
             .Select(l => new
